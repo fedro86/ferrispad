@@ -90,6 +90,28 @@ expect_log() {
   fi
 }
 
+# expect_no_gate <name> — the stand-in gate (`pwd > $gated`) never ran.
+expect_no_gate() {
+  if [[ ! -e "$gated" ]]; then
+    echo "ok   $1"
+    pass=$((pass + 1))
+  else
+    echo "FAIL $1: the gates ran in $(cat "$gated")"
+    fail=$((fail + 1))
+  fi
+}
+
+# expect_gated_in <name> <dir> — the stand-in gate ran in <dir>.
+expect_gated_in() {
+  if [[ -e "$gated" && "$(cat "$gated")" == "$2" ]]; then
+    echo "ok   $1"
+    pass=$((pass + 1))
+  else
+    echo "FAIL $1: the gates ran in $(cat "$gated" 2>/dev/null || echo nowhere), not $2"
+    fail=$((fail + 1))
+  fi
+}
+
 # Ticket case 1: broken worktree, clean main checkout, payload cwd = worktree.
 check "1. cwd=broken worktree blocks the commit" 2 "git commit -m x" "$wt"
 expect_log "1. log names the worktree" "$wt"
@@ -107,11 +129,16 @@ FERRISPAD_GATES_CMD=false check "4. non-commit command is not gated" 0 "git stat
 touch "$main/BROKEN"
 check "5. broken main does not block a clean worktree" 0 "git commit -m x" "$wt_clean"
 
-# Fail closed: no cwd and nothing in the command names a directory, so the
-# hook gates the main checkout and says so.
-check "6. undeterminable target gates the main checkout" 2 "git commit -m x"
-expect_stderr "6. message says it fell back to the main checkout" "main checkout"
+# Fail closed (T0125): no cwd and nothing in the command names a directory.
+# The hook refuses the commit and says how to make it; it does not gate the
+# main checkout in its place, even a clean one.
 rm "$main/BROKEN"
+gated="$tmp/gated-in"
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "6. undeterminable target is refused" 2 "git commit -m x"
+expect_stderr "6. message asks for git commit as its own command" "as its own command"
+expect_no_gate "6. no checkout is gated"
 
 # A leading `cd <dir> &&` wins over the payload cwd.
 check "7. cd <broken worktree> && git commit blocks" 2 "cd $wt && git commit -m x" "$main"
@@ -139,11 +166,38 @@ check "13. bare heredoc with apostrophe, broken worktree" 2 "git commit -F - <<'
 it's done
 EOF" "$wt"
 
-# Nested commit the parser can't follow: gated (main checkout), not skipped.
-touch "$main/BROKEN"
-check "14. bash -c 'git commit' is still gated" 2 "bash -c 'cd /somewhere && git commit -m x'" "$wt_clean"
-expect_stderr "14. message says it fell back to the main checkout" "main checkout"
-rm "$main/BROKEN"
+# Nested commit the parser can't follow: refused, not skipped (T0125).
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "14. bash -c 'git commit' is refused" 2 "bash -c 'cd /somewhere && git commit -m x'" "$wt_clean"
+expect_stderr "14. message asks for git commit as its own command" "as its own command"
+expect_no_gate "14. no checkout is gated"
+
+# T0125: a heredoc whose body has an apostrophe, then `cd <wt> && git
+# commit`, from the main checkout. The commit runs in the worktree: the hook
+# gates the worktree (or refuses), never the main checkout.
+heredoc_then_commit() {
+  printf "cat >> NOTES.md <<'EOF'\nit's a note\nEOF\ncd %s && git commit -m x" "$1"
+}
+check "16. heredoc, then cd <broken worktree> && git commit blocks" 2 "$(heredoc_then_commit "$wt")" "$main"
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated") && test ! -e BROKEN" \
+  check "16. heredoc, then cd <clean worktree> && git commit passes" 0 "$(heredoc_then_commit "$wt_clean")" "$main"
+expect_gated_in "16. the clean worktree is the one gated" "$wt_clean"
+
+# T0125: a command the parser cannot read at all that contains `git commit`.
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "17. unparseable command with git commit is refused" 2 "echo \"unclosed && git commit -m x" "$wt_clean"
+expect_stderr "17. message asks for git commit as its own command" "as its own command"
+expect_no_gate "17. no checkout is gated"
+
+# T0125: a directory that is not inside a git checkout.
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "18. cd <not a checkout> && git commit is refused" 2 "cd $tmp && git commit -m x" "$wt_clean"
+expect_stderr "18. message names the directory" "$tmp is not inside a git checkout"
+expect_no_gate "18. no checkout is gated"
 
 # T0122: the test step runs on a private display, never on the caller's.
 # The caller carries the user's display (from the Flatpak sandbox, the host

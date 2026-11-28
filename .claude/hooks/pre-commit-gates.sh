@@ -6,7 +6,8 @@
 # main checkout: parallel agents commit from git worktrees. The directory comes
 # from the payload's `cwd` (Claude's working directory, which follows it into a
 # worktree) adjusted by any `cd <dir>` / `git -C <dir>` in the command. If it
-# can't be determined, the main checkout is gated instead (fail closed).
+# can't be determined, the commit is refused (fail closed, T0125): gating
+# another checkout in its place would let an untested commit through.
 #
 # The gates themselves are scripts/gates.sh (T0122): fmt, clippy, then the
 # tests on a private Xvfb, never on the user's display. cargo is not on PATH
@@ -23,8 +24,9 @@ REPO="${CLAUDE_PROJECT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." &&
 #   1. "commit" if the command runs `git commit`, else "skip"
 #   2. the directory that commit runs in, or "" if unknown
 #   3. why the directory is unknown (empty when line 2 is set)
-# shlex splits the command into simple commands at shell operators; each is
-# walked in order so `cd` moves the current directory for what follows.
+# Heredoc bodies are data, so they are removed first; shlex then splits the
+# command into simple commands at shell operators, and each is walked in order
+# so `cd` moves the current directory for what follows.
 read -r -d '' PARSE <<'PY'
 import json, os, re, shlex, sys
 
@@ -54,6 +56,28 @@ def tokens(text):
     lex.whitespace_split = True
     lex.commenters = ""
     return list(lex)
+
+
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_]\w*))")
+
+
+def strip_heredocs(text):
+    """`text` without its heredoc bodies: each `<<WORD` line is kept, and the
+    lines after it up to the closing WORD line are dropped. A body is free
+    text (an apostrophe in it would unbalance shlex), and a `cd` or a
+    `git commit` after it must still be seen."""
+    out, pending = [], []
+    for line in text.split("\n"):
+        if pending:
+            dash, word = pending[0]
+            if (line.lstrip("\t") if dash else line) == word:
+                pending.pop(0)
+            continue
+        out.append(line)
+        for m in HEREDOC.finditer(line):
+            word = next(w for w in m.group(2, 3, 4) if w is not None)
+            pending.append((m.group(1) == "-", word))
+    return "\n".join(out)
 
 
 def find_commit(toks):
@@ -102,19 +126,12 @@ def walk(seg, cur):
 
 found, git_dir, why = False, None, ""
 try:
-    found, git_dir = find_commit(tokens(cmd))
+    found, git_dir = find_commit(tokens(strip_heredocs(cmd)))
 except ValueError:
-    # Unbalanced quotes, typically an apostrophe in a bare heredoc body:
-    # retry on the text before the heredoc, which holds the git command.
-    try:
-        found, git_dir = find_commit(tokens(cmd.split("<<", 1)[0]))
-    except ValueError:
-        pass
-    if not found:
-        why = "could not parse the command"
+    why = "could not parse the command"  # unbalanced quotes
 
 # Anything the parser missed that still looks like a commit (`bash -c "..."`,
-# `$(...)`, `env git commit`) is gated too, against an unknown directory.
+# `$(...)`, `env git commit`) has an unknown directory, so it is refused.
 if not found and re.search(r"(^|[^\w])git(\s+-[Cc]\s+\S+)*\s+commit(\s|$)", cmd):
     found, git_dir = True, None
     why = why or "git commit is nested in another command"
@@ -140,20 +157,22 @@ fi
 # Only gate real `git commit` invocations; let everything else through.
 [[ "$verdict" == commit ]] || exit 0
 
-note=""
-if [[ -n "$dir" ]] && TARGET="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" && [[ -n "$TARGET" ]]; then
-  # A commit in some other repository is not FerrisPad's to gate. Compare the
-  # shared .git dirs: every worktree of this repo has the same one.
-  common_dir() { (cd "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); }
-  target_common="$(common_dir "$TARGET")"
-  repo_common="$(common_dir "$REPO")"
-  if [[ -n "$target_common" && -n "$repo_common" && "$target_common" != "$repo_common" ]]; then
-    exit 0
-  fi
-else
+if ! { [[ -n "$dir" ]] && TARGET="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" && [[ -n "$TARGET" ]]; }; then
   [[ -n "$dir" ]] && why="$dir is not inside a git checkout"
-  TARGET="$REPO"
-  note="could not determine the checkout this commit runs in (${why:-unknown}); gating the main checkout $REPO instead"
+  {
+    echo "pre-commit gates: commit refused: the hook cannot tell which checkout it runs in (${why:-unknown})."
+    echo "Run git commit as its own command (from the checkout, or after a plain cd <dir> &&), or use git -C <dir> commit."
+  } >&2
+  exit 2
+fi
+
+# A commit in some other repository is not FerrisPad's to gate. Compare the
+# shared .git dirs: every worktree of this repo has the same one.
+common_dir() { (cd "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); }
+target_common="$(common_dir "$TARGET")"
+repo_common="$(common_dir "$REPO")"
+if [[ -n "$target_common" && -n "$repo_common" && "$target_common" != "$repo_common" ]]; then
+  exit 0
 fi
 
 # One log per checkout, so parallel worktrees don't overwrite each other's.
@@ -178,10 +197,8 @@ fi
 
 {
   echo "── pre-commit quality gates in $TARGET ──"
-  [[ -n "$note" ]] && echo "note: $note"
   echo
 } >"$LOG"
-[[ -n "$note" ]] && echo "pre-commit gates: $note" >&2
 
 if run_gate >>"$LOG" 2>&1; then
   exit 0
@@ -189,7 +206,6 @@ fi
 
 {
   echo "── pre-commit quality gates FAILED in $TARGET — commit blocked ──"
-  [[ -n "$note" ]] && echo "note: $note"
   echo "(full log: $LOG)"
   echo
   tail -n 40 "$LOG"
