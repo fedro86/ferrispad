@@ -194,7 +194,12 @@ impl SessionController {
 
         let mut highlight_docs = Vec::new();
         let mut adopted = Vec::new();
+        // The tab that was active when the session was saved. Every add_*
+        // below activates the document it adds, so the choice is applied
+        // once, after the last one (T0128). If that document was not
+        // restored, the last one added stays active.
         let target_index = session_data.active_index;
+        let mut target_id = None;
 
         for (i, doc_session) in session_data.documents.iter().enumerate() {
             let group_id = doc_session
@@ -251,7 +256,7 @@ impl SessionController {
                     }
 
                     if i == target_index {
-                        tab_manager.set_active(id);
+                        target_id = Some(id);
                     }
                 }
             } else if mode == SessionRestore::Full
@@ -272,9 +277,13 @@ impl SessionController {
                     doc.group_id = group_id;
                 }
                 if i == target_index {
-                    tab_manager.set_active(id);
+                    target_id = Some(id);
                 }
             }
+        }
+
+        if let Some(id) = target_id {
+            tab_manager.set_active(id);
         }
 
         if tab_manager.count() == 0 {
@@ -342,5 +351,95 @@ pub mod main_thread_checks {
             .map(|d| d.display_name.as_str())
             .collect();
         assert_eq!(names, ["Untitled", "Untitled 2"]);
+    }
+
+    fn file_session(path: &std::path::Path) -> DocumentSession {
+        DocumentSession {
+            file_path: Some(path.to_string_lossy().into_owned()),
+            display_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            cursor_position: 0,
+            temp_file: None,
+            was_dirty: false,
+            group_index: None,
+            owner: None,
+        }
+    }
+
+    /// Restore `documents` with `active_index` into a fresh tab manager (with
+    /// AppState::new's default document) and return the active tab's name.
+    fn restored_active_name(
+        mode: SessionRestore,
+        documents: Vec<DocumentSession>,
+        active_index: usize,
+    ) -> String {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let settings = Rc::new(RefCell::new(AppSettings {
+            session_restore: mode,
+            ..AppSettings::default()
+        }));
+        let data = SessionData {
+            version: 1,
+            active_index,
+            documents,
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        };
+        SessionController::restore_data(&mut tabs, &settings, mode, &data, |name| {
+            Some(format!("unsaved text from {name}"))
+        });
+        tabs.active_doc()
+            .map(|d| d.display_name.clone())
+            .unwrap_or_default()
+    }
+
+    /// T0128: a restore leaves active the tab that was active when the
+    /// session was saved, not the last one added; files and unsaved
+    /// untitled documents alike. An index past the restored documents
+    /// keeps the last one active, as before.
+    pub fn restore_keeps_the_active_document() {
+        let dir =
+            std::env::temp_dir().join(format!("ferrispad-t0128-restore-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create the fixture directory");
+        let paths: Vec<_> = ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .map(|name| {
+                let path = dir.join(name);
+                fs::write(&path, format!("{name}\n")).expect("write a fixture file");
+                path
+            })
+            .collect();
+        let files = || paths.iter().map(|p| file_session(p)).collect::<Vec<_>>();
+
+        let first = restored_active_name(SessionRestore::SavedFiles, files(), 0);
+        let middle = restored_active_name(SessionRestore::Full, files(), 1);
+        let untitled = restored_active_name(
+            SessionRestore::Full,
+            vec![
+                untitled_session("a.tmp"),
+                untitled_session("b.tmp"),
+                file_session(&paths[2]),
+            ],
+            1,
+        );
+        let past_the_end = restored_active_name(SessionRestore::Full, files(), 7);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(first, "a.txt", "active_index 0 over three files");
+        assert_eq!(middle, "b.txt", "active_index 1 over three files");
+        assert_eq!(
+            untitled, "Untitled 2",
+            "active_index 1, an unsaved untitled tab"
+        );
+        assert_eq!(
+            past_the_end, "c.txt",
+            "an index past the end keeps the last tab"
+        );
     }
 }
