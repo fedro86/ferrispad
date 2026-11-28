@@ -64,6 +64,8 @@
 #                      Format, Plugins, Help); there is no window manager,
 #                      so Alt shortcuts do not open menus
 #   wait_idle [S]      wait until the app uses no CPU (at most S s, default 15)
+#   focus_main         give the main window the keyboard again (after a
+#                      dialog), without a click
 #   shot NAME [REGEX]  PNG of the main window, or of the window whose title
 #                      matches REGEX (a dialog); at most 1600 px wide
 #   shot_screen NAME   PNG of the whole virtual screen
@@ -358,7 +360,6 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [ -n "$wid" ] || die "no FerrisPad window after 30 s (see $log)"
-xdotool windowfocus --sync "$wid" 2>/dev/null || true
 
 # ---- helpers ----------------------------------------------------------------
 cpu_ticks() { awk '{print $14 + $15}' "/proc/$pid/stat" 2>/dev/null || echo gone; }
@@ -384,6 +385,17 @@ key() {
   xdotool key --clearmodifiers "$@"; wait_idle
 }
 type() { xdotool type --delay 25 -- "$1"; wait_idle; }
+# The keyboard focus, with no window manager to give it (T0129). X input
+# focus on the main window is enough: FLTK sends the keys to its focused
+# widget, or to its shortcuts on the start page. It touches no widget,
+# where a click (the old way) moved the editor's cursor to the click.
+# --sync waits for the focus; the timeout turns a focus that never lands
+# into a failed run instead of a hang.
+focus_main() {
+  timeout 10 xdotool windowfocus --sync "$wid" ||
+    die "could not give the main window the keyboard focus"
+  wait_idle
+}
 menu() {
   local order=(File Edit View Format Plugins Help) i n=-1
   for i in "${!order[@]}"; do [ "${order[$i]}" = "$1" ] && n=$i; done
@@ -419,10 +431,7 @@ shot_screen() {
 
 # ---- run --------------------------------------------------------------------
 wait_idle
-# Without a window manager FLTK takes keyboard focus only from a click:
-# click an empty spot near the bottom-right corner (start-page background
-# or editor text area) before the scenario starts.
-click "$((win_w - 40))" "$((win_h - 60))"
+focus_main
 scenario
 kill -0 "$pid" 2>/dev/null || die "the app exited during the scenario (see $log)"
 stop_group

@@ -46,6 +46,11 @@ scenario() {
 
 `SETTINGS_EXTRA` adds members to that file.
 
+Before the scenario, the main window gets the keyboard focus without a
+click (`focus_main`). Nothing in the app changes before the scenario's
+first step: a restored cursor, a selection and the status bar's Ln/Col
+are the app's own (T0129).
+
 ### The helpers
 
 Coordinates are relative to the main window.
@@ -57,6 +62,7 @@ Coordinates are relative to the main window.
 | `type "text"` | Type into the focused widget. |
 | `menu File\|Edit\|View\|Format\|Plugins\|Help` | Open a menu. There is no window manager, so Alt shortcuts do not open menus. |
 | `wait_idle [S]` | Wait until the app uses no CPU. Every helper already does this. |
+| `focus_main` | Give the main window the keyboard again, for example after a dialog. It uses X input focus, not a click, so it changes nothing in the app. Keys then reach the shortcuts and the widget that last had the focus; to type into the editor after a dialog, click its text on purpose. |
 | `shot NAME [REGEX]` | PNG of the main window, or of the window whose title matches `REGEX`. At most 1600 px wide. |
 | `shot_screen NAME` | PNG of the whole virtual screen. |
 
