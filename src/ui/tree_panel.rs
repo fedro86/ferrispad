@@ -31,8 +31,8 @@ use crate::app::plugins::widgets::{
     ContextMenuItem, ContextMenuTarget, TreeClickMode, TreeNode, TreeViewRequest,
 };
 
-/// Height of the tree panel header (matches TAB_BAR_HEIGHT)
-const HEADER_HEIGHT: i32 = 32;
+/// Height of the tree panel header: the tab bar's, so the two line up
+const HEADER_HEIGHT: i32 = super::tab_bar::TAB_BAR_HEIGHT;
 
 /// Height of the search bar row
 const SEARCH_HEIGHT: i32 = 24;
