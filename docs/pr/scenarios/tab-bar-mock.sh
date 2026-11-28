@@ -1,0 +1,51 @@
+# Scenario: the tab bar of the editor mock on ferrispad.com (T0127).
+#
+# The mock shows two collapsed groups, "core (6)" and "plugins (3)", then the
+# expanded group "ui" (orange) with editor.rs (active), tabs.rs and theme.rs.
+# Groups come from a saved session: this file writes the session and its
+# files into the run's throwaway data and files dirs at source time, and
+# restores it with "session_restore": "SavedFiles". Only fixtures/editor.rs
+# is shown; the other files are one-line placeholders.
+
+SETTINGS_EXTRA='"session_restore": "SavedFiles"'
+
+scenario_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+core=(main.rs lib.rs buffer.rs highlight.rs session.rs state.rs)
+plugins=(runtime.rs loader.rs hooks.rs)
+ui=(editor.rs tabs.rs theme.rs)
+
+docs=()
+add_docs() {
+  local group=$1 f
+  shift
+  for f in "$@"; do
+    [ -f "$work/files/$f" ] || printf '// %s\n' "$f" > "$work/files/$f"
+    docs+=("{\"file_path\": \"$work/files/$f\", \"display_name\": \"$f\", \"cursor_position\": 0, \"temp_file\": null, \"was_dirty\": false, \"group_index\": $group}")
+  done
+}
+cp "$scenario_dir/fixtures/editor.rs" "$work/files/editor.rs"
+add_docs 0 "${core[@]}"
+add_docs 1 "${plugins[@]}"
+add_docs 2 "${ui[@]}"
+
+session_dir=$XDG_DATA_HOME/ferrispad/session/default
+mkdir -p "$session_dir"
+{
+  printf '{"version": 1, "active_index": 9, "documents": [\n'
+  (IFS=,; printf '%s\n' "${docs[*]}")
+  printf '], "groups": [\n'
+  printf '{"name": "core", "color": "Blue", "collapsed": true},\n'
+  printf '{"name": "plugins", "color": "Green", "collapsed": true},\n'
+  printf '{"name": "ui", "color": "Orange", "collapsed": false}\n'
+  printf ']}\n'
+} > "$session_dir/session.json"
+
+scenario() {
+  wait_idle 20
+  # The restore leaves the last tab active: click editor.rs, the mock's
+  # active tab, then move the pointer off the bar so no tab is hovered.
+  click 215 45
+  point 600 400
+  wait_idle
+  shot tab-bar
+}
