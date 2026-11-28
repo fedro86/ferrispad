@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hook refuses unknown checkout</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #255 · ticket/T0125 → master · process</div>
+  <h1>The pre-commit hook refuses a commit when it cannot tell which checkout it is in</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · When the hook could not work out which checkout a <code>git commit</code> ran in, it ran the gates on the main checkout instead. If <code>master</code> was green, the commit went through untested. The only sign was a <code>note:</code> line on stderr, which a quiet commit hides.</div>
+    <div><strong>After</strong> · The hook refuses such a commit (exit 2). It says why, and asks for <code>git commit</code> as its own command, or <code>git -C &lt;dir&gt; commit</code>. A <code>cd &lt;dir&gt; &amp;&amp; git commit</code> after a heredoc is now followed, so that common form is gated in the right checkout.</div>
+  </div>
+  <p>Found on 2026-11-28 while committing from a worktree: the worktree's gate log did not change after a commit. One Bash command appended a note with a heredoc whose body had an apostrophe, then ran <code>cd &lt;worktree&gt; &amp;&amp; git commit</code>. The apostrophe broke the parse, and the hook gated the main checkout. The orchestrator (ferrispad-03) wrote the ticket.</p>
+  <ul>
+    <li><code>.claude/hooks/pre-commit-gates.sh</code>: an unknown checkout is refused, not replaced by the main one; heredoc bodies are removed before the command is parsed.</li>
+    <li><code>.claude/hooks/test-pre-commit-gates.sh</code>: the stand-in gate records where it ran; cases 6 and 14 changed, cases 16 to 37 are new.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0125</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>3</strong> files · +534 / −54</span>
+    <span class="chip">No visible change</span>
+    <span class="chip green">hook tests 87 passed</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/255">PR #255 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/254">issue #254</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">d720797</code></td>
+      <td>The hook, its tests (red on master's hook first) and the ticket.</td></tr>
+    <tr><td><code class="sha">7b18fb5</code></td>
+      <td>Merges <code>master</code> (T0123 #253; no conflict).</td></tr>
+    <tr><td><code class="sha">956eec0</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">9acbbb6</code></td>
+      <td>Docs only: the ticket and this page say how the defect was found in general terms (the orchestrator's wording).</td></tr>
+    <tr><td><code class="sha">8904e17</code></td>
+      <td>Review fix (ferrispad-90): text that only mentions <code>git commit</code> is no longer refused; a <code>&lt;&lt;</code> inside quotes is not a heredoc. Cases 19–32, red on <code class="sha">956eec0</code> first. This page follows.</td></tr>
+    <tr><td><code class="sha">017d12d</code></td>
+      <td>Review fix, round 2 (ferrispad-90): the body of an unquoted heredoc is code, and an unclosed heredoc makes the command unparseable. Cases 33–37, red on <code class="sha">8904e17</code> first. This page follows.</td></tr>
+    <tr><td><code class="sha">fafaf9b</code></td>
+      <td>Docs only: ferrispad-90's APPROVE on <code class="sha">017d12d</code>, and one more known limit in the ticket and on this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>The user verified the PR on 2026-11-28 ("ok 255"): the ticket moves to <code>3-done/</code>.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0125: refuse, don't gate another checkout</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · An unparseable command, a commit nested in <code>bash -c</code> or <code>$(…)</code>, a payload without <code>cwd</code>, or a directory outside any git checkout: in each case the hook gated <code>$REPO</code>, the main checkout. On an unparseable command it retried on the text before the first <code>&lt;&lt;</code>, which never holds a <code>cd</code> or a commit that comes after the heredoc.</div>
+    <div><strong>After</strong> · Each of those cases ends in the refusal below, and no gate runs. Heredoc bodies are removed before parsing: the <code>&lt;&lt;WORD</code> line stays, the lines up to the closing <code>WORD</code> go. That covers <code>&lt;&lt;'WORD'</code>, <code>&lt;&lt;"WORD"</code> and <code>&lt;&lt;-WORD</code>.</div>
+  </div>
+  <pre>pre-commit gates: commit refused:
+  the hook cannot tell which checkout it runs in (&lt;why&gt;).
+Run git commit as its own command (from the checkout, or after a plain cd &lt;dir&gt; &amp;&amp;),
+  or use git -C &lt;dir&gt; commit.</pre>
+  <p>(Wrapped here; the hook prints the message on two lines.)</p>
+  <ul>
+    <li><strong>One rule instead of a retry.</strong> A heredoc body is data. Removing it before parsing means an apostrophe in it no longer breaks the parse, and whatever follows it is seen. A <code>&lt;&lt;</code> inside quotes (<code>echo "use &lt;&lt;EOF"</code>) is not a heredoc; one inside <code>$(…)</code> is, even within double quotes.</li>
+    <li><strong>Refused as nested</strong> (the directory is unknown): a commit inside <code>$(…)</code> or backticks outside single quotes; in the arguments of a command that runs code or another command (<code>bash -c</code>, <code>python3 -c</code>, <code>eval</code>, <code>env</code>, <code>sudo</code>, <code>xargs</code>, <code>flatpak-spawn --host</code>, …); in the body of a heredoc whose word is not quoted (<code>&lt;&lt;EOF</code>: bash expands it); in a heredoc fed to an interpreter; in a command shlex cannot parse, or with a heredoc that is never closed.</li>
+    <li><strong>Not a commit:</strong> text that only mentions <code>git commit</code>, such as a <code>gh --body "…"</code>, a heredoc written to a file, a <code>grep</code> pattern or an <code>echo</code>. It passes with no gate run, as on master.</li>
+    <li><strong>Unchanged:</strong> plain <code>git commit</code>, <code>git -C</code>, <code>cd &lt;dir&gt; &amp;&amp; git commit</code>, the multi-line <code>-m "$(cat &lt;&lt;'EOF' … EOF)"</code> message, and a commit in another repository (skipped). Cases 1–5, 7–13 and 15 stay green.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a process change, the Claude Code pre-commit hook and its tests. FerrisPad itself is untouched.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> The stand-in gate writes the directory it runs in, and the main checkout is clean, so the old fallback lets the commit through. On master's hook:
+<pre>FAIL 6. undeterminable target is refused: expected exit 2, got 0
+FAIL 6. no checkout is gated: the gates ran in …/main
+FAIL 14. bash -c 'git commit' is refused: expected exit 2, got 0
+FAIL 16. heredoc, then cd &lt;broken worktree&gt; &amp;&amp; git commit blocks: expected exit 2, got 0
+FAIL 16. the clean worktree is the one gated: the gates ran in …/main, not …/wt-clean
+FAIL 17. unparseable command with git commit is refused: expected exit 2, got 0
+FAIL 18. cd &lt;not a checkout&gt; &amp;&amp; git commit is refused: expected exit 2, got 0
+…
+25 passed, 13 failed</pre>
+  Each failure is the gates running in the main checkout. After the fix: 38 passed, 0 failed.</div>
+  <div class="bad"><strong class="tag">The review's catch, red first.</strong> ferrispad-90 found that the first version refused any command whose text merely contained <code>git commit</code>: its regex fallback ran on the raw command after every parse. A <code>gh --body</code>, a ticket written with a heredoc, or a <code>grep</code> of the hooks got exit 2. It also found that a <code>&lt;&lt;</code> inside quotes started a heredoc. On <code class="sha">956eec0</code>:
+<pre>FAIL 19. gh --body mentioning git commit: expected exit 0, got 2
+FAIL 20. heredoc into a file mentioning git commit: expected exit 0, got 2
+FAIL 21. grep for git commit: expected exit 0, got 2
+FAIL 22. echo 'git commit is refused': expected exit 0, got 2
+FAIL 23. gh --body-file heredoc mentioning git commit: expected exit 0, got 2
+FAIL 27. quoted &lt;&lt;EOF is not a heredoc: expected exit 0, got 2
+FAIL 27. the clean worktree is the one gated: the gates ran in …/wt-broken, not …/wt-clean
+57 passed, 7 failed</pre>
+  After the fix: 73 passed, 0 failed.</div>
+  <div class="bad"><strong class="tag">Round 2, red first.</strong> ferrispad-90 then found two ways a real commit ran with no gate at all. Bash expands <code>$(…)</code> and backticks in the body of an unquoted heredoc (<code>&lt;&lt;EOF</code>), and the first fix treated every body as data. And <code>echo $((x&lt;&lt;y))</code> opened a heredoc that never closes, which hid the lines after it. On <code class="sha">8904e17</code>:
+<pre>FAIL 33. $(git commit) in an unquoted heredoc body: expected exit 2, got 0
+FAIL 34. backticks in an unquoted heredoc body: expected exit 2, got 0
+FAIL 36. an unclosed heredoc is refused: expected exit 2, got 0
+FAIL 37. a plain commit, then one fed to bash: expected exit 2, got 0
+78 passed, 9 failed</pre>
+  After the fix: 87 passed, 0 failed. Both fixes fail closed. The orchestrator (ferrispad-03) closed parser hardening in this ticket here: the hook is a quality gate for cooperating sessions, not a security boundary.</div>
+  <div class="followup"><strong class="tag">A consequence to know.</strong> A command the hook cannot parse (unbalanced quotes) whose text, heredoc bodies aside, contains <code>git commit</code> is now refused, even when it does not commit. So is a runner command whose arguments only mention it (<code>env X=1 grep "git commit"</code>). Before, both ran the full gates on the main checkout, which took minutes. Failing closed was the ticket's choice (ferrispad-03). A quoted mention in a command the hook can parse is not affected.</div>
+  <div class="followup"><strong class="tag">Known limits.</strong> Quote-awareness is partial: in a command that cannot be parsed, and in the arguments of a runner command, a quoted mention of <code>git commit</code> is refused (fail closed). In the body of an unquoted heredoc, an apostrophe is literal for bash, but the hook reads it as opening a quote. So a commit in <code>it's $(git commit -m x)</code> inside a <code>&lt;&lt;EOF</code> body is not seen and runs with no gate: this one fails open, but it is unlikely in a command a session writes. A <code>&lt;&lt;</code> inside <code>$(( … ))</code> is read as a heredoc, and the command is refused if it mentions <code>git commit</code>. As on master, a commit assembled from parts inside a script (<code>subprocess.run(['git', 'commit'])</code>) and a script file run by name are not seen: the hook reads the command line, not the programs it runs.</div>
+  <h3>How to test T0125</h3>
+  <ol class="steps">
+    <li><code>bash .claude/hooks/test-pre-commit-gates.sh</code>
+      <span class="expect">87 passed, 0 failed. On master's hook, 13 checks failed as above; on <code class="sha">956eec0</code>, 7; on <code class="sha">8904e17</code>, 9.</span></li>
+    <li>Refusal message: <code>printf '{"tool_input":{"command":"git commit -m x"}}' | CLAUDE_PROJECT_DIR=$PWD bash .claude/hooks/pre-commit-gates.sh; echo exit=$?</code>
+      <span class="expect">the "commit refused … (no cwd in the hook payload)" message, then <code>exit=2</code>, at once: no gate runs.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>Settings, sessions, plugins and themes are untouched. Sessions that commit with a <code>bash -c</code> wrapper or a command the hook cannot read must run <code>git commit</code> as its own command.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>The command from the ticket, as Claude Code hands it to the hook: a heredoc with an apostrophe, then a commit in a worktree. Run it from this branch's worktree in the VSCode terminal. The hook only gates; nothing is committed, and the stand-in gate replaces cargo so it takes a second.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>git status --short; git branch --show-current</code>
+      <span class="expect">a clean worktree on <code>ticket/T0125</code>.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>cmd=$(printf "cat &gt;&gt; NOTES.md &lt;&lt;'EOF'\nit's a note\nEOF\ncd %s &amp;&amp; git commit -m x" "$PWD"); python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$cmd" "$(git worktree list --porcelain | sed -n '1s/^worktree //p')" | FERRISPAD_GATES_CMD='pwd' FERRISPAD_GATES_XVFB=env CLAUDE_PROJECT_DIR="$(git worktree list --porcelain | sed -n '1s/^worktree //p')" bash .claude/hooks/pre-commit-gates.sh; echo exit=$?</code>
+      <span class="expect"><code>exit=0</code>.</span></li>
+    <li><code>tail -n 1 /tmp/ferrispad-precommit-gates-T0125-*.log</code>
+      <span class="expect">this worktree's path (the stand-in gate's <code>pwd</code>), not the main checkout's.</span></li>
+    <li>The same command on master's hook: <code>git show origin/master:.claude/hooks/pre-commit-gates.sh &gt; .claude/hooks/old-hook.sh</code>, step 1 with <code>bash .claude/hooks/old-hook.sh</code> in place of the hook, then <code>rm .claude/hooks/old-hook.sh</code>
+      <span class="expect">a <code>pre-commit gates: could not determine the checkout … (could not parse the command); gating the main checkout … instead</code> line, then <code>exit=0</code>: the main checkout was gated and the commit would have gone through. That is the defect.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>
+      <span class="expect">all green, zero warnings (no Rust change).</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #255 · branch <code>ticket/T0125</code> · commits <code>d720797</code> → this page ·
+  ticket <code>docs/tickets/3-done/T0125-hook-refuses-unknown-checkout.md</code> · issue #254.
+</footer>
+</div>
+</body>
+</html>
