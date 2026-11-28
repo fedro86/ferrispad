@@ -398,16 +398,13 @@ pub mod main_thread_checks {
             .unwrap_or_default()
     }
 
-    /// T0128: a restore leaves active the tab that was active when the
-    /// session was saved, not the last one added; files and unsaved
-    /// untitled documents alike. An index past the restored documents
-    /// keeps the last one active, as before.
-    pub fn restore_keeps_the_active_document() {
+    /// A fresh temp directory holding `a.txt`, `b.txt` and `c.txt`.
+    fn fixture_files(tag: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
         let dir =
-            std::env::temp_dir().join(format!("ferrispad-t0128-restore-{}", std::process::id()));
+            std::env::temp_dir().join(format!("ferrispad-t0128-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the fixture directory");
-        let paths: Vec<_> = ["a.txt", "b.txt", "c.txt"]
+        let paths = ["a.txt", "b.txt", "c.txt"]
             .iter()
             .map(|name| {
                 let path = dir.join(name);
@@ -415,6 +412,15 @@ pub mod main_thread_checks {
                 path
             })
             .collect();
+        (dir, paths)
+    }
+
+    /// T0128: a restore leaves active the tab that was active when the
+    /// session was saved, not the last one added; files and unsaved
+    /// untitled documents alike. An index past the restored documents
+    /// keeps the last one active, as before.
+    pub fn restore_keeps_the_active_document() {
+        let (dir, paths) = fixture_files("restore");
         let files = || paths.iter().map(|p| file_session(p)).collect::<Vec<_>>();
 
         let first = restored_active_name(SessionRestore::SavedFiles, files(), 0);
@@ -440,6 +446,98 @@ pub mod main_thread_checks {
         assert_eq!(
             past_the_end, "c.txt",
             "an index past the end keeps the last tab"
+        );
+    }
+
+    /// One tab of [`saved_then_restored_active`]: a file of the fixture
+    /// directory, or an untitled tab with this text ("" stays empty).
+    #[derive(Clone, Copy)]
+    enum Tab<'a> {
+        File(&'a std::path::Path),
+        Untitled(&'a str),
+    }
+
+    /// Open `tabs` with the one at `active` active, save them the way
+    /// `save_session` does, restore the result into a fresh tab manager, and
+    /// return the active tab's name.
+    fn saved_then_restored_active(
+        mode: SessionRestore,
+        dir: &std::path::Path,
+        tabs: &[Tab],
+        active: usize,
+    ) -> String {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        let mut ids = Vec::new();
+        for tab in tabs {
+            let id = match tab {
+                Tab::File(path) => {
+                    let content = fs::read_to_string(path).expect("read a fixture file");
+                    open.add_from_file(path.to_string_lossy().into_owned(), &content)
+                }
+                Tab::Untitled(text) => {
+                    let id = open.add_untitled();
+                    if let Some(doc) = open.doc_by_id_mut(id) {
+                        doc.buffer.set_text(text);
+                    }
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        open.set_active(ids[active]);
+        let (documents, active_index) =
+            crate::app::services::session::session_documents(&open, mode, dir, "t0128")
+                .expect("build the session entries");
+        restored_active_name(mode, documents, active_index)
+    }
+
+    /// T0128: the saved `active_index` points at the active tab among the
+    /// tabs that are saved, so a restart reopens on it. A tab the session
+    /// does not keep (an untitled tab in SavedFiles mode, an empty one in
+    /// Full mode) no longer shifts it. If the active tab itself is not
+    /// kept, the nearest kept tab is active (the earlier one on a tie).
+    pub fn save_keeps_the_active_document() {
+        let (dir, paths) = fixture_files("save");
+        let (a, b) = (Tab::File(&paths[0]), Tab::File(&paths[1]));
+
+        let after_modified_untitled = saved_then_restored_active(
+            SessionRestore::SavedFiles,
+            &dir,
+            &[Tab::Untitled("draft"), a, b],
+            1,
+        );
+        let after_empty_untitled =
+            saved_then_restored_active(SessionRestore::Full, &dir, &[Tab::Untitled(""), a, b], 1);
+        let active_not_kept_between = saved_then_restored_active(
+            SessionRestore::SavedFiles,
+            &dir,
+            &[a, Tab::Untitled("draft"), b],
+            1,
+        );
+        let active_not_kept_last = saved_then_restored_active(
+            SessionRestore::SavedFiles,
+            &dir,
+            &[a, b, Tab::Untitled("draft")],
+            2,
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            after_modified_untitled, "a.txt",
+            "SavedFiles, a modified untitled tab before the active a.txt"
+        );
+        assert_eq!(
+            after_empty_untitled, "a.txt",
+            "Full, an empty untitled tab before the active a.txt"
+        );
+        assert_eq!(
+            active_not_kept_between, "a.txt",
+            "SavedFiles, the active untitled tab between a.txt and b.txt"
+        );
+        assert_eq!(
+            active_not_kept_last, "b.txt",
+            "SavedFiles, the active untitled tab after b.txt"
         );
     }
 }

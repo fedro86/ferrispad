@@ -381,14 +381,10 @@ pub fn save_session(
 
     let dir = session_dir(session_name);
     fs::create_dir_all(&dir)?;
-    let active_id = tab_manager.active_id();
-    let active_index = active_id
-        .and_then(|id| docs.iter().position(|d| d.id == id))
-        .unwrap_or(0);
 
-    // Build group sessions and a mapping from GroupId -> index
-    let groups = tab_manager.groups();
-    let group_sessions: Vec<GroupSession> = groups
+    // Build group sessions (documents refer to them by index)
+    let group_sessions: Vec<GroupSession> = tab_manager
+        .groups()
         .iter()
         .map(|g| GroupSession {
             name: g.name.clone(),
@@ -398,9 +394,46 @@ pub fn save_session(
         .collect();
 
     let instance_id = instance_id().to_string();
-    let mut doc_sessions = Vec::new();
+    let (doc_sessions, active_index) = session_documents(tab_manager, mode, &dir, &instance_id)?;
 
-    for doc in docs {
+    let current: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
+    ownership.update(&current, &instance_id);
+    merge_and_persist(
+        doc_sessions,
+        active_index,
+        last_open_directory.map(|s| s.to_string()),
+        group_sessions,
+        &dir,
+        Saver {
+            instance_id: &instance_id,
+            closed: ownership.closed(),
+        },
+    )
+}
+
+/// The tabs of `tab_manager` as session entries for `mode`, with the index
+/// to save as `active_index`. In Full mode the unsaved text goes to temp
+/// files in `dir`. Split out of [`save_session`] so it can be checked with
+/// an explicit `dir` (T0128).
+pub(crate) fn session_documents(
+    tab_manager: &TabManager,
+    mode: SessionRestore,
+    dir: &Path,
+    instance_id: &str,
+) -> Result<(Vec<DocumentSession>, usize), AppError> {
+    let docs = tab_manager.documents();
+    let groups = tab_manager.groups();
+    let active_tab = tab_manager
+        .active_id()
+        .and_then(|id| docs.iter().position(|d| d.id == id));
+    let instance_id = instance_id.to_string();
+    let mut doc_sessions = Vec::new();
+    // The tab position of each entry in doc_sessions: some tabs are not
+    // saved, so the two indices differ (T0128).
+    let mut saved_tabs = Vec::new();
+
+    for (tab, doc) in docs.iter().enumerate() {
+        let saved_before = doc_sessions.len();
         let is_dirty = doc.is_dirty();
         let has_path = doc.file_path.is_some();
 
@@ -456,23 +489,29 @@ pub fn save_session(
                     owner: Some(instance_id.clone()),
                 });
             }
-            SessionRestore::Off => unreachable!(),
+            SessionRestore::Off => {} // nothing is saved
+        }
+        if doc_sessions.len() > saved_before {
+            saved_tabs.push(tab);
         }
     }
 
-    let current: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
-    ownership.update(&current, &instance_id);
-    merge_and_persist(
-        doc_sessions,
-        active_index,
-        last_open_directory.map(|s| s.to_string()),
-        group_sessions,
-        &dir,
-        Saver {
-            instance_id: &instance_id,
-            closed: ownership.closed(),
-        },
-    )
+    Ok((doc_sessions, saved_active_index(&saved_tabs, active_tab)))
+}
+
+/// The `active_index` to save: the entry of the active tab among the saved
+/// ones (`saved_tabs` holds each entry's tab position, in order). When the
+/// active tab is not saved, the nearest saved tab, the earlier one on a
+/// tie; with no active or no saved tab, 0.
+fn saved_active_index(saved_tabs: &[usize], active_tab: Option<usize>) -> usize {
+    let Some(active) = active_tab else {
+        return 0;
+    };
+    saved_tabs
+        .iter()
+        .enumerate()
+        .min_by_key(|&(_, &tab)| (tab.abs_diff(active), tab > active))
+        .map_or(0, |(entry, _)| entry)
 }
 
 /// Merge `doc_sessions` with any session already on disk in `dir`, write the
@@ -663,6 +702,27 @@ fn is_plain_temp_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0128: the saved index is the active tab's entry among the saved
+    /// ones; an unsaved active tab gives the nearest saved one.
+    #[test]
+    fn saved_active_index_counts_only_saved_tabs() {
+        // Tabs 0..3, tab 0 not saved: tab 1 is entry 0.
+        assert_eq!(saved_active_index(&[1, 2], Some(1)), 0);
+        assert_eq!(saved_active_index(&[1, 2], Some(2)), 1);
+        // Every tab saved: the tab position itself.
+        assert_eq!(saved_active_index(&[0, 1, 2], Some(2)), 2);
+        // The active tab 1 is not saved: tabs 0 and 2 are as near; the
+        // earlier one wins.
+        assert_eq!(saved_active_index(&[0, 2], Some(1)), 0);
+        // The active tab 3 is not saved: tab 1 is the nearest.
+        assert_eq!(saved_active_index(&[0, 1], Some(3)), 1);
+        // The active tab 0 is not saved: tab 2 is the nearest.
+        assert_eq!(saved_active_index(&[2, 4], Some(0)), 0);
+        // No active tab, or nothing saved: 0.
+        assert_eq!(saved_active_index(&[0, 1], None), 0);
+        assert_eq!(saved_active_index(&[], Some(1)), 0);
+    }
 
     #[test]
     fn test_session_restore_default() {

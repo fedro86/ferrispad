@@ -36,6 +36,14 @@ closed. Instead, the last restored tab is always active: with `a`, `b` and
 - The same for every restore path in that function (files, large or
   read-only files, temp-backed unsaved documents), so none of them can move
   the active tab after the choice.
+- The save side (added by the orchestrator, ferrispad-03, 2026-11-29):
+  `active_index` is saved as the active tab's entry among the saved tabs,
+  not its position among all tabs. The saved list skips some tabs (every
+  untitled tab in SavedFiles mode, an empty one in Full mode), so with such
+  a tab before the active one the restore opened the next tab. If the
+  active tab itself is not saved, the nearest saved tab, or 0. Red test
+  first: [Untitled (modified), a.txt (active), b.txt] in SavedFiles must
+  restore on `a.txt`.
 
 ## What was done
 
@@ -76,6 +84,41 @@ closed. Instead, the last restored tab is always active: with `a`, `b` and
   branch, light and dark: before, `hello.rs` (the last tab) is active;
   after, `notes.txt`, and the status bar shows its path.
 
+### The save side (added to the scope on 2026-11-29)
+
+- `services::session::session_documents` is split out of `save_session`,
+  with the session directory passed in, so a check can build the saved
+  entries without the real data directory. A refactor: the same entries,
+  the same temp files. Its `SessionRestore::Off` arm, an `unreachable!()`
+  that a caller could now reach, saves nothing instead.
+- While it builds the entries it records each one's tab position, and
+  `saved_active_index` picks the active tab's entry. If the active tab is
+  not saved, it picks the nearest saved tab, the earlier one on a tie; with
+  no active tab or nothing saved, 0.
+- Red test first: `save_keeps_the_active_document`, a main-thread check
+  next to the restore one. It opens tabs, saves them through
+  `session_documents`, restores the result through `restore_data`, and
+  reads the active tab. Four cases:
+  - SavedFiles, [Untitled (modified), a.txt (active), b.txt]: `a.txt`;
+  - Full, [Untitled (empty), a.txt (active), b.txt]: `a.txt`;
+  - SavedFiles, [a.txt, Untitled (active), b.txt]: `a.txt`, the nearer
+    one on a tie;
+  - SavedFiles, [a.txt, b.txt, Untitled (active)]: `b.txt`.
+
+  On the branch before this fix (c8299ef's code, with the split and the
+  check added) it failed:
+  ```
+  assertion `left == right` failed: SavedFiles, a modified untitled tab before the active a.txt
+    left: "b.txt"
+   right: "a.txt"
+  test save_keeps_the_active_document ... FAILED
+  ```
+  Saved in `T0128.saved/red-T0128-save.txt`.
+- Unit test `saved_active_index_counts_only_saved_tabs` pins the index
+  rule (ties, an unsaved active tab first or last, nothing saved).
+- Gates via `scripts/gates.sh`: lib 719 passed, `fltk_main_thread` 14
+  passed (`T0128.saved/gates-T0128-save.txt`).
+
 ### Review (ferrispad-90, on c8299ef): **APPROVE**
 
 Gates rerun green (lib 718 passed). A red probe (master's `set_active`
@@ -96,9 +139,16 @@ The save-side note below checks out.
    in `tests/fltk_main_thread.rs`. Alone, under a private Xvfb (as
    `gates.sh` runs it): `cargo test --test fltk_main_thread`. Before the fix
    it fails with `left: "c.txt"`, `right: "a.txt"` (see What was done).
+   `save_keeps_the_active_document` passes too; before the save-side fix
+   it failed with `left: "b.txt"`, `right: "a.txt"`.
 2. Manual: open `a.txt`, `b.txt` and `c.txt` with session restore on, click
    the `a.txt` tab, quit, and start FerrisPad again. `a.txt` is active, and
    the status bar shows its path. On master, `c.txt` is active.
+3. Manual, the save side, with session restore set to "Saved files": start
+   with no file, type `draft` in the Untitled tab, open `a.txt` and
+   `b.txt` (File → Open), click `a.txt`, quit with "Quit Without Saving",
+   and start again. `a.txt` is active. On master, and before the save-side
+   fix, `b.txt` is.
 
 ## Acceptance criteria
 
@@ -108,21 +158,21 @@ The save-side note below checks out.
 
 ## Affected files
 
-- `src/app/controllers/session.rs`: the fix and the main-thread check.
-- `tests/fltk_main_thread.rs`: runs the check.
+- `src/app/controllers/session.rs`: the restore fix and the two
+  main-thread checks.
+- `src/app/services/session.rs`: `session_documents`, split out of
+  `save_session`, the saved index (`saved_active_index`) and its unit test.
+- `tests/fltk_main_thread.rs`: runs the checks.
 - `docs/pr/scenarios/session-active-tab.sh` and the scenario table in
   `docs/pr/scenarios/README.md`.
 
 ## Notes
 
 - Found by ferrispad-3b while working on T0127's tab-bar scenario.
-- Seen while fixing, not changed here (reported to the orchestrator):
-  the save side writes `active_index` as the active tab's position among
-  all tabs, but the saved list skips some tabs (an empty untitled tab in
-  Full mode, every untitled tab in SavedFiles mode). With such a tab before
-  the active one, the index points one entry too far, and a restore
-  activates the next tab.
+- The save-side skew was seen while fixing the restore, confirmed by
+  ferrispad-90, and added to this ticket by the orchestrator (see The save
+  side).
 - Also seen, in the montages (ferrispad-90, not investigated): before and
   after alike, the restored tab opens with the cursor at the end of the
   file, although the session says `cursor_position` 0. Cursor positions
-  are out of scope here; reported to the orchestrator.
+  are out of scope here; the orchestrator will open its own ticket.

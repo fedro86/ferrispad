@@ -70,6 +70,10 @@ const CHECKS: &[(&str, fn())] = &[
         session::restore_keeps_the_active_document,
     ),
     (
+        "save_keeps_the_active_document",
+        session::save_keeps_the_active_document,
+    ),
+    (
         "recent_files_open_recent_sits_under_open",
         menu::recent_files_open_recent_sits_under_open,
     ),

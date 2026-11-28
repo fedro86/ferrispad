@@ -83,17 +83,18 @@
   <h1>Session restore reopens the tab that was active, not the last one</h1>
   <div class="flow">
     <div><strong>Before</strong> · with session restore on, FerrisPad always started on the last tab of the session. If <code>notes.txt</code> was the active tab of three when it was closed, it came back on <code>hello.rs</code>.</div>
-    <div><strong>After</strong> · it starts on the tab that was active when it was closed. The editor and the status bar show that file.</div>
+    <div><strong>After</strong> · it starts on the tab that was active when it was closed. The editor and the status bar show that file. An untitled tab the session does not keep no longer moves it to the next tab.</div>
   </div>
-  <p>ferrispad-3b found it while working on T0127's tab-bar scenario; the orchestrator, ferrispad-03, opened T0128 for 0.9.11. The session file already stored the right tab (<code>active_index</code>). The restore applied it, and then lost it while it added the remaining tabs.</p>
+  <p>ferrispad-3b found it while working on T0127's tab-bar scenario; the orchestrator, ferrispad-03, opened T0128 for 0.9.11. The session file already stored the right tab (<code>active_index</code>). The restore applied it, and then lost it while it added the remaining tabs. Fixing that showed a second defect on the save side. The orchestrator added it to this ticket on 2026-11-29: the saved index counted tabs that the session does not keep.</p>
   <ul>
     <li>the restore activates the saved tab once, after every tab is added;</li>
     <li>a saved tab that cannot be restored (a missing or too-large file) leaves the last tab active, as before;</li>
+    <li>the save writes the active tab's place among the tabs it keeps. If the active tab is not kept (an untitled tab in "Saved files" mode), the nearest kept tab is saved as active;</li>
     <li>a new screenshot scenario, <code>session-active-tab.sh</code>, restores a saved session.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0128</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +268 / −2</span>
+    <span class="chip"><strong>6</strong> files · +502 / −24</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/261">PR #261 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/260">issue #260</a></span>
@@ -109,8 +110,10 @@
       <td>The fix, its red test (a main-thread check), the screenshot scenario, and the ticket in <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">c8299ef</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">86d6f3c</code></td>
       <td>Docs only: ferrispad-90's APPROVE on <code class="sha">c8299ef</code>, and one more thing seen in the montages.</td></tr>
+    <tr><td>this commit</td>
+      <td>The save side, added to the scope by the orchestrator: <code>session_documents</code> split out of <code>save_session</code>, the saved index, its red test and a unit test, the ticket and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -145,11 +148,30 @@
 test restore_keeps_the_active_document ... FAILED</pre>
   <div class="why"><strong>Why this shape.</strong> One rule where the restore ends, instead of stopping <code>add_from_file</code> from activating its tab. Opening a file and New Tab rely on that activation (the ticket keeps it out of scope).</div>
   <div class="why"><strong>Why a main-thread check.</strong> The check builds real FLTK <code>TextBuffer</code>s, so it runs in <code>tests/fltk_main_thread.rs</code>, next to T0091's restore check, and not in a libtest thread.</div>
-  <div class="followup"><strong class="tag">Seen, not changed here.</strong> When the session is saved, <code>active_index</code> is the tab's position among all tabs. But the saved list leaves some tabs out: an empty untitled tab in Full mode, and every untitled tab in SavedFiles mode. With such a tab before the active one, the index points one entry too far. Reported to the orchestrator; it is outside this ticket.</div>
+  <h3>The save side</h3>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>save_session</code> wrote <code>active_index</code> as the active tab's position among all tabs. The saved list leaves some tabs out: every untitled tab in "Saved files" mode, and an empty one in "Full" mode. With such a tab before the active one, the index pointed one entry too far, and the restore opened the next tab.</div>
+    <div><strong>After</strong> · while it builds the entries, the save records each one's tab position. <code>saved_active_index</code> then picks the active tab's entry. If the active tab is not kept, it picks the nearest kept tab (the earlier one on a tie); with nothing kept, 0.</div>
+  </div>
+  <p>The entries are built in <code>session_documents</code>, split out of <code>save_session</code> with the session directory passed in. A check can then save and restore without touching the real data directory. It writes the same entries and the same temp files as before.</p>
+  <div class="bad"><strong class="tag">The second defect, red first.</strong> <code>save_keeps_the_active_document</code> opens tabs, saves them through <code>session_documents</code>, restores the result through <code>restore_data</code>, and reads the active tab:
+    <ul>
+      <li>"Saved files", Untitled (modified), <code>a.txt</code> (active), <code>b.txt</code>: <code>a.txt</code>;</li>
+      <li>"Full", Untitled (empty), <code>a.txt</code> (active), <code>b.txt</code>: <code>a.txt</code>;</li>
+      <li>"Saved files", <code>a.txt</code>, Untitled (active), <code>b.txt</code>: <code>a.txt</code>;</li>
+      <li>"Saved files", <code>a.txt</code>, <code>b.txt</code>, Untitled (active): <code>b.txt</code>.</li>
+    </ul>
+    Before the save-side fix (with the restore fix in), its first case failed:
+  </div>
+  <pre>assertion `left == right` failed: SavedFiles, a modified untitled tab before the active a.txt
+  left: "b.txt"
+ right: "a.txt"
+test save_keeps_the_active_document ... FAILED</pre>
+  <div class="why"><strong>Why the nearest kept tab.</strong> The orchestrator's rule; the earlier tab on a tie is the implementer's choice, for the reviewer to overturn. When the active tab is an untitled one that "Saved files" drops, the restart opens next to where the user was, not on the first or the last tab.</div>
   <h3>How to test T0128</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (or, from the VSCode terminal, <code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>)
-      <span class="expect">all green; <code>test restore_keeps_the_active_document ... ok</code> among the 13 checks of <code>fltk_main_thread</code>. Before the fix: the failure above.</span></li>
+      <span class="expect">all green: <code>restore_keeps_the_active_document</code> and <code>save_keeps_the_active_document</code> ok among the 14 checks of <code>fltk_main_thread</code>, and the unit test <code>saved_active_index_counts_only_saved_tabs</code>. Before each fix: the failures above.</span></li>
     <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/session-active-tab.sh &lt;outdir&gt; --size 900x500</code>
       <span class="expect">the montages above: <code>hello.rs</code> active before, <code>notes.txt</code> after.</span></li>
   </ol>
@@ -159,21 +181,20 @@ test restore_keeps_the_active_document ... FAILED</pre>
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG (Fixed):</strong> Session restore reopens on the tab that was active, not on the last one.</li>
-    <li>Session files are unchanged: <code>active_index</code> was already saved, and is now honoured. No settings change.</li>
+    <li>The session file format is unchanged. <code>active_index</code> now counts only the tabs the session keeps, and the restore honours it. An older session file restores as before, except that its saved tab is now the active one. No settings change.</li>
   </ul>
 </section>
 
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The saved index:</strong> the one-entry skew above, when an untitled tab sits before the active one. It is for the orchestrator to ticket.</li>
-    <li><strong>The restored cursor:</strong> in the montages, before and after alike, the tab opens with the cursor at the end of the file, although the session saved position 0 (seen by ferrispad-90, not investigated). Reported to the orchestrator.</li>
+    <li><strong>The restored cursor:</strong> in the montages, before and after alike, the tab opens with the cursor at the end of the file, although the session saved position 0 (seen by ferrispad-90, not investigated). Outside T0128: the orchestrator will open its own ticket.</li>
   </ul>
 </section>
 
 <section class="card">
   <h2>End-to-end verification</h2>
-  <p>Three files open with session restore on, the first one active, and a restart that opens on it. From the branch's worktree, with a throwaway config and data directory, so the run never reads or writes your real settings and sessions.</p>
+  <p>Three files open with session restore on, the first one active, and a restart that opens on it; then an untitled tab before the active one, which the session does not keep. From the branch's worktree, with a throwaway config and data directory, so the run never reads or writes your real settings and sessions.</p>
   <h3>Starting state</h3>
   <ol class="steps">
     <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) S=$(mktemp -d)</code>, then <code>mkdir -p $XDG_CONFIG_HOME/ferrispad</code>, <code>echo '{"session_restore": "SavedFiles"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code> and <code>for f in a b c; do echo "file $f" &gt; $S/$f.txt; done</code>
@@ -189,6 +210,14 @@ test restore_keeps_the_active_document ... FAILED</pre>
       <span class="expect">the three tabs come back with <code>a.txt</code> active: the editor shows <code>file a</code>, and the status bar shows its path. On master, <code>c.txt</code> is active.</span></li>
     <li>Click <code>b.txt</code>, quit, and start again.
       <span class="expect"><code>b.txt</code> is active.</span></li>
+    <li>Now the save side. Quit, then <code>rm -rf "$XDG_DATA_HOME"/ferrispad/session</code> and <code>nix develop -c cargo run</code>.
+      <span class="expect">a fresh start: one Untitled tab.</span></li>
+    <li>Type <code>draft</code> in the Untitled tab. Then File → Open… <code>$S/a.txt</code>, and File → Open… <code>$S/b.txt</code>.
+      <span class="expect">three tabs: Untitled (modified), <code>a.txt</code>, <code>b.txt</code>.</span></li>
+    <li>Click the <code>a.txt</code> tab, press Ctrl+Q, and choose "Quit Without Saving".
+      <span class="expect">FerrisPad closes. "Saved files" keeps <code>a.txt</code> and <code>b.txt</code> only.</span></li>
+    <li><code>nix develop -c cargo run</code>
+      <span class="expect">two tabs with <code>a.txt</code> active. On master, and with only the restore fix, <code>b.txt</code> is active.</span></li>
     <li><code>rm -rf "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$S"</code>
       <span class="expect">the throwaway directories are gone.</span></li>
   </ol>
