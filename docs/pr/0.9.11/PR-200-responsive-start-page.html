@@ -121,6 +121,12 @@
       <td>Merge of master (T0095, T0112, T0073, T0104); no conflict.</td></tr>
     <tr><td><code class="sha">d32f14a</code></td>
       <td>Docs only: the ticket after the T0116 merge, and the <code>start-page-recent.sh</code> scenario.</td></tr>
+    <tr><td><code class="sha">7f76217</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">e9a52f8</code></td>
+      <td>Merge of master up to <code class="sha">935bf2c</code> (T0122, T0121, T0120, T0106, T0110, T0109, T0124, T0123). One conflict, in <code>docs/pr/scenarios/README.md</code>: both sides added rows to the scenario table, and all are kept. No change to this ticket's logic.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket gets <code>release: 0.9.11</code>, and this page moves to <code>docs/pr/0.9.11/</code> (T0121).</td></tr>
   </table>
   </div>
   <p>T0116's merge had one conflict, in <code>start_page.rs</code>. Both new fields are kept (<code>min_page</code>, <code>last_recent</code>). The Recent Files rows are fitted to <code>column_w - 24</code>, because T0116's <code>LEFT_W</code> is gone: the left column is <code>column_w</code> wide in both layouts. <code>dispatch::relayout_start_page</code> passes the same list as the other two <code>show()</code> calls, so a relayout no longer reads the disk for the recent files.</p>
@@ -244,7 +250,7 @@ dark 500x600: 'Wiki FerrisPad' at 260,182 312x38 outside the 500x600 window</pre
 </section>
 
 <footer>
-  Presentation of PR #200 · branch <code>ticket/T0108</code> · commits <code>9a27561</code> → <code>d32f14a</code> ·
+  Presentation of PR #200 · branch <code>ticket/T0108</code> · commits <code>9a27561</code> → the master merge and page move ·
   ticket <code>docs/tickets/2-review/T0108-responsive-start-page.md</code> · issue #198.
 </footer>
 </div>
