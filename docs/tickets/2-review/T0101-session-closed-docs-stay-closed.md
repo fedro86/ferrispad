@@ -5,6 +5,7 @@ status: review          # todo | review | done
 created: 2026-11-26
 severity: moderate
 area: robustness
+release: 0.9.11
 depends-on: [T0099]
 issue: 202
 ---
