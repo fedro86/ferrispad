@@ -18,15 +18,23 @@ use crate::app::{Document, DocumentId, GroupColor, GroupId, Message, TabGroup};
 // The geometry follows the editor mock on ferrispad.com (T0127), whose
 // Tailwind classes are exact CSS pixels. Colours stay the theme's.
 
-/// The bar is as tall as its tallest item, a collapsed group chip.
-pub const TAB_BAR_HEIGHT: i32 = 29;
+/// Space between the menu bar and the bar's tallest item: the mock's bar
+/// sits right under its menu, which the user found too tight, so the bar
+/// keeps master's few pixels above its items. Items stay bottom-aligned.
+const BAR_TOP_GAP: i32 = 4;
+/// The mock's bar: as tall as its tallest item, a collapsed group chip.
+const ITEMS_HEIGHT: i32 = 29;
+/// The whole bar: the top gap, then the mock's items.
+pub const TAB_BAR_HEIGHT: i32 = BAR_TOP_GAP + ITEMS_HEIGHT;
 
 /// Space before the first item (`pl-1`).
 const BAR_PAD_LEFT: i32 = 4;
 
-/// A tab starts 1 px below the bar's top and reaches its bottom: 4 px of
-/// padding, the 16.5 px line and the 3 px group underline (`py-1`).
-const TAB_TOP: i32 = 1;
+// Rows below are counted from the bar's top, gap included.
+
+/// A tab starts 1 px below the items' top and reaches the bar's bottom:
+/// 4 px of padding, the 16.5 px line and the 3 px group underline (`py-1`).
+const TAB_TOP: i32 = BAR_TOP_GAP + 1;
 /// Horizontal padding inside a tab (`px-2`).
 const TAB_H_PADDING: i32 = 8;
 /// Top corners of a tab (`rounded-t-sm`).
@@ -35,7 +43,7 @@ const TAB_CORNER_RADIUS: i32 = 2;
 const TAB_GAP: i32 = 2;
 const TAB_FONT_SIZE: i32 = 11;
 /// The tab label's baseline, from the bar's top.
-const TAB_BASELINE: i32 = 17;
+const TAB_BASELINE: i32 = BAR_TOP_GAP + 17;
 /// The floor a tab shrinks to before the bar scrolls.
 const MIN_TAB_WIDTH: i32 = 60;
 
@@ -44,14 +52,14 @@ const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_GAP: i32 = 4;
 const CLOSE_FONT_SIZE: i32 = 10;
 /// The close mark's baseline, from the bar's top.
-const CLOSE_BASELINE: i32 = 18;
+const CLOSE_BASELINE: i32 = BAR_TOP_GAP + 18;
 /// The square that takes the close click, centred on the mark.
 const CLOSE_BOX: i32 = 14;
-const CLOSE_BOX_TOP: i32 = 8;
+const CLOSE_BOX_TOP: i32 = BAR_TOP_GAP + 8;
 /// The hover square drawn behind the mark: 2 px around it, rows 10-18 of
 /// the bar, so it stays clear of the label 4 px to its left.
 const CLOSE_HOVER_PAD: i32 = 2;
-const CLOSE_HOVER_TOP: i32 = 10;
+const CLOSE_HOVER_TOP: i32 = BAR_TOP_GAP + 10;
 const CLOSE_HOVER_HEIGHT: i32 = 9;
 
 /// The group colour under a grouped tab, inside it (`border-b-[3px]`).
@@ -64,7 +72,7 @@ const CHIP_H_PADDING: i32 = 12;
 /// as the bar.
 const CHIP_CORNER_RADIUS: i32 = 4;
 /// The baseline of chip and pill text, from the bar's top.
-const CHIP_BASELINE: i32 = 18;
+const CHIP_BASELINE: i32 = BAR_TOP_GAP + 18;
 /// An expanded group's pill: 4 px from its neighbours (`ml-1`), 21 px tall,
 /// 4 px above the bar's bottom (`mb-1`), fully rounded (`rounded-lg`).
 const PILL_GAP: i32 = 4;
@@ -1115,8 +1123,9 @@ fn draw_scroll_arrow(
     is_hover: bool,
     colors: &ThemeColors,
 ) {
-    let arrow_h = wh - 8;
-    let arrow_y = wy + 4;
+    // 4 px inside the items' rows, below the bar's top gap
+    let arrow_h = wh - BAR_TOP_GAP - 8;
+    let arrow_y = wy + BAR_TOP_GAP + 4;
     let is_hover = is_hover && enabled;
 
     let bg = if is_hover {
@@ -1269,8 +1278,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 color,
             } => {
                 let cx = wx + *x;
-                let chip_h = wh;
-                let chip_y = wy;
+                let chip_h = wh - BAR_TOP_GAP;
+                let chip_y = wy + BAR_TOP_GAP;
                 let is_hover = st.hover == HitResult::CollapsedChip(*group_id);
 
                 let gc = group_color_to_fltk(*color, st.is_dark);
@@ -1482,7 +1491,14 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                             ((bg_g as u16 + tg as u16) / 2) as u8,
                             ((bb as u16 + tb as u16) / 2) as u8,
                         );
-                        draw_rounded_top_rect(wx + *x, wy, *width, wh, CHIP_CORNER_RADIUS, blended);
+                        draw_rounded_top_rect(
+                            wx + *x,
+                            wy + BAR_TOP_GAP,
+                            *width,
+                            wh - BAR_TOP_GAP,
+                            CHIP_CORNER_RADIUS,
+                            blended,
+                        );
                     }
             }
         }
@@ -2076,9 +2092,11 @@ mod tests {
     }
 
     #[test]
-    fn bar_is_as_tall_as_the_mock() {
-        // The mock's collapsed chip: 6 + 16.5 + 6 px, drawn as 29 rows.
-        assert_eq!(TAB_BAR_HEIGHT, 29);
+    fn bar_is_the_mock_under_a_top_gap() {
+        // The mock's collapsed chip: 6 + 16.5 + 6 px, drawn as 29 rows,
+        // under 4 px of space below the menu bar.
+        assert_eq!(ITEMS_HEIGHT, 29);
+        assert_eq!(TAB_BAR_HEIGHT, 33);
     }
 
     #[test]
@@ -2206,9 +2224,9 @@ mod tests {
         let st = state_with_tabs(1);
         let (_, x, width) = tab_boxes(&st)[0];
         // The mark (6 px) is drawn ending 8 px before the tab's right edge,
-        // between the bar's rows 13 and 16.
+        // between the items' rows 13 and 16 (under the bar's top gap).
         let mark_x = x + width - TAB_H_PADDING - 6;
-        for (mx, my) in [(mark_x, 13), (mark_x + 5, 16)] {
+        for (mx, my) in [(mark_x, BAR_TOP_GAP + 13), (mark_x + 5, BAR_TOP_GAP + 16)] {
             assert_eq!(
                 hit_test_layout(&st.layout, 0, mx, my),
                 HitResult::Tab {
@@ -2219,7 +2237,7 @@ mod tests {
             );
         }
         assert_eq!(
-            hit_test_layout(&st.layout, 0, x + TAB_H_PADDING, 14),
+            hit_test_layout(&st.layout, 0, x + TAB_H_PADDING, BAR_TOP_GAP + 14),
             HitResult::Tab {
                 index: 0,
                 is_close: false

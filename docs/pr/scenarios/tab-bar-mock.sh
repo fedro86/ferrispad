@@ -51,21 +51,22 @@ scenario() {
   shot tab-bar
   # Hover (T0127). Each spot is pointed at twice: FLTK's first event there
   # is the Enter, the second a Move, which draws the hover. Positions are
-  # the branch's layout (the bar is under the 30 px menu bar).
-  # The close mark of editor.rs (x 195-263): its box is x 246-259.
-  point 252 45
-  point 253 45
+  # the branch's layout (the 33 px bar is under the 30 px menu bar).
+  # The close mark of editor.rs (x 195-263): its box is x 246-259,
+  # y 42-55.
+  point 252 48
+  point 253 48
   wait_idle
   shot hover-close
   # The label of editor.rs, the active tab: its dim close mark turns to
   # the tab's text colour.
-  point 219 45
-  point 220 45
+  point 219 48
+  point 220 48
   wait_idle
   shot hover-tab
-  # The "+" ring, 8 px from the right edge.
-  point "$((win_w - 19))" 47
-  point "$((win_w - 18))" 47
+  # The "+" ring, 8 px from the right edge, centred on y 51.
+  point "$((win_w - 19))" 51
+  point "$((win_w - 18))" 51
   wait_idle
   shot hover-plus
 }

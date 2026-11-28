@@ -142,11 +142,19 @@ Today `TAB_BAR_HEIGHT` is 32.
 ## What was done
 
 - `src/ui/tab_bar.rs`:
-  - The constants are the mock's: `TAB_BAR_HEIGHT` 29, `BAR_PAD_LEFT` 4,
+  - The constants are the mock's: `ITEMS_HEIGHT` 29, `BAR_PAD_LEFT` 4,
     `TAB_H_PADDING` 8, `TAB_GAP` 2, `PILL_GAP` 4, `CHIP_H_PADDING` 12,
     `TAB_CORNER_RADIUS` 2, `CHIP_CORNER_RADIUS` 4, `PILL_CORNER_RADIUS` 8,
     `GROUP_UNDERLINE` 3, `PLUS_SIZE` 20, `PLUS_RIGHT_GAP` 8,
     `PLUS_BOTTOM_GAP` 2. Each has a comment with its Tailwind class.
+  - Above the items, `BAR_TOP_GAP` 4: the bar is
+    `TAB_BAR_HEIGHT` = 4 + 29 = 33 px. The user's feedback on the first
+    look (2026-11-29, relayed by ferrispad-03): the style is "molto bello",
+    but the tabs sat too close to the menu bar, and master's few pixels
+    there were a little better. So the bar keeps a 4 px gap above its
+    tallest item (master had 2 px above its chips and active tab). The
+    items stay bottom-aligned, with the mock's geometry. The user also
+    chose to keep the app's own group colours and the "+" as it is.
   - A tab is as wide as its label: `natural_tab_width` = 8 + label + 4 +
     close mark + 8, at 11 px. When the bar is short, `fit_cap` shrinks only
     the widest tabs (a water-fill), never below `MIN_TAB_WIDTH` (60). Below
@@ -178,7 +186,7 @@ Today `TAB_BAR_HEIGHT` is 32.
   `the tab bar refuses FL_ENTER, so FLTK never sends it FL_MOVE` (saved in
   `~/Code/personal/ferrispad-wt/T0127.saved/red-T0127-hover.txt`).
 - Ten new unit tests in `tab_bar.rs`:
-  - `bar_is_as_tall_as_the_mock`;
+  - `bar_is_the_mock_under_a_top_gap`;
   - `a_tab_is_as_wide_as_its_label_and_close_mark`;
   - `an_unsaved_tab_makes_room_for_its_dot`;
   - `tabs_are_two_px_apart`;
@@ -199,9 +207,10 @@ Today `TAB_BAR_HEIGHT` is 32.
 
 ### Measured against the mock
 
-The bar's items, in px from the bar's top-left corner. The mock is its
-1:1 render, `mock-compare/site.png`; the branch is `tab-bar-mock.sh` in
-Base16 Ocean dark (light measures the same).
+The bar's items, in px from the top-left corner of the items' rows: in
+the branch that is 4 px below the bar's top, under `BAR_TOP_GAP`. The mock
+is its 1:1 render, `mock-compare/site.png`; the branch is
+`tab-bar-mock.sh` in Base16 Ocean dark (light measures the same).
 
 | Item | Mock x, width | Branch x, width | Rows (top–bottom) |
 |---|---|---|---|
@@ -234,7 +243,11 @@ starts 2 px further left than in the mock.
 - `tab-bar-many.sh`, at 1100, 900 and 420 px wide;
 - `tab-labels.sh`, `file-tree.sh` and `editor.sh`.
 Every shot was read edge by edge: nothing is clipped and nothing
-overlaps. The tree header and the tab bar line up at 29 px.
+overlaps. The tree header and the tab bar line up at 33 px. With the gap,
+`tab-bar-mock.sh`, `tab-bar-many.sh` (420 and 900 px) and `file-tree.sh`
+ran again: the menu bar ends on row 29 of the window, rows 30–33 are the
+bar's background, and the chips start on row 34. The scroll arrows sit in
+the items' rows.
 
 The hover shots (`tab-bar-mock.sh`, master vs branch, light and dark)
 show no hover at all on master. On the branch they show:
@@ -246,10 +259,11 @@ Pending user, on the real desktop: **the diff tab**. It needs an MCP
 review, which no scenario drives. It uses the same tab shape and close
 mark.
 
-Gates: `scripts/gates.sh` green on the branch, with the hover fix, saved
-in `~/Code/personal/ferrispad-wt/T0127.saved/gates-T0127-hover.txt`: lib
-728 passed (1 ignored), `tab_bar_accepts_the_pointer` ok, every
-integration binary ok.
+Gates: `scripts/gates.sh` green on the branch, with the hover fix and the
+top gap, saved in
+`~/Code/personal/ferrispad-wt/T0127.saved/gates-T0127-gap.txt`: lib 728
+passed (1 ignored), `tab_bar_accepts_the_pointer` ok, every integration
+binary ok.
 
 ## Acceptance criteria
 
