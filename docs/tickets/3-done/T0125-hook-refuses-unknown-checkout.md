@@ -1,7 +1,7 @@
 ---
 id: T0125
 title: The pre-commit hook refuses a commit whose checkout it cannot determine
-status: review
+status: done
 created: 2026-11-28
 severity: moderate
 area: process
@@ -167,6 +167,12 @@ would plausibly write to skip the gates. 87 passed; red on 8904e17 as
 recorded. One doc-only nit: the apostrophe-in-an-expanded-body limit,
 added above.
 
+## User verification
+
+- Approved by the user on 2026-11-28 ("ok 255", relayed by the
+  orchestrator, ferrispad-03).
+- Reviewer: ferrispad-90, APPROVE on 017d12d. CI green on fafaf9b.
+
 ## Out of scope
 
 - The gates themselves (`scripts/gates.sh`, T0122).
@@ -197,10 +203,10 @@ bash .claude/hooks/test-pre-commit-gates.sh
 
 ## Acceptance criteria
 
-- [ ] The hook never gates a checkout other than the commit's own.
-- [ ] An undeterminable checkout gets exit 2 and a clear message.
-- [ ] The new hook test cases fail on master and pass with the fix.
-- [ ] `scripts/gates.sh` passes.
+- [x] The hook never gates a checkout other than the commit's own.
+- [x] An undeterminable checkout gets exit 2 and a clear message.
+- [x] The new hook test cases fail on master and pass with the fix.
+- [x] `scripts/gates.sh` passes.
 
 ## Affected files
 
