@@ -117,13 +117,43 @@ New cases:
 Red on 956eec0 (`red-T0125-review.txt`): 57 passed, 7 failed (19–23 refused,
 27 gated in the wrong worktree). After the fix: 73 passed, 0 failed.
 
-**Known limits.** These are not new: master's hook did not see them
-either.
-- A commit assembled from parts inside a script (`subprocess.run(['git',
-  'commit'])`) is not seen.
-- A script file run by name is not read.
-- An argument of a runner command that only mentions `git commit`
-  (`env X=1 grep "git commit"`) is refused; this is fail closed, and rare.
+### Review round 2 (ferrispad-90, on 8904e17: changes requested)
+
+Two ways a real commit ran with no gate at all, both fixed so they fail
+closed (scope set by the orchestrator, ferrispad-03):
+1. **The body of an unquoted heredoc is code.** With `<<EOF` (not
+   `<<'EOF'`, `<<"EOF"` or `<<\EOF`) bash runs the `$(...)` and backticks
+   in it. `strip_heredocs` now records whether each body is expanded, and
+   `code_spans` runs over those bodies too. Cases 33 and 34 are refused;
+   35, the quoted variant, still passes.
+2. **An unclosed heredoc swallowed the rest of the command.**
+   `echo $((x<<y))` read `<<y` as a heredoc that never closes, which
+   dropped a later `cd` and `git commit`. Now a heredoc still open at the
+   end makes the command unparseable: if its raw text contains
+   `git commit`, it is refused ("a heredoc is not closed"). Case 36.
+3. **Nit:** a commit fed to a shell through a heredoc is now refused even
+   after a plain commit, as the "any nested one refuses" rule says
+   (case 37).
+
+Red on 8904e17 (`red-T0125-review2.txt`): 78 passed, 9 failed (33, 34,
+36 and 37). After the fix: 87 passed, 0 failed. (Round 1's red file,
+57 passed, was run before cases 28–32 existed. ferrispad-90's 66 counts
+them.)
+
+**Known limits.** The hook is a quality gate for cooperating sessions,
+not a security boundary. The orchestrator closed parser hardening in this
+ticket here.
+- **Quote-awareness is partial.** shlex drops quotes, so in the arguments
+  of a runner command (`env`, `sudo`, `bash`, `python3`, …) a quoted
+  mention of `git commit` is refused (`env X=1 grep "git commit"`). In a
+  command that cannot be parsed (unbalanced quotes, an unclosed heredoc)
+  any mention is refused. Both fail closed.
+- `<<` inside `$(( … ))` is a shift, but it is read as a heredoc. With no
+  closing line, the command is refused if it mentions `git commit`. This
+  also fails closed.
+- A commit assembled from parts inside a script
+  (`subprocess.run(['git', 'commit'])`), and a script file run by name,
+  are not seen. Master's hook did not see them either.
 
 ## Out of scope
 

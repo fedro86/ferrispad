@@ -88,13 +88,13 @@
   <p>Found on 2026-11-28 while committing from a worktree: the worktree's gate log did not change after a commit. One Bash command appended a note with a heredoc whose body had an apostrophe, then ran <code>cd &lt;worktree&gt; &amp;&amp; git commit</code>. The apostrophe broke the parse, and the hook gated the main checkout. The orchestrator (ferrispad-03) wrote the ticket.</p>
   <ul>
     <li><code>.claude/hooks/pre-commit-gates.sh</code>: an unknown checkout is refused, not replaced by the main one; heredoc bodies are removed before the command is parsed.</li>
-    <li><code>.claude/hooks/test-pre-commit-gates.sh</code>: the stand-in gate records where it ran; cases 6 and 14 changed, cases 16 to 32 are new.</li>
+    <li><code>.claude/hooks/test-pre-commit-gates.sh</code>: the stand-in gate records where it ran; cases 6 and 14 changed, cases 16 to 37 are new.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0125</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>3</strong> files · +449 / −54</span>
+    <span class="chip"><strong>3</strong> files · +516 / −54</span>
     <span class="chip">No visible change</span>
-    <span class="chip green">hook tests 73 passed</span>
+    <span class="chip green">hook tests 87 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/255">PR #255 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/254">issue #254</a></span>
   </div>
@@ -113,8 +113,10 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">9acbbb6</code></td>
       <td>Docs only: the ticket and this page say how the defect was found in general terms (the orchestrator's wording).</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">8904e17</code></td>
       <td>Review fix (ferrispad-90): text that only mentions <code>git commit</code> is no longer refused; a <code>&lt;&lt;</code> inside quotes is not a heredoc. Cases 19–32, red on <code class="sha">956eec0</code> first. This page follows.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix, round 2 (ferrispad-90): the body of an unquoted heredoc is code, and an unclosed heredoc makes the command unparseable. Cases 33–37, red on <code class="sha">8904e17</code> first. This page follows.</td></tr>
   </table>
   </div>
 </section>
@@ -132,7 +134,7 @@ Run git commit as its own command (from the checkout, or after a plain cd &lt;di
   <p>(Wrapped here; the hook prints the message on two lines.)</p>
   <ul>
     <li><strong>One rule instead of a retry.</strong> A heredoc body is data. Removing it before parsing means an apostrophe in it no longer breaks the parse, and whatever follows it is seen. A <code>&lt;&lt;</code> inside quotes (<code>echo "use &lt;&lt;EOF"</code>) is not a heredoc; one inside <code>$(…)</code> is, even within double quotes.</li>
-    <li><strong>Refused as nested</strong> (the directory is unknown): a commit inside <code>$(…)</code> or backticks outside single quotes; in the arguments of a command that runs code or another command (<code>bash -c</code>, <code>python3 -c</code>, <code>eval</code>, <code>env</code>, <code>sudo</code>, <code>xargs</code>, <code>flatpak-spawn --host</code>, …); in a heredoc fed to an interpreter; in a command shlex cannot parse.</li>
+    <li><strong>Refused as nested</strong> (the directory is unknown): a commit inside <code>$(…)</code> or backticks outside single quotes; in the arguments of a command that runs code or another command (<code>bash -c</code>, <code>python3 -c</code>, <code>eval</code>, <code>env</code>, <code>sudo</code>, <code>xargs</code>, <code>flatpak-spawn --host</code>, …); in the body of a heredoc whose word is not quoted (<code>&lt;&lt;EOF</code>: bash expands it); in a heredoc fed to an interpreter; in a command shlex cannot parse, or with a heredoc that is never closed.</li>
     <li><strong>Not a commit:</strong> text that only mentions <code>git commit</code>, such as a <code>gh --body "…"</code>, a heredoc written to a file, a <code>grep</code> pattern or an <code>echo</code>. It passes with no gate run, as on master.</li>
     <li><strong>Unchanged:</strong> plain <code>git commit</code>, <code>git -C</code>, <code>cd &lt;dir&gt; &amp;&amp; git commit</code>, the multi-line <code>-m "$(cat &lt;&lt;'EOF' … EOF)"</code> message, and a commit in another repository (skipped). Cases 1–5, 7–13 and 15 stay green.</li>
   </ul>
@@ -158,12 +160,19 @@ FAIL 27. quoted &lt;&lt;EOF is not a heredoc: expected exit 0, got 2
 FAIL 27. the clean worktree is the one gated: the gates ran in …/wt-broken, not …/wt-clean
 57 passed, 7 failed</pre>
   After the fix: 73 passed, 0 failed.</div>
+  <div class="bad"><strong class="tag">Round 2, red first.</strong> ferrispad-90 then found two ways a real commit ran with no gate at all. Bash expands <code>$(…)</code> and backticks in the body of an unquoted heredoc (<code>&lt;&lt;EOF</code>), and the first fix treated every body as data. And <code>echo $((x&lt;&lt;y))</code> opened a heredoc that never closes, which hid the lines after it. On <code class="sha">8904e17</code>:
+<pre>FAIL 33. $(git commit) in an unquoted heredoc body: expected exit 2, got 0
+FAIL 34. backticks in an unquoted heredoc body: expected exit 2, got 0
+FAIL 36. an unclosed heredoc is refused: expected exit 2, got 0
+FAIL 37. a plain commit, then one fed to bash: expected exit 2, got 0
+78 passed, 9 failed</pre>
+  After the fix: 87 passed, 0 failed. Both fixes fail closed. The orchestrator (ferrispad-03) closed parser hardening in this ticket here: the hook is a quality gate for cooperating sessions, not a security boundary.</div>
   <div class="followup"><strong class="tag">A consequence to know.</strong> A command the hook cannot parse (unbalanced quotes) whose text, heredoc bodies aside, contains <code>git commit</code> is now refused, even when it does not commit. So is a runner command whose arguments only mention it (<code>env X=1 grep "git commit"</code>). Before, both ran the full gates on the main checkout, which took minutes. Failing closed was the ticket's choice (ferrispad-03). A quoted mention in a command the hook can parse is not affected.</div>
-  <div class="followup"><strong class="tag">Known limits, as on master.</strong> A commit assembled from parts inside a script (<code>subprocess.run(['git', 'commit'])</code>) and a script file run by name are not seen. The hook reads the command line, not the programs it runs.</div>
+  <div class="followup"><strong class="tag">Known limits.</strong> Quote-awareness is partial: in a command that cannot be parsed, and in the arguments of a runner command, a quoted mention of <code>git commit</code> is refused (fail closed). A <code>&lt;&lt;</code> inside <code>$(( … ))</code> is read as a heredoc, and the command is refused if it mentions <code>git commit</code>. As on master, a commit assembled from parts inside a script (<code>subprocess.run(['git', 'commit'])</code>) and a script file run by name are not seen: the hook reads the command line, not the programs it runs.</div>
   <h3>How to test T0125</h3>
   <ol class="steps">
     <li><code>bash .claude/hooks/test-pre-commit-gates.sh</code>
-      <span class="expect">73 passed, 0 failed. On master's hook, 13 checks failed as above; on <code class="sha">956eec0</code>, 7.</span></li>
+      <span class="expect">87 passed, 0 failed. On master's hook, 13 checks failed as above; on <code class="sha">956eec0</code>, 7; on <code class="sha">8904e17</code>, 9.</span></li>
     <li>Refusal message: <code>printf '{"tool_input":{"command":"git commit -m x"}}' | CLAUDE_PROJECT_DIR=$PWD bash .claude/hooks/pre-commit-gates.sh; echo exit=$?</code>
       <span class="expect">the "commit refused … (no cwd in the hook payload)" message, then <code>exit=2</code>, at once: no gate runs.</span></li>
   </ol>

@@ -237,6 +237,32 @@ refused_nested "26. a heredoc fed to bash" "bash <<'EOF'
 cd /x && git commit -m x
 EOF"
 
+# T0125 review round 2. An unquoted heredoc word expands the body: bash runs
+# its $(...) and backticks. A quoted word keeps it literal.
+refused_nested "33. \$(git commit) in an unquoted heredoc body" 'cat > /tmp/x <<EOF
+$(git commit -m x)
+EOF'
+refused_nested "34. backticks in an unquoted heredoc body" 'cat > /tmp/x <<EOF
+`git commit -m x`
+EOF'
+not_a_commit "35. \$(git commit) in a quoted heredoc body is data" "cat > /tmp/x <<'EOF'
+\$(git commit -m x)
+EOF"
+# A heredoc that is never closed (here a shift misread as one) swallows the
+# lines after it: the command is refused, never skipped.
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "36. an unclosed heredoc is refused" 2 'echo $((x<<y))
+cd /tmp
+git commit -m x' "$wt_clean"
+expect_stderr "36. message says the heredoc is not closed" "a heredoc is not closed"
+expect_no_gate "36. no checkout is gated"
+# A commit fed to a shell is refused even after a plain one.
+refused_nested "37. a plain commit, then one fed to bash" "git commit -m a
+bash <<'EOF'
+cd /tmp && git commit -m b
+EOF"
+
 # A '<<' inside quotes is not a heredoc: the lines after it are still
 # commands, so the cd to the clean worktree is followed.
 rm -f "$gated"

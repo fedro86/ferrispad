@@ -61,7 +61,7 @@ def tokens(text):
     return list(lex)
 
 
-HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_]\w*))")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|(\\?)([A-Za-z_]\w*))")
 COMMIT = re.compile(r"(^|[^\w])git(\s+-[Cc]\s+\S+)*\s+commit(\s|$)")
 # Commands that run their arguments as code (`bash -c`, `python3 -c`), or
 # another command (`env`, `sudo`, `flatpak-spawn --host`). Interpreters also
@@ -75,19 +75,21 @@ FEEDS_SHELL = re.compile(r"(^|[\s;&|(])(%s)(\s|$)" % "|".join(INTERPRETERS))
 
 
 def strip_heredocs(text):
-    """(`text` without its heredoc bodies, [(opening line, body)]).
+    """(`text` without its heredoc bodies, [(opening line, body, expanded)],
+    whether a heredoc is left open at the end).
 
     A body is data: an apostrophe in it would unbalance shlex, and a `cd` or
     a `git commit` after it must still be seen. Each `<<WORD` line is kept
     and the lines up to the closing WORD go. The `<<` counts only outside
     quotes (`echo "a <<EOF"` is not a heredoc), but inside `$(...)`, even
-    within double quotes, as bash reads it."""
+    within double quotes, as bash reads it. A body is `expanded` when its
+    word is not quoted: bash then runs the `$(...)` and backticks in it."""
     out, bodies, pending, stack = [], [], [], []
     for line in text.split("\n"):
         if pending:
-            dash, word, opener, body = pending[0]
+            dash, word, opener, expanded, body = pending[0]
             if (line.lstrip("\t") if dash else line) == word:
-                bodies.append((opener, "\n".join(body)))
+                bodies.append((opener, "\n".join(body), expanded))
                 pending.pop(0)
             else:
                 body.append(line)
@@ -122,13 +124,14 @@ def strip_heredocs(text):
             elif two == "<<" and line[i:i + 3] != "<<<":
                 m = HEREDOC.match(line, i)
                 if m:
-                    word = next(w for w in m.group(2, 3, 4) if w is not None)
-                    pending.append((m.group(1) == "-", word, line, []))
+                    word = next(w for w in m.group(2, 3, 5) if w is not None)
+                    expanded = m.group(5) is not None and not m.group(4)
+                    pending.append((m.group(1) == "-", word, line, expanded, []))
                     i = m.end()
                     continue
                 i += 1
             i += 1
-    return "\n".join(out), bodies
+    return "\n".join(out), bodies, bool(pending)
 
 
 def code_spans(text):
@@ -221,21 +224,29 @@ def walk(seg, cur):
 
 
 found, git_dir, why = False, None, ""
-text, bodies = strip_heredocs(cmd)
+text, bodies, unclosed = strip_heredocs(cmd)
 try:
-    kind, git_dir = find_commit(tokens(text))
+    if unclosed:
+        # A heredoc with no closing line, or a `<<` misread as one: the
+        # lines after it are unknown. Refuse whatever looks like a commit.
+        kind, git_dir = ("nested" if COMMIT.search(cmd) else None), None
+        why = "could not parse the command: a heredoc is not closed"
+    else:
+        kind, git_dir = find_commit(tokens(text))
 except ValueError:
     # Unbalanced quotes: nothing can be placed. Anything that still looks
     # like a commit, heredoc bodies aside, is refused.
     kind, git_dir = ("nested" if COMMIT.search(text) else None), None
     why = "could not parse the command"
 # Code bash runs from inside another command: `$(...)` or backticks (not in
-# single quotes), and a heredoc fed to a shell. A quoted argument that only
-# mentions `git commit` (`--body "..."`, a grep pattern) is data.
-if any(COMMIT.search(span) for span in code_spans(text)):
+# single quotes, and also in the body of a heredoc whose word is not quoted),
+# and a heredoc fed to a shell. A quoted argument that only mentions
+# `git commit` (`--body "..."`, a grep pattern) is data.
+expanded = [b for _, b, e in bodies if e]
+if any(COMMIT.search(span) for t in [text] + expanded for span in code_spans(t)):
     kind, git_dir = "nested", None
-elif kind is None and any(FEEDS_SHELL.search(o) and COMMIT.search(b) for o, b in bodies):
-    kind = "nested"
+elif any(FEEDS_SHELL.search(o) and COMMIT.search(b) for o, b, _ in bodies):
+    kind, git_dir = "nested", None
 found = kind is not None
 if kind == "nested":
     why = why or "git commit is nested in another command"
