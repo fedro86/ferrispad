@@ -118,9 +118,9 @@ Regression run with this `shoot.sh` (`uitest-T0129/regress/`):
 - `dialogs`, `editor` and `tab-labels`: all ok;
 - `--selftest`: 0 `FAIL`.
 
-No scenario, public or private, types into the editor after the old
-click; the rest are shortcuts, menus, explicit clicks or dialog input
-after `focus`. `die` in place of `|| true` fails closed, with teardown.
+No scenario types into the editor after the old click; the rest are
+shortcuts, menus, explicit clicks or dialog input after `focus`. `die` in
+place of `|| true` fails closed, with teardown.
 
 Two optional nits, both done in the next commit:
 - `timeout 10` on `windowfocus --sync`, so a focus that never lands fails
