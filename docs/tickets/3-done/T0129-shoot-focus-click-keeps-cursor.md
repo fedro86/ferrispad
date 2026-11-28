@@ -1,7 +1,7 @@
 ---
 id: T0129
 title: shoot.sh gives the keyboard focus without a click, so a shot shows the app's own cursor
-status: review
+status: done
 created: 2026-11-29
 severity: minor
 area: process
@@ -131,6 +131,13 @@ Two optional nits, both done in the next commit:
 
 Rechecked on the result: `--selftest` 0 `FAIL`; `session-cursor`,
 `dialogs` and `tab-labels` ok, `restored` at `Ln 20, Col 1`.
+
+## User verification
+
+- Approved by the user on 2026-11-29 ("ok per tutti e tre", relayed by the
+  orchestrator, ferrispad-03).
+- Reviewer: ferrispad-90, APPROVE on 1ff31a9, confirmed on 8a42d04. CI
+  green on 8a42d04.
 
 ## How to test
 
