@@ -29,6 +29,7 @@ use ferris_pad::app::domain::document::main_thread_checks as document;
 use ferris_pad::ui::dialogs::main_thread_checks as dialogs;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
+use ferris_pad::ui::tree_panel::main_thread_checks as tree;
 
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
@@ -71,6 +72,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "recent_files_open_recent_labels_are_whole",
         menu::recent_files_open_recent_labels_are_whole,
+    ),
+    (
+        "tree_expanders_read_on_every_theme",
+        tree::tree_expanders_read_on_every_theme,
     ),
 ];
 
