@@ -100,9 +100,9 @@
     <li>the bar's hover works. On master nothing in the bar was ever drawn hovered.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0127</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +994 / −291</span>
-    <span class="chip warn">new look: needs the user's OK</span>
+    <span class="chip"><strong>T0127</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>7</strong> files · +1019 / −291</span>
+    <span class="chip green">look approved by the user</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/259">PR #259 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/258">issue #258</a></span>
@@ -129,8 +129,11 @@
     <tr><td><code class="sha">94048b6</code></td>
       <td>User feedback: 4 px between the menu bar and the bar's items. The bar is 33 px, its items bottom-aligned
       as in the mock, and the scroll arrows sit in the items' rows.</td></tr>
-    <tr><td><code class="sha">this commit</code></td>
+    <tr><td><code class="sha">096cdac</code></td>
       <td>Docs only: the page shows the space under the menu bar.</td></tr>
+    <tr><td><code class="sha">this commit</code></td>
+      <td>Docs only: the user approved the PR ("ok per tutti e tre", 2026-11-29); the ticket moves to
+      <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The branch starts at master fd02f86, which is still master's head. No merge was needed.</p>
@@ -298,7 +301,8 @@
   after the one before it. The layout keeps that rule and only decides how wide each tab is. Fitting tabs to
   their label needs the label's width, which only FLTK knows. Passing the measure in as a function keeps the
   layout pure, so its tests can check the mock's numbers without a display.</div>
-  <div class="followup"><strong class="tag">For the user's OK.</strong> This is a new look, asked for by the user.
+  <div class="followup"><strong class="tag">Approved by the user.</strong> This is a new look, asked for by the user, and approved
+  on 2026-11-29.
   The colours are unchanged: the active tab is the editor background, inactive tabs and the bar keep their
   shades, and the groups keep their <code>GroupColor</code>. The one new colour, the "+" ring, is derived from
   the theme.</div>
@@ -381,7 +385,7 @@
 
 <footer>
   Presentation of PR #259 · branch <code>ticket/T0127</code> · commits <code>b740360</code> → <code>this commit</code> ·
-  ticket <code>docs/tickets/2-review/T0127-tab-bar-matches-website-mock.md</code> · issue #258.
+  ticket <code>docs/tickets/3-done/T0127-tab-bar-matches-website-mock.md</code> · issue #258.
 </footer>
 </div>
 </body>

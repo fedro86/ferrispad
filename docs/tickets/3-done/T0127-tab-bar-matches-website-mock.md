@@ -1,7 +1,7 @@
 ---
 id: T0127
 title: The tab bar matches the website's mock, pixel for pixel
-status: review
+status: done
 created: 2026-11-28
 severity: ~
 area: ui
@@ -289,3 +289,28 @@ binary ok.
   - tab text is 12 px and group labels 11 px.
 - `MIN_TAB_WIDTH` may stay as the floor before scrolling. The cap becomes the
   label's own width.
+
+## User verification
+
+The user approved PR #259 on 2026-11-29 ("ok per tutti e tre"), relayed by
+the orchestrator (ferrispad-03). The three were the new look, the hover and
+the 4 px space under the menu bar. Earlier feedback, also on 2026-11-29:
+- the style is "molto bello";
+- keep the app's own group colours;
+- leave the "+" as it is;
+- add a few px under the menu bar (done in 94048b6).
+
+The reviewer (ferrispad-90) approved e78b1f4, then the hover delta up to
+d82ebe2, then the gap delta up to 096cdac.
+
+On the acceptance criteria:
+- the geometry matches within 1 px per item; `theme.rs` starts 2 px off,
+  the sum of two 1 px text-width differences between the fonts (see
+  *Measured against the mock*);
+- many tabs fit, cut with "...", or scroll;
+- the gates are green.
+
+Not verified on the desktop: the diff tab, which needs an MCP review to
+appear.
+
+This commit only moves the ticket and updates the page.
