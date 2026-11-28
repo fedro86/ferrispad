@@ -1,7 +1,7 @@
 ---
 id: T0126
 title: The file tree's open/close (+/−) boxes are readable on dark themes
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-28
 severity: minor
 area: ui
@@ -137,12 +137,12 @@ Green after the fix.
 
 ## Acceptance criteria
 
-- [ ] On every dark built-in theme, the open/close box shows a visible
+- [x] On every dark built-in theme, the open/close box shows a visible
       sign that matches the tree's text.
-- [ ] Light themes keep their established look, and the user approves
+- [x] Light themes keep their established look, and the user approves
       the before/after montage, light and dark.
-- [ ] The regression check failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` is green (fmt, clippy `-D warnings`, test).
+- [x] The regression check failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` is green (fmt, clippy `-D warnings`, test).
 
 ## Affected files
 
@@ -157,3 +157,11 @@ Green after the fix.
   fltk-rs image deletes its `Fl_Image` when its last handle is dropped,
   so the panel keeps its own handle to each icon for as long as the tree
   uses it.
+
+## User verification
+
+The user approved the look in both themes on 2026-11-28, light themes
+included, relayed by the orchestrator (ferrispad-03). The reviewer
+(ferrispad-90) approved 5d63b7a. The 150% screen-scale check it asked
+for is in 055a182. This commit only moves the ticket and updates the
+page.

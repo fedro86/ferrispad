@@ -96,9 +96,9 @@
     <li>a new screenshot scenario shows open and closed folders, for this and later tree changes.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0126</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +417 / −1</span>
-    <span class="chip warn">light themes: box fill follows the tree</span>
+    <span class="chip"><strong>T0126</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>7</strong> files · +430 / −1</span>
+    <span class="chip green">look approved by the user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/257">PR #257 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/256">issue #256</a></span>
@@ -113,6 +113,12 @@
     <tr><td><code class="sha">1b44ce5</code></td>
       <td>The fix, with its red check and a geometry test, the ticket in <code>2-review/</code>, and the new
       <code>file-tree-folders</code> scenarios with their fixture plugin.</td></tr>
+    <tr><td><code class="sha">5d63b7a</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">055a182</code></td>
+      <td>Docs only: the 150% screen-scale check that ferrispad-90 asked for, on this page and in the ticket.</td></tr>
+    <tr><td><code class="sha">this commit</code></td>
+      <td>Docs only: the user approved the look in both themes (2026-11-28); the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The branch starts at master 935bf2c, which is still master's head. No merge was needed.</p>
@@ -175,10 +181,11 @@
   color would also fix the boxes. But every input and list that uses the default would change with it, and the
   ticket changes only the icons. Drawing the icons from the panel's theme keeps the change in the tree, with
   FLTK's geometry and no hand-picked colors.</div>
-  <div class="followup"><strong class="tag">For the user's OK.</strong> On light themes the box now takes the tree's
+  <div class="followup"><strong class="tag">Approved by the user.</strong> On light themes the box now takes the tree's
   background instead of pure white, its border the connector grey, and its sign the tree's text color instead of
   black. On Base16 Ocean light and Solarized light this is a slight change, shown above. The colors follow
-  ferrispad-03's brief: theme-relative, nothing hand-coded, the established look kept.</div>
+  ferrispad-03's brief: theme-relative, nothing hand-coded, the established look kept. The user approved
+  the look in both themes, light included, on 2026-11-28.</div>
   <h3>How to test T0126</h3>
   <ol class="steps">
     <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>, or just
@@ -240,8 +247,8 @@
 </section>
 
 <footer>
-  Presentation of PR #257 · branch <code>ticket/T0126</code> · commits <code>1b44ce5</code> → <code>1b44ce5</code> ·
-  ticket <code>docs/tickets/2-review/T0126-tree-expander-icons-readable.md</code> · issue #256.
+  Presentation of PR #257 · branch <code>ticket/T0126</code> · commits <code>1b44ce5</code> → <code>this commit</code> ·
+  ticket <code>docs/tickets/3-done/T0126-tree-expander-icons-readable.md</code> · issue #256.
 </footer>
 </div>
 </body>
