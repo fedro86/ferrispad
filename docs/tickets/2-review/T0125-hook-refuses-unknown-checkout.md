@@ -148,12 +148,24 @@ ticket here.
   mention of `git commit` is refused (`env X=1 grep "git commit"`). In a
   command that cannot be parsed (unbalanced quotes, an unclosed heredoc)
   any mention is refused. Both fail closed.
+- In the body of an unquoted heredoc, an apostrophe is literal for bash,
+  but `code_spans` reads it as opening a quote. So in
+  `cat > f <<EOF` / `it's $(git commit -m x)` / `EOF` the commit is not
+  seen and runs with no gate. This fails open, but a session is unlikely
+  to write it.
 - `<<` inside `$(( … ))` is a shift, but it is read as a heredoc. With no
   closing line, the command is refused if it mentions `git commit`. This
   also fails closed.
 - A commit assembled from parts inside a script
   (`subprocess.run(['git', 'commit'])`), and a script file run by name,
   are not seen. Master's hook did not see them either.
+
+### Review round 3 (ferrispad-90, on 017d12d): **APPROVE**
+
+Judged against the orchestrator's bar: no new way for a command a session
+would plausibly write to skip the gates. 87 passed; red on 8904e17 as
+recorded. One doc-only nit: the apostrophe-in-an-expanded-body limit,
+added above.
 
 ## Out of scope
 
