@@ -76,6 +76,14 @@ closed. Instead, the last restored tab is always active: with `a`, `b` and
   branch, light and dark: before, `hello.rs` (the last tab) is active;
   after, `notes.txt`, and the status bar shows its path.
 
+### Review (ferrispad-90, on c8299ef): **APPROVE**
+
+Gates rerun green (lib 718 passed). A red probe (master's `set_active`
+put back on both paths) fails the check with `left: c.txt`,
+`right: a.txt`. Nothing after `restore_data` activates another tab, and
+the T0101 merge appends foreign entries, so it does not shift the index.
+The save-side note below checks out.
+
 ## Out of scope
 
 - The order of the tabs and tab groups, cursor and scroll positions.
@@ -114,3 +122,7 @@ closed. Instead, the last restored tab is always active: with `a`, `b` and
   Full mode, every untitled tab in SavedFiles mode). With such a tab before
   the active one, the index points one entry too far, and a restore
   activates the next tab.
+- Also seen, in the montages (ferrispad-90, not investigated): before and
+  after alike, the restored tab opens with the cursor at the end of the
+  file, although the session says `cursor_position` 0. Cursor positions
+  are out of scope here; reported to the orchestrator.
