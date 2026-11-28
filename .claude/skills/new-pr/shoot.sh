@@ -389,8 +389,11 @@ type() { xdotool type --delay 25 -- "$1"; wait_idle; }
 # focus on the main window is enough: FLTK sends the keys to its focused
 # widget, or to its shortcuts on the start page. It touches no widget,
 # where a click (the old way) moved the editor's cursor to the click.
+# --sync waits for the focus; the timeout turns a focus that never lands
+# into a failed run instead of a hang.
 focus_main() {
-  xdotool windowfocus --sync "$wid" || die "could not give the main window the keyboard focus"
+  timeout 10 xdotool windowfocus --sync "$wid" ||
+    die "could not give the main window the keyboard focus"
   wait_idle
 }
 menu() {

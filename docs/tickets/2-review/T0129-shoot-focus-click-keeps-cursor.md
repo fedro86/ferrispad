@@ -111,6 +111,27 @@ Regression run with this `shoot.sh` (`uitest-T0129/regress/`):
   `editor()`, and "9 9 Return" in Go To Line gave "Line number must be
   between 1 and 6".
 
+### Review (ferrispad-90, on 1ff31a9): **APPROVE**
+
+90 ran the branch's `shoot.sh`:
+- `session-cursor`: `Ln 20, Col 1`, then `Ln 5, Col 1`;
+- `dialogs`, `editor` and `tab-labels`: all ok;
+- `--selftest`: 0 `FAIL`.
+
+No scenario, public or private, types into the editor after the old
+click; the rest are shortcuts, menus, explicit clicks or dialog input
+after `focus`. `die` in place of `|| true` fails closed, with teardown.
+
+Two optional nits, both done in the next commit:
+- `timeout 10` on `windowfocus --sync`, so a focus that never lands fails
+  the run instead of hanging it;
+- the README's `focus_main` row says that keys reach the shortcuts and the
+  widget that last had the focus, and that typing into the editor after a
+  dialog needs a click on its text on purpose.
+
+Rechecked on the result: `--selftest` 0 `FAIL`; `session-cursor`,
+`dialogs` and `tab-labels` ok, `restored` at `Ln 20, Col 1`.
+
 ## How to test
 
 1. `.claude/skills/new-pr/shoot.sh target/debug/FerrisPad <outdir>
