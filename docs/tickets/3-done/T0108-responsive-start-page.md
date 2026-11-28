@@ -1,7 +1,7 @@
 ---
 id: T0108
 title: Responsive start page — one column when narrow, scroll when short, a minimum window size while shown
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-26
 severity: minor
 area: ui
@@ -114,7 +114,7 @@ inspected edge by edge:
   (a tab opens) it says **1 by 1**, and the window can be made 300×200.
   Xvfb has no window manager, so the hint is not *enforced* there; a real
   WM, and on Wayland the compositor via the xdg-toplevel minimum size,
-  enforces it. Pending user verification on a desktop.
+  enforces it. Verified by the user on a desktop.
 - No panic or assertion in the debug build's log.
 
 ## What was done
@@ -215,13 +215,20 @@ and fmt clean.
 - [x] Nothing is clipped at any width down to the start-page minimum; one
       column below the threshold; vertical scrolling when short.
 - [x] The minimum window size applies only while the start page shows
-      (hint set and reset; enforcement by a real WM is pending user
-      verification).
+      (hint set and reset; enforcement by a real WM verified by the
+      user).
 - [x] Regression tests added; they failed before the fix.
 - [x] Gates pass with zero warnings; Xvfb screenshots at the four widths,
       light and dark, edge-checked.
-- [ ] Pending user verification on a desktop (the report's case; Wayland
+- [x] Verified by the user on a desktop (the report's case; Wayland
       minimum size).
+
+## User verification
+
+- Approved by the user on 2026-11-28 ("200 ... vanno bene", relayed by the
+  orchestrator, ferrispad-03).
+- Reviews: a3, then ferrispad-90 approved the refresh on cb52418. CI green
+  on cb52418.
 
 ## Affected files
 
