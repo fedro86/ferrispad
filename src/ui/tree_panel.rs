@@ -91,10 +91,6 @@ pub struct TreePanel {
     /// Current syntax theme background, shared with the context-menu callback
     /// so its input/confirm popups match the theme at click time.
     theme_bg: Rc<Cell<(u8, u8, u8)>>,
-    /// Map of FLTK tree item paths to their resolved custom colors.
-    /// Used to re-apply per-item colors after selection (FLTK's fl_contrast
-    /// can override per-item labelfgcolor for selected items).
-    colored_items: Rc<RefCell<Vec<(String, Color)>>>,
     /// Node path of the item being dragged (set on Push, used on Released)
     drag_source_path: Rc<RefCell<Option<Vec<String>>>>,
     /// Whether a drag is in progress (Push captured source, Drag detected movement)
@@ -243,7 +239,6 @@ impl TreePanel {
             current_expand_depth: 2,
             is_dark: true,
             theme_bg: Rc::new(Cell::new((30, 30, 30))),
-            colored_items: Rc::new(RefCell::new(Vec::new())),
             drag_source_path: Rc::new(RefCell::new(None)),
             dragging: Rc::new(Cell::new(false)),
             expanded_paths: Rc::new(RefCell::new(HashSet::new())),
@@ -301,7 +296,6 @@ impl TreePanel {
 
         // Clear existing tree and color tracking
         self.tree.clear();
-        self.colored_items.borrow_mut().clear();
 
         // Populate tree from root node
         if let Some(ref root) = request.root {
@@ -322,30 +316,13 @@ impl TreePanel {
     pub fn show_loading(&mut self) {
         self.header.set_label("  Loading...");
         self.tree.clear();
-        self.colored_items.borrow_mut().clear();
         self.container.redraw();
     }
 
     /// Resolve a semantic label color name to an FLTK Color, theme-aware.
     fn resolve_label_color(&self, name: &str) -> Option<Color> {
-        let (r, g, b) = if self.is_dark {
-            match name {
-                "modified" => (229, 192, 123),
-                "added" | "untracked" => (152, 195, 121),
-                "conflict" => (224, 108, 117),
-                "ignored" => (120, 120, 120),
-                _ => return None,
-            }
-        } else {
-            match name {
-                "modified" => (190, 140, 40),
-                "added" | "untracked" => (60, 140, 50),
-                "conflict" => (190, 50, 50),
-                "ignored" => (160, 160, 160),
-                _ => return None,
-            }
-        };
-        Some(fltk_rgb(r, g, b))
+        readable_git_label_rgb(name, self.is_dark, self.theme_bg.get())
+            .map(|(r, g, b)| fltk_rgb(r, g, b))
     }
 
     /// Add a node to the tree recursively.
@@ -375,13 +352,6 @@ impl TreePanel {
                 .and_then(|name| self.resolve_label_color(name));
             let fg = custom_color.unwrap_or(self.item_fg);
             item.set_label_fgcolor(fg);
-
-            // Track custom-colored items for re-apply after selection
-            if let Some(color) = custom_color {
-                self.colored_items
-                    .borrow_mut()
-                    .push((item_path.clone(), color));
-            }
 
             // Build semantic node path for this item (e.g., "src/ui/dialogs")
             // by stripping icons from the FLTK path components and skipping root
@@ -536,7 +506,6 @@ impl TreePanel {
         let context_path = self.context_path.clone();
         let context_menu = self.context_menu.clone();
         let ctx_menu_ptr = self.ctx_menu.as_widget_ptr();
-        let colored_items = self.colored_items.clone();
         let drag_source = self.drag_source_path.clone();
         let dragging = self.dragging.clone();
         let theme_bg = self.theme_bg.clone();
@@ -552,21 +521,6 @@ impl TreePanel {
                         *drag_source.borrow_mut() = None;
                     }
                     dragging.set(false);
-
-                    // Re-apply per-item colors after FLTK processes the selection
-                    let ci = colored_items.clone();
-                    let tp = tree.as_widget_ptr();
-                    fltk::app::add_timeout3(0.0, move |_| {
-                        // SAFETY: tp is a valid Tree widget pointer obtained via
-                        // as_widget_ptr() above. The Tree outlives this timeout
-                        // callback (it's owned by the panel which owns this handler).
-                        let t = unsafe { Tree::from_widget_ptr(tp) };
-                        for (path, color) in ci.borrow().iter() {
-                            if let Some(mut item) = t.find_item(path) {
-                                item.set_label_fgcolor(*color);
-                            }
-                        }
-                    });
 
                     false // let FLTK handle normal selection
                 }
@@ -813,7 +767,6 @@ impl TreePanel {
         self.visible = false;
         self.session_id = None;
         self.tree.clear();
-        self.colored_items.borrow_mut().clear();
         self.on_click_action = None;
         self.double_click = true;
         self.context_path = None;
@@ -856,7 +809,6 @@ impl TreePanel {
         };
 
         self.tree.clear();
-        self.colored_items.borrow_mut().clear();
 
         if query.is_empty() {
             // Restore full tree
@@ -918,13 +870,6 @@ impl TreePanel {
                 .and_then(|name| self.resolve_label_color(name));
             let fg = custom_color.unwrap_or(self.item_fg);
             item.set_label_fgcolor(fg);
-
-            // Track custom-colored items for re-apply after selection
-            if let Some(color) = custom_color {
-                self.colored_items
-                    .borrow_mut()
-                    .push((item_path.clone(), color));
-            }
             // Expand nodes that have matching descendants
             item.open();
 
@@ -985,13 +930,9 @@ impl Themeable for TreePanel {
             self.search_input.set_text_color(theme.text);
         }
 
-        let selection = if theme.is_dark() {
-            editor.lighten(0.10)
-        } else {
-            editor.darken(0.90)
-        }
-        .to_fltk();
-        self.tree.set_selection_color(selection);
+        // Selected row: a soft band (1.5:1) on which a file's name keeps its
+        // git color (T0104).
+        crate::ui::theme::style_panel_selection(&mut self.tree, theme_bg);
         self.tree.set_select_frame(FrameType::FlatBox);
 
         // Item text color
@@ -1002,7 +943,6 @@ impl Themeable for TreePanel {
         // Falls back to iterating items if no stored nodes (shouldn't happen).
         if let Some(ref root) = self.current_nodes.clone() {
             self.tree.clear();
-            self.colored_items.borrow_mut().clear();
             self.add_tree_node(None, root, self.current_expand_depth, 0);
         } else {
             let fg = self.item_fg;
@@ -1066,9 +1006,117 @@ fn icon_prefix(node: &TreeNode) -> &'static str {
     }
 }
 
+/// The RGB of a semantic tree label color (git status), for a dark or light
+/// theme; `None` for an unknown name.
+pub fn git_label_rgb(name: &str, is_dark: bool) -> Option<(u8, u8, u8)> {
+    Some(if is_dark {
+        match name {
+            "modified" => (229, 192, 123),
+            "added" | "untracked" => (152, 195, 121),
+            "conflict" => (224, 108, 117),
+            "ignored" => (120, 120, 120),
+            _ => return None,
+        }
+    } else {
+        match name {
+            "modified" => (190, 140, 40),
+            "added" | "untracked" => (60, 140, 50),
+            "conflict" => (190, 50, 50),
+            "ignored" => (160, 160, 160),
+            _ => return None,
+        }
+    })
+}
+
+/// Minimum WCAG contrast of a git-status label on the tree (AA text).
+const GIT_LABEL_CONTRAST: f64 = 4.5;
+
+/// The git-status color drawn on a tree with background `tree_bg` (T0109):
+/// [`git_label_rgb`], unchanged where it already reads at
+/// [`GIT_LABEL_CONTRAST`], otherwise stepped in lightness only (its hue
+/// kept) until it does, by the shared `push_to_contrast` rule.
+pub fn readable_git_label_rgb(
+    name: &str,
+    is_dark: bool,
+    tree_bg: (u8, u8, u8),
+) -> Option<(u8, u8, u8)> {
+    use crate::ui::color::push_to_contrast;
+    let base = ThemeRgb::from_tuple(git_label_rgb(name, is_dark)?);
+    let bg = ThemeRgb::from_tuple(tree_bg);
+    Some(push_to_contrast(base, bg, GIT_LABEL_CONTRAST, bg.brightness() < 128).to_tuple())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hue in degrees, or `None` for a gray.
+    fn hue((r, g, b): (u8, u8, u8)) -> Option<f64> {
+        let (r, g, b) = (f64::from(r), f64::from(g), f64::from(b));
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        if d < 8.0 {
+            return None;
+        }
+        let h = if max == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        Some(h * 60.0)
+    }
+
+    /// T0109: every git-status color reads (>= 4.5:1) on the tree background
+    /// and keeps its hue; a color that already read is unchanged. The hue is
+    /// strict on the built-in themes. On a mid-tone custom background 4.5:1
+    /// can need near-white or near-black, where a hue fades toward gray
+    /// (readability wins, as for T0104's selected row), but it never turns
+    /// into another hue.
+    #[test]
+    fn git_labels_read_on_the_tree() {
+        use crate::app::domain::settings::SyntaxTheme;
+        use crate::ui::color::{ThemeRgb, wcag_contrast};
+        let mut failures = Vec::new();
+        for (theme, bg) in crate::ui::color::theme_test_backgrounds() {
+            let built_in = SyntaxTheme::all().iter().any(|t| t.background() == bg);
+            let is_dark = ThemeRgb::from_tuple(bg).brightness() < 128;
+            for name in ["modified", "added", "untracked", "conflict", "ignored"] {
+                let base = git_label_rgb(name, is_dark).expect("known status");
+                let got = readable_git_label_rgb(name, is_dark, bg).expect("known status");
+                let ratio = wcag_contrast(got, bg);
+                // Built-in themes: the hue is kept (integer rounding only).
+                // Custom mid-tones: within 12°, or faded to near-gray.
+                let chroma = {
+                    let (r, g, b) = got;
+                    r.max(g).max(b) - r.min(g).min(b)
+                };
+                let hue_ok = match (hue(got), hue(base)) {
+                    (Some(a), Some(b)) => {
+                        let d = (a - b).abs();
+                        let d = d.min(360.0 - d);
+                        if built_in {
+                            d <= 3.0
+                        } else {
+                            d <= 12.0 || chroma < 16
+                        }
+                    }
+                    (None, None) => true,
+                    (None, Some(_)) => !built_in,
+                    (Some(_), None) => false,
+                };
+                let unchanged_ok = wcag_contrast(base, bg) < 4.5 || got == base;
+                if ratio < 4.5 || !hue_ok || !unchanged_ok {
+                    failures.push(format!(
+                        "{theme}: {name} {got:?} (was {base:?}) on {bg:?} = {ratio:.2}:1, \
+                         hue kept: {hue_ok}, unchanged where readable: {unchanged_ok}"
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
 
     fn node(icon: Option<&str>, with_child: bool) -> TreeNode {
         TreeNode {

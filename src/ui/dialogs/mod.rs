@@ -603,6 +603,31 @@ pub(crate) fn label_width(label: &str, size: i32) -> i32 {
     width + 2 * LABEL_PAD
 }
 
+/// Truncate text to max_chars, adding "..." if truncated
+pub(crate) fn truncate_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        let truncated: String = text.chars().take(max_chars.saturating_sub(3)).collect();
+        format!("{}...", truncated.trim_end())
+    }
+}
+
+/// `text` cut by [`truncate_text`] until it fits a `width`-wide frame at
+/// label size `size`, measured like the other dialog labels
+/// ([`label_width`], with its +2 pt slack and padding). For free text, such
+/// as a plugin's name or description in a list row (T0110).
+pub(crate) fn fit_text(text: &str, width: i32, size: i32) -> String {
+    let mut max_chars = text.chars().count();
+    loop {
+        let fitted = truncate_text(text, max_chars);
+        if max_chars <= 3 || label_width(&fitted, size) <= width {
+            return fitted;
+        }
+        max_chars -= 1;
+    }
+}
+
 /// The widest [`label_width`] of `labels`.
 pub(crate) fn max_label_width(labels: &[&str], size: i32) -> i32 {
     labels
@@ -748,6 +773,34 @@ pub fn build_themed_input(
         &choice_layout("Cancel", "OK", ""),
     )
     .dialog
+}
+
+/// Build, without showing, the themed notice [`show_themed_message`] shows.
+/// For the UI construction tests (`tests/ui_dialogs.rs`).
+pub fn build_themed_message(theme_bg: (u8, u8, u8), title: &str, message: &str) -> Window {
+    let theme = DialogTheme::from_theme_bg(theme_bg);
+    build_themed_popup(
+        &theme,
+        title,
+        message,
+        None,
+        &choice_layout("Close", "", ""),
+    )
+    .dialog
+}
+
+/// Build, without showing, the themed question [`show_themed_choice`] shows
+/// (e.g. the large-file warning). For the UI construction tests.
+pub fn build_themed_choice(
+    theme_bg: (u8, u8, u8),
+    title: &str,
+    message: &str,
+    b0: &str,
+    b1: &str,
+    b2: &str,
+) -> Window {
+    let theme = DialogTheme::from_theme_bg(theme_bg);
+    build_themed_popup(&theme, title, message, None, &choice_layout(b0, b1, b2)).dialog
 }
 
 /// Show the themed popup (see [`build_themed_popup`]) and run it with
@@ -902,7 +955,7 @@ mod tests {
     fn input_border_stands_out_on_every_theme() {
         use crate::ui::color::wcag_contrast;
         let mut failures = Vec::new();
-        for (name, bg) in dialog_list_test_backgrounds() {
+        for (name, bg) in crate::ui::color::theme_test_backgrounds() {
             let theme = DialogTheme::from_theme_bg(bg);
             let ratio = wcag_contrast(theme.input_border.to_rgb(), theme.bg.to_rgb());
             if ratio < 3.0 {
@@ -940,22 +993,6 @@ mod tests {
         }
     }
 
-    /// Theme backgrounds to check: every built-in syntax theme plus a sweep
-    /// of grays and tinted colors, standing in for custom themes.
-    fn dialog_list_test_backgrounds() -> Vec<(String, (u8, u8, u8))> {
-        use crate::app::domain::settings::SyntaxTheme;
-        let mut bgs: Vec<(String, (u8, u8, u8))> = SyntaxTheme::all()
-            .iter()
-            .map(|t| (format!("{t:?}"), t.background()))
-            .collect();
-        for v in (0..=255u8).step_by(15) {
-            bgs.push((format!("gray {v}"), (v, v, v)));
-            bgs.push((format!("blue-ish {v}"), (v / 2, v / 2, v)));
-            bgs.push((format!("warm {v}"), (v, v.saturating_sub(20), v / 2)));
-        }
-        bgs
-    }
-
     /// T0097: the selected row of a dialog list must stand out from the list
     /// background (>= 3:1) and the text FLTK draws on it must be readable
     /// (>= 4.5:1), in light and dark themes. Measured 1.39:1 in the theme
@@ -965,7 +1002,7 @@ mod tests {
         use crate::ui::color::wcag_contrast;
         use crate::ui::contrast::{EditorSelectionBgs, ferrispad_contrast};
         let mut failures = Vec::new();
-        for (name, bg) in dialog_list_test_backgrounds() {
+        for (name, bg) in crate::ui::color::theme_test_backgrounds() {
             let theme = DialogTheme::from_theme_bg(bg);
             let (sel, text) = theme.list_selection();
             let list_bg = theme.input_bg.to_rgb();
