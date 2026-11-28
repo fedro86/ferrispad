@@ -199,6 +199,54 @@ FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
 expect_stderr "18. message names the directory" "$tmp is not inside a git checkout"
 expect_no_gate "18. no checkout is gated"
 
+# T0125 review: text that only mentions `git commit` (a quoted argument, a
+# heredoc body written to a file, a grep pattern) is not a commit. It passes
+# with no gate run, even when the hook would refuse.
+not_a_commit() {
+  rm -f "$gated"
+  FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" check "$1" 0 "$2" "$wt_clean"
+  expect_no_gate "$1: no checkout is gated"
+}
+not_a_commit "19. gh --body mentioning git commit" 'gh pr edit 255 --body "Run git commit as its own command."'
+not_a_commit "20. heredoc into a file mentioning git commit" "cat > docs/x.md <<'EOF'
+Recipe: cd wt && git commit -m x, it's here
+EOF"
+not_a_commit "21. grep for git commit" 'grep -rn "git commit -m" .claude/'
+not_a_commit "22. echo 'git commit is refused'" "echo 'git commit is refused'"
+not_a_commit "23. gh --body-file heredoc mentioning git commit" "gh issue create --body-file - <<'EOF'
+the hook refuses git commit -m when nested
+EOF"
+
+# Commits hidden in another command stay refused.
+refused_nested() {
+  rm -f "$gated"
+  FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" check "$1" 2 "$2" "$wt_clean"
+  expect_stderr "$1: refused" "as its own command"
+  expect_no_gate "$1: no checkout is gated"
+}
+refused_nested "24. command substitution in quotes" 'echo "$(git commit -m x)"'
+refused_nested "25. env git commit" 'env GIT_EDITOR=true git commit -m x'
+not_a_commit "28. single-quoted backticks are data" "gh pr edit 1 --body 'see \`git commit\` in the rule'"
+refused_nested "29. backticks in double quotes run" 'echo "`git commit -m x`"'
+refused_nested "30. python3 -c running git commit" "python3 -c \"import os; os.system('git commit -m x')\""
+refused_nested "31. flatpak-spawn --host bash -lc" 'flatpak-spawn --host bash -lc "cd /x && git commit -m x"'
+refused_nested "32. a heredoc fed to python3" "python3 - <<'EOF'
+import os; os.system('git commit -m x')
+EOF"
+refused_nested "26. a heredoc fed to bash" "bash <<'EOF'
+cd /x && git commit -m x
+EOF"
+
+# A '<<' inside quotes is not a heredoc: the lines after it are still
+# commands, so the cd to the clean worktree is followed.
+rm -f "$gated"
+FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated") && test ! -e BROKEN" \
+  check "27. quoted <<EOF is not a heredoc" 0 "echo \"use <<EOF here\"
+cd $wt_clean
+EOF
+git commit -m x" "$wt"
+expect_gated_in "27. the clean worktree is the one gated" "$wt_clean"
+
 # T0122: the test step runs on a private display, never on the caller's.
 # The caller carries the user's display (from the Flatpak sandbox, the host
 # shell has DISPLAY=:0 and WAYLAND_DISPLAY=wayland-0); the stand-in gate

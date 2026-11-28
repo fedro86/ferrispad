@@ -26,7 +26,10 @@ REPO="${CLAUDE_PROJECT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." &&
 #   3. why the directory is unknown (empty when line 2 is set)
 # Heredoc bodies are data, so they are removed first; shlex then splits the
 # command into simple commands at shell operators, and each is walked in order
-# so `cd` moves the current directory for what follows.
+# so `cd` moves the current directory for what follows. A commit hidden in
+# another command (bash -c, eval, $(...), env, a heredoc fed to a shell) is
+# "nested": its directory is unknown. Text that only mentions `git commit`
+# (a quoted argument, a grep pattern, a heredoc into a file) is not a commit.
 read -r -d '' PARSE <<'PY'
 import json, os, re, shlex, sys
 
@@ -58,55 +61,146 @@ def tokens(text):
     return list(lex)
 
 
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_]\w*))")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_]\w*))")
+COMMIT = re.compile(r"(^|[^\w])git(\s+-[Cc]\s+\S+)*\s+commit(\s|$)")
+# Commands that run their arguments as code (`bash -c`, `python3 -c`), or
+# another command (`env`, `sudo`, `flatpak-spawn --host`). Interpreters also
+# run a script read from a heredoc.
+INTERPRETERS = ("bash", "sh", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby", "node")
+RUNNERS = INTERPRETERS + (
+    "eval", "env", "sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time",
+    "timeout", "xargs", "stdbuf", "ionice", "flock", "watch", "uv", "nix", "flatpak-spawn",
+)
+FEEDS_SHELL = re.compile(r"(^|[\s;&|(])(%s)(\s|$)" % "|".join(INTERPRETERS))
 
 
 def strip_heredocs(text):
-    """`text` without its heredoc bodies: each `<<WORD` line is kept, and the
-    lines after it up to the closing WORD line are dropped. A body is free
-    text (an apostrophe in it would unbalance shlex), and a `cd` or a
-    `git commit` after it must still be seen."""
-    out, pending = [], []
+    """(`text` without its heredoc bodies, [(opening line, body)]).
+
+    A body is data: an apostrophe in it would unbalance shlex, and a `cd` or
+    a `git commit` after it must still be seen. Each `<<WORD` line is kept
+    and the lines up to the closing WORD go. The `<<` counts only outside
+    quotes (`echo "a <<EOF"` is not a heredoc), but inside `$(...)`, even
+    within double quotes, as bash reads it."""
+    out, bodies, pending, stack = [], [], [], []
     for line in text.split("\n"):
         if pending:
-            dash, word = pending[0]
+            dash, word, opener, body = pending[0]
             if (line.lstrip("\t") if dash else line) == word:
+                bodies.append((opener, "\n".join(body)))
                 pending.pop(0)
+            else:
+                body.append(line)
             continue
         out.append(line)
-        for m in HEREDOC.finditer(line):
-            word = next(w for w in m.group(2, 3, 4) if w is not None)
-            pending.append((m.group(1) == "-", word))
-    return "\n".join(out)
+        i = 0
+        while i < len(line):
+            top = stack[-1] if stack else None
+            c, two = line[i], line[i:i + 2]
+            if top == "'":
+                if c == "'":
+                    stack.pop()
+            elif top == '"':
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    stack.pop()
+                elif two == "$(":
+                    stack.append("(")
+                    i += 1
+            elif c == "\\":
+                i += 1
+            elif c in "'\"":
+                stack.append(c)
+            elif two == "$(":
+                stack.append("(")
+                i += 1
+            elif c == "(":
+                stack.append("(")
+            elif c == ")" and top == "(":
+                stack.pop()
+            elif two == "<<" and line[i:i + 3] != "<<<":
+                m = HEREDOC.match(line, i)
+                if m:
+                    word = next(w for w in m.group(2, 3, 4) if w is not None)
+                    pending.append((m.group(1) == "-", word, line, []))
+                    i = m.end()
+                    continue
+                i += 1
+            i += 1
+    return "\n".join(out), bodies
+
+
+def code_spans(text):
+    """The text of each `$(...)` and backtick span in `text` that bash runs:
+    not inside single quotes, but also inside double quotes."""
+    spans, stack, i = [], [], 0
+    while i < len(text):
+        top = stack[-1][0] if stack else None
+        c, two = text[i], text[i:i + 2]
+        if top == "'":
+            if c == "'":
+                stack.pop()
+        elif c == "\\":
+            i += 1
+        elif c == "`":
+            if top == "`":
+                spans.append(text[stack.pop()[1]:i])
+            else:
+                stack.append(("`", i + 1))
+        elif two == "$(":
+            stack.append(("$(", i + 2))
+            i += 1
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+        elif c in "'\"":
+            stack.append((c, i))
+        elif c == "(":
+            stack.append(("(", i))
+        elif c == ")" and top in ("(", "$("):
+            kind, start = stack.pop()
+            if kind == "$(":
+                spans.append(text[start:i])
+        i += 1
+    spans += [text[start:] for kind, start in stack if kind in ("`", "$(")]
+    return spans
 
 
 def find_commit(toks):
-    """(found, dir) for the first `git ... commit` in the token stream."""
-    cur, seg = cwd, []
+    """(kind, dir) for the command stream: kind is "commit" for a `git ...
+    commit` the walk can place (dir is where it runs), "nested" for one
+    hidden in another command (dir unknown), or None."""
+    cur, seg, first, nested = cwd, [], [], False
     for tok in toks + [";"]:
         if tok and set(tok) <= set("();<>|&\n"):
-            found, cur, git_dir = walk(seg, cur)
-            if found:
-                return True, git_dir
+            kind, cur, git_dir = walk(seg, cur)
+            if kind == "commit" and not first:
+                first.append(git_dir)
+            nested = nested or kind == "nested"
             seg = []
         else:
             seg.append(tok)
-    return False, None
+    if nested:
+        return "nested", None
+    return ("commit", first[0]) if first else (None, None)
 
 
 def walk(seg, cur):
-    """Apply one simple command: returns (is_commit, new_cur, commit_dir)."""
+    """Apply one simple command: returns (kind, new_cur, commit_dir)."""
     while seg and (seg[0] in ("{", "}", "!") or re.match(r"^[A-Za-z_]\w*=", seg[0])):
         seg = seg[1:]
     if not seg:
-        return False, cur, None
+        return None, cur, None
+    if os.path.basename(seg[0]) in RUNNERS and COMMIT.search(" ".join(seg[1:])):
+        return "nested", cur, None  # bash -c '...', env git commit, ...
     if seg[0] in ("cd", "pushd"):
         args = [a for a in seg[1:] if a != "--"]
         if args and args[0] != "-":
-            return False, resolve(cur, args[0]), None
-        return False, None, None  # `cd`, `cd -`: target unknown
+            return None, resolve(cur, args[0]), None
+        return None, None, None  # `cd`, `cd -`: target unknown
     if seg[0] != "git":
-        return False, cur, None
+        return None, cur, None
     d, i = cur, 1
     while i < len(seg) and seg[i].startswith("-"):
         opt = seg[i]
@@ -121,19 +215,29 @@ def walk(seg, cur):
             if opt.startswith(("--git-dir=", "--work-tree=")):
                 d = None
             i += 1
-    return (i < len(seg) and seg[i] == "commit"), cur, d
+    if i < len(seg) and seg[i] == "commit":
+        return "commit", cur, d
+    return None, cur, None
 
 
 found, git_dir, why = False, None, ""
+text, bodies = strip_heredocs(cmd)
 try:
-    found, git_dir = find_commit(tokens(strip_heredocs(cmd)))
+    kind, git_dir = find_commit(tokens(text))
 except ValueError:
-    why = "could not parse the command"  # unbalanced quotes
-
-# Anything the parser missed that still looks like a commit (`bash -c "..."`,
-# `$(...)`, `env git commit`) has an unknown directory, so it is refused.
-if not found and re.search(r"(^|[^\w])git(\s+-[Cc]\s+\S+)*\s+commit(\s|$)", cmd):
-    found, git_dir = True, None
+    # Unbalanced quotes: nothing can be placed. Anything that still looks
+    # like a commit, heredoc bodies aside, is refused.
+    kind, git_dir = ("nested" if COMMIT.search(text) else None), None
+    why = "could not parse the command"
+# Code bash runs from inside another command: `$(...)` or backticks (not in
+# single quotes), and a heredoc fed to a shell. A quoted argument that only
+# mentions `git commit` (`--body "..."`, a grep pattern) is data.
+if any(COMMIT.search(span) for span in code_spans(text)):
+    kind, git_dir = "nested", None
+elif kind is None and any(FEEDS_SHELL.search(o) and COMMIT.search(b) for o, b in bodies):
+    kind = "nested"
+found = kind is not None
+if kind == "nested":
     why = why or "git commit is nested in another command"
 
 if found and not git_dir and not why:

@@ -64,9 +64,6 @@ does not show. "Fail closed" became "gate a different tree".
     the text before the first `<<`. A body is data, so an apostrophe in it
     no longer breaks the parse, and a `cd X && git commit` after it
     resolves to X. One rule instead of a retry.
-  - A heredoc body that mentions `git commit` in a command the parser does
-    read is not a commit. In a command it cannot read, the regex fallback
-    still sees it and the commit is refused (fail closed).
 - `.claude/hooks/test-pre-commit-gates.sh`: the stand-in gate records the
   directory it ran in (`pwd > $gated`), with `expect_no_gate` and
   `expect_gated_in`.
@@ -81,6 +78,52 @@ does not show. "Fail closed" became "gate a different tree".
 - Red first: on the old hook, 13 checks failed, each because the gates ran
   in the main checkout (`exit 0`, "the gates ran in …/main").
 - After the fix: 38 passed, 0 failed.
+
+### Review round 1 (ferrispad-90, on 956eec0: changes requested)
+
+1. **Blocking: text that only mentions `git commit` was refused.** The
+   regex fallback ran on the raw command after every parse, so a
+   `gh --body "…git commit…"`, a heredoc into a ticket, a `grep "git
+   commit"` or an `echo` got exit 2. Fixed: the regex no longer runs on
+   the raw text. A commit counts as nested (refused) only where bash runs
+   code:
+   - inside a `$(...)` or backticks outside single quotes
+     (`code_spans`, quote-aware);
+   - in the arguments of a command that runs code or another command:
+     the interpreters (`bash`, `sh`, `zsh`, `dash`, `ksh`, `python3`,
+     `perl`, `ruby`, `node`), and `eval`, `env`, `sudo`, `xargs`, `uv`,
+     `nix`, `flatpak-spawn` and similar;
+   - in a heredoc fed to an interpreter;
+   - in a command shlex cannot parse (unbalanced quotes), on its text
+     with the heredoc bodies removed.
+2. **Nit: `<<` inside quotes.** `strip_heredocs` now tracks quotes, so
+   `echo "use <<EOF here"` is not a heredoc. A `<<` inside `$(...)`, even
+   within double quotes, still is (the usual
+   `-m "$(cat <<'EOF' … EOF)"`).
+3. **Nit: wording.** The notes, and the page, say how the defect was found
+   in general terms (9acbbb6, asked by the orchestrator).
+
+New cases:
+- 19–23 and 28 pass, exit 0 with no gate run: a `gh --body`, a heredoc
+  into a file, a `grep`, an `echo`, a `gh --body-file` heredoc and
+  single-quoted backticks, each mentioning `git commit`.
+- 24–26 and 29–32 are refused with no gate run: `"$(git commit)"`,
+  `env git commit`, a heredoc fed to `bash`, backticks in double quotes,
+  `python3 -c`, `flatpak-spawn --host bash -lc` and a heredoc fed to
+  `python3`.
+- 27: a quoted `<<EOF` followed by `cd <clean wt>` and a commit: the
+  clean worktree is gated.
+
+Red on 956eec0 (`red-T0125-review.txt`): 57 passed, 7 failed (19–23 refused,
+27 gated in the wrong worktree). After the fix: 73 passed, 0 failed.
+
+**Known limits.** These are not new: master's hook did not see them
+either.
+- A commit assembled from parts inside a script (`subprocess.run(['git',
+  'commit'])`) is not seen.
+- A script file run by name is not read.
+- An argument of a runner command that only mentions `git commit`
+  (`env X=1 grep "git commit"`) is refused; this is fail closed, and rare.
 
 ## Out of scope
 
