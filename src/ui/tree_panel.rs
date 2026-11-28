@@ -11,9 +11,10 @@ use std::rc::Rc;
 use fltk::{
     app::Sender,
     button::Button,
-    enums::{Align, Color, Event, Font, FrameType, Key, Shortcut},
+    enums::{Align, Color, ColorDepth, Event, Font, FrameType, Key, Shortcut},
     frame::Frame,
     group::Flex,
+    image::RgbImage,
     input::Input,
     menu::{MenuButton, MenuFlag},
     prelude::*,
@@ -99,6 +100,11 @@ pub struct TreePanel {
     /// Maintained via TreeReason::Opened/Closed callbacks. Used to preserve
     /// expansion state across tree rebuilds (refresh, move, rename, etc.).
     expanded_paths: Rc<RefCell<HashSet<String>>>,
+    /// The tree's open and close icons, in the theme's colors (T0126).
+    /// `Fl_Tree` keeps only pointers to them, and a fltk-rs image deletes
+    /// its `Fl_Image` with its last handle, so the panel holds them for as
+    /// long as the tree draws them.
+    expander_icons: Option<(RgbImage, RgbImage)>,
 }
 
 impl TreePanel {
@@ -242,6 +248,7 @@ impl TreePanel {
             drag_source_path: Rc::new(RefCell::new(None)),
             dragging: Rc::new(Cell::new(false)),
             expanded_paths: Rc::new(RefCell::new(HashSet::new())),
+            expander_icons: None,
         }
     }
 
@@ -883,6 +890,71 @@ impl TreePanel {
     }
 }
 
+impl TreePanel {
+    /// Give the tree open and close icons in `colors` (T0126), replacing
+    /// the previous ones only once the tree points at the new.
+    fn set_expander_icons(&mut self, colors: ExpanderColors) {
+        let icon = |plus| {
+            RgbImage::new(
+                &expander_pixels(plus, colors),
+                EXPANDER_SIZE as i32,
+                EXPANDER_SIZE as i32,
+                ColorDepth::Rgb8,
+            )
+            .ok()
+        };
+        let (Some(open), Some(close)) = (icon(true), icon(false)) else {
+            return;
+        };
+        let previous = self.expander_icons.replace((open, close));
+        if let Some((open, close)) = &self.expander_icons {
+            self.tree.set_open_icon(Some(open.clone()));
+            self.tree.set_close_icon(Some(close.clone()));
+        }
+        drop(previous);
+    }
+}
+
+/// The side of the tree's open/close box: FLTK's own default
+/// (`Fl_System_Driver::tree_draw_expando_button`, `Fl_Tree_Prefs.cxx`).
+const EXPANDER_SIZE: usize = 11;
+
+/// The colors of the open/close box (T0126), from the panel's theme.
+#[derive(Clone, Copy)]
+struct ExpanderColors {
+    /// Inside the box: the tree's background.
+    fill: (u8, u8, u8),
+    /// The 1 px border: the tree's connector color.
+    outline: (u8, u8, u8),
+    /// The "+" or "−": the item text color.
+    sign: (u8, u8, u8),
+}
+
+/// RGB pixels of the open/close box, drawn as FLTK draws its default
+/// (`tree_draw_expando_button`): an 11×11 box with a 1 px border, a
+/// horizontal bar from x 3 to 7 on row 5, and for the "+" (`plus`, the icon
+/// that opens a closed item) a vertical bar from y 3 to 7 on column 5. Only
+/// the colors are the theme's.
+fn expander_pixels(plus: bool, colors: ExpanderColors) -> Vec<u8> {
+    let mut px = Vec::with_capacity(EXPANDER_SIZE * EXPANDER_SIZE * 3);
+    let last = EXPANDER_SIZE - 1;
+    for y in 0..EXPANDER_SIZE {
+        for x in 0..EXPANDER_SIZE {
+            let border = x == 0 || y == 0 || x == last || y == last;
+            let bar = (y == 5 && (3..=7).contains(&x)) || (plus && x == 5 && (3..=7).contains(&y));
+            let (r, g, b) = if border {
+                colors.outline
+            } else if bar {
+                colors.sign
+            } else {
+                colors.fill
+            };
+            px.extend([r, g, b]);
+        }
+    }
+    px
+}
+
 impl Themeable for TreePanel {
     /// Apply theme colors derived from the syntax theme background.
     /// Uses DialogTheme for consistent color derivation across the app.
@@ -953,6 +1025,17 @@ impl Themeable for TreePanel {
             }
         }
         self.tree.set_connector_color(theme.text_dim);
+        // FLTK's default open/close box fills with the global
+        // FL_BACKGROUND2_COLOR (white) and draws its sign in the global
+        // foreground, light on a dark menu: on dark themes the sign vanished
+        // (T0126). macOS draws a triangle on the tree's background instead.
+        if !cfg!(target_os = "macos") {
+            self.set_expander_icons(ExpanderColors {
+                fill: theme_bg,
+                outline: theme.text_dim.to_rgb(),
+                sign: theme.text.to_rgb(),
+            });
+        }
 
         // Style context menu to match the main menu bar
         let mc = super::theme::menu_colors_from_bg(theme_bg);
@@ -1049,6 +1132,59 @@ pub fn readable_git_label_rgb(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0126: the open/close icons keep FLTK's default box (11×11, 1 px
+    /// border, a 5 px bar on row 5, and for "+" a 5 px bar on column 5);
+    /// only the colors come from the theme.
+    #[test]
+    fn expander_icons_keep_fltks_geometry() {
+        let colors = ExpanderColors {
+            fill: (1, 1, 1),
+            outline: (2, 2, 2),
+            sign: (3, 3, 3),
+        };
+        let draw = |plus| {
+            let px = expander_pixels(plus, colors);
+            assert_eq!(px.len(), EXPANDER_SIZE * EXPANDER_SIZE * 3);
+            (0..EXPANDER_SIZE)
+                .map(|y| {
+                    (0..EXPANDER_SIZE)
+                        .map(|x| match px[(y * EXPANDER_SIZE + x) * 3] {
+                            1 => '.',
+                            2 => '#',
+                            _ => 'o',
+                        })
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let plus = [
+            "###########",
+            "#.........#",
+            "#.........#",
+            "#....o....#",
+            "#....o....#",
+            "#..ooooo..#",
+            "#....o....#",
+            "#....o....#",
+            "#.........#",
+            "#.........#",
+            "###########",
+        ];
+        assert_eq!(draw(true), plus);
+        let minus: Vec<String> = plus
+            .iter()
+            .enumerate()
+            .map(|(y, row)| {
+                if y == 5 {
+                    row.to_string()
+                } else {
+                    row.replace('o', ".")
+                }
+            })
+            .collect();
+        assert_eq!(draw(false), minus);
+    }
 
     /// Hue in degrees, or `None` for a gray.
     fn hue((r, g, b): (u8, u8, u8)) -> Option<f64> {
@@ -1166,5 +1302,75 @@ mod tests {
             assert_eq!(TreePanel::strip_icon(&format!("{prefix}label")), "label");
         }
         assert_eq!(TreePanel::strip_icon("plain"), "plain");
+    }
+}
+
+/// FLTK widget checks that must run on the process main thread (T0089; see
+/// `ui::dialogs::main_thread_checks`); called by `tests/fltk_main_thread.rs`.
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::domain::settings::SyntaxTheme;
+    use crate::ui::color::wcag_contrast;
+
+    /// The colors of the open/close box's sign and fill as the tree draws
+    /// them. With an icon set, they are the icon's own pixels (the sign
+    /// crosses the center, the fill is inside the outline). Without one,
+    /// FLTK draws its default (`tree_draw_expando_button`): off macOS the
+    /// sign in `FL_FOREGROUND_COLOR` on `FL_BACKGROUND2_COLOR`, on macOS a
+    /// triangle in `FL_FOREGROUND_COLOR` on the tree's background.
+    fn drawn_expander(tree: &Tree, open: bool) -> ((u8, u8, u8), (u8, u8, u8)) {
+        let icon = if open {
+            tree.open_icon()
+        } else {
+            tree.close_icon()
+        };
+        if let Some(icon) = icon {
+            let w = icon.data_w() as usize;
+            let px = icon.to_rgb_data();
+            let at = |x: usize, y: usize| {
+                let i = (y * w + x) * 3;
+                (px[i], px[i + 1], px[i + 2])
+            };
+            return (at(5, 5), at(2, 2));
+        }
+        let fill = if cfg!(target_os = "macos") {
+            tree.color().to_rgb()
+        } else {
+            Color::Background2.to_rgb()
+        };
+        (Color::Foreground.to_rgb(), fill)
+    }
+
+    /// T0126: on every built-in theme, in dark and light mode, the tree's
+    /// open and close boxes show their sign: at least 3:1 against the fill
+    /// (WCAG, non-text). On master the dark themes drew a light sign on
+    /// FLTK's white default box.
+    pub fn tree_expanders_read_on_every_theme() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut panel = TreePanel::new(sender);
+        let mut failures = Vec::new();
+        for theme in SyntaxTheme::all() {
+            for is_dark in [true, false] {
+                let panel_theme = PanelTheme {
+                    is_dark,
+                    bg: theme.background(),
+                };
+                panel.apply_theme(panel_theme);
+                // As `dispatch::retheme_panels` does after every panel.
+                let (r, g, b) = crate::ui::theme::menu_foreground(panel_theme);
+                fltk::app::foreground(r, g, b);
+                for open in [true, false] {
+                    let (sign, fill) = drawn_expander(&panel.tree, open);
+                    let ratio = wcag_contrast(sign, fill);
+                    if ratio < 3.0 {
+                        failures.push(format!(
+                            "{theme:?} (dark mode {is_dark}) {} box: sign {sign:?} on {fill:?} is {ratio:.2}:1",
+                            if open { "open" } else { "close" }
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

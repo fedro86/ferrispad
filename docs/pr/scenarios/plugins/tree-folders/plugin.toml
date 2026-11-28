@@ -1,0 +1,5 @@
+name = "tree-folders"
+version = "0.1.0"
+description = "Screenshot fixture: a file tree with an open folder and a closed one"
+
+[permissions]
