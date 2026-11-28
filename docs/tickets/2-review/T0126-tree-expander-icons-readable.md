@@ -129,6 +129,11 @@ Green after the fix.
   pixels at the editor frame's corners in the Mocha dark selected
   shot, changed by 2/255. That is noise of master's own run: its
   selected and unselected shots already differ there.
+- **At 150%** (ferrispad-90's review question): FLTK's keyboard screen
+  scaling (Ctrl+plus four times, so the window is shot at 1650×1110), in
+  a temporary scenario that is not committed. FLTK scales the 11 px
+  images smoothly. The boxes stay square, the signs stay centred, and
+  the edges are a little softer than master's vector box.
 
 ## Acceptance criteria
 
