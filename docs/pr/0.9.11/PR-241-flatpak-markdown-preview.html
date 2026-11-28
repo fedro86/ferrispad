@@ -94,8 +94,8 @@
     <li>At startup, preview files older than 24 h are swept from the preview folder. Before, the leftovers of a crash were never removed.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0119</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +633 / −15</span>
+    <span class="chip"><strong>T0119</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>4</strong> files · +642 / −15</span>
     <span class="chip warn">preview folder moves, Flatpak only</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/241">PR #241 on GitHub</a></span>
@@ -131,8 +131,10 @@
       <td>Docs only: this page after the review fixes.</td></tr>
     <tr><td><code class="sha">ba4f393</code></td>
       <td>Merge of master up to <code class="sha">935bf2c</code> (T0111, T0095, T0116, T0112, T0073, T0104, T0122, T0121, T0120, T0106, T0110, T0109, T0124, T0123). No conflict. No change to this ticket's logic.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">dab9271</code></td>
       <td>Docs only: the ticket gets <code>release: 0.9.11</code>, and this page moves to <code>docs/pr/0.9.11/</code> (T0121).</td></tr>
+    <tr><td>this commit</td>
+      <td>The user verified the PR on 2026-11-28: the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The merge brought in #235 (T0117, the new-pr skill), with no conflict.</p>
@@ -195,7 +197,7 @@
   </table>
   </div>
   <p>That run was on the first version (<code class="sha">29fa3a6</code>), before the sweep and the folder checks, which unit tests cover. It used FlatPark 0.9.10's runtime with Xvfb <code>:98</code>, a scratch <code>XDG_CONFIG_HOME</code>/<code>XDG_DATA_HOME</code>, and a fake <code>xdg-open</code> on <code>PATH</code>. The fake logged its argument and opened nothing, so no portal or chooser was reached.</p>
-  <p>Pending user, in the installed Flatpak on GNOME (Wayland): the chooser appears, the browser shows the page with its image, and a reload after a save shows the edit.</p>
+  <p>Verified by the user on 2026-11-28, in the installed Flatpak on GNOME (Wayland): the chooser appears, the browser shows the page with its image, and a reload after a save shows the edit.</p>
   <div class="bad"><strong class="tag">The defect, red first.</strong> Today's <code>preview_dir()</code> was first moved behind the pure function, unchanged, so the test compiled. <code>preview_dir_in_flatpak_uses_the_cache_dir</code> then failed with <code>left: "/t/ferrispad_preview"</code>, <code>right: "/c/ferrispad_preview"</code>. The guard <code>preview_dir_outside_flatpak_is_unchanged</code> passed before and after. For the sweep, with an empty stub, <code>sweep_removes_only_old_preview_files</code> failed with <code>an old preview file is removed</code>.</div>
   <div class="bad"><strong class="tag">Pre-existing security issue, found by a3.</strong> FerrisPad used <code>/tmp/ferrispad_preview</code> as it found it. Another local user could create that folder first, or plant a symlink there, and receive the previews or redirect the writes. Two tests are red on <code class="sha">d8816a6</code>:
     <ul>
@@ -279,8 +281,8 @@
 </section>
 
 <footer>
-  Presentation of PR #241 · branch <code>ticket/T0119</code> · commits <code>fa7931f</code> → the master merge and page move ·
-  ticket <code>docs/tickets/2-review/T0119-flatpak-markdown-preview.md</code> · issue #239.
+  Presentation of PR #241 · branch <code>ticket/T0119</code> · commits <code>fa7931f</code> → the move to <code>3-done/</code> ·
+  ticket <code>docs/tickets/3-done/T0119-flatpak-markdown-preview.md</code> · issue #239.
 </footer>
 </div>
 </body>

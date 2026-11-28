@@ -1,7 +1,7 @@
 ---
 id: T0119
 title: Markdown preview (Ctrl+M) opens in the browser inside the Flatpak
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-27
 severity: moderate
 area: robustness
@@ -245,10 +245,11 @@ override.
 
 ## Acceptance criteria
 
-- [ ] In the Flatpak, Ctrl+M opens the preview in the host browser
-      (through the chooser). Pending the user (manual step 4).
-- [ ] Saving rewrites that same file, and a reload shows the edit. The
-      rewrite is checked headless; the browser reload is pending the user.
+- [x] In the Flatpak, Ctrl+M opens the preview in the host browser
+      (through the chooser). Verified by the user (manual step 4).
+- [x] Saving rewrites that same file, and a reload shows the edit. The
+      rewrite is checked headless; the browser reload was verified by the
+      user.
 - [x] Outside the Flatpak the preview dir and behaviour are unchanged
       (guard test).
 - [x] Flatpak detection is the updater's, unchanged: `FLATPAK_ID` alone
@@ -261,6 +262,13 @@ override.
 - [x] Regression tests added; they failed before the fix.
 - [x] `cargo test`, `cargo clippy --all-targets --all-features`, and
       `cargo fmt --check` all pass with zero warnings.
+
+## User verification
+
+- Approved by the user on 2026-11-28 ("241 ... vanno bene", relayed by the
+  orchestrator, ferrispad-03).
+- Reviews: a3 on d8816a6, fixed in 440e1d0; ferrispad-90 approved the
+  refresh on dab9271. CI green on dab9271.
 
 ## Affected files
 
