@@ -92,6 +92,11 @@ Today `TAB_BAR_HEIGHT` is 32.
 - Group chips and the expanded pill as in the reference (items 1 and 2).
 - The "+" button and the bar height as in the reference (item 5). All other
   layout that uses `TAB_BAR_HEIGHT` follows the new height.
+- The tab bar takes the pointer (`Event::Enter => true`). On master it
+  refuses `FL_ENTER`, so FLTK never sends it `FL_MOVE` and nothing in the
+  bar is ever drawn hovered: not a close mark, a pill, a chip or the "+".
+  ferrispad-90 found it in review, and ferrispad-03 put the fix here,
+  since the dim close mark relies on the hover.
 - Colours come from the active theme, as today:
   - the active tab uses the editor background and chrome text;
   - inactive tabs use the theme's inactive-tab background and dim text;
@@ -152,8 +157,12 @@ Today `TAB_BAR_HEIGHT` is 32.
     layout stays pure and its tests need no display.
   - Drawing: every tab starts 1 px below the bar's top (active and inactive
     alike). The close mark is a thin 10 px `×` in the dim text colour; it
-    takes the text colour while its tab is hovered. Its click box is 14 px,
-    centred on it. Chips are as tall as the bar, with 4 px top corners and
+    takes the tab's text colour while the pointer is on its tab (on the
+    active tab that is the bright text; an inactive tab's text is already
+    dim). Its click box is 14 px, centred on it. On the mark itself, a hover
+    square is drawn 2 px around it, clear of the label.
+  - `handle_tab_bar` accepts `Event::Enter`, so the bar gets `Event::Move`
+    and its hover works at all (see In scope). Chips are as tall as the bar, with 4 px top corners and
     bold 11 px text. The pill is 21 px tall, 4 px above the bottom, fully
     rounded. The "+" is a 20 px ring in the new theme-relative
     `ThemeColors::border` (one step from the editor background, like the
@@ -162,6 +171,12 @@ Today `TAB_BAR_HEIGHT` is 32.
     Before, `draw_text2` read `@` in a group name as a symbol.
 - `src/ui/tree_panel.rs`: the header height is `TAB_BAR_HEIGHT`, as its
   comment always said, so the tree header and the tab bar still line up.
+- A main-thread check, `tab_bar_accepts_the_pointer` (`tab_bar.rs`
+  `main_thread_checks`, registered in `tests/fltk_main_thread.rs`): the
+  bar's widget must accept `Event::Enter`. Red first, on the branch before
+  the fix:
+  `the tab bar refuses FL_ENTER, so FLTK never sends it FL_MOVE` (saved in
+  `~/Code/personal/ferrispad-wt/T0127.saved/red-T0127-hover.txt`).
 - Ten new unit tests in `tab_bar.rs`:
   - `bar_is_as_tall_as_the_mock`;
   - `a_tab_is_as_wide_as_its_label_and_close_mark`;
@@ -176,7 +191,9 @@ Today `TAB_BAR_HEIGHT` is 32.
 - Scenarios:
   - `docs/pr/scenarios/tab-bar-mock.sh` rebuilds the mock's bar from a
     saved session (`core` 6 and `plugins` 3 collapsed, `ui` orange and
-    expanded), with `fixtures/editor.rs` holding the mock's code;
+    expanded), with `fixtures/editor.rs` holding the mock's code. Its last
+    three shots hover the active tab's close mark, the active tab, and the
+    "+";
   - `docs/pr/scenarios/tab-bar-many.sh` opens every text fixture, for the
     fit, the ellipsis (`--size 900x300`) and scrolling (`--size 420x300`).
 
@@ -219,15 +236,20 @@ starts 2 px further left than in the mock.
 Every shot was read edge by edge: nothing is clipped and nothing
 overlaps. The tree header and the tab bar line up at 29 px.
 
-Pending user, on the real desktop:
-- **the close mark's hover**: under Xvfb a pointer over a tab gets no
-  hover on master either, so the shots cannot show it;
-- **the diff tab**: it needs an MCP review, which no scenario drives. It
-  uses the same tab shape and close mark.
+The hover shots (`tab-bar-mock.sh`, master vs branch, light and dark)
+show no hover at all on master. On the branch they show:
+- the square behind the active tab's close mark, 2 px clear of the label;
+- the mark in the tab's text colour while the pointer is on the tab;
+- the "+" filled and its sign bright.
 
-Gates: `scripts/gates.sh` green on the branch, saved in
-`~/Code/personal/ferrispad-wt/T0127.saved/gates-T0127.txt`: lib 728
-passed (1 ignored), every integration binary ok.
+Pending user, on the real desktop: **the diff tab**. It needs an MCP
+review, which no scenario drives. It uses the same tab shape and close
+mark.
+
+Gates: `scripts/gates.sh` green on the branch, with the hover fix, saved
+in `~/Code/personal/ferrispad-wt/T0127.saved/gates-T0127-hover.txt`: lib
+728 passed (1 ignored), `tab_bar_accepts_the_pointer` ok, every
+integration binary ok.
 
 ## Acceptance criteria
 

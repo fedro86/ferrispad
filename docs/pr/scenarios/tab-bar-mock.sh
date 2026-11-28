@@ -5,7 +5,8 @@
 # Groups come from a saved session: this file writes the session and its
 # files into the run's throwaway data and files dirs at source time, and
 # restores it with "session_restore": "SavedFiles". Only fixtures/editor.rs
-# is shown; the other files are one-line placeholders.
+# is shown; the other files are one-line placeholders. The last three shots
+# hover the active tab's close mark, the active tab and the "+".
 
 SETTINGS_EXTRA='"session_restore": "SavedFiles"'
 
@@ -48,4 +49,23 @@ scenario() {
   point 600 400
   wait_idle
   shot tab-bar
+  # Hover (T0127). Each spot is pointed at twice: FLTK's first event there
+  # is the Enter, the second a Move, which draws the hover. Positions are
+  # the branch's layout (the bar is under the 30 px menu bar).
+  # The close mark of editor.rs (x 195-263): its box is x 246-259.
+  point 252 45
+  point 253 45
+  wait_idle
+  shot hover-close
+  # The label of editor.rs, the active tab: its dim close mark turns to
+  # the tab's text colour.
+  point 219 45
+  point 220 45
+  wait_idle
+  shot hover-tab
+  # The "+" ring, 8 px from the right edge.
+  point "$((win_w - 19))" 47
+  point "$((win_w - 18))" 47
+  wait_idle
+  shot hover-plus
 }

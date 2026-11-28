@@ -45,10 +45,14 @@ const CLOSE_GAP: i32 = 4;
 const CLOSE_FONT_SIZE: i32 = 10;
 /// The close mark's baseline, from the bar's top.
 const CLOSE_BASELINE: i32 = 18;
-/// The square that takes the close click and shows its hover, centred on
-/// the mark.
+/// The square that takes the close click, centred on the mark.
 const CLOSE_BOX: i32 = 14;
 const CLOSE_BOX_TOP: i32 = 8;
+/// The hover square drawn behind the mark: 2 px around it, rows 10-18 of
+/// the bar, so it stays clear of the label 4 px to its left.
+const CLOSE_HOVER_PAD: i32 = 2;
+const CLOSE_HOVER_TOP: i32 = 10;
+const CLOSE_HOVER_HEIGHT: i32 = 9;
 
 /// The group colour under a grouped tab, inside it (`border-b-[3px]`).
 const GROUP_UNDERLINE: i32 = 3;
@@ -1082,12 +1086,14 @@ fn draw_tab_title(label: &str, tx: i32, wy: i32, tab_width: i32, color: Color) {
 /// Draw a tab's close mark, right after the label's room: the hover square
 /// when `hover_bg` is set, then the thin `×` in `color`.
 fn draw_close_button(tx: i32, wy: i32, tab_width: i32, hover_bg: Option<Color>, color: Color) {
+    let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, CLOSE_FONT_SIZE);
+    let mark_x = tx + tab_width - TAB_H_PADDING - close_w;
     if let Some(bg) = hover_bg {
         draw_rounded_rect(
-            close_box_x(tx, tab_width),
-            wy + CLOSE_BOX_TOP,
-            CLOSE_BOX,
-            CLOSE_BOX,
+            mark_x - CLOSE_HOVER_PAD,
+            wy + CLOSE_HOVER_TOP,
+            close_w + 2 * CLOSE_HOVER_PAD,
+            CLOSE_HOVER_HEIGHT,
             TAB_CORNER_RADIUS,
             bg,
         );
@@ -1095,12 +1101,7 @@ fn draw_close_button(tx: i32, wy: i32, tab_width: i32, hover_bg: Option<Color>, 
 
     draw::set_draw_color(color);
     draw::set_font(Font::Helvetica, CLOSE_FONT_SIZE);
-    let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, CLOSE_FONT_SIZE);
-    draw::draw_text(
-        CLOSE_GLYPH,
-        tx + tab_width - TAB_H_PADDING - close_w,
-        wy + CLOSE_BASELINE,
-    );
+    draw::draw_text(CLOSE_GLYPH, mark_x, wy + CLOSE_BASELINE);
 }
 
 /// Draw a scroll arrow button. A disabled arrow is drawn faded and never
@@ -1924,6 +1925,9 @@ fn handle_tab_bar(wid: &mut Widget, event: Event, state: &Rc<RefCell<TabBarState
             }
             false
         }
+        // Accept the pointer: FLTK sends FL_MOVE only to a widget that took
+        // FL_ENTER, and Move is what draws the hover (T0127).
+        Event::Enter => true,
         Event::Move => {
             let mut st = state.borrow_mut();
             let mx = fltk::app::event_x() - wid.x();
@@ -1958,6 +1962,30 @@ fn handle_tab_bar(wid: &mut Widget, event: Event, state: &Rc<RefCell<TabBarState
             false
         }
         _ => false,
+    }
+}
+
+/// Checks that build the tab bar's FLTK widget, so they must run on the
+/// process main thread. Called by `tests/fltk_main_thread.rs` (T0089); not
+/// part of the public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use fltk::window::Window;
+
+    /// T0127: the bar takes the pointer. FLTK sends `FL_MOVE` only to a
+    /// widget that accepted `FL_ENTER` (`Fl_Group::handle` makes it the
+    /// `belowmouse` widget); one that refuses it never sees the pointer
+    /// move, so no tab, close mark, pill, chip or "+" is ever drawn hovered.
+    pub fn tab_bar_accepts_the_pointer() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let window = Window::new(0, 0, 400, TAB_BAR_HEIGHT, None);
+        let mut bar = TabBar::new(0, 0, 400, sender);
+        window.end();
+        assert!(
+            bar.widget.handle_event(Event::Enter),
+            "the tab bar refuses FL_ENTER, so FLTK never sends it FL_MOVE"
+        );
     }
 }
 
