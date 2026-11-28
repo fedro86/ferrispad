@@ -1,7 +1,7 @@
 ---
 id: T0123
 title: A written procedure for fixing security defects privately
-status: review
+status: done
 created: 2026-11-28
 severity: ~
 area: process
@@ -87,6 +87,12 @@ including one that starts after a session reset.
 - `.claude/CLAUDE.md`: one line in the list of binding rules.
   `.claude/rules/work-sequence.md`: one bullet under *GitHub issue tracking*.
 
+## User verification
+
+- Approved by the user on 2026-11-28 (relayed by the orchestrator,
+  ferrispad-03).
+- Reviewer: ferrispad-90, APPROVE on b2592c2. CI green on b2592c2.
+
 ## Out of scope
 
 - Fixing any particular finding.
@@ -112,12 +118,12 @@ Documentation and rules only: no Rust changes, so no new cargo test.
 
 ## Acceptance criteria
 
-- [ ] `.claude/rules/security-fixes.md` covers triage, the private workspace,
+- [x] `.claude/rules/security-fixes.md` covers triage, the private workspace,
       the work loop, disclosure and the "never" list.
-- [ ] The rule names no current finding and gives no exploit detail.
-- [ ] `CLAUDE.md` and `work-sequence.md` point to it.
-- [ ] `docs/internal/security/` is confirmed gitignored.
-- [ ] The gates pass.
+- [x] The rule names no current finding and gives no exploit detail.
+- [x] `CLAUDE.md` and `work-sequence.md` point to it.
+- [x] `docs/internal/security/` is confirmed gitignored.
+- [x] The gates pass.
 
 ## Affected files
 
