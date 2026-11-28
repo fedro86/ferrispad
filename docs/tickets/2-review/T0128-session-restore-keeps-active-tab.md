@@ -127,6 +127,17 @@ put back on both paths) fails the check with `left: c.txt`,
 the T0101 merge appends foreign entries, so it does not shift the index.
 The save-side note below checks out.
 
+### Delta review (ferrispad-90, on 11e26ec): **APPROVE**
+
+A red probe (the old index put back) fails `save_keeps_the_active_document`
+with `left: b.txt`, `right: a.txt`. Gates green (lib 719). Checked: opening
+a file keeps a modified Untitled tab (FileController closes only a lone,
+clean, empty one), quit saves the session after "Quit Without Saving", and
+`merge_and_persist` appends foreign entries after ours, so the index stays
+valid. Nits: the tie key `tab > active` is redundant (`min_by_key` keeps
+the first minimum) and stays as documentation; the manual steps now name
+the throwaway directories.
+
 ## Out of scope
 
 - The order of the tabs and tab groups, cursor and scroll positions.
@@ -141,10 +152,13 @@ The save-side note below checks out.
    it fails with `left: "c.txt"`, `right: "a.txt"` (see What was done).
    `save_keeps_the_active_document` passes too; before the save-side fix
    it failed with `left: "b.txt"`, `right: "a.txt"`.
-2. Manual: open `a.txt`, `b.txt` and `c.txt` with session restore on, click
+2. Manual, with throwaway `XDG_CONFIG_HOME` and `XDG_DATA_HOME` (as in
+   the PR page's end-to-end steps): open `a.txt`, `b.txt` and `c.txt` with
+   session restore on, click
    the `a.txt` tab, quit, and start FerrisPad again. `a.txt` is active, and
    the status bar shows its path. On master, `c.txt` is active.
-3. Manual, the save side, with session restore set to "Saved files": start
+3. Manual, the save side, in the same throwaway directories, with session
+   restore set to "Saved files": start
    with no file, type `draft` in the Untitled tab, open `a.txt` and
    `b.txt` (File → Open), click `a.txt`, quit with "Quit Without Saving",
    and start again. `a.txt` is active. On master, and before the save-side

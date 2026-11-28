@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0128</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +502 / −24</span>
+    <span class="chip"><strong>6</strong> files · +516 / −24</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/261">PR #261 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/260">issue #260</a></span>
@@ -112,8 +112,10 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">86d6f3c</code></td>
       <td>Docs only: ferrispad-90's APPROVE on <code class="sha">c8299ef</code>, and one more thing seen in the montages.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">11e26ec</code></td>
       <td>The save side, added to the scope by the orchestrator: <code>session_documents</code> split out of <code>save_session</code>, the saved index, its red test and a unit test, the ticket and this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: ferrispad-90's APPROVE of the save side on <code class="sha">11e26ec</code>; the ticket's manual steps name the throwaway directories.</td></tr>
   </table>
   </div>
 </section>
@@ -167,7 +169,7 @@ test restore_keeps_the_active_document ... FAILED</pre>
   left: "b.txt"
  right: "a.txt"
 test save_keeps_the_active_document ... FAILED</pre>
-  <div class="why"><strong>Why the nearest kept tab.</strong> The orchestrator's rule; the earlier tab on a tie is the implementer's choice, for the reviewer to overturn. When the active tab is an untitled one that "Saved files" drops, the restart opens next to where the user was, not on the first or the last tab.</div>
+  <div class="why"><strong>Why the nearest kept tab.</strong> The orchestrator's rule; the earlier tab on a tie is the implementer's choice, kept by the reviewer. When the active tab is an untitled one that "Saved files" drops, the restart opens next to where the user was, not on the first or the last tab.</div>
   <h3>How to test T0128</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (or, from the VSCode terminal, <code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>)
