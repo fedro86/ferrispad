@@ -29,6 +29,7 @@ use ferris_pad::app::domain::document::main_thread_checks as document;
 use ferris_pad::ui::dialogs::main_thread_checks as dialogs;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
+use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree;
 
 const CHECKS: &[(&str, fn())] = &[
@@ -84,6 +85,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "tree_expanders_read_on_every_theme",
         tree::tree_expanders_read_on_every_theme,
+    ),
+    (
+        "tab_bar_accepts_the_pointer",
+        tab_bar::tab_bar_accepts_the_pointer,
     ),
 ];
 

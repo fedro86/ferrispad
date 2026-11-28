@@ -15,26 +15,85 @@ use super::color::ThemeRgb;
 use super::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg};
 use crate::app::{Document, DocumentId, GroupColor, GroupId, Message, TabGroup};
 
-pub const TAB_BAR_HEIGHT: i32 = 32;
+// The geometry follows the editor mock on ferrispad.com (T0127), whose
+// Tailwind classes are exact CSS pixels. Colours stay the theme's.
 
+/// Space between the menu bar and the bar's tallest item: the mock's bar
+/// sits right under its menu, which the user found too tight, so the bar
+/// keeps master's few pixels above its items. Items stay bottom-aligned.
+const BAR_TOP_GAP: i32 = 4;
+/// The mock's bar: as tall as its tallest item, a collapsed group chip.
+const ITEMS_HEIGHT: i32 = 29;
+/// The whole bar: the top gap, then the mock's items.
+pub const TAB_BAR_HEIGHT: i32 = BAR_TOP_GAP + ITEMS_HEIGHT;
+
+/// Space before the first item (`pl-1`).
+const BAR_PAD_LEFT: i32 = 4;
+
+// Rows below are counted from the bar's top, gap included.
+
+/// A tab starts 1 px below the items' top and reaches the bar's bottom:
+/// 4 px of padding, the 16.5 px line and the 3 px group underline (`py-1`).
+const TAB_TOP: i32 = BAR_TOP_GAP + 1;
+/// Horizontal padding inside a tab (`px-2`).
+const TAB_H_PADDING: i32 = 8;
+/// Top corners of a tab (`rounded-t-sm`).
+const TAB_CORNER_RADIUS: i32 = 2;
+/// Between two tabs or chips (`ml-0.5`).
+const TAB_GAP: i32 = 2;
+const TAB_FONT_SIZE: i32 = 11;
+/// The tab label's baseline, from the bar's top.
+const TAB_BASELINE: i32 = BAR_TOP_GAP + 17;
+/// The floor a tab shrinks to before the bar scrolls.
 const MIN_TAB_WIDTH: i32 = 60;
-const MAX_TAB_WIDTH: i32 = 200;
-const CLOSE_BTN_SIZE: i32 = 14;
-const CLOSE_BTN_MARGIN: i32 = 6;
-const TAB_H_PADDING: i32 = 10;
-const CORNER_RADIUS: i32 = 6;
-const TAB_GAP: i32 = 1;
-const PLUS_BTN_WIDTH: i32 = 28;
-const PLUS_BTN_MARGIN: i32 = 4;
+
+/// The close mark: a 10 px `×`, 4 px after the label (`ml-1`).
+const CLOSE_GLYPH: &str = "\u{00d7}";
+const CLOSE_GAP: i32 = 4;
+const CLOSE_FONT_SIZE: i32 = 10;
+/// The close mark's baseline, from the bar's top.
+const CLOSE_BASELINE: i32 = BAR_TOP_GAP + 18;
+/// The square that takes the close click, centred on the mark.
+const CLOSE_BOX: i32 = 14;
+const CLOSE_BOX_TOP: i32 = BAR_TOP_GAP + 8;
+/// The hover square drawn behind the mark: 2 px around it, rows 10-18 of
+/// the bar, so it stays clear of the label 4 px to its left.
+const CLOSE_HOVER_PAD: i32 = 2;
+const CLOSE_HOVER_TOP: i32 = BAR_TOP_GAP + 10;
+const CLOSE_HOVER_HEIGHT: i32 = 9;
+
+/// The group colour under a grouped tab, inside it (`border-b-[3px]`).
+const GROUP_UNDERLINE: i32 = 3;
+/// Group chips and pills: 11 px bold white text.
+const GROUP_FONT_SIZE: i32 = 11;
+/// Horizontal padding of a chip or pill (`px-3`).
+const CHIP_H_PADDING: i32 = 12;
+/// Top corners of a collapsed group chip (`rounded-t`); the chip is as tall
+/// as the bar.
+const CHIP_CORNER_RADIUS: i32 = 4;
+/// The baseline of chip and pill text, from the bar's top.
+const CHIP_BASELINE: i32 = BAR_TOP_GAP + 18;
+/// An expanded group's pill: 4 px from its neighbours (`ml-1`), 21 px tall,
+/// 4 px above the bar's bottom (`mb-1`), fully rounded (`rounded-lg`).
+const PILL_GAP: i32 = 4;
+const PILL_HEIGHT: i32 = 21;
+const PILL_BOTTOM_GAP: i32 = 4;
+const PILL_CORNER_RADIUS: i32 = 8;
+/// Unnamed groups show a dot instead of a name.
+const GROUP_DOT_RADIUS: i32 = 5;
+const GROUP_DOT_GAP: i32 = 4;
+
+/// The new-tab button: a 20 px circle, 8 px from the right edge (`mr-2`) and
+/// 2 px above the bottom (`mb-0.5`), with a 12 px bold `+`.
+const PLUS_SIZE: i32 = 20;
+const PLUS_RIGHT_GAP: i32 = 8;
+const PLUS_BOTTOM_GAP: i32 = 2;
+/// The least space between the last item and the button.
+const PLUS_LEFT_GAP: i32 = 8;
+const PLUS_FONT_SIZE: i32 = 12;
 
 const SCROLL_ARROW_WIDTH: i32 = 24;
 const SCROLL_ARROW_MARGIN: i32 = 6;
-
-const GROUP_LABEL_H_PAD: i32 = 8;
-const GROUP_LABEL_GAP: i32 = 4;
-const GROUP_UNDERLINE: i32 = 2;
-const COLLAPSED_CHIP_MIN_W: i32 = 50;
-const GROUP_DOT_RADIUS: i32 = 5;
 
 struct TabInfo {
     id: DocumentId,
@@ -158,6 +217,8 @@ struct TabBarState {
     visible_items: usize,
     /// Raw pointer to a pre-created MenuButton for context menus (Wayland-friendly)
     ctx_menu_ptr: fltk::app::WidgetPtr,
+    /// Text measure used by the layout (FLTK's, or a fake in tests)
+    measure: Measure,
 }
 
 pub struct TabBar {
@@ -191,6 +252,7 @@ impl TabBar {
             total_items: 0,
             visible_items: 0,
             ctx_menu_ptr,
+            measure: fltk_measure,
         }));
 
         let mut widget = Widget::new(x, y, w, TAB_BAR_HEIGHT, None);
@@ -424,49 +486,142 @@ impl TabBar {
 
 // --- Layout computation ---
 
-fn group_label_width(name: &str) -> i32 {
-    if name.is_empty() {
-        // Just a colored dot
-        GROUP_DOT_RADIUS * 2 + GROUP_LABEL_H_PAD * 2
+/// Width in px of `text` drawn in `font` at `size`. The layout takes it as a
+/// function, so it stays pure: unit tests pass a fake that needs no display.
+type Measure = fn(&str, Font, i32) -> i32;
+
+/// The real measure: FLTK's width of the text, as `draw::draw_text` draws it
+/// (no `@` symbols).
+fn fltk_measure(text: &str, font: Font, size: i32) -> i32 {
+    draw::set_font(font, size);
+    draw::width(text).ceil() as i32
+}
+
+/// The label a tab draws: its name, after a dot when it has unsaved changes.
+fn tab_label(tab: &TabInfo) -> String {
+    if tab.is_dirty {
+        format!("\u{25cf} {}", tab.display_name)
     } else {
-        draw::set_font(Font::Helvetica, 11);
-        let (tw, _) = draw::measure(name, true);
-        tw + GROUP_LABEL_H_PAD * 2
+        tab.display_name.clone()
     }
 }
 
-fn collapsed_chip_width(name: &str, count: usize) -> i32 {
-    let label = if name.is_empty() {
+/// A tab's own width: its label and close mark, with the mock's padding.
+fn natural_tab_width(label: &str, measure: Measure) -> i32 {
+    let label_w = measure(label, Font::Helvetica, TAB_FONT_SIZE);
+    let close_w = measure(CLOSE_GLYPH, Font::Helvetica, CLOSE_FONT_SIZE);
+    TAB_H_PADDING + label_w + CLOSE_GAP + close_w + TAB_H_PADDING
+}
+
+/// The expanded group's pill: its name, or a dot for an unnamed group.
+fn group_label_width(name: &str, measure: Measure) -> i32 {
+    let inner = if name.is_empty() {
+        GROUP_DOT_RADIUS * 2
+    } else {
+        measure(name, Font::HelveticaBold, GROUP_FONT_SIZE)
+    };
+    inner + CHIP_H_PADDING * 2
+}
+
+/// The collapsed group's chip text: "name (count)", or "(count)" after a dot.
+fn collapsed_chip_text(name: &str, count: usize) -> String {
+    if name.is_empty() {
         format!("({count})")
     } else {
         format!("{name} ({count})")
-    };
-    draw::set_font(Font::Helvetica, 11);
-    let (tw, _) = draw::measure(&label, true);
-    (tw + GROUP_LABEL_H_PAD * 2 + GROUP_DOT_RADIUS * 2 + 4).max(COLLAPSED_CHIP_MIN_W)
+    }
 }
 
-/// Represents a scrollable item (tab or collapsed group chip) for overflow calculation
+fn collapsed_chip_width(name: &str, count: usize, measure: Measure) -> i32 {
+    let text_w = measure(
+        &collapsed_chip_text(name, count),
+        Font::HelveticaBold,
+        GROUP_FONT_SIZE,
+    );
+    let dot = if name.is_empty() {
+        GROUP_DOT_RADIUS * 2 + GROUP_DOT_GAP
+    } else {
+        0
+    };
+    CHIP_H_PADDING * 2 + dot + text_w
+}
+
+/// The widest a tab may be so that every tab, at `min(own width, cap)`,
+/// fits in `budget` px. `i32::MAX` when they all fit at their own width.
+/// Narrow tabs keep their width; only the widest ones give some up.
+fn fit_cap(naturals: &[i32], budget: i32) -> i32 {
+    let mut sorted = naturals.to_vec();
+    sorted.sort_unstable();
+    let mut remaining = budget;
+    for (k, width) in sorted.iter().enumerate() {
+        let share = remaining / (sorted.len() - k) as i32;
+        if *width > share {
+            return share;
+        }
+        remaining -= width;
+    }
+    i32::MAX
+}
+
+/// A scrollable item (tab or collapsed group chip) for overflow calculation
 #[derive(Clone)]
 struct ScrollableItem {
     layout_item: LayoutItem,
-    /// Width needed for this item (tab width or chip width)
+    /// A tab's own width (fit to its label), or the chip's width
     width: i32,
     /// Whether this is a tab (true) or collapsed chip (false)
     is_tab: bool,
-    /// Group label that precedes this item (if any)
+    /// The expanded group's pill that precedes this tab (if any)
     group_label: Option<LayoutItem>,
-    /// Width of the group label (if any)
+    /// Width of the pill (0 without one)
     group_label_width: i32,
+}
+
+impl ScrollableItem {
+    /// Space before the item when another item precedes it: the mock puts
+    /// 4 px before a pill and 2 px between tabs and chips.
+    fn lead(&self) -> i32 {
+        if self.group_label.is_some() {
+            PILL_GAP
+        } else {
+            TAB_GAP
+        }
+    }
+
+    /// The item's fixed width: everything but a tab's own body (its pill and
+    /// the gap after it, or a chip's whole width).
+    fn fixed_width(&self) -> i32 {
+        let pill = if self.group_label.is_some() {
+            self.group_label_width + PILL_GAP
+        } else {
+            0
+        };
+        if self.is_tab { pill } else { pill + self.width }
+    }
+}
+
+/// Fixed width of a run of items: their pills, chips and the gaps between
+/// them (the first item's lead is not counted).
+fn fixed_run_width(items: &[ScrollableItem]) -> i32 {
+    items
+        .iter()
+        .enumerate()
+        .map(|(k, item)| item.fixed_width() + if k > 0 { item.lead() } else { 0 })
+        .sum()
+}
+
+/// Own widths of the tabs in a run.
+fn tab_naturals(items: &[ScrollableItem]) -> Vec<i32> {
+    items.iter().filter(|i| i.is_tab).map(|i| i.width).collect()
 }
 
 fn compute_layout(st: &mut TabBarState) {
     st.layout.clear();
     let widget_w = st.widget_w;
+    let measure = st.measure;
 
     if st.tabs.is_empty() {
-        st.layout
-            .push(LayoutItem::PlusButton { x: PLUS_BTN_MARGIN });
+        st.layout.push(LayoutItem::PlusButton { x: BAR_PAD_LEFT });
         st.total_items = 0;
         st.visible_items = 0;
         st.scroll_offset = 0;
@@ -496,7 +651,7 @@ fn compute_layout(st: &mut TabBarState) {
                         .iter()
                         .take_while(|t| t.group_id == Some(gid))
                         .count();
-                    let cw = collapsed_chip_width(&ginfo.name, count);
+                    let cw = collapsed_chip_width(&ginfo.name, count, measure);
                     scrollable_items.push(ScrollableItem {
                         layout_item: LayoutItem::CollapsedChip {
                             group_id: gid,
@@ -515,25 +670,25 @@ fn compute_layout(st: &mut TabBarState) {
                     continue;
                 } else {
                     // Group label precedes the first tab of this group
-                    let lw = group_label_width(&ginfo.name);
+                    let lw = group_label_width(&ginfo.name, measure);
                     grp_label = Some(LayoutItem::GroupLabel {
                         group_id: gid,
                         x: 0,
                         width: lw,
                     });
-                    grp_label_w = lw + GROUP_LABEL_GAP;
+                    grp_label_w = lw;
                 }
             }
         }
 
-        // Tab is a scrollable item
+        // Tab is a scrollable item, as wide as its label
         scrollable_items.push(ScrollableItem {
             layout_item: LayoutItem::Tab {
                 index: i,
                 x: 0,
                 width: 0,
             },
-            width: 0, // Will be computed later
+            width: natural_tab_width(&tab_label(&st.tabs[i]), measure),
             is_tab: true,
             group_label: grp_label,
             group_label_width: grp_label_w,
@@ -543,49 +698,35 @@ fn compute_layout(st: &mut TabBarState) {
 
     st.total_items = scrollable_items.len();
 
-    // Calculate space needed for diff tab (if present)
-    let diff_tab_width = if let Some(ref dt) = st.diff_tab {
-        draw::set_font(Font::Helvetica, 12);
-        let (tw, _) = draw::measure(&dt.title, true);
-        // Tab width = text + padding + close button, clamped to tab range
-        (tw + TAB_H_PADDING * 2 + CLOSE_BTN_MARGIN + CLOSE_BTN_SIZE)
-            .clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
-    } else {
-        0
-    };
+    // The diff tab (if present) sits before the + button, at its own width.
+    let diff_tab_width = st
+        .diff_tab
+        .as_ref()
+        .map_or(0, |dt| natural_tab_width(&dt.title, measure));
     let diff_tab_space = if diff_tab_width > 0 {
         diff_tab_width + TAB_GAP
     } else {
         0
     };
 
-    // Calculate space needed for plus button
-    let plus_btn_space = PLUS_BTN_WIDTH + PLUS_BTN_MARGIN * 2 + diff_tab_space;
+    // Space kept on the right for the + button (and the diff tab)
+    let plus_btn_space = PLUS_LEFT_GAP + PLUS_SIZE + PLUS_RIGHT_GAP + diff_tab_space;
 
-    // Check if we need scroll arrows
-    // First, compute minimum width needed for all items at MIN_TAB_WIDTH
-    let min_total_width: i32 = scrollable_items
-        .iter()
-        .map(|item| {
-            if item.is_tab {
-                item.group_label_width + MIN_TAB_WIDTH + TAB_GAP
-            } else {
-                item.width + TAB_GAP
-            }
-        })
-        .sum::<i32>()
-        + plus_btn_space;
+    // Scroll when the tabs do not fit even at the floor width
+    let floor_width = fixed_run_width(&scrollable_items)
+        + tab_naturals(&scrollable_items)
+            .iter()
+            .map(|w| (*w).min(MIN_TAB_WIDTH))
+            .sum::<i32>();
+    let needs_scroll = BAR_PAD_LEFT + floor_width + plus_btn_space > widget_w;
 
-    let needs_scroll = min_total_width > widget_w;
-
-    // Reserve space for arrows if needed
-    // Left arrow: margin + width + margin (gap to tabs)
-    // Right arrow: margin + width + margin (gap to plus button)
-    let arrow_space = if needs_scroll {
-        (SCROLL_ARROW_MARGIN + SCROLL_ARROW_WIDTH + SCROLL_ARROW_MARGIN) * 2
+    let arrow_slot = SCROLL_ARROW_MARGIN + SCROLL_ARROW_WIDTH + SCROLL_ARROW_MARGIN;
+    let start_x = if needs_scroll {
+        arrow_slot
     } else {
-        0
+        BAR_PAD_LEFT
     };
+    let right_arrow_space = if needs_scroll { arrow_slot } else { 0 };
 
     // Clamp scroll_offset to valid range
     // If scrolling is no longer needed, reset to 0 to show all tabs
@@ -595,87 +736,46 @@ fn compute_layout(st: &mut TabBarState) {
         st.scroll_offset = scrollable_items.len().saturating_sub(1);
     }
 
-    // Calculate available width for tabs (excluding arrows and plus button)
-    let available_for_tabs = widget_w - arrow_space - plus_btn_space;
+    // Width available for the items (between the arrows and the + button)
+    let available = widget_w - start_x - right_arrow_space - plus_btn_space;
 
-    // Compute tab width and visible count
-    let (tab_width, visible_count) = if !needs_scroll {
-        // No scrolling needed - all items will be shown, calculate tab width to fit them all
-        let total_tabs: i32 = scrollable_items.iter().filter(|i| i.is_tab).count() as i32;
-        let fixed_width: i32 = scrollable_items
-            .iter()
-            .map(|item| {
-                if item.is_tab {
-                    item.group_label_width + TAB_GAP
-                } else {
-                    item.width + TAB_GAP
-                }
-            })
-            .sum();
-
-        let tw = if total_tabs > 0 {
-            let available_for_tab_bodies = available_for_tabs - fixed_width;
-            (available_for_tab_bodies / total_tabs).clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
-        } else {
-            MAX_TAB_WIDTH
-        };
-        (tw, scrollable_items.len())
+    // The cap on a tab's width: every tab fits at min(own, cap), the
+    // widest tabs giving up width first. When scrolling, the cap is for
+    // the run from scroll_offset, and never below the floor.
+    let run = &scrollable_items[st.scroll_offset..];
+    let cap = fit_cap(&tab_naturals(run), available - fixed_run_width(run));
+    let cap = if needs_scroll {
+        cap.max(MIN_TAB_WIDTH)
     } else {
-        // Scrolling needed - calculate how many items fit starting from scroll_offset
-        // First, estimate tab width based on visible range
-        let visible_tabs_in_range: i32 = scrollable_items
-            .iter()
-            .skip(st.scroll_offset)
-            .filter(|i| i.is_tab)
-            .count() as i32;
-        let fixed_in_range: i32 = scrollable_items
-            .iter()
-            .skip(st.scroll_offset)
-            .map(|item| {
-                if item.is_tab {
-                    item.group_label_width
-                } else {
-                    item.width + TAB_GAP
-                }
-            })
-            .sum();
-
-        let tw = if visible_tabs_in_range > 0 {
-            let available_for_tab_bodies =
-                available_for_tabs - fixed_in_range - (visible_tabs_in_range - 1).max(0) * TAB_GAP;
-            (available_for_tab_bodies / visible_tabs_in_range).clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+        cap
+    };
+    let width_of = |item: &ScrollableItem| {
+        if item.is_tab {
+            item.width.min(cap)
         } else {
-            MAX_TAB_WIDTH
-        };
+            item.width
+        }
+    };
 
-        // Now determine how many items actually fit
+    // How many items of the run fit (at least one)
+    let visible_count = if needs_scroll {
         let mut count = 0;
-        let mut used_width = 0;
-        for item in scrollable_items.iter().skip(st.scroll_offset) {
-            let item_width = if item.is_tab {
-                item.group_label_width + tw + TAB_GAP
-            } else {
-                item.width + TAB_GAP
-            };
-
-            if used_width + item_width > available_for_tabs && count > 0 {
+        let mut used = 0;
+        for (k, item) in run.iter().enumerate() {
+            let lead = if k > 0 { item.lead() } else { 0 };
+            let item_w = lead + item.fixed_width() + if item.is_tab { width_of(item) } else { 0 };
+            if used + item_w > available && count > 0 {
                 break;
             }
-            used_width += item_width;
+            used += item_w;
             count += 1;
         }
-        (tw, count)
+        count
+    } else {
+        scrollable_items.len()
     };
 
     st.visible_items = visible_count;
-
-    // Build final layout
-    // When scrolling: left margin + arrow width + right margin (gap to first tab)
-    let mut cursor_x = if needs_scroll {
-        SCROLL_ARROW_MARGIN + SCROLL_ARROW_WIDTH + SCROLL_ARROW_MARGIN
-    } else {
-        0
-    };
 
     // Add scroll left arrow if needed
     if needs_scroll {
@@ -686,38 +786,42 @@ fn compute_layout(st: &mut TabBarState) {
     }
 
     // Add visible items
-    for item in scrollable_items
+    let mut cursor_x = start_x;
+    for (k, item) in scrollable_items
         .iter()
         .skip(st.scroll_offset)
         .take(visible_count)
+        .enumerate()
     {
+        if k > 0 {
+            cursor_x += item.lead();
+        }
+
         // Add group label if present
-        if let Some(ref label) = item.group_label
-            && let LayoutItem::GroupLabel {
-                group_id, width, ..
-            } = label
+        if let Some(LayoutItem::GroupLabel {
+            group_id, width, ..
+        }) = &item.group_label
         {
             st.layout.push(LayoutItem::GroupLabel {
                 group_id: *group_id,
                 x: cursor_x,
                 width: *width,
             });
-            cursor_x += *width + GROUP_LABEL_GAP;
+            cursor_x += *width + PILL_GAP;
         }
 
         // Add the item itself
+        let width = width_of(item);
         match &item.layout_item {
             LayoutItem::Tab { index, .. } => {
                 st.layout.push(LayoutItem::Tab {
                     index: *index,
                     x: cursor_x,
-                    width: tab_width,
+                    width,
                 });
-                cursor_x += tab_width + TAB_GAP;
             }
             LayoutItem::CollapsedChip {
                 group_id,
-                width,
                 count,
                 name,
                 color,
@@ -726,21 +830,20 @@ fn compute_layout(st: &mut TabBarState) {
                 st.layout.push(LayoutItem::CollapsedChip {
                     group_id: *group_id,
                     x: cursor_x,
-                    width: *width,
+                    width,
                     count: *count,
                     name: name.clone(),
                     color: *color,
                 });
-                cursor_x += *width + TAB_GAP;
             }
             _ => {}
         }
+        cursor_x += width;
     }
 
     // Add scroll right arrow if needed - anchored to the right side
     if needs_scroll {
         let can_scroll_right = st.scroll_offset + visible_count < scrollable_items.len();
-        // Right arrow position: widget_w - plus_btn_space - arrow_width - margin
         let right_arrow_x = widget_w - plus_btn_space - SCROLL_ARROW_WIDTH - SCROLL_ARROW_MARGIN;
         st.layout.push(LayoutItem::ScrollRight {
             x: right_arrow_x,
@@ -750,7 +853,7 @@ fn compute_layout(st: &mut TabBarState) {
 
     // Diff tab (if present) anchored before plus button
     if diff_tab_width > 0 {
-        let diff_x = widget_w - PLUS_BTN_WIDTH - PLUS_BTN_MARGIN * 2 - diff_tab_width;
+        let diff_x = widget_w - PLUS_RIGHT_GAP - PLUS_SIZE - PLUS_LEFT_GAP - diff_tab_width;
         st.layout.push(LayoutItem::DiffTab {
             x: diff_x,
             width: diff_tab_width,
@@ -758,11 +861,24 @@ fn compute_layout(st: &mut TabBarState) {
     }
 
     // Plus button anchored to the right edge
-    let plus_x = widget_w - PLUS_BTN_WIDTH - PLUS_BTN_MARGIN;
+    let plus_x = widget_w - PLUS_SIZE - PLUS_RIGHT_GAP;
     st.layout.push(LayoutItem::PlusButton { x: plus_x });
 }
 
 // --- Hit-testing ---
+
+/// Left edge of a tab's close box, `x` and `width` being the tab's. The box
+/// sits where the mark is drawn: its centre is the mark's centre for a
+/// 6 px mark, and it covers a wider or narrower one too.
+fn close_box_x(x: i32, width: i32) -> i32 {
+    x + width - TAB_H_PADDING + 4 - CLOSE_BOX
+}
+
+fn in_close_box(x: i32, width: i32, wy: i32, mx: i32, my: i32) -> bool {
+    let bx = close_box_x(x, width);
+    let by = wy + CLOSE_BOX_TOP;
+    mx >= bx && mx < bx + CLOSE_BOX && my >= by && my < by + CLOSE_BOX
+}
 
 fn hit_test_layout(items: &[LayoutItem], wy: i32, mx: i32, my: i32) -> HitResult {
     if my < wy || my >= wy + TAB_BAR_HEIGHT {
@@ -773,16 +889,9 @@ fn hit_test_layout(items: &[LayoutItem], wy: i32, mx: i32, my: i32) -> HitResult
         match item {
             LayoutItem::Tab { index, x, width } => {
                 if mx >= *x && mx < *x + *width {
-                    // Check close button
-                    let close_x = *x + *width - CLOSE_BTN_MARGIN - CLOSE_BTN_SIZE;
-                    let close_y = wy + (TAB_BAR_HEIGHT - CLOSE_BTN_SIZE) / 2;
-                    let is_close = mx >= close_x
-                        && mx <= close_x + CLOSE_BTN_SIZE
-                        && my >= close_y
-                        && my <= close_y + CLOSE_BTN_SIZE;
                     return HitResult::Tab {
                         index: *index,
-                        is_close,
+                        is_close: in_close_box(*x, *width, wy, mx, my),
                     };
                 }
             }
@@ -800,17 +909,13 @@ fn hit_test_layout(items: &[LayoutItem], wy: i32, mx: i32, my: i32) -> HitResult
             }
             LayoutItem::DiffTab { x, width } => {
                 if mx >= *x && mx < *x + *width {
-                    let close_x = *x + *width - CLOSE_BTN_MARGIN - CLOSE_BTN_SIZE;
-                    let close_y = wy + (TAB_BAR_HEIGHT - CLOSE_BTN_SIZE) / 2;
-                    let is_close = mx >= close_x
-                        && mx <= close_x + CLOSE_BTN_SIZE
-                        && my >= close_y
-                        && my <= close_y + CLOSE_BTN_SIZE;
-                    return HitResult::DiffTab { is_close };
+                    return HitResult::DiffTab {
+                        is_close: in_close_box(*x, *width, wy, mx, my),
+                    };
                 }
             }
             LayoutItem::PlusButton { x } => {
-                if mx >= *x && mx < *x + PLUS_BTN_WIDTH {
+                if mx >= *x && mx < *x + PLUS_SIZE {
                     return HitResult::PlusButton;
                 }
             }
@@ -839,6 +944,9 @@ pub struct ThemeColors {
     pub active_text: Color,
     pub inactive_text: Color,
     pub close_hover_bg: Color,
+    /// The new-tab button's ring: a step from the editor background, like
+    /// the gutter (dark themes) or a shade darker (light themes).
+    pub border: Color,
 }
 
 /// Calculate tab bar colors based on the editor's syntax theme background.
@@ -879,6 +987,12 @@ pub fn theme_colors_from_bg(theme_bg: &ThemeRgb) -> ThemeColors {
         theme_bg.darken(0.78).to_fltk()
     };
 
+    let border = if is_dark {
+        theme_bg.lighten(0.07).to_fltk()
+    } else {
+        theme_bg.darken(0.77).to_fltk()
+    };
+
     ThemeColors {
         bar_bg,
         active_bg,
@@ -886,24 +1000,25 @@ pub fn theme_colors_from_bg(theme_bg: &ThemeRgb) -> ThemeColors {
         active_text,
         inactive_text,
         close_hover_bg,
+        border,
     }
 }
 
 // --- Truncation ---
 
-fn truncate_to_fit(text: &str, max_width: i32) -> String {
+/// `text` cut to `max_width` px at the tab font, with an ellipsis when it
+/// had to be cut.
+fn truncate_to_fit(text: &str, max_width: i32, measure: Measure) -> String {
     if max_width <= 0 {
         return String::new();
     }
-    draw::set_font(Font::Helvetica, 12);
-    let (tw, _) = draw::measure(text, true);
-    if tw <= max_width {
+    let width = |t: &str| measure(t, Font::Helvetica, TAB_FONT_SIZE);
+    if width(text) <= max_width {
         return text.to_string();
     }
 
     let ellipsis = "...";
-    let (ew, _) = draw::measure(ellipsis, true);
-    if ew >= max_width {
+    if width(ellipsis) >= max_width {
         return ellipsis.to_string();
     }
 
@@ -911,8 +1026,7 @@ fn truncate_to_fit(text: &str, max_width: i32) -> String {
     for len in (1..chars.len()).rev() {
         let candidate: String = chars[..len].iter().collect();
         let full = format!("{candidate}{ellipsis}");
-        let (fw, _) = draw::measure(&full, true);
-        if fw <= max_width {
+        if width(&full) <= max_width {
             return full;
         }
     }
@@ -953,59 +1067,49 @@ fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
     fltk_rgb(r, g, b)
 }
 
-/// Draw a tab's rounded background. Active tabs leave a 2px gap at the top
-/// (menu bar separation); inactive tabs sit 2px lower.
-fn draw_tab_background(tx: i32, wy: i32, wh: i32, tab_width: i32, is_active: bool, bg: Color) {
-    let inset = if is_active { 2 } else { 4 };
-    draw_rounded_top_rect(tx, wy + inset, tab_width, wh - inset, CORNER_RADIUS, bg);
+/// Draw a tab's background: 1 px below the bar's top down to its bottom,
+/// with small rounded top corners. Active and inactive tabs share the shape.
+fn draw_tab_background(tx: i32, wy: i32, wh: i32, tab_width: i32, bg: Color) {
+    draw_rounded_top_rect(
+        tx,
+        wy + TAB_TOP,
+        tab_width,
+        wh - TAB_TOP,
+        TAB_CORNER_RADIUS,
+        bg,
+    );
 }
 
-/// Draw a tab's title, truncated to leave room for the close button.
-fn draw_tab_title(label: &str, tx: i32, wy: i32, wh: i32, tab_width: i32, color: Color) {
-    let text_area_width =
-        tab_width - TAB_H_PADDING - CLOSE_BTN_MARGIN - CLOSE_BTN_SIZE - TAB_H_PADDING;
-    let display_text = truncate_to_fit(label, text_area_width);
+/// Draw a tab's title, truncated to leave room for the close mark.
+fn draw_tab_title(label: &str, tx: i32, wy: i32, tab_width: i32, color: Color) {
+    let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, CLOSE_FONT_SIZE);
+    let text_area_width = tab_width - TAB_H_PADDING - CLOSE_GAP - close_w - TAB_H_PADDING;
+    let display_text = truncate_to_fit(label, text_area_width, fltk_measure);
 
     draw::set_draw_color(color);
-    draw::set_font(Font::Helvetica, 12);
-    let text_x = tx + TAB_H_PADDING;
-    let text_y = wy + (wh + 12) / 2;
-    draw::draw_text(&display_text, text_x, text_y);
+    draw::set_font(Font::Helvetica, TAB_FONT_SIZE);
+    draw::draw_text(&display_text, tx + TAB_H_PADDING, wy + TAB_BASELINE);
 }
 
-/// Draw a tab's close button: the hover square when `hover_bg` is set, then
-/// the `×` glyph in `color`.
-fn draw_close_button(
-    tx: i32,
-    wy: i32,
-    wh: i32,
-    tab_width: i32,
-    hover_bg: Option<Color>,
-    color: Color,
-) {
-    let close_x = tx + tab_width - CLOSE_BTN_MARGIN - CLOSE_BTN_SIZE;
-    let close_y = wy + (wh - CLOSE_BTN_SIZE) / 2;
-
+/// Draw a tab's close mark, right after the label's room: the hover square
+/// when `hover_bg` is set, then the thin `×` in `color`.
+fn draw_close_button(tx: i32, wy: i32, tab_width: i32, hover_bg: Option<Color>, color: Color) {
+    let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, CLOSE_FONT_SIZE);
+    let mark_x = tx + tab_width - TAB_H_PADDING - close_w;
     if let Some(bg) = hover_bg {
-        draw::set_draw_color(bg);
-        draw::draw_rectf(
-            close_x - 2,
-            close_y - 2,
-            CLOSE_BTN_SIZE + 4,
-            CLOSE_BTN_SIZE + 4,
+        draw_rounded_rect(
+            mark_x - CLOSE_HOVER_PAD,
+            wy + CLOSE_HOVER_TOP,
+            close_w + 2 * CLOSE_HOVER_PAD,
+            CLOSE_HOVER_HEIGHT,
+            TAB_CORNER_RADIUS,
+            bg,
         );
     }
 
     draw::set_draw_color(color);
-    draw::set_font(Font::HelveticaBold, 20);
-    draw::draw_text2(
-        "\u{00d7}",
-        close_x,
-        close_y,
-        CLOSE_BTN_SIZE,
-        CLOSE_BTN_SIZE,
-        Align::Center,
-    );
+    draw::set_font(Font::Helvetica, CLOSE_FONT_SIZE);
+    draw::draw_text(CLOSE_GLYPH, mark_x, wy + CLOSE_BASELINE);
 }
 
 /// Draw a scroll arrow button. A disabled arrow is drawn faded and never
@@ -1019,8 +1123,9 @@ fn draw_scroll_arrow(
     is_hover: bool,
     colors: &ThemeColors,
 ) {
-    let arrow_h = wh - 8;
-    let arrow_y = wy + 4;
+    // 4 px inside the items' rows, below the bar's top gap
+    let arrow_h = wh - BAR_TOP_GAP - 8;
+    let arrow_y = wy + BAR_TOP_GAP + 4;
     let is_hover = is_hover && enabled;
 
     let bg = if is_hover {
@@ -1076,7 +1181,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 } else {
                     colors.inactive_bg
                 };
-                draw_tab_background(tx, wy, wh, tab_width, tab.is_active, bg);
+                draw_tab_background(tx, wy, wh, tab_width, bg);
 
                 // Group color underline
                 if let Some(gid) = tab.group_id
@@ -1094,13 +1199,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     colors.inactive_text
                 };
 
-                let label = if tab.is_dirty {
-                    format!("\u{25cf} {}", tab.display_name)
-                } else {
-                    tab.display_name.clone()
-                };
-
-                draw_tab_title(&label, tx, wy, wh, tab_width, text_color);
+                draw_tab_title(&tab_label(tab), tx, wy, tab_width, text_color);
 
                 // Close button: always drawn, highlighted while the pointer is on it
                 let (is_hovered_tab, close_hovered) = match st.hover {
@@ -1110,7 +1209,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } if hovered == *index => (true, is_close),
                     _ => (false, false),
                 };
-                let close_color = if tab.is_active || is_hovered_tab {
+                // The mark is dim, as in the mock, until the pointer is on its tab
+                let close_color = if is_hovered_tab {
                     text_color
                 } else {
                     colors.inactive_text
@@ -1118,7 +1218,6 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 draw_close_button(
                     tx,
                     wy,
-                    wh,
                     tab_width,
                     close_hovered.then_some(colors.close_hover_bg),
                     close_color,
@@ -1129,8 +1228,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 let is_hover = st.hover == HitResult::GroupLabel(*group_id);
                 if let Some(ginfo) = st.groups.iter().find(|g| g.id == *group_id) {
                     let gc = group_color_to_fltk(ginfo.color, st.is_dark);
-                    let pill_h = 18;
-                    let pill_y = wy + (wh - pill_h) / 2;
+                    let pill_h = PILL_HEIGHT;
+                    let pill_y = wy + wh - PILL_BOTTOM_GAP - PILL_HEIGHT;
 
                     // Pill background (slightly brighter on hover)
                     let bg = if is_hover {
@@ -1147,7 +1246,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } else {
                         gc
                     };
-                    draw_rounded_rect(lx, pill_y, *width, pill_h, 4, bg);
+                    draw_rounded_rect(lx, pill_y, *width, pill_h, PILL_CORNER_RADIUS, bg);
 
                     if ginfo.name.is_empty() {
                         // Draw a white dot in the center
@@ -1165,8 +1264,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } else {
                         // Draw group name
                         draw::set_draw_color(fltk_rgb(255, 255, 255));
-                        draw::set_font(Font::Helvetica, 11);
-                        draw::draw_text2(&ginfo.name, lx, pill_y, *width, pill_h, Align::Center);
+                        draw::set_font(Font::HelveticaBold, GROUP_FONT_SIZE);
+                        draw::draw_text(&ginfo.name, lx + CHIP_H_PADDING, wy + CHIP_BASELINE);
                     }
                 }
             }
@@ -1179,8 +1278,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 color,
             } => {
                 let cx = wx + *x;
-                let chip_h = wh - 2;
-                let chip_y = wy + 2;
+                let chip_h = wh - BAR_TOP_GAP;
+                let chip_y = wy + BAR_TOP_GAP;
                 let is_hover = st.hover == HitResult::CollapsedChip(*group_id);
 
                 let gc = group_color_to_fltk(*color, st.is_dark);
@@ -1198,41 +1297,29 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 } else {
                     gc
                 };
-                draw_rounded_top_rect(cx, chip_y, *width, chip_h, CORNER_RADIUS, bg);
+                draw_rounded_top_rect(cx, chip_y, *width, chip_h, CHIP_CORNER_RADIUS, bg);
 
-                // Label
-                let label = if name.is_empty() {
-                    format!("({count})")
-                } else {
-                    format!("{name} ({count})")
-                };
+                // Label: "name (count)", or a dot then "(count)"
                 draw::set_draw_color(fltk_rgb(255, 255, 255));
-                draw::set_font(Font::Helvetica, 11);
-
+                draw::set_font(Font::HelveticaBold, GROUP_FONT_SIZE);
+                let mut text_x = cx + CHIP_H_PADDING;
                 if name.is_empty() {
-                    // Draw dot + count
-                    let dot_x = cx + GROUP_LABEL_H_PAD;
                     let dot_y = chip_y + (chip_h - GROUP_DOT_RADIUS * 2) / 2;
                     draw::draw_pie(
-                        dot_x,
+                        text_x,
                         dot_y,
                         GROUP_DOT_RADIUS * 2,
                         GROUP_DOT_RADIUS * 2,
                         0.0,
                         360.0,
                     );
-                    let text_x = dot_x + GROUP_DOT_RADIUS * 2 + 4;
-                    draw::draw_text2(
-                        &format!("({count})"),
-                        text_x,
-                        chip_y,
-                        *width - (text_x - cx) - GROUP_LABEL_H_PAD,
-                        chip_h,
-                        Align::Left | Align::Inside,
-                    );
-                } else {
-                    draw::draw_text2(&label, cx, chip_y, *width, chip_h, Align::Center);
+                    text_x += GROUP_DOT_RADIUS * 2 + GROUP_DOT_GAP;
                 }
+                draw::draw_text(
+                    &collapsed_chip_text(name, *count),
+                    text_x,
+                    wy + CHIP_BASELINE,
+                );
             }
             LayoutItem::DiffTab { x, width } => {
                 if let Some(ref dt) = st.diff_tab {
@@ -1246,7 +1333,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } else {
                         colors.inactive_bg
                     };
-                    draw_tab_background(tx, wy, wh, tab_width, dt.is_active, bg);
+                    draw_tab_background(tx, wy, wh, tab_width, bg);
 
                     // Text label
                     let text_color = if dt.is_active {
@@ -1254,7 +1341,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } else {
                         colors.inactive_text
                     };
-                    draw_tab_title(&dt.title, tx, wy, wh, tab_width, text_color);
+                    draw_tab_title(&dt.title, tx, wy, tab_width, text_color);
 
                     // Close button: shown when active or hovered; hovering anywhere
                     // on the diff tab highlights it
@@ -1263,7 +1350,6 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         draw_close_button(
                             tx,
                             wy,
-                            wh,
                             tab_width,
                             is_hover.then_some(colors.close_hover_bg),
                             text_color,
@@ -1272,35 +1358,28 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 }
             }
             LayoutItem::PlusButton { x } => {
-                let px = wx + *x;
-                let circle_size = 22;
-                let circle_x = px + (PLUS_BTN_WIDTH - circle_size) / 2;
-                let circle_y = wy + (wh - circle_size) / 2;
-                // Use active tab color as base, with slight adjustment for hover
+                // A ring in the theme's border colour around the editor
+                // background, slightly highlighted while hovered
+                let cx = wx + *x;
+                let cy = wy + wh - PLUS_BOTTOM_GAP - PLUS_SIZE;
                 let is_hover = st.hover == HitResult::PlusButton;
-                let bg = if is_hover {
+                let fill = if is_hover {
                     colors.close_hover_bg
                 } else {
                     colors.active_bg
                 };
-                draw::set_draw_color(bg);
-                draw::draw_pie(circle_x, circle_y, circle_size, circle_size, 0.0, 360.0);
+                draw::set_draw_color(colors.border);
+                draw::draw_pie(cx, cy, PLUS_SIZE, PLUS_SIZE, 0.0, 360.0);
+                draw::set_draw_color(fill);
+                draw::draw_pie(cx + 1, cy + 1, PLUS_SIZE - 2, PLUS_SIZE - 2, 0.0, 360.0);
                 let text_color = if is_hover {
                     colors.active_text
                 } else {
                     colors.inactive_text
                 };
                 draw::set_draw_color(text_color);
-                draw::set_font(Font::HelveticaBold, 16);
-                let plus_nudge = if cfg!(target_os = "linux") { 1 } else { 0 };
-                draw::draw_text2(
-                    "+",
-                    circle_x + plus_nudge,
-                    circle_y,
-                    circle_size,
-                    circle_size,
-                    Align::Center,
-                );
+                draw::set_font(Font::HelveticaBold, PLUS_FONT_SIZE);
+                draw::draw_text2("+", cx, cy, PLUS_SIZE, PLUS_SIZE, Align::Center);
             }
             LayoutItem::ScrollLeft { x, enabled } => {
                 let is_hover = st.hover == HitResult::ScrollLeft;
@@ -1342,7 +1421,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         ((bg_g as u16 + tg as u16) / 2) as u8,
                         ((bb as u16 + tb as u16) / 2) as u8,
                     );
-                    draw_rounded_top_rect(wx + *x, wy + 2, *width, wh - 2, CORNER_RADIUS, blended);
+                    draw_tab_background(wx + *x, wy, wh, *width, blended);
                 }
             }
             DragTarget::InsertAt(pos) => {
@@ -1392,7 +1471,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         fltk_rgb(30, 100, 220)
                     };
                     draw::set_draw_color(indicator_color);
-                    draw::draw_rectf(ix - 1, wy + 2, 3, wh - 4);
+                    draw::draw_rectf(ix - 1, wy + TAB_TOP, 3, wh - TAB_TOP);
                 }
             }
             DragTarget::OnCollapsedGroup(gid) => {
@@ -1412,7 +1491,14 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                             ((bg_g as u16 + tg as u16) / 2) as u8,
                             ((bb as u16 + tb as u16) / 2) as u8,
                         );
-                        draw_rounded_rect(wx + *x, wy + 4, *width, wh - 6, CORNER_RADIUS, blended);
+                        draw_rounded_top_rect(
+                            wx + *x,
+                            wy + BAR_TOP_GAP,
+                            *width,
+                            wh - BAR_TOP_GAP,
+                            CHIP_CORNER_RADIUS,
+                            blended,
+                        );
                     }
             }
         }
@@ -1855,6 +1941,9 @@ fn handle_tab_bar(wid: &mut Widget, event: Event, state: &Rc<RefCell<TabBarState
             }
             false
         }
+        // Accept the pointer: FLTK sends FL_MOVE only to a widget that took
+        // FL_ENTER, and Move is what draws the hover (T0127).
+        Event::Enter => true,
         Event::Move => {
             let mut st = state.borrow_mut();
             let mx = fltk::app::event_x() - wid.x();
@@ -1892,12 +1981,42 @@ fn handle_tab_bar(wid: &mut Widget, event: Event, state: &Rc<RefCell<TabBarState
     }
 }
 
+/// Checks that build the tab bar's FLTK widget, so they must run on the
+/// process main thread. Called by `tests/fltk_main_thread.rs` (T0089); not
+/// part of the public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use fltk::window::Window;
+
+    /// T0127: the bar takes the pointer. FLTK sends `FL_MOVE` only to a
+    /// widget that accepted `FL_ENTER` (`Fl_Group::handle` makes it the
+    /// `belowmouse` widget); one that refuses it never sees the pointer
+    /// move, so no tab, close mark, pill, chip or "+" is ever drawn hovered.
+    pub fn tab_bar_accepts_the_pointer() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let window = Window::new(0, 0, 400, TAB_BAR_HEIGHT, None);
+        let mut bar = TabBar::new(0, 0, 400, sender);
+        window.end();
+        assert!(
+            bar.widget.handle_event(Event::Enter),
+            "the tab bar refuses FL_ENTER, so FLTK never sends it FL_MOVE"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A fake text measure, so the layout needs no display: 6 px per
+    /// character, 7 in bold.
+    fn fake_measure(text: &str, font: Font, _size: i32) -> i32 {
+        let per_char = if font == Font::HelveticaBold { 7 } else { 6 };
+        text.chars().count() as i32 * per_char
+    }
+
     /// A tab bar state with `n` ungrouped tabs, 800px wide, nothing hovered.
-    /// (No groups and no diff tab, so the layout needs no font measuring.)
     fn state_with_tabs(n: u64) -> TabBarState {
         let (sender, _receiver) = fltk::app::channel::<Message>();
         let mut st = TabBarState {
@@ -1917,6 +2036,7 @@ mod tests {
             total_items: 0,
             visible_items: 0,
             ctx_menu_ptr: std::ptr::null_mut(),
+            measure: fake_measure,
         };
         for i in 0..n {
             push_tab(&mut st, i);
@@ -1945,7 +2065,191 @@ mod tests {
                 _ => None,
             })
             .expect("layout always has a + button");
-        (x + PLUS_BTN_WIDTH / 2, TAB_BAR_HEIGHT / 2)
+        (x + PLUS_SIZE / 2, TAB_BAR_HEIGHT / 2)
+    }
+
+    /// The laid-out tabs as (index, x, width), left to right.
+    fn tab_boxes(st: &TabBarState) -> Vec<(usize, i32, i32)> {
+        st.layout
+            .iter()
+            .filter_map(|it| match it {
+                LayoutItem::Tab { index, x, width } => Some((*index, *x, *width)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn add_group(st: &mut TabBarState, id: u64, name: &str, collapsed: bool, tabs: &[usize]) {
+        st.groups.push(GroupInfo {
+            id: GroupId(id),
+            name: name.to_string(),
+            color: GroupColor::Orange,
+            collapsed,
+        });
+        for &t in tabs {
+            st.tabs[t].group_id = Some(GroupId(id));
+        }
+    }
+
+    #[test]
+    fn bar_is_the_mock_under_a_top_gap() {
+        // The mock's collapsed chip: 6 + 16.5 + 6 px, drawn as 29 rows,
+        // under 4 px of space below the menu bar.
+        assert_eq!(ITEMS_HEIGHT, 29);
+        assert_eq!(TAB_BAR_HEIGHT, 33);
+    }
+
+    #[test]
+    fn a_tab_is_as_wide_as_its_label_and_close_mark() {
+        let st = state_with_tabs(1);
+        // "Untitled 0": 10 chars x 6 px; the mark: 6 px.
+        let expected = 8 + 60 + 4 + 6 + 8;
+        assert_eq!(tab_boxes(&st), vec![(0, BAR_PAD_LEFT, expected)]);
+    }
+
+    #[test]
+    fn an_unsaved_tab_makes_room_for_its_dot() {
+        let mut st = state_with_tabs(1);
+        let clean = tab_boxes(&st)[0].2;
+        st.tabs[0].is_dirty = true;
+        compute_layout(&mut st);
+        // "● " adds two characters.
+        assert_eq!(tab_boxes(&st)[0].2, clean + 12);
+    }
+
+    #[test]
+    fn tabs_are_two_px_apart() {
+        let st = state_with_tabs(3);
+        let boxes = tab_boxes(&st);
+        assert_eq!(boxes.len(), 3);
+        for pair in boxes.windows(2) {
+            let (_, x0, w0) = pair[0];
+            let (_, x1, _) = pair[1];
+            assert_eq!(x1 - (x0 + w0), TAB_GAP, "gap between {pair:?}");
+        }
+    }
+
+    #[test]
+    fn the_pill_sits_four_px_from_its_neighbours() {
+        // The mock: core (6) and plugins (3) collapsed, then ui expanded.
+        let mut st = state_with_tabs(0);
+        for id in 0..12 {
+            push_tab(&mut st, id);
+        }
+        add_group(&mut st, 1, "core", true, &[0, 1, 2, 3, 4, 5]);
+        add_group(&mut st, 2, "plugins", true, &[6, 7, 8]);
+        add_group(&mut st, 3, "ui", false, &[9, 10, 11]);
+        st.widget_w = 900;
+        compute_layout(&mut st);
+
+        let boxes: Vec<(&str, i32, i32)> = st
+            .layout
+            .iter()
+            .filter_map(|it| match it {
+                LayoutItem::CollapsedChip { x, width, .. } => Some(("chip", *x, *width)),
+                LayoutItem::GroupLabel { x, width, .. } => Some(("pill", *x, *width)),
+                LayoutItem::Tab { x, width, .. } => Some(("tab", *x, *width)),
+                _ => None,
+            })
+            .collect();
+        // Chip: 12 + text + 12, bold at 7 px a character.
+        let core = 24 + "core (6)".len() as i32 * 7;
+        let plugins = 24 + "plugins (3)".len() as i32 * 7;
+        let pill = 24 + 2 * 7;
+        let core_x = BAR_PAD_LEFT;
+        let plugins_x = core_x + core + TAB_GAP;
+        let pill_x = plugins_x + plugins + PILL_GAP;
+        let tab_x = pill_x + pill + PILL_GAP;
+        assert_eq!(
+            &boxes[..4],
+            &[
+                ("chip", core_x, core),
+                ("chip", plugins_x, plugins),
+                ("pill", pill_x, pill),
+                ("tab", tab_x, boxes[3].2),
+            ]
+        );
+        assert_eq!(boxes[4].1, tab_x + boxes[3].2 + TAB_GAP);
+    }
+
+    #[test]
+    fn the_plus_button_sits_eight_px_from_the_right_edge() {
+        let st = state_with_tabs(2);
+        let x = st
+            .layout
+            .iter()
+            .find_map(|it| match it {
+                LayoutItem::PlusButton { x } => Some(*x),
+                _ => None,
+            })
+            .expect("layout always has a + button");
+        assert_eq!(x + PLUS_SIZE + PLUS_RIGHT_GAP, st.widget_w);
+    }
+
+    #[test]
+    fn fit_cap_shrinks_only_the_widest_tabs() {
+        assert_eq!(fit_cap(&[50, 80, 120], 300), i32::MAX);
+        // 50 keeps its width; 80 and 120 share the remaining 150.
+        assert_eq!(fit_cap(&[50, 80, 120], 200), 75);
+        assert_eq!(fit_cap(&[100, 100], 150), 75);
+    }
+
+    #[test]
+    fn many_tabs_shrink_to_fit_then_scroll() {
+        // Twelve 86 px tabs need 1054 px: at 800 px they shrink, no arrows.
+        let st = state_with_tabs(12);
+        let boxes = tab_boxes(&st);
+        assert_eq!(boxes.len(), 12);
+        assert!(
+            !st.layout
+                .iter()
+                .any(|it| matches!(it, LayoutItem::ScrollLeft { .. }))
+        );
+        let last = boxes.last().map(|b| b.1 + b.2).unwrap_or_default();
+        assert!(last + PLUS_LEFT_GAP + PLUS_SIZE + PLUS_RIGHT_GAP <= st.widget_w);
+        assert!(boxes.iter().all(|b| b.2 >= MIN_TAB_WIDTH && b.2 < 86));
+
+        // Twenty would be under the floor: the bar scrolls instead.
+        let st = state_with_tabs(20);
+        assert!(
+            st.layout
+                .iter()
+                .any(|it| matches!(it, LayoutItem::ScrollLeft { .. }))
+        );
+        assert!(tab_boxes(&st).iter().all(|b| b.2 >= MIN_TAB_WIDTH));
+    }
+
+    #[test]
+    fn the_close_box_covers_the_mark() {
+        let st = state_with_tabs(1);
+        let (_, x, width) = tab_boxes(&st)[0];
+        // The mark (6 px) is drawn ending 8 px before the tab's right edge,
+        // between the items' rows 13 and 16 (under the bar's top gap).
+        let mark_x = x + width - TAB_H_PADDING - 6;
+        for (mx, my) in [(mark_x, BAR_TOP_GAP + 13), (mark_x + 5, BAR_TOP_GAP + 16)] {
+            assert_eq!(
+                hit_test_layout(&st.layout, 0, mx, my),
+                HitResult::Tab {
+                    index: 0,
+                    is_close: true
+                },
+                "({mx}, {my})"
+            );
+        }
+        assert_eq!(
+            hit_test_layout(&st.layout, 0, x + TAB_H_PADDING, BAR_TOP_GAP + 14),
+            HitResult::Tab {
+                index: 0,
+                is_close: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_label_too_long_for_its_tab_ends_in_an_ellipsis() {
+        assert_eq!(truncate_to_fit("editor.rs", 60, fake_measure), "editor.rs");
+        assert_eq!(truncate_to_fit("editor.rs", 48, fake_measure), "edito...");
+        assert_eq!(truncate_to_fit("editor.rs", 0, fake_measure), "");
     }
 
     #[test]
