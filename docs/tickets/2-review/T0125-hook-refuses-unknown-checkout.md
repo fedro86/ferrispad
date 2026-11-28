@@ -124,8 +124,7 @@ bash .claude/hooks/test-pre-commit-gates.sh
 
 ## Notes
 
-- Found by ferrispad-3b on 2026-11-28, during a local integration run. It
-  noticed because the worktree's gate log did not change, then ran
-  `scripts/gates.sh` by hand (green).
+- Found on 2026-11-28 while committing from a worktree: the worktree's
+  gate log did not change, and `scripts/gates.sh` run by hand was green.
 - Workaround until this lands: make each `git commit` its own Bash command.
 - Tracking issue: #254.
