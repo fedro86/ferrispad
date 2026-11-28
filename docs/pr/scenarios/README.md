@@ -78,6 +78,7 @@ Coordinates are relative to the main window.
 |---|---|---|
 | `start-page.sh` | the start page of a fresh install | a page with no interaction (T0114) |
 | `editor.sh` | `fixtures/hello.rs` in the editor, the View menu, the Find dialog | the editor, a menu, a dialog |
+| `start-page-recent.sh` | the start page with four recent files, after closing their tabs (T0108) | a page at several window sizes (`--size`) |
 | `dialogs.sh` | every dialog reachable from a menu or a shortcut, with the fixture plugin `plugins/dialogs-demo` (T0106) | many dialogs in one run: `_dialog-helpers.sh` (`focus`, `close`, `click_in`) |
 | `dialogs-permission.sh` | the plugin permission request at startup | a dialog shown at startup |
 | `dialogs-large-file.sh` | the large-file warning, on a generated 1.5 MB fixture | a generated, gitignored fixture (`gen_fixture`) |
