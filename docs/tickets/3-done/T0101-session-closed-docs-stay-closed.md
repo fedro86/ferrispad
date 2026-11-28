@@ -1,7 +1,7 @@
 ---
 id: T0101
 title: The session never drops a doc another live instance has open, and a closed doc stays closed
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-26
 severity: moderate
 area: robustness
@@ -221,7 +221,14 @@ restart.
       its own (`<pid>-<nonce>` instance id).
 - [x] Regression tests added; they failed before the fix.
 - [x] Gates pass with zero warnings; Xvfb before/after for (b) and adoption.
-- [ ] Pending user verification.
+- [x] Verified by the user.
+
+## User verification
+
+- Approved by the user on 2026-11-28 ("203 ... vanno bene", relayed by the
+  orchestrator, ferrispad-03).
+- Reviews: a3, then ferrispad-90 approved the refresh on 50a1370. CI green
+  on 50a1370.
 
 ## Affected files
 

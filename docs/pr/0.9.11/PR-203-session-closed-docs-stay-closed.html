@@ -94,8 +94,8 @@
     <li>On Windows, a process that cannot be inspected (for example an elevated one) counts as alive.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0101</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +865 / −110</span>
+    <span class="chip"><strong>T0101</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>7</strong> files · +873 / −110</span>
     <span class="chip warn">session.json gains an owner field</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/203">PR #203 on GitHub</a></span>
@@ -134,8 +134,10 @@
       <td>Docs only: this page, with the Known Issue test.</td></tr>
     <tr><td><code class="sha">29b7ee4</code></td>
       <td>Merge of master up to <code class="sha">935bf2c</code> (T0095, T0111, T0116, T0112, T0073, T0104, T0122, T0121, T0120, T0106, T0110, T0109, T0124, T0123). No conflict; <code>src/app/state.rs</code> and <code>src/main.rs</code> merged automatically. No change to this ticket's logic.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">50a1370</code></td>
       <td>Docs only: the ticket gets <code>release: 0.9.11</code>, and this page moves to <code>docs/pr/0.9.11/</code> (T0121).</td></tr>
+    <tr><td>this commit</td>
+      <td>The user verified the PR on 2026-11-28: the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>Master holds T0099 as one squash commit (#187), so the last merge was done in two steps:</p>
@@ -199,7 +201,7 @@
   </table>
   </div>
   <p>In the rc.3 checklist's section-5 cell, two instances each have one unsaved untitled tab. One window closes, then the other ("Quit Without Saving"), then one instance restarts. Both texts come back on this branch, in either close order, with or without an auto-save first.</p>
-  <p>Pending user, on the GNOME desktop: the same two scenarios. Also close a tab in one instance, and check that it does not come back after the other instance saves and both restart.</p>
+  <p>Verified by the user on 2026-11-28, on the GNOME desktop: the same two scenarios, and a tab closed in one instance that does not come back after the other instance saves and both restart.</p>
   <div class="bad"><strong class="tag">The defects, red first.</strong> The red scaffold had the new API and the old merge rule. Six tests failed there:
     <ul>
       <li><code>session_closed_live_owner_entry_survives_own_save</code>: "B's document was dropped", <code>left: ["ta.tmp"]</code>;</li>
@@ -287,8 +289,8 @@
 </section>
 
 <footer>
-  Presentation of PR #203 · branch <code>ticket/T0101</code> · commits <code>5db0af7</code> → the master merge and page move ·
-  ticket <code>docs/tickets/2-review/T0101-session-closed-docs-stay-closed.md</code> · issue #202.
+  Presentation of PR #203 · branch <code>ticket/T0101</code> · commits <code>5db0af7</code> → the move to <code>3-done/</code> ·
+  ticket <code>docs/tickets/3-done/T0101-session-closed-docs-stay-closed.md</code> · issue #202.
 </footer>
 </div>
 </body>
