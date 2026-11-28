@@ -1,7 +1,7 @@
 ---
 id: T0128
 title: Session restore reopens the tab that was active, not the last one
-status: review
+status: done
 created: 2026-11-28
 severity: minor
 area: ui
@@ -137,6 +137,13 @@ clean, empty one), quit saves the session after "Quit Without Saving", and
 valid. Nits: the tie key `tab > active` is redundant (`min_by_key` keeps
 the first minimum) and stays as documentation; the manual steps now name
 the throwaway directories.
+
+## User verification
+
+- Approved by the user on 2026-11-29 ("ok per tutti e tre", relayed by the
+  orchestrator, ferrispad-03).
+- Reviewer: ferrispad-90, APPROVE on c8299ef (restore) and 11e26ec (save
+  side). CI green on c147dc0.
 
 ## Out of scope
 
