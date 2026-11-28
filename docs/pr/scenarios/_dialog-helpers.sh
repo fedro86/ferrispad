@@ -2,11 +2,12 @@
 #
 # There is no window manager, so nothing moves the keyboard focus: `focus`
 # gives it to a dialog (xdotool windowfocus), `close` does that and presses
-# Escape, and `editor` clicks the editor to give the main window the
-# keyboard back. Windows are found by title among the app's own windows
-# ($pid, set by shoot.sh).
+# Escape, and `editor` gives the main window the keyboard back
+# (shoot.sh's focus_main: no click, so the editor's cursor stays).
+# Windows are found by title among the app's own windows ($pid, set by
+# shoot.sh).
 
-editor() { click 600 400; }
+editor() { focus_main; }
 # The newest visible window of the app whose title matches $1.
 window_of() {
   local w
