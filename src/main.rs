@@ -18,6 +18,8 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::services::editor_context::EditorContextWriter;
 use crate::app::services::session;
 use crate::app::services::shortcut_registry::ShortcutRegistry;
+#[cfg(unix)]
+use crate::app::services::single_instance;
 use crate::app::services::updater::{
     UpdateCheckResult, check_for_updates, is_flatpak, should_check_now,
 };
@@ -42,6 +44,10 @@ struct CliArgs {
     new_tab: bool,
     session_name: Option<String>,
     list_sessions: bool,
+    /// `--new-window`: never hand the files to a running instance (T0134).
+    // Read only where an endpoint exists; Windows gets one in T0136.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    new_window: bool,
 }
 
 fn parse_cli_args() -> CliArgs {
@@ -52,6 +58,7 @@ fn parse_cli_args() -> CliArgs {
         new_tab: false,
         session_name: None,
         list_sessions: false,
+        new_window: false,
     };
 
     let raw: Vec<String> = env::args().skip(1).collect();
@@ -113,6 +120,7 @@ fn parse_cli_args() -> CliArgs {
                     }
                 }
                 "--list-sessions" => args.list_sessions = true,
+                "--new-window" => args.new_window = true,
                 other => {
                     eprintln!("Unknown option: {other}");
                     eprintln!("Try 'FerrisPad --help' for usage information.");
@@ -139,6 +147,11 @@ fn print_help() {
              -l, --line <N>       Go to line N after opening (applies to last file)\n    \
              -n, --new            Open a new empty tab\n    \
              -s, --session <NAME> Open a named session (default: \"default\")\n    \
+             --new-window         Always open a separate window. Without it, files\n                         \
+             launched outside a terminal (from a file manager,\n                         \
+             say) open as tabs in the FerrisPad already running;\n                         \
+             from a terminal, or as a program's $EDITOR, they\n                         \
+             always get a window of their own\n    \
              --list-sessions      List available sessions and exit\n    \
              -v, --version        Print version and exit\n    \
              --licenses           Print the third-party license notices and exit\n    \
@@ -152,6 +165,62 @@ fn print_help() {
              fpad .                       Open with current directory as project",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+/// Forward this launch to the running instance and exit, or return the
+/// endpoint this instance may listen on. `None`: no private endpoint (this
+/// launch then opens its own window and never listens).
+#[cfg(unix)]
+fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
+    let session = single_instance::named_session(cli.session_name.as_deref());
+    let path = single_instance::endpoint(session)?;
+    // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
+    // exited before this point: they never forward.
+    use std::io::IsTerminal;
+    let launch = single_instance::Launch {
+        new_tab: cli.new_tab,
+        new_window: cli.new_window,
+        from_terminal: std::io::stdin().is_terminal(),
+    };
+    if let Some(files) = single_instance::forwarded_files(&cli.files, launch)
+        && let Ok(cwd) = env::current_dir()
+        && let Some(message) =
+            single_instance::encode(&cwd, &files, cli.goto_line, cli.new_tab, session)
+        && single_instance::forward(&path, &message) == single_instance::Forward::Sent
+    {
+        std::process::exit(0);
+    }
+    Some(path)
+}
+
+/// What the listener does with a request (T0134), on its own thread: a
+/// launch that named a session is taken only while that session is the one
+/// open here. The files then go the way of command-line files, in order,
+/// and the window is shown.
+#[cfg(unix)]
+fn forwarded_request_handler(
+    sender: fltk_app::Sender<Message>,
+    session: std::sync::Arc<std::sync::Mutex<String>>,
+) -> impl FnMut(single_instance::OpenRequest) -> bool + Send + 'static {
+    move |request| {
+        if let Some(wanted) = &request.session {
+            match session.lock() {
+                Ok(current) if *current == *wanted => {}
+                _ => return false,
+            }
+        }
+        for file in request.files {
+            sender.send(Message::DeferredOpenCliFile(file));
+        }
+        if let Some(line) = request.line {
+            sender.send(Message::DeferredGotoLine(line));
+        }
+        if request.new_tab {
+            sender.send(Message::FileNew);
+        }
+        sender.send(Message::ShowMainWindow);
+        true
+    }
 }
 
 fn main() {
@@ -207,6 +276,11 @@ fn main() {
         }
     }
 
+    // A launch with files hands them to the instance already running for
+    // its session, and exits (T0134).
+    #[cfg(unix)]
+    let instance_endpoint = single_instance_forward(&cli_args);
+
     let _ = fltk_app::lock();
     let app = fltk_app::App::default().with_scheme(fltk_app::AppScheme::Gtk);
     fltk_app::set_scrollbar_size(12);
@@ -242,6 +316,15 @@ fn main() {
     }
 
     let tabs_enabled = settings.tabs_enabled;
+
+    // Listen for later launches, unless another instance holds the endpoint
+    // (T0134). Only with tabs: without them, opening a file replaces the
+    // open document, and a launch must never do that to unsaved work. A
+    // launch then opens its own window, as before.
+    #[cfg(unix)]
+    let instance_listener = instance_endpoint
+        .filter(|_| tabs_enabled)
+        .and_then(|path| single_instance::listen(&path).ok());
     // The one desktop query at startup; apply_settings below reuses it.
     let initial_dark_mode = settings.theme_mode.resolve_dark(detect_system_dark_mode);
 
@@ -283,6 +366,7 @@ fn main() {
 
     let session_name = cli_args
         .session_name
+        .clone()
         .unwrap_or_else(|| session::DEFAULT_SESSION_NAME.to_string());
 
     let mut state = AppState::new(
@@ -306,6 +390,16 @@ fn main() {
     *state.window_geometry.borrow_mut() =
         WindowGeometryTracker::new(settings.window, false, initial_rect);
     ui::main_window::install_geometry_tracking(&mut w.wind, state.window_geometry.clone());
+
+    #[cfg(unix)]
+    let instance_socket = instance_listener.map(|listener| {
+        let endpoint = listener.path_and_identity();
+        listener.serve(forwarded_request_handler(
+            sender,
+            state.session.shared_name(),
+        ));
+        endpoint
+    });
 
     // Bind the initial document's buffer to the editor
     state.bind_active_buffer();
@@ -382,15 +476,17 @@ fn main() {
         file_count += 1;
     }
 
-    // CLI: --line N — jump to line after files are loaded
+    // CLI: --line N — jump to a line of the last file, once the files are
+    // loaded; then --new opens an empty tab. The same order as a launch
+    // forwarded to a running window (T0134).
     if let Some(line) = cli_args.goto_line {
-        let delay = 0.01 + (file_count as f64 * 0.01) + 0.02;
+        let delay = 0.01 + (file_count as f64 * 0.01) + 0.01;
         defer_send(sender, delay, Message::DeferredGotoLine(line));
     }
 
     // CLI: --new — open a new empty tab
     if cli_args.new_tab {
-        let delay = 0.01 + (file_count as f64 * 0.01) + 0.01;
+        let delay = 0.01 + (file_count as f64 * 0.01) + 0.02;
         defer_send(sender, delay, Message::FileNew);
     }
 
@@ -414,11 +510,10 @@ fn main() {
     w.wind.handle({
         let s = sender;
         move |_wind, event| {
+            // A resize needs no Message: the tab bar, the terminal, a
+            // tab-mode split and the start page relay themselves out in
+            // FLTK's resize itself (T0142).
             match event {
-                fltk::enums::Event::Resize => {
-                    s.send(Message::WindowResize);
-                    false // Let FLTK handle the resize too
-                }
                 fltk::enums::Event::Focus => {
                     s.send(Message::WindowFocusGained);
                     false // Let FLTK handle focus too
@@ -773,17 +868,12 @@ fn main() {
                 }
 
                 // Window events
-                Message::WindowResize | Message::MallocTrim => {
-                    dispatch::handle_window(msg, &mut state, &mut lw);
+                Message::MallocTrim => {
+                    dispatch::handle_malloc_trim();
                     dispatch::DispatchResult::Continue
                 }
 
                 // Sessions
-                Message::StartPageRelayout => {
-                    dispatch::relayout_start_page(&mut state, &mut lw);
-                    dispatch::DispatchResult::Continue
-                }
-
                 Message::SessionShowPicker
                 | Message::SessionSwitchTo(_)
                 | Message::SessionOpenInNewWindow(_)
@@ -791,6 +881,13 @@ fn main() {
                 | Message::SessionDelete(_)
                 | Message::SessionNewWindow => {
                     dispatch::handle_session(msg, &mut state, &mut lw);
+                    dispatch::DispatchResult::Continue
+                }
+
+                Message::ShowMainWindow => {
+                    // Maps a minimized window again and raises it where the
+                    // platform lets an app do so (not on Wayland).
+                    lw.wind.show();
                     dispatch::DispatchResult::Continue
                 }
 
@@ -836,6 +933,11 @@ fn main() {
             &state.settings,
             state.file.last_open_directory.as_deref(),
         );
+    }
+
+    #[cfg(unix)]
+    if let Some((path, identity)) = instance_socket {
+        single_instance::remove_endpoint(&path, identity);
     }
 
     // Clean up MCP port file and editor context file

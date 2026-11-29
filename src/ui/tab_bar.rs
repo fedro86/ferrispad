@@ -268,6 +268,12 @@ impl TabBar {
         let handle_state = state.clone();
         widget.handle(move |wid, event| handle_tab_bar(wid, event, &handle_state));
 
+        // Relay out inside FLTK's resize itself, not from a queued Message:
+        // during a macOS live resize the main loop does not run until the
+        // mouse is released (T0142).
+        let resize_state = state.clone();
+        widget.resize_callback(move |wid, _x, _y, w, _h| follow_width(&resize_state, wid, w));
+
         Self { widget, state }
     }
 
@@ -309,6 +315,28 @@ impl TabBar {
         drop(st);
         self.widget.redraw();
     }
+}
+
+/// Lay the tabs out for a widget now `new_w` wide (T0142). Cheap when the
+/// width did not change. Skipped when the state is borrowed elsewhere: a
+/// resize can come from inside another relayout, and the next resize, or
+/// `rebuild`, catches up.
+fn follow_width(state: &RefCell<TabBarState>, widget: &mut Widget, new_w: i32) {
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
+    if new_w == st.widget_w {
+        return;
+    }
+    st.widget_w = new_w;
+    // Clamp scroll offset if window got larger
+    let max_offset = st.total_items.saturating_sub(1);
+    if st.scroll_offset > max_offset {
+        st.scroll_offset = max_offset;
+    }
+    relayout(&mut st);
+    drop(st);
+    widget.redraw();
 }
 
 /// Recompute the layout and the hover state that depends on it: the hover is
@@ -421,20 +449,19 @@ impl TabBar {
     }
 
     /// Handle window resize - recalculate layout
+    /// The width the tabs were last laid out for (T0142): equal to the
+    /// widget's width once a resize has been followed. -1 while the state is
+    /// borrowed.
+    pub fn layout_width(&self) -> i32 {
+        self.state.try_borrow().map_or(-1, |st| st.widget_w)
+    }
+
+    /// Lay the tabs out for the widget's width. The widget's resize callback
+    /// does it on every resize (T0142); this is for a caller that changed the
+    /// width some other way.
     pub fn handle_resize(&mut self) {
-        let mut st = self.state.borrow_mut();
-        let new_w = self.widget.w();
-        if new_w != st.widget_w {
-            st.widget_w = new_w;
-            // Clamp scroll offset if window got larger
-            let max_offset = st.total_items.saturating_sub(1);
-            if st.scroll_offset > max_offset {
-                st.scroll_offset = max_offset;
-            }
-            relayout(&mut st);
-            drop(st);
-            self.widget.redraw();
-        }
+        let w = self.widget.w();
+        follow_width(&self.state, &mut self.widget, w);
     }
 
     /// Set or update the diff tab in the tab bar

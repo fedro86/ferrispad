@@ -13,6 +13,7 @@ dependencies = [
  "fltk",
  "fltk-sys",
  "hex",
+ "libc",
  "memmap2",
  "mlua",
  "nix",

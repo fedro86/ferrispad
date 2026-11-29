@@ -56,6 +56,9 @@ tikv-jemalloc-ctl = "0.6"
 # Safe geteuid() for the preview folder's owner check (T0119). Already in the
 # build through portable-pty; this only adds its "user" feature.
 nix = { version = "0.28", default-features = false, features = ["user"] }
+# The single-instance socket's peer uid (T0134): SO_PEERCRED on Linux,
+# getpeereid on macOS. Already in the build through nix and others.
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

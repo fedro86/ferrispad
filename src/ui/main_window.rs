@@ -267,7 +267,7 @@ pub fn build_main_window(
     let tab_bar;
     let editor_container;
     let split_panel;
-    let right_col;
+    let mut right_col;
     let start_page;
     let editor_col_out: Option<Flex>;
 
@@ -421,6 +421,14 @@ pub fn build_main_window(
         }
     }
 
+    // A tab-mode split view follows its column's height during a live
+    // resize, without a queued Message (T0142). The column is the one
+    // `split_parent!` names.
+    match right_col.as_mut() {
+        Some(rc) => split_panel.follow_parent(rc),
+        None => split_panel.follow_parent(&mut flex),
+    }
+
     // Diagnostic panel (below everything, initially hidden)
     let mut diagnostic_panel = DiagnosticPanel::new(*sender);
     diagnostic_panel.hide();
@@ -451,6 +459,110 @@ pub fn build_main_window(
         tree_position,
         start_page,
         editor_col: editor_col_out,
+    }
+}
+
+/// FLTK checks that must run on the main thread (`tests/fltk_main_thread.rs`,
+/// T0089); not public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::plugins::widgets::terminal_view::TerminalViewRequest;
+    use crate::ui::start_page::Columns;
+
+    /// T0142: during a macOS live resize, Cocoa's tracking loop keeps
+    /// `app::wait()` from returning, so no queued `Message` is handled until
+    /// the mouse is released. A resize must therefore relay out the tab bar,
+    /// the terminal and a tab-mode split by itself. This resizes the main
+    /// window and never drains the channel nor runs the event loop.
+    pub fn live_resize_relayouts_without_the_main_loop() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let rect = ScreenRect::new(0, 0, 1200, 800);
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+
+        // The terminal, shown the way `TerminalViewShow` shows it.
+        #[cfg(unix)]
+        {
+            let request = TerminalViewRequest {
+                title: "t".into(),
+                command: Some("/bin/cat".into()),
+                args: vec![],
+                working_dir: None,
+                persistent: false,
+            };
+            w.terminal_panel.show_request(1, &request);
+            let width = w.terminal_panel.current_width();
+            w.content_row.fixed(w.terminal_panel.widget(), width);
+            w.content_row.recalc();
+            w.terminal_panel.handle_resize();
+        }
+        // A split view in tab mode, the way `DiffTabActivate` shows it.
+        w.split_panel.set_tab_mode(true);
+        w.split_panel.show_existing();
+        let mut parent = w.right_col.clone().unwrap_or_else(|| w.flex.clone());
+        parent.fixed(w.split_panel.widget(), parent.h() - TAB_BAR_HEIGHT);
+        parent.recalc();
+
+        let grid_before = w.terminal_panel.grid_size();
+        let bar_before = w.tab_bar.as_ref().map(|b| b.layout_width());
+
+        // The live resize: narrower and shorter, and nothing else.
+        w.wind.resize(0, 0, 900, 600);
+
+        let mut failures = Vec::new();
+        if let Some(bar) = w.tab_bar.as_ref()
+            && bar.layout_width() != bar.widget.w()
+        {
+            failures.push(format!(
+                "tab bar laid out for {} px (before: {:?}), the widget is {} px",
+                bar.layout_width(),
+                bar_before,
+                bar.widget.w()
+            ));
+        }
+        #[cfg(unix)]
+        if w.terminal_panel.grid_size() == grid_before {
+            failures.push(format!(
+                "terminal grid still {grid_before:?} after the window lost 200 px of height"
+            ));
+        }
+        let want = parent.h() - TAB_BAR_HEIGHT;
+        if w.split_panel.widget().h() != want {
+            failures.push(format!(
+                "tab-mode split is {} px tall, its parent leaves {want}",
+                w.split_panel.widget().h()
+            ));
+        }
+        w.terminal_panel.close();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0142: the start page switches between one and two columns while the
+    /// window is being resized, with no event-loop iteration.
+    pub fn live_resize_start_page_switches_columns() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut wind = Window::new(0, 0, 1200, 800, None);
+        let flex = Flex::new(0, 0, 1200, 800, None).column();
+        let mut page = StartPage::new();
+        flex.end();
+        wind.end();
+        wind.resizable(&flex);
+        page.show(sender, (43, 48, 59), "default", &[]);
+        flex.recalc();
+        assert_eq!(
+            page.columns(),
+            Some(Columns::Two),
+            "a wide page has two columns"
+        );
+
+        wind.resize(0, 0, 560, 800);
+        assert_eq!(
+            page.columns(),
+            Some(Columns::One),
+            "the page is still in two columns at 560 px wide"
+        );
+        wind.resize(0, 0, 1200, 800);
+        assert_eq!(page.columns(), Some(Columns::Two), "back to two columns");
     }
 }
 
