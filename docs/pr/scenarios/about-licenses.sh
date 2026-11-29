@@ -17,11 +17,14 @@ scenario() {
   click 280 14; click 316 41
   shot about '^About FerrisPad$'
   click_in '^About FerrisPad$' "$LICENSES_X" 297
-  shot licenses '^Third-party licenses$'
-  # The end of the notices: the last crate texts and the never-compiled list.
-  focus '^Third-party licenses$'
-  key ctrl+End
-  shot licenses-end '^Third-party licenses$'
-  close '^Third-party licenses$'
+  # Before T0133 the About dialog has no such button: nothing opens.
+  if xdotool search --all --onlyvisible --pid "$pid" --name '^Third-party licenses$' >/dev/null; then
+    shot licenses '^Third-party licenses$'
+    # The end of the notices: the never-compiled list.
+    focus '^Third-party licenses$'
+    key ctrl+End
+    shot licenses-end '^Third-party licenses$'
+    close '^Third-party licenses$'
+  fi
   close '^About FerrisPad$'
 }
