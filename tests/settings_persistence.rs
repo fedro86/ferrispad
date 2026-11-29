@@ -3,7 +3,7 @@ use std::fs;
 use tempfile::tempdir;
 
 use ferris_pad::app::domain::settings::{
-    AppSettings, PluginApprovals, ShortcutOverride, SyntaxTheme, ThemeMode, ThemeRef,
+    AppSettings, FileState, PluginApprovals, ShortcutOverride, SyntaxTheme, ThemeMode, ThemeRef,
     WindowGeometry,
 };
 use ferris_pad::app::services::session::SessionRestore;
@@ -54,6 +54,8 @@ fn test_settings_roundtrip_all_fields() {
         highlight_current_line: false,
         open_in_running_window: false,
         tab_font_size: 15,
+        // Never written: it describes this run's read, not a setting.
+        file_state: FileState::Ok,
     };
 
     let json = serde_json::to_string_pretty(&settings).unwrap();
@@ -486,4 +488,245 @@ fn test_window_geometry_save_keeps_theme_refs_and_current_line() {
         raw.contains(r#""syntax_theme_dark": "custom:t-night""#),
         "{raw}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// A settings.json that exists but cannot be read (T0144)
+// ---------------------------------------------------------------------------
+
+/// A valid settings object whose `font` string holds one byte that is not
+/// UTF-8 (0xFF).
+fn settings_with_invalid_utf8() -> Vec<u8> {
+    let mut bytes = br#"{ "font_size": 21, "word_wrap_enabled": false, "font": "Mono"#.to_vec();
+    bytes.push(0xFF);
+    bytes.extend_from_slice(br#"" }"#);
+    bytes
+}
+
+#[test]
+fn settings_load_keeps_a_file_with_invalid_utf8() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = settings_with_invalid_utf8();
+    fs::write(&path, &original).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was rewritten");
+    assert_eq!(loaded.font_size, 21, "the user's settings were not read");
+    assert!(!loaded.word_wrap_enabled);
+    assert_eq!(loaded.font, "Mono\u{FFFD}", "the invalid byte is replaced");
+    assert_eq!(loaded.file_state, FileState::Lossy);
+}
+
+/// After a lossy load, an automatic save (a background check's time) and
+/// the close-time geometry save leave the file alone; a save from a user
+/// action writes it, with the invalid byte replaced.
+#[test]
+fn settings_load_unreadable_file_is_not_saved_over_automatically() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = settings_with_invalid_utf8();
+    fs::write(&path, &original).unwrap();
+    let mut loaded = AppSettings::load_from(&path);
+
+    loaded.last_update_check = 1_700_000_000;
+    loaded.save_automatic_to(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original, "automatic save wrote");
+
+    let geometry = WindowGeometry {
+        x: 10,
+        y: 20,
+        width: 800,
+        height: 600,
+        maximized: false,
+    };
+    assert!(loaded.save_window_geometry_to(&path, geometry).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original, "geometry save wrote");
+
+    // A user-action save writes: the settings are the user's own, and only
+    // the damaged value changes, to U+FFFD.
+    loaded.save_user_to(&path).unwrap();
+    let saved = AppSettings::load_from(&path);
+    assert_eq!(saved.font_size, 21, "an explicit save keeps the settings");
+    assert_eq!(saved.font, "Mono\u{FFFD}");
+    assert_eq!(
+        saved.file_state,
+        FileState::Ok,
+        "the file is readable again"
+    );
+}
+
+#[test]
+fn settings_load_keeps_an_unreadable_path() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::create_dir(&path).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
+    let plain = AppSettings {
+        file_state: FileState::Ok,
+        ..loaded.clone()
+    };
+    assert_eq!(plain, AppSettings::default());
+    assert!(loaded.save_automatic_to(&path).is_ok());
+    assert!(path.is_dir(), "the directory is still there");
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 0, "nothing written");
+}
+
+#[test]
+fn settings_load_writes_defaults_when_missing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert_eq!(loaded, AppSettings::default());
+    assert_eq!(loaded.file_state, FileState::Ok);
+    let written: AppSettings = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        AppSettings::default(),
+        "a missing file gets the defaults"
+    );
+}
+
+/// A file only its owner could read, with that right taken away. Root
+/// reads it anyway, so the test is skipped there.
+#[cfg(unix)]
+#[test]
+fn settings_load_keeps_a_file_it_may_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = br#"{ "font_size": 21 }"#.to_vec();
+    fs::write(&path, &original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut loaded = AppSettings::load_from(&path);
+    assert_eq!(loaded.font_size, AppSettings::default().font_size);
+    loaded.save_automatic_to(&path).unwrap();
+    // A user action, such as a font-size change, saves as the app does:
+    // over pure defaults that must not reach the file.
+    loaded.font_size = 30;
+    loaded.save_user_to(&path).unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was replaced");
+}
+
+#[cfg(unix)]
+fn nix_is_root() -> bool {
+    std::fs::metadata("/proc/self")
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0)
+        .unwrap_or(false)
+}
+
+/// An unreadable file (here a directory at the path stands in for any read
+/// error a test can make as root too): an incremental user-action save
+/// keeps its change for this session and writes nothing; the Settings
+/// dialog's Save writes only once the user confirms "Replace file".
+#[test]
+fn settings_load_unreadable_file_takes_only_the_dialog_save() {
+    let dir = tempdir().unwrap();
+    let blocked = dir.path().join("settings.json");
+    fs::create_dir(&blocked).unwrap();
+    let mut loaded = AppSettings::load_from(&blocked);
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
+
+    // The same in-memory state, saved to a writable path: nothing written.
+    let path = dir.path().join("other.json");
+    fs::write(&path, b"{ \"font_size\": 21 }").unwrap();
+    loaded.font_size = 30;
+    loaded.save_user_to(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"{ \"font_size\": 21 }");
+
+    let kept = loaded
+        .clone()
+        .save_from_dialog_to(&path, |_| false)
+        .unwrap();
+    assert!(matches!(kept.file_state, FileState::Unreadable(_)));
+    assert_eq!(fs::read(&path).unwrap(), b"{ \"font_size\": 21 }", "kept");
+
+    let replaced = loaded.save_from_dialog_to(&path, |_| true).unwrap();
+    assert_eq!(replaced.file_state, FileState::Ok);
+    assert_eq!(AppSettings::load_from(&path).font_size, 30);
+}
+
+/// The Settings dialog's Save over a file this run could not read (T0144,
+/// the user's test of #289): it shows defaults, not the user's settings.
+/// Answered "Keep for this session", the file stays byte for byte, and
+/// later incremental saves stay skipped.
+#[cfg(unix)]
+#[test]
+fn settings_dialog_save_keeps_an_unreadable_file_on_keep() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = br#"{ "theme_mode": "Dark", "font_size": 21 }"#.to_vec();
+    fs::write(&path, &original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+    let shown = AppSettings {
+        font: "Courier".to_string(),
+        font_size: 18,
+        ..loaded
+    };
+    let mut asked = None;
+    let kept = shown
+        .save_from_dialog_to(&path, |error| {
+            asked = Some(error.to_string());
+            false
+        })
+        .unwrap();
+    kept.save_user_to(&path).unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was replaced");
+    assert!(
+        asked.is_some_and(|e| !e.is_empty()),
+        "the user was not asked"
+    );
+    assert!(matches!(kept.file_state, FileState::Unreadable(_)));
+    assert_eq!(kept.font_size, 18, "kept for this session");
+}
+
+/// Answered "Replace file": the shown settings are written, and the file is
+/// readable on the next run, even when the old one was 0000.
+#[cfg(unix)]
+#[test]
+fn settings_dialog_save_replace_leaves_a_readable_file() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, br#"{ "font_size": 21 }"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+    let shown = AppSettings {
+        font_size: 18,
+        ..loaded
+    };
+    let replaced = shown.save_from_dialog_to(&path, |_| true).unwrap();
+
+    assert_eq!(replaced.file_state, FileState::Ok);
+    let next_run = AppSettings::load_from(&path);
+    assert_eq!(next_run.file_state, FileState::Ok, "not readable next run");
+    assert_eq!(next_run.font_size, 18);
 }

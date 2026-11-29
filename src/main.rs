@@ -473,6 +473,23 @@ fn main() {
     // so the UI appears immediately instead of blocking on large file reads.
     defer_send(sender, 0.0, Message::DeferredSessionRestore);
 
+    // settings.json exists but could not be read (T0144): say once that
+    // changes hold for this session only. Not a modal: the editor works.
+    if matches!(
+        settings.file_state,
+        ferris_pad::app::domain::settings::FileState::Unreadable(_)
+    ) {
+        defer_send(
+            sender,
+            0.0,
+            Message::ToastShow(
+                ui::toast::ToastLevel::Warning,
+                "settings.json could not be read: changes are kept for this session only"
+                    .to_string(),
+            ),
+        );
+    }
+
     // CLI: open files after session restore (staggered delays for ordering)
     let mut file_count = 0;
     for path in &cli_args.files {
