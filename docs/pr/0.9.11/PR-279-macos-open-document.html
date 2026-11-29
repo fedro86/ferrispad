@@ -96,9 +96,9 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0137</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +286 / −0</span>
+    <span class="chip"><strong>4</strong> files · +334 / −0</span>
     <span class="chip warn">macOS behaviour: pending user</span>
-    <span class="chip warn">Info.plist: no document types</span>
+    <span class="chip warn">released Info.plist: no doc types</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/279">PR #279 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/278">issue #278</a></span>
@@ -113,6 +113,12 @@
     <tr><td><code class="sha">d1631c2</code></td>
       <td>The open-document handler in <code>src/app/services/open_document.rs</code>, its registration in <code>main.rs</code>,
       three tests, and the ticket in <code>2-review/</code> with the macOS recipe.</td></tr>
+    <tr><td><code class="sha">ad92c76</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">3536fdf</code></td>
+      <td>Review fixes (ferrispad-90 on ad92c76): the callback is an <code>extern "C" fn</code> registered directly, its body inside
+      <code>catch_unwind</code>; the Info.plist facts corrected (the local build declares text types, the released <code>.app</code> none);
+      the recipe names its build; duplicates, T0138 and the minimized-window follow-up worded exactly.</td></tr>
   </table>
   </div>
   <p>The branch starts at master 5d4d16d, which is still master's head. No merge was needed.</p>
@@ -125,7 +131,7 @@
     <tr><th>Check</th><th>Where</th><th>Result</th></tr>
     <tr><td><code>open_document_path</code> tests, and the callback with input it must refuse</td><td>Linux, this session (<code>cargo test open_document</code>)</td><td>3 ok</td></tr>
     <tr><td>fmt, clippy <code>-D warnings</code>, all tests</td><td>Linux, this session (<code>scripts/gates.sh</code>)</td><td>green; lib 745 passed (1 ignored)</td></tr>
-    <tr><td>The macOS-only code: <code>register_open_document_handler</code> and its call in <code>main.rs</code>, built and linted</td><td>CI, job "build + clippy + test (macos)"</td><td>success on d1631c2</td></tr>
+    <tr><td>The macOS-only code: <code>register_open_document_handler</code> and its call in <code>main.rs</code>, built and linted</td><td>CI, job "build + clippy + test (macos)"</td><td>success on d1631c2; for 3536fdf, see the PR's checks</td></tr>
     <tr><td>Linux arm64 and Windows builds and tests</td><td>CI</td><td>success on d1631c2 (also Linux x86_64 "fmt + clippy + test")</td></tr>
     <tr><td>Finder at launch and while running, Open With, Dock, the same file twice</td><td>the user's Mac (recipe below)</td><td>pending</td></tr>
   </table>
@@ -143,7 +149,8 @@
   <ul>
     <li><strong>The check:</strong> <code>open_document_path</code> keeps a path only if it is UTF-8, absolute, non-empty and free of NUL bytes. Then <code>resolve_cli_open_target</code> canonicalizes its folder and refuses a folder or a missing parent, as for <code>FerrisPad &lt;file&gt;</code>.</li>
     <li><strong>The order:</strong> the open is queued 0.01 s after the event. At launch, the session restore and the <code>argv</code> files are queued from 0 to about 0.01 s after the window is built. An event comes later, so its file opens after them, in the order the events came.</li>
-    <li><strong>No duplicates:</strong> <code>open_file</code> switches to a file's tab when it is already open, so a file from both <code>argv</code> and an event, or double-clicked twice, gets one tab. With tabs off, the unsaved-changes prompt of T0138 applies as for any open.</li>
+    <li><strong>No duplicates, without a filter:</strong> nothing drops a path. <code>open_file</code> switches to a file's tab when it is already open, so a file from both <code>argv</code> and an event, or double-clicked twice, gets one tab. With tabs off, the unsaved-changes prompt applies once T0138 (#277) lands.</li>
+    <li><strong>The C boundary:</strong> <code>on_open_document</code> is an <code>extern "C" fn</code> with FLTK's signature, registered directly with <code>fltk_sys::fl::Fl_open_callback</code>, as <code>contrast.rs</code> and <code>layout_shortcut.rs</code> do. <code>fltk::app::raw_open_callback</code> would transmute a Rust-ABI pointer. Its body runs inside <code>catch_unwind</code>, so no panic reaches FLTK, and a test checks, off macOS too, that its type is exactly the one <code>Fl_open_callback</code> takes.</li>
     <li><strong>Registered early:</strong> <code>main.rs</code> registers the handler right after the message channel is created. FLTK drops a launch event's files if no handler is set when they arrive.</li>
   </ul>
   <p>No visible change on Linux: the handler exists only on macOS, and Xvfb cannot send a Finder event, so there are no
@@ -151,11 +158,15 @@
   <div class="bad"><strong class="tag">No red test.</strong> The defect is a missing macOS event handler, and no test
   on Linux can drive LaunchServices. The tests cover the part that can be tested anywhere: the path check and the
   callback's refusals. The user's macOS recipe is the evidence for the rest.</div>
-  <div class="followup"><strong class="tag">Info.plist has no document types.</strong> The <code>.app</code>'s
-  <code>Info.plist</code> (<code>release.yml</code>, <code>build-releases.sh</code>) declares no
-  <code>CFBundleDocumentTypes</code>. So Finder offers FerrisPad for no file type directly, but it can be chosen through
-  "Open With → Other…" with "All Applications". The Dock icon probably refuses drops. As the ticket says, that is a ticket of its own;
-  it was reported to ferrispad-03.</div>
+  <div class="followup"><strong class="tag">The two builds' Info.plist differ.</strong> The released <code>.app</code>, the one
+  in the <code>.dmg</code>, is built by <code>release.yml</code>, whose inline plist declares no <code>CFBundleDocumentTypes</code>: Finder
+  offers it for no file type except through "Open With → Other…" with "All Applications", and its Dock icon probably refuses drops.
+  The local <code>scripts/build-releases.sh</code> build does declare one text type (txt, md, rs, toml, yml, yaml,
+  <code>public.text</code>, <code>public.plain-text</code>). T0139 (#280) puts both on one template. This page first said
+  neither declared types; ferrispad-90 caught it.</div>
+  <div class="followup"><strong class="tag">Follow-up: a minimized window.</strong> An open-document event opens the file but
+  does not bring back a minimized window. T0134 (#272) adds <code>ShowMainWindow</code>; once it is on master, the event
+  should send it. If #272 lands before this PR merges, it is done here; otherwise it stays a follow-up.</div>
   <h3>How to test T0137</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test open_document</code>
@@ -175,14 +186,17 @@
 
 <section class="card">
   <h2>End-to-end verification (macOS)</h2>
-  <p>On a Mac, with a FerrisPad.app built from this branch: CI's macOS job build, or <code>./scripts/build-releases.sh</code>
-  on the Mac, option 3. An app started by Finder ignores <code>XDG_CONFIG_HOME</code>, so it uses
+  <p><strong>Which build:</strong> CI builds no <code>.app</code> for a branch (<code>release.yml</code> runs on tags only), so
+  this uses the local build from this branch: <code>./scripts/build-releases.sh</code> on the Mac, option 3 (macOS). That
+  build's <code>Info.plist</code> declares text types; the released <code>.app</code> declares none until T0139. Steps 1–3 and 5
+  test this PR's handler whatever the plist; step 4 (Dock) and whether FerrisPad is listed in "Open With" describe <strong>this
+  local build only</strong>. An app started by Finder ignores <code>XDG_CONFIG_HOME</code>, so it uses
   <code>~/Library/Application Support/ferrispad</code>: back it up first, or accept that its session and settings are used.</p>
   <h3>Starting state</h3>
   <ol class="steps">
     <li>Quit FerrisPad. Make two text files, <code>a.txt</code> and <code>b.txt</code>, and one <code>notes.md</code>.
       <span class="expect">FerrisPad is not running (no dot under its Dock icon).</span></li>
-    <li>Select <code>a.txt</code>, File → Get Info → "Open with:" → Other… → enable "All Applications" → FerrisPad.app → Add. Do the same for <code>b.txt</code>.
+    <li>Select <code>a.txt</code>, File → Get Info → "Open with:" → FerrisPad (listed with this build; otherwise through Other…). Do the same for <code>b.txt</code>.
       <span class="expect">both show FerrisPad under "Open with".</span></li>
   </ol>
   <h3>The scenario</h3>
@@ -190,11 +204,11 @@
     <li>Double-click <code>a.txt</code>.
       <span class="expect">FerrisPad starts with <code>a.txt</code> in a tab, after the restored session's tabs if any. Before this branch: it starts without it.</span></li>
     <li>Minimize FerrisPad, then double-click <code>b.txt</code>.
-      <span class="expect"><code>b.txt</code> opens as a new tab in the same window, and FerrisPad comes to the front. Note whether the minimized window restores itself.</span></li>
-    <li>Right-click <code>notes.md</code> → Open With → Other… → FerrisPad.
-      <span class="expect">as in step 2.</span></li>
-    <li>Drag <code>a.txt</code> onto FerrisPad's Dock icon.
-      <span class="expect">without document types the Dock probably refuses the drop. If it accepts it, FerrisPad switches to <code>a.txt</code>'s tab. Report which.</span></li>
+      <span class="expect"><code>b.txt</code> opens as a new tab in the same window. The window stays minimized (the follow-up above): restore it to see the tab.</span></li>
+    <li>With FerrisPad's window shown, right-click <code>notes.md</code> → Open With → FerrisPad (listed with this build).
+      <span class="expect"><code>notes.md</code> opens as a new tab, and FerrisPad comes to the front.</span></li>
+    <li>Drag <code>a.txt</code> onto FerrisPad's Dock icon (this local build).
+      <span class="expect">the icon accepts it, and FerrisPad switches to <code>a.txt</code>'s tab. The released <code>.app</code> probably refuses it until T0139.</span></li>
     <li>Double-click <code>b.txt</code> again.
       <span class="expect">FerrisPad switches to its tab; no second tab.</span></li>
   </ol>
@@ -206,7 +220,7 @@
 </section>
 
 <footer>
-  Presentation of PR #279 · branch <code>ticket/T0137</code> · commits <code>d1631c2</code> → <code>d1631c2</code> ·
+  Presentation of PR #279 · branch <code>ticket/T0137</code> · commits <code>d1631c2</code> → <code>3536fdf</code> ·
   ticket <code>docs/tickets/2-review/T0137-macos-open-document.md</code> · issue #278.
 </footer>
 </div>
