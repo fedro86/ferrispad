@@ -55,32 +55,49 @@ while reviewing T0135 (#285).
     U+FFFD, then parsed, and logged;
   - **any other read error** (no permission, a directory, an I/O error):
     the defaults for this run only, logged with the path and the error.
-  In the last two cases nothing is written, and the result is marked
-  `file_unreadable`.
+  In the last two cases nothing is written, and `file_state` records it
+  (`Lossy`, `Unreadable`).
 - **Why lossy decoding.** One bad byte, usually in a single string, must
   not cost every other setting. The lossy read keeps all of them, and the
   file stays untouched. The run uses U+FFFD where the byte was; returning
   the defaults instead would lose the user's whole configuration for the
   run, with nothing gained.
-- **`file_unreadable`** is a new field, `#[serde(skip)]`, so it is never
-  written. It records that this run could not read the file as it is.
+- **`file_state: FileState`** is a new field, `#[serde(skip)]`, so it is
+  never written. It holds `Ok`, `Lossy` or `Unreadable`, the reason this
+  run's settings may or may not be written back. (A first version had a
+  single `file_unreadable` flag; see *Review* below.)
 - **Saves after such a load.** All the settings saves were checked:
   - **The close-time geometry save** (`save_window_geometry_to`) already
     re-reads the file and writes nothing when the read fails: no change,
     now covered by a test.
   - **Saves nobody asked for** now go through `save_automatic`, which
-    skips the write when `file_unreadable` is set. These are the time of
+    writes only for `Ok`. These are the time of
     the startup update check (`dispatch.rs`, twice), the time of a manual
     update check (`update.rs`), and the time of the plugin update check
     (`plugin.rs`). Without this, the startup update check, on by default,
     wrote the run's defaults over a file it could not read, for example a
     `0000` file in a writable folder: `write_atomic` renames over it.
-  - **Saves from a user action** keep writing: the Settings dialog's
-    Save, the theme manager, a font or size change, a menu toggle, a
-    plugin or shortcut change, "Skip this version". The user changed a
-    setting, so the run's settings, including the change, become the
-    file. That is the "explicit save" of the goal. The Settings dialog
-    also clears `file_unreadable`: what it saves is the user's.
+  - **Saves from a user action** (`save()`): the Settings dialog's Save,
+    the theme manager, a font or size change, a menu toggle, a plugin or
+    shortcut change, "Skip this version".
+    - **`Ok`:** they write, as before.
+    - **`Lossy`:** they write too. The settings in memory are the user's
+      own, so only the damaged value changes, to U+FFFD.
+    - **`Unreadable`:** the settings in memory are the defaults, so an
+      incremental save would write defaults plus one change over the real
+      file. They write nothing, and the change holds for this session
+      only.
+    - **The Settings dialog's Save** shows the whole state and sets
+      `file_state` back to `Ok`, so it writes in every case.
+  - **A one-time notice** for `Unreadable`: a warning toast at startup
+    (4 s, not a modal) says "settings.json could not be read: changes
+    are kept for this session only".
+- **User-visible changes:**
+  - a damaged byte no longer resets the settings;
+  - after a lossy read, a save writes U+FFFD where the bad bytes were, so
+    only that one value changes;
+  - an unreadable file is never written except by the Settings dialog's
+    Save, and the toast says so.
 - **Tests** (`tests/settings_persistence.rs`):
   - `settings_load_keeps_a_file_with_invalid_utf8`: the file's bytes
     are unchanged and its settings are read (`font_size` 21, word wrap
@@ -89,15 +106,40 @@ while reviewing T0135 (#285).
     root): a `0000` file is unchanged after a load and an automatic save.
   - `settings_load_keeps_an_unreadable_path`: a directory at the path.
   - `settings_load_writes_defaults_when_missing`: unchanged behaviour.
-  - `settings_load_unreadable_file_is_not_saved_over_automatically`:
-    neither an automatic save nor the geometry save writes; an explicit
-    save does, and the file is then readable.
+  - `settings_load_unreadable_file_is_not_saved_over_automatically`
+    (lossy): neither an automatic save nor the geometry save writes; a
+    user-action save does, with only the damaged value changed, and the
+    file is then readable.
+  - `settings_load_unreadable_file_takes_only_the_dialog_save`: after an
+    unreadable load, an incremental user-action save writes nothing; the
+    dialog's save (`Ok`) writes.
+  - The `0000` test also makes an incremental user-action save (a font
+    size), and the file is unchanged.
 - **In the real app:** the scenario `docs/pr/scenarios/settings-invalid-utf8.sh`
   puts one `0xFF` byte into the run's `settings.json`.
   - On master the run shows the defaults (light, a small window), and
     the log says "rewritten (the 0xFF byte is gone)".
   - On the branch the run keeps its settings (dark, its window size),
     and the log says "the 0xFF byte is still there".
+- **In the real app, unreadable:** the scenario
+  `docs/pr/scenarios/settings-unreadable.sh` makes `settings.json` `0000`,
+  then starts a second FerrisPad with `--new-window`.
+  - On master the second instance replaces the file ("settings.json:
+    replaced").
+  - On the branch it shows the warning toast, logs "cannot read …:
+    Permission denied", and the file is unchanged.
+
+### Review (ferrispad-90, changes requested)
+
+The first version counted any user-action save as explicit. That is
+right after a lossy read, where the settings in memory are the user's
+own. It is wrong after an unreadable read, where they are pure
+defaults: every incremental save would have written defaults plus one
+change over the real file, and `write_atomic`'s rename replaces even a
+`0000` file. These saves are the current-line toggle, the font and its
+size, the shortcut dialog, the theme manager, the plugin toggles and
+approvals, and "Skip this version". The flag became the `FileState`
+reason above, with the toast and the incremental-save test.
 
 ### Red run (before the fix)
 

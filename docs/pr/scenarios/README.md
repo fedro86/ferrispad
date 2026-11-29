@@ -100,6 +100,7 @@ Coordinates are relative to the main window.
 | `single-instance.sh` | a second launch with `notes.txt` while `hello.rs` is open, and the first instance's idle CPU after it (T0134) | a second process started by the scenario, in the run's environment |
 | `single-instance-flags.sh` | later launches with `--line`, `--new-window` and `--session`, logged as forwarded or not (T0134) | a scenario whose result is mostly its log |
 | `settings-invalid-utf8.sh` | a `settings.json` with one byte that is not UTF-8: whether the run's settings hold and the file is left alone (T0144) | a raw byte in `SETTINGS_EXTRA` (`$'…'`), a check logged by the scenario |
+| `settings-unreadable.sh` | a `settings.json` made `0000`, then a second FerrisPad (`--new-window`): its warning toast, and whether the file survived (T0144) | a second instance with its own window, a checksum in the log |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.
