@@ -98,11 +98,10 @@
     <li>the TOML syntax's source and license, recorded.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0133</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0133</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>26</strong> files · +8758 / −4</span>
     <span class="chip warn">About: Close no longer full width</span>
     <span class="chip">binary +40 KB stripped</span>
-    <span class="chip warn">FLTK patch wording: pending user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/273">PR #273 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/271">issue #271</a></span>
@@ -123,6 +122,10 @@
     <tr><td><code class="sha">e003754</code></td>
       <td>Review fixes (ferrispad-90 on df32a79): each crate's own license file instead of a generic template, with a guard test; a cfltk entry;
       FLTK's Windows patch stated; CRLF normalized before embedding, with a test; <code>--licenses</code> documented as Linux and macOS; the scenario runs on master.</td></tr>
+    <tr><td><code class="sha">d1f1ec1</code></td>
+      <td>Docs only: this page, updated for the review fixes. ferrispad-90 approved this head.</td></tr>
+    <tr><td><code class="sha">this commit</code></td>
+      <td>Docs only: the user approved the FLTK paragraph and the About buttons, and verified the PR ("ok 273", 2026-11-29); the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The branch starts at master 2d108f9, which is still master's head. No merge was needed.</p>
@@ -197,17 +200,14 @@
   <div class="why"><strong>Why a dialog, and why deflate.</strong> A read-only tab would enter the session and the tab list.
   A dialog closes and leaves nothing behind. The ticket asked for <code>include_str!</code>, but the plain text is
   274,581 bytes, past its "tens of KB, not hundreds". Deflated, it is 40,576 bytes, with no new crate.</div>
-  <div class="followup"><strong class="tag">For the user's OK.</strong> The About dialog's Close button, which spanned the whole
-  dialog, is now a 100 px button next to "Third-party licenses", both centered (the montages above). The dialog keeps
-  its size, colors and text. The new button uses the secondary button color, and Close keeps the primary one. This
-  was my layout choice; a full-width row of two equal buttons is the alternative.</div>
-  <div class="followup"><strong class="tag">Pending the user: FLTK's Windows patch.</strong> FLTK's exception 3 asks that changes to FLTK be
-  available. The FLTK entry now says, in these words: "On Windows, fltk-sys 1.5.24 changes one FLTK file before it builds it: its
-  build script (build/source.rs) applies cfltk/fltk.patch to src/Fl_win32.cxx. The patch comments out the Windows cleanup that
-  FLTK runs when the program exits, and sends FL_ENTER to the top-level window on the first WM_MOUSEMOVE after the pointer has
-  left it. On Linux and macOS no patch is applied. The patch and the FLTK source it applies to are published in the fltk-sys
-  1.5.24 crate, https://crates.io/crates/fltk-sys/1.5.24, and in its repository, https://github.com/fltk-rs/fltk-rs."
-  ferrispad-03 is confirming this wording with the user.</div>
+  <div class="followup"><strong class="tag">Approved by the user.</strong> The About dialog's Close button, which spanned the
+  whole dialog, is now a 100 px button next to "Third-party licenses", both centered (the montages above). The user approved
+  this look on 2026-11-29, relayed by ferrispad-03.</div>
+  <div class="followup"><strong class="tag">FLTK's Windows patch.</strong> FLTK's exception 3 asks that changes to FLTK be
+  available. The FLTK entry says that on Windows, fltk-sys 1.5.24's build script applies cfltk/fltk.patch to
+  src/Fl_win32.cxx, what the patch does, that Linux and macOS are unpatched, and where the patch and that source are
+  published (crates.io/crates/fltk-sys/1.5.24 and github.com/fltk-rs/fltk-rs). The user approved the wording on
+  2026-11-29, relayed by ferrispad-03.</div>
   <div class="followup"><strong class="tag">For a dependency change.</strong> After any change to <code>Cargo.lock</code>, run
   <code>scripts/gen-notices.sh</code>; the test names the crates it is missing otherwise. After a bump of
   <code>fltk-sys</code>, <code>lua-src</code>, <code>onig_sys</code>, <code>tikv-jemalloc-sys</code> or <code>syntect</code>,
@@ -295,8 +295,8 @@
 </section>
 
 <footer>
-  Presentation of PR #273 · branch <code>ticket/T0133</code> · commits <code>c7072ab</code> → <code>e003754</code> ·
-  ticket <code>docs/tickets/2-review/T0133-third-party-notices.md</code> · issue #271.
+  Presentation of PR #273 · branch <code>ticket/T0133</code> · commits <code>c7072ab</code> → <code>this commit</code> ·
+  ticket <code>docs/tickets/3-done/T0133-third-party-notices.md</code> · issue #271.
 </footer>
 </div>
 </body>

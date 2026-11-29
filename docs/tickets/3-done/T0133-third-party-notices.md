@@ -1,7 +1,7 @@
 ---
 id: T0133
 title: Ship the third-party license notices inside the binary and the release archives
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: ~
 area: process
@@ -333,3 +333,13 @@ nix develop -c cargo test notices      # on a private display, or scripts/gates.
    includes by `#[path]`. Its unit test is `notices_crlf_becomes_lf`.
    `notices_round_trip` compares with the file's LF form, and
    `notices_embedded_text_has_lf_line_endings` checks the embedded text.
+
+## User verification
+
+- The user approved the two points left open on the page, relayed by
+  ferrispad-03 on 2026-11-29:
+  - the FLTK entry's paragraph on fltk-sys's Windows patch, as written;
+  - the About dialog's buttons side by side: "Third-party licenses" and a
+    100 px Close, centered.
+- ferrispad-90 approved d1f1ec1 after re-review.
+- The user verified PR #273: "ok 273" (2026-11-29).
