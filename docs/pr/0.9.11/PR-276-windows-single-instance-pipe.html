@@ -79,17 +79,17 @@
 <body>
 <div class="wrap">
 <header class="top">
-  <div class="kicker">Pull request #276 · ticket/T0136 → master · cli · depends on #272</div>
+  <div class="kicker">Pull request #276 · ticket/T0136 → master · cli</div>
   <h1>On Windows, files open in the running window</h1>
   <div class="flow">
     <div><strong>Before</strong> · on Windows, every double-click on a file in Explorer started a new FerrisPad with a window of its own, even with one already open.</div>
     <div><strong>After</strong> · the file opens as a tab in the running window, which is restored and brought to the front. The endpoint is a named pipe only the current user can open.</div>
   </div>
   <p>johtoGit reported #268 on Windows. T0134 (#272) gave Linux and macOS a Unix socket. This PR gives Windows the same behaviour, with the same message format, the same rules and the same <code>main.rs</code> code. The orchestrator, ferrispad-03, ordered it before the setting (T0135) and the macOS Finder events (T0137).</p>
-  <div class="followup"><strong>Depends on #272 landing first.</strong> The branch is cut from <code>ticket/T0134</code>, so until #272 merges, this PR's diff against master also shows T0134. Once #272 is on master, master is merged into this branch (no rebase), and the diff becomes T0136's alone.</div>
+  <div class="followup"><strong>Built on #272.</strong> The branch was cut from <code>ticket/T0134</code>. #272 is on master since <code class="sha">50a9fed</code>, merged in here (no rebase), so the diff is T0136's alone.</div>
   <div class="meta">
     <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +958 / −50 over T0134</span>
+    <span class="chip"><strong>7</strong> files · +1052 / −50</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/276">PR #276 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/274">issue #274</a></span>
@@ -113,8 +113,14 @@
       <td>T0134's review, carried to the pipe: a deadline per connection, the client's SID, the shared back-off; the terminal rule and a git step in the ticket's recipe.</td></tr>
     <tr><td><code class="sha">b6d3f2d</code></td>
       <td>Merge of <code>ticket/T0134</code> again: <code>master</code> and T0137's follow-up.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">a2b7909</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">1ad5464</code></td>
+      <td>ferrispad-90's notes after the approval: the silent client, the next-instance back-off, the aligned SID, the CI step's timeout; the recipe asks for a release build.</td></tr>
+    <tr><td><code class="sha">0eac117</code></td>
+      <td>Merge of <code>master</code>, where #272 landed as <code class="sha">50a9fed</code>.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: this page, updated.</td></tr>
   </table>
   </div>
 </section>
@@ -193,7 +199,7 @@
     <li><code>nix develop -c cargo test single_instance</code>
       <span class="expect">all <code>single_instance</code> tests ok on Linux (the Unix endpoint and the shared rules).</span></li>
     <li>On GitHub, PR #276 → Checks → <code>build (windows x64)</code> → step <code>cargo test single_instance</code>
-      <span class="expect">the Windows run: <code>test result: ok. 13 passed</code>, with the six <code>single_instance_pipe_*</code> tests.</span></li>
+      <span class="expect">the Windows run: every <code>single_instance_pipe_*</code> test ok, the silent client among them.</span></li>
   </ol>
 </section>
 
@@ -243,7 +249,7 @@
 </section>
 
 <footer>
-  Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>b6d3f2d</code> → this page ·
+  Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>0eac117</code> → this page ·
   ticket <code>docs/tickets/2-review/T0136-windows-single-instance-pipe.md</code> · issue #274, part of #268.
 </footer>
 </div>
