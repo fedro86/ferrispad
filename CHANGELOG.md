@@ -5,6 +5,28 @@ All notable changes to FerrisPad will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.11-rc.1] - 2026-11-29
+
+Release candidate: it is published as a GitHub pre-release only. The website, FlatPark and the in-app updater on the stable channel stay on 0.9.10.
+
+### Added
+- **Recent Files**: File → Open Recent lists the last 10 files you opened or saved as, most recent first, with Clear Recent at the end. The start page's Recent Files card shows the first four. Picking a file that no longer exists removes it from the list. On the first start after the upgrade, the list begins with the files of your saved sessions.
+
+### Changed
+- **Tab Bar**: The tab bar follows the editor preview on ferrispad.com. Tabs are as wide as their name, with a thinner close mark, and tab groups and the new-tab button are more compact. When the tabs don't fit, the longest names are shortened first. The tab, close mark or button under the pointer is now highlighted. Before, the tab bar showed no hover at all.
+- **Start Page**: In a narrow window the start page shows one column, and in a short window it scrolls, instead of cutting off its content. While it is shown, the window can't be made smaller than that one column.
+- **File Tree**: The selected row is clearly visible on every theme and keeps its git-status color. The git-status colors (modified, added, conflict, ignored) are readable on every built-in theme. On dark themes, the boxes that open and close folders show their + and −. Before, they were plain white squares.
+- **Large Files**: Syntax highlighting repaints only the part of the editor it changed. Typing in an 8 MB one-line file takes about 40% less work per key, and opening an 8 MB file with many lines about 45% less.
+
+### Fixed
+- **Unsaved Text With Two Windows**: With session restore on and two FerrisPad windows on one session, a window's unsaved text is no longer lost when the other window saves the session. This resolves 0.9.10's known issue "Unsaved Text After Closing One of Two Windows".
+- **Active Tab After Restore**: Restoring a session reopens the tab that was active when FerrisPad was closed. Before, the last tab was always active.
+- **Markdown Preview in Flatpak**: View → Preview in Browser (Ctrl+M) opens the page in your browser in the Flatpak too. Before, nothing happened.
+- **Status Bar Crash**: A long file path with accented or other non-ASCII characters (é, ß, 日本) no longer crashes FerrisPad when the status bar shortens it.
+- **Tab Labels**: Two open documents never share a tab label. A file named "Untitled" next to a new untitled document, or a file saved under the name of another open file, shows its folder, as in "Untitled (notes)".
+- **Dialog Labels**: Labels in the dialogs are sized from the actual font, so they are no longer cut off or run into their fields, also with a larger desktop font. This fixes, for example, "Session name:" in New Session and "Skip This Version" in the update dialog.
+- **Tab Group Names**: A tab group's name shows as typed in the tab's right-click menu, also when it contains `/`, `&` or starts with `_`. Before, a `/` split it into submenus.
+
 ## [0.9.10] - 2026-11-27
 
 FerrisPad 0.9.10 adds custom editor themes, a current-line highlight and a remembered window size. It hardens the plugin sandbox and fixes stalls on files with very long lines, along with the other fixes below.
