@@ -94,7 +94,8 @@ current user can reach.
 - **Tests:**
   - shared: `sids_match`;
   - Windows (`windows_pipe::tests`): the pipe name per user and
-    session; a second listener refused; a request taken, declined, an
+    session; a second listener refused, by `listen` and by
+    `FILE_FLAG_FIRST_PIPE_INSTANCE` alone; a request taken, declined, an
     oversized frame dropped and the next one served; the server's SID
     is this process's.
 
@@ -111,7 +112,10 @@ current user can reach.
     -- -D warnings`, clean (`T0136.saved/windows-clippy.txt`).
   - A type error planted in `windows_pipe.rs` was reported, so the
     module is really compiled.
-- **Real Windows:** the new CI step, on this PR's head.
+- **Real Windows:** the new CI step. On cf00512 its 9 tests passed
+  (`T0136.saved/ci-windows-tests.txt`), the pipe tests among them. A
+  test of the flag alone was added afterwards, since `listen`'s probe
+  would hide a flag that does nothing.
 - **Wine (one run, 2026-11-29):**
   - it ran the check crate's tests and showed two things: two
     Unix-path format tests (now `cfg(unix)`), and Wine ignoring
@@ -136,6 +140,7 @@ cargo test --locked --lib single_instance          # Windows (CI step)
 On Windows, beside the shared ones:
 `single_instance_pipe_name_is_per_user_and_session`,
 `single_instance_pipe_second_listener_is_refused`,
+`single_instance_pipe_first_instance_flag_refuses_a_second`,
 `single_instance_pipe_request_reaches_the_handler` and
 `single_instance_pipe_server_is_this_user`.
 

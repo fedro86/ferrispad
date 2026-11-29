@@ -454,6 +454,16 @@ mod tests {
         assert!(listen(&at).is_err(), "FILE_FLAG_FIRST_PIPE_INSTANCE");
     }
 
+    /// The flag alone, without `listen`'s probe: a second first instance on
+    /// a name that exists is refused.
+    #[test]
+    fn single_instance_pipe_first_instance_flag_refuses_a_second() {
+        let at = test_endpoint();
+        let descriptor = SecurityDescriptor::current_user_only().unwrap();
+        let _first = create_instance(&at, &descriptor, true).unwrap();
+        assert!(create_instance(&at, &descriptor, true).is_err());
+    }
+
     #[test]
     fn single_instance_pipe_request_reaches_the_handler() {
         let at = test_endpoint();
