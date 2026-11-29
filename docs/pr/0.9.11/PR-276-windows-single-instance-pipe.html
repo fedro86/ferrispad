@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows running window</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #276 · ticket/T0136 → master · cli · depends on #272</div>
+  <h1>On Windows, files open in the running window</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · on Windows, every double-click on a file in Explorer started a new FerrisPad with a window of its own, even with one already open.</div>
+    <div><strong>After</strong> · the file opens as a tab in the running window, which is restored and brought to the front. The endpoint is a named pipe only the current user can open.</div>
+  </div>
+  <p>johtoGit reported #268 on Windows. T0134 (#272) gave Linux and macOS a Unix socket. This PR gives Windows the same behaviour, with the same message format, the same rules and the same <code>main.rs</code> code. The orchestrator, ferrispad-03, ordered it before the setting (T0135) and the macOS Finder events (T0137).</p>
+  <div class="followup"><strong>Depends on #272 landing first.</strong> The branch is cut from <code>ticket/T0134</code>, so until #272 merges, this PR's diff against master also shows T0134. Once #272 is on master, master is merged into this branch (no rebase), and the diff becomes T0136's alone.</div>
+  <div class="meta">
+    <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>7</strong> files · +958 / −50 over T0134</span>
+    <span class="chip green">gates green</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/276">PR #276 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/274">issue #274</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>T0134's commits</td>
+      <td>#272 and its review, the base of this branch. Not part of this review.</td></tr>
+    <tr><td><code class="sha">cf00512</code></td>
+      <td>The Windows pipe, <code>bring_to_front</code>, the <code>windows</code> features, the CI test step, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">4175f2c</code></td>
+      <td>A test of <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code> alone, since <code>listen</code>'s probe would hide a flag that does nothing.</td></tr>
+    <tr><td><code class="sha">c6e8065</code></td>
+      <td>Merge of <code>ticket/T0134</code> after its review.</td></tr>
+    <tr><td><code class="sha">e5c9943</code></td>
+      <td>T0134's review, carried to the pipe: a deadline per connection, the client's SID, the shared back-off; the terminal rule and a git step in the ticket's recipe.</td></tr>
+    <tr><td><code class="sha">b6d3f2d</code></td>
+      <td>Merge of <code>ticket/T0134</code> again: <code>master</code> and T0137's follow-up.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: this page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0136: a named pipe for the current user</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>main.rs</code> forwarded only under <code>cfg(unix)</code>; on Windows nothing listened.</div>
+    <div><strong>After</strong> · <code>single_instance/windows_pipe.rs</code> has the same API as the Unix endpoint (<code>endpoint</code>, <code>forward</code>, <code>listen</code>, <code>serve</code>), and <code>main.rs</code> runs it under <code>cfg(any(unix, windows))</code>.</div>
+  </div>
+  <p><strong>No visible change that Xvfb can show:</strong> the change is Windows only. What a user sees there is what the T0134 page shows on Linux: a second tab instead of a second window. It is pending the user on Windows, with the recipe below.</p>
+
+  <h3>Who can reach the pipe</h3>
+  <ul>
+    <li><strong>Its name</strong> is <code>\\.\pipe\ferrispad-&lt;user&gt;-&lt;key&gt;</code>: <code>&lt;user&gt;</code> is a hash of the current user's SID, <code>&lt;key&gt;</code> the session key of T0134.</li>
+    <li><strong>Its DACL</strong> is <code>D:P(A;;GA;;;&lt;user SID&gt;)</code>: protected, with one entry granting the current user full access. Nobody else can open it.</li>
+    <li><strong>No second server.</strong> The first instance is created with <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>, so a second listener on the name fails. Before that, <code>listen</code> tries to open the pipe and backs off if a server answers.</li>
+    <li><strong>No remote clients:</strong> <code>PIPE_REJECT_REMOTE_CLIENTS</code>.</li>
+    <li><strong>Against a squatter.</strong> Pipe names are shared by all users on the machine, so another user could create ours first. The client then refuses to send. It reads the server's process id (<code>GetNamedPipeServerProcessId</code>) and the user SID in that process's token, and sends only if it equals its own. <code>sids_match</code> fails closed when either SID is unknown.</li>
+    <li><strong>No impersonation.</strong> The client opens the pipe at <code>SECURITY_IDENTIFICATION</code> level, so a server can learn who connected but never act as that user.</li>
+  </ul>
+  <div class="why"><strong>Why the probe as well as the flag.</strong> In a trial under Wine, <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code> did not refuse a second listener. Two servers on one name would split later launches between two windows. The probe holds whatever the platform does with the flag; the CI step below runs the flag on real Windows.</div>
+
+  <h3>T0134's review, on the pipe</h3>
+  <ul>
+    <li><strong>A deadline per connection.</strong> A synchronous pipe read has no timeout. Each exchange (read, then write the answer) runs on a thread of its own, and the listener waits at most 2 seconds for its request. A client that stalls or sends a byte now and then keeps only its own thread until it disconnects; the listener serves the next launch.</li>
+    <li><strong>The client's user.</strong> After a connect, <code>GetNamedPipeClientProcessId</code> and that process's token SID must equal ours, or the connection is dropped unanswered. This is the counterpart of T0134's peer-uid check; the DACL already keeps other users out.</li>
+    <li><strong>Connect errors</strong> use T0134's <code>accept_backoff</code>: 100 ms, doubling, then the listener stops after five in a row.</li>
+    <li><strong>Only from outside a terminal</strong> (the user's choice on #272). A launch forwards only when its stdin is not a terminal. On Windows, Rust's <code>is_terminal</code> recognises a console handle, and also the MSYS/Cygwin pseudo-terminals of Git Bash (mintty). So git with FerrisPad as its editor keeps a blocking window, from cmd, PowerShell or Git Bash. A release build is a GUI-subsystem program, so what its stdin is when typed in cmd is for the user's recipe to show (steps 3 and 9). A GUI git client that starts the editor with no console would forward; <code>--new-window</code> in its editor setting avoids that.</li>
+  </ul>
+
+  <h3>The exchange, and the foreground</h3>
+  <ul>
+    <li><strong>Framing.</strong> A 4-byte little-endian length, refused over 64 KiB, then the bytes. They then go through the same <code>decode</code> as on Unix: version, unknown fields, file count, paths, session. The answer is one byte: taken or declined.</li>
+    <li><strong>Waiting costs no CPU.</strong> The listener is a thread blocked in <code>ConnectNamedPipe</code>. It creates the next pipe instance before it hands a connection over, so launches that arrive together, as from a multi-file selection in Explorer, each find one.</li>
+    <li><strong>The client never hangs.</strong> Its exchange runs on a helper thread with a 2-second timeout; a busy pipe is waited for once (<code>WaitNamedPipeW</code>, 2 s).</li>
+    <li><strong>The listener never spins.</strong> Each connection's exchange runs on a thread of its own, as above, and connect errors back off, then stop.</li>
+    <li><strong>The window comes up.</strong> Windows lets only the foreground process, or one it names, take the foreground. So the client calls <code>AllowSetForegroundWindow(server_pid)</code> before sending. The running instance's new <code>ui::main_window::bring_to_front</code> then restores a minimized window (<code>IsIconic</code> → <code>ShowWindow(SW_RESTORE)</code>) and calls <code>SetForegroundWindow</code>.</li>
+  </ul>
+
+  <h3>What ran where</h3>
+  <div class="scroll">
+  <table>
+    <tr><th>Where</th><th>What</th><th>Result</th></tr>
+    <tr><td>Linux</td><td><code>cargo test single_instance</code> (the format, <code>sids_match</code>, the Unix endpoint) and the full gates</td><td>green</td></tr>
+    <tr><td>Windows target, compile only</td><td><code>cargo clippy --target x86_64-pc-windows-gnu --all-targets -D warnings</code> on a check crate holding the two <code>single_instance</code> files and the <code>bring_to_front</code> block. A planted type error was reported, so the module is really compiled.</td><td>clean</td></tr>
+    <tr><td>Real Windows (CI, <code>windows-latest</code>, on <code class="sha">b6d3f2d</code>)</td><td>new step <code>cargo test --locked --lib single_instance</code>, 13 tests:
+      <ul>
+        <li>the pipe name;</li>
+        <li>a second listener refused, by <code>listen</code>, and by <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code> alone;</li>
+        <li>a request taken, declined, an oversized frame dropped, the next one served;</li>
+        <li>a trickling client not holding the listener;</li>
+        <li>the server's SID equal to this process's;</li>
+        <li>the shared format and forwarding rules, the terminal rule among them.</li>
+      </ul></td><td>13 of 13 ok</td></tr>
+    <tr><td>Pending the user, Windows</td><td>Explorer double-clicks, restoring a minimized window, the foreground, idle CPU in Task Manager</td><td>the recipe below</td></tr>
+  </table>
+  </div>
+  <div class="bad"><strong class="tag">Tried and dropped: Wine.</strong> One run of the check crate's tests under Wine found two things:
+    <ul>
+      <li>two format tests that use Unix paths, now <code>cfg(unix)</code>;</li>
+      <li>the ignored <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>, which led to the probe.</li>
+    </ul>
+    That run also opened a Wine dialog on the user's desktop, because it kept the real <code>XDG_RUNTIME_DIR</code>. The orchestrator stopped it, and the Wine prefix is deleted. The evidence for real Windows is now the CI step.</div>
+
+  <h3>How to test T0136</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test single_instance</code>
+      <span class="expect">all <code>single_instance</code> tests ok on Linux (the Unix endpoint and the shared rules).</span></li>
+    <li>On GitHub, PR #276 → Checks → <code>build (windows x64)</code> → step <code>cargo test single_instance</code>
+      <span class="expect">the Windows run: <code>test result: ok. 13 passed</code>, with the six <code>single_instance_pipe_*</code> tests.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG (Added),</strong> with T0134's entry: opening a file while FerrisPad runs adds it as a tab to the running window, now on Windows too (#268).</li>
+    <li>Settings, session files, plugins and custom themes are unchanged. Nothing is written to disk: the pipe lives only while FerrisPad runs.</li>
+    <li>CI: the <code>windows-build</code> job also runs the <code>single_instance</code> unit tests.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification (Windows)</h2>
+  <p>Pending the user: nothing below could run here. Use a build of this branch (<code>cargo build --release</code> on Windows) with FerrisPad set as the handler of <code>.txt</code> files. Use a fresh folder with three text files, <code>a.txt</code>, <code>b.txt</code> and <code>c.txt</code>, a few lines each.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>Close every FerrisPad window. Task Manager → Details: no <code>FerrisPad.exe</code>.
+      <span class="expect">no FerrisPad running.</span></li>
+    <li>Double-click <code>a.txt</code> in Explorer, then minimize the window.
+      <span class="expect">one FerrisPad window with <code>a.txt</code>, now in the taskbar.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Double-click <code>b.txt</code>.
+      <span class="expect"><code>b.txt</code> is a second tab in the same window, which is restored and in front. Before this PR: a second window.</span></li>
+    <li>In <code>cmd</code>, in that folder: <code>FerrisPad.exe c.txt</code>
+      <span class="expect">note which happens: <code>c.txt</code> becomes a third tab (a GUI program started from cmd has no console as stdin), or it gets a window of its own (it has one). Either is safe; it shows which rule a typed launch follows.</span></li>
+    <li><code>FerrisPad.exe --line 2 a.txt</code>
+      <span class="expect">the <code>a.txt</code> tab is active, the cursor on line 2.</span></li>
+    <li><code>FerrisPad.exe --new-window b.txt</code>
+      <span class="expect">a second window. Close it.</span></li>
+    <li><code>FerrisPad.exe --session work c.txt</code>
+      <span class="expect">a separate window, for session <code>work</code>. Close it.</span></li>
+    <li>Task Manager → Details → <code>FerrisPad.exe</code>, for half a minute without touching it.
+      <span class="expect">CPU stays at 0.</span></li>
+    <li>Close the window, then double-click <code>b.txt</code>.
+      <span class="expect">one new window with <code>b.txt</code>: nothing was left by the closed instance.</span></li>
+    <li>With that window open, in a git repository, from cmd and then from Git Bash: <code>git -c core.editor="'C:/path/to/FerrisPad.exe'"</code> followed by <code>commit --allow-empty</code>
+      <span class="expect">a window of its own with <code>COMMIT_EDITMSG</code>, and git waits. Write a message, save, close: the commit is made. If git returns at once with "Aborting commit due to empty commit message", the launch was forwarded: report it.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (Linux), and the PR's checks on GitHub
+      <span class="expect">all green, zero warnings; <code>build (windows x64)</code> includes the pipe tests.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>b6d3f2d</code> → this page ·
+  ticket <code>docs/tickets/2-review/T0136-windows-single-instance-pipe.md</code> · issue #274, part of #268.
+</footer>
+</div>
+</body>
+</html>
