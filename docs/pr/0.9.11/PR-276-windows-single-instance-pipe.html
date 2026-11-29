@@ -146,6 +146,14 @@
     <li><strong>Only from outside a terminal</strong> (the user's choice on #272). A launch forwards only when its stdin is not a terminal. On Windows, Rust's <code>is_terminal</code> recognises a console handle, and also the MSYS/Cygwin pseudo-terminals of Git Bash (mintty). So git with FerrisPad as its editor keeps a blocking window, from cmd, PowerShell or Git Bash. A release build is a GUI-subsystem program, so what its stdin is when typed in cmd is for the user's recipe to show (steps 3 and 9). A GUI git client that starts the editor with no console would forward; <code>--new-window</code> in its editor setting avoids that.</li>
   </ul>
 
+  <h3>ferrispad-90's notes, after the approval</h3>
+  <ul>
+    <li><strong>CI:</strong> the Windows test step has <code>timeout-minutes: 10</code>, so a hung pipe test cannot hold the runner for the 6-hour default.</li>
+    <li><strong>A silent client</strong>, connected but never writing, kept its reader thread and pipe instance until it disconnected. At the deadline the listener now cancels the blocked read with <code>CancelSynchronousIo</code>. The cancel is repeated until the reader reports back, at most 10 times 50 ms, because one that lands between two reads aborts nothing. <code>DisconnectNamedPipe</code> would wait behind the pending read on a synchronous handle. Test: <code>single_instance_pipe_silent_client_is_cut_off_at_the_deadline</code>.</li>
+    <li><strong>A failed next pipe instance</strong> goes through <code>accept_backoff</code> like a connect error, instead of ending the listener at once.</li>
+    <li><strong>The SID string</strong> is built from a <code>u32</code>-aligned copy of the SID.</li>
+  </ul>
+
   <h3>The exchange, and the foreground</h3>
   <ul>
     <li><strong>Framing.</strong> A 4-byte little-endian length, refused over 64 KiB, then the bytes. They then go through the same <code>decode</code> as on Unix: version, unknown fields, file count, paths, session. The answer is one byte: taken or declined.</li>
@@ -200,7 +208,7 @@
 
 <section class="card">
   <h2>End-to-end verification (Windows)</h2>
-  <p>Pending the user: nothing below could run here. Use a build of this branch (<code>cargo build --release</code> on Windows) with FerrisPad set as the handler of <code>.txt</code> files. Use a fresh folder with three text files, <code>a.txt</code>, <code>b.txt</code> and <code>c.txt</code>, a few lines each.</p>
+  <p>Pending the user: nothing below could run here. Use a <strong>release</strong> build of this branch (<code>cargo build --release</code> on Windows): a debug build is a console program, so the terminal rule behaves differently there. Set FerrisPad as the handler of <code>.txt</code> files. Use a fresh folder with three text files, <code>a.txt</code>, <code>b.txt</code> and <code>c.txt</code>, a few lines each.</p>
   <h3>Starting state</h3>
   <ol class="steps">
     <li>Close every FerrisPad window. Task Manager → Details: no <code>FerrisPad.exe</code>.

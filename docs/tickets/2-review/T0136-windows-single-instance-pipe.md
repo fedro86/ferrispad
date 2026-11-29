@@ -126,6 +126,23 @@ current user can reach.
   and 9). A GUI git client that starts the editor with no console would
   forward; `--new-window` in its editor setting avoids that.
 
+### ferrispad-90's notes (approved at a2b7909)
+
+1. **CI:** the Windows `cargo test single_instance` step has
+   `timeout-minutes: 10`, so a hung pipe test cannot hold the runner for
+   the 6-hour default.
+2. **A silent client.** A client that connected and never wrote kept its
+   reader thread and pipe instance alive until it disconnected. At the
+   deadline the listener now cancels the blocked read
+   (`CancelSynchronousIo` on the reader thread). The cancel is repeated
+   until the reader reports back, at most 10 times 50 ms, since a cancel
+   that lands between two reads aborts nothing. `DisconnectNamedPipe` was
+   not used: on a synchronous handle it would wait behind the pending
+   read. Test: `single_instance_pipe_silent_client_is_cut_off_at_the_deadline`.
+3. **A failed next instance** goes through `accept_backoff` like a connect
+   error, instead of ending the listener at once.
+4. **The SID string** is built from a `u32`-aligned copy of the SID.
+
 ### What ran where
 
 - **Linux:**
@@ -173,9 +190,10 @@ On Windows, beside the shared ones:
 
 ### Manual check (pending the user on Windows)
 
-Use a build of this branch (the CI artifact or `cargo build --release`)
-with FerrisPad set as the handler of `.txt` files, and three text files
-`a.txt`, `b.txt`, `c.txt` in one folder.
+Use a **release** build of this branch (`cargo build --release`): a debug
+build is a console program, so the terminal rule behaves differently
+there. Set FerrisPad as the handler of `.txt` files, and put three text
+files `a.txt`, `b.txt`, `c.txt` in one folder.
 
 1. Double-click `a.txt` in Explorer, then minimize the window.
    Expected: one FerrisPad window with `a.txt`.

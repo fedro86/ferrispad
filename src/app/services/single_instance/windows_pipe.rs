@@ -38,6 +38,7 @@ use windows::Win32::Security::{
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
 };
+use windows::Win32::System::IO::CancelSynchronousIo;
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
@@ -129,12 +130,20 @@ fn token_user_sid(process: HANDLE) -> Option<Vec<u8>> {
 
 /// The current user's SID as a string (`S-1-5-21-…`), for the DACL.
 fn current_user_sid_string() -> Option<String> {
-    let mut sid = current_user_sid()?;
-    let mut text = PWSTR::null();
-    // SAFETY: `sid` holds a valid SID (checked when it was copied); on
-    // success `text` is a LocalAlloc'd, NUL-terminated string freed below.
+    let sid = current_user_sid()?;
+    // A SID is read as 32-bit words: copy it into a u32-aligned buffer.
+    let mut words = vec![0u32; sid.len().div_ceil(4)];
+    // SAFETY: `words` holds at least `sid.len()` bytes; the two buffers
+    // do not overlap.
     unsafe {
-        ConvertSidToStringSidW(PSID(sid.as_mut_ptr().cast()), &mut text).ok()?;
+        std::ptr::copy_nonoverlapping(sid.as_ptr(), words.as_mut_ptr().cast::<u8>(), sid.len());
+    }
+    let mut text = PWSTR::null();
+    // SAFETY: `words` holds a valid SID (checked when it was copied), now
+    // aligned; on success `text` is a LocalAlloc'd, NUL-terminated string
+    // freed below.
+    unsafe {
+        ConvertSidToStringSidW(PSID(words.as_mut_ptr().cast()), &mut text).ok()?;
         let string = text.to_string().ok();
         let _ = LocalFree(HLOCAL(text.0.cast()));
         string
@@ -296,6 +305,27 @@ fn create_instance(
     Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
 }
 
+/// Cancel the blocked read of a reader thread whose deadline passed, so a
+/// client that connects and never writes does not keep a thread and a pipe
+/// instance alive. The read is synchronous: `CancelSynchronousIo` aborts
+/// it. A cancel that lands between two reads finds nothing to abort, so it
+/// is repeated until the reader reports back, a few times at most.
+fn cancel_read(
+    reader: &std::thread::JoinHandle<()>,
+    reported: &mpsc::Receiver<io::Result<Vec<u8>>>,
+) {
+    for _ in 0..10 {
+        // SAFETY: the reader thread is alive until it reports back and is
+        // told the answer (it waits on a channel this function's caller
+        // still holds), so its handle is valid; the call only cancels.
+        let _ = unsafe { CancelSynchronousIo(HANDLE(reader.as_raw_handle())) };
+        if reported.recv_timeout(Duration::from_millis(50)).is_ok() {
+            return;
+        }
+    }
+    eprintln!("[single-instance] a reader did not stop after its deadline");
+}
+
 /// A claimed pipe name, not yet serving.
 pub struct Listener {
     endpoint: Endpoint,
@@ -389,12 +419,25 @@ impl Listener {
             loop {
                 // SAFETY: `current` is an open pipe instance handle.
                 let connected = unsafe { ConnectNamedPipe(HANDLE(current.as_raw_handle()), None) };
-                let next = match create_instance(&endpoint, &descriptor, false) {
-                    Ok(next) => next,
-                    Err(e) => {
-                        eprintln!("[single-instance] no further pipe instance: {e}");
-                        return;
+                // The next instance, retried with the same back-off as a
+                // connect error: one failure must not end the listener.
+                let next = loop {
+                    match create_instance(&endpoint, &descriptor, false) {
+                        Ok(next) => break Some(next),
+                        Err(e) => {
+                            failures += 1;
+                            let Some(pause) = super::accept_backoff(failures) else {
+                                eprintln!(
+                                    "[single-instance] no further pipe instance ({e}): stopped"
+                                );
+                                break None;
+                            };
+                            std::thread::sleep(pause);
+                        }
                     }
+                };
+                let Some(next) = next else {
+                    return;
                 };
                 let pipe = std::mem::replace(&mut current, next);
                 if let Err(e) = connected
@@ -426,7 +469,7 @@ impl Listener {
 
                 let (request_tx, request_rx) = mpsc::channel();
                 let (answer_tx, answer_rx) = mpsc::channel::<u8>();
-                std::thread::spawn(move || {
+                let reader = std::thread::spawn(move || {
                     let mut pipe = File::from(pipe);
                     let _ = request_tx.send(read_message(&mut pipe));
                     if let Ok(answer) = answer_rx.recv() {
@@ -435,7 +478,11 @@ impl Listener {
                         let _ = pipe.write_all(&[answer]).and_then(|()| pipe.sync_all());
                     }
                 });
-                let bytes = match request_rx.recv_timeout(deadline) {
+                let received = request_rx.recv_timeout(deadline);
+                if received.is_err() {
+                    cancel_read(&reader, &request_rx);
+                }
+                let bytes = match received {
                     Ok(Ok(bytes)) => bytes,
                     // `listen`'s liveness probe opens and closes.
                     Ok(Err(e)) if e.kind() == io::ErrorKind::UnexpectedEof => continue,
@@ -571,6 +618,33 @@ mod tests {
             start.elapsed()
         );
         trickle.join().unwrap();
+    }
+
+    /// A client that connects and never writes is cut off at the deadline:
+    /// its read on the pipe ends, so it keeps no thread or pipe instance
+    /// alive on the listener's side.
+    #[test]
+    fn single_instance_pipe_silent_client_is_cut_off_at_the_deadline() {
+        let at = test_endpoint();
+        listen(&at)
+            .unwrap()
+            .serve_with(|_| true, Duration::from_millis(300));
+        let mut silent = open_pipe(&at).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut byte = [0u8; 1];
+            let _ = tx.send(silent.read(&mut byte).map(|n| n == 0));
+        });
+        // Without the cancel this read would block until the test process
+        // ends: wait for it with a bound instead of joining it.
+        let ended = rx.recv_timeout(Duration::from_secs(5));
+        assert!(
+            matches!(ended, Ok(Ok(true)) | Ok(Err(_))),
+            "the silent client's pipe stayed open: {ended:?}"
+        );
+        let cwd = std::path::Path::new(r"C:\work");
+        let message = encode(cwd, &["a.txt".to_string()], None, false, None).unwrap();
+        assert_eq!(forward(&at, &message), Forward::Sent);
     }
 
     #[test]

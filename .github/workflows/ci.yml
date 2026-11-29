@@ -123,5 +123,7 @@ jobs:
       # Linux cannot run. `--lib` leaves out tests/ and the doctests; the
       # filter keeps only the single_instance unit tests, none of which
       # builds an FLTK widget or opens a window.
+      # A hung pipe test must not hold the runner for the 6-hour default.
       - name: cargo test single_instance
+        timeout-minutes: 10
         run: cargo test --locked --lib single_instance
