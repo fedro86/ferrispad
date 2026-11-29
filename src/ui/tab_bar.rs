@@ -452,6 +452,18 @@ impl TabBar {
     /// The width the tabs were last laid out for (T0142): equal to the
     /// widget's width once a resize has been followed. -1 while the state is
     /// borrowed.
+    /// The narrowest this bar can be without hiding its one tab (T0143):
+    /// `bar_min_width` with the current diff tab, if any.
+    pub fn min_width(&self) -> i32 {
+        self.state.try_borrow().map_or(bar_min_width(0), |st| {
+            let diff = st
+                .diff_tab
+                .as_ref()
+                .map_or(0, |dt| natural_tab_width(&dt.title, st.measure));
+            bar_min_width(diff)
+        })
+    }
+
     pub fn layout_width(&self) -> i32 {
         self.state.try_borrow().map_or(-1, |st| st.widget_w)
     }
@@ -650,7 +662,10 @@ fn compute_layout(st: &mut TabBarState) {
     let measure = st.measure;
 
     if st.tabs.is_empty() {
-        st.layout.push(LayoutItem::PlusButton { x: BAR_PAD_LEFT });
+        // The + button only where it fits (T0143).
+        if BAR_PAD_LEFT + PLUS_SIZE <= widget_w {
+            st.layout.push(LayoutItem::PlusButton { x: BAR_PAD_LEFT });
+        }
         st.total_items = 0;
         st.visible_items = 0;
         st.scroll_offset = 0;
@@ -765,8 +780,11 @@ fn compute_layout(st: &mut TabBarState) {
         st.scroll_offset = scrollable_items.len().saturating_sub(1);
     }
 
-    // Width available for the items (between the arrows and the + button)
+    // Width available for the items (between the arrows and the + button).
+    // Below zero the bar is too narrow even for its arrows: then it shows
+    // neither arrows nor tabs, never one over another (T0143).
     let available = widget_w - start_x - right_arrow_space - plus_btn_space;
+    let arrows_fit = !needs_scroll || available >= 0;
 
     // The cap on a tab's width: every tab fits at min(own, cap), the
     // widest tabs giving up width first. When scrolling, the cap is for
@@ -786,14 +804,18 @@ fn compute_layout(st: &mut TabBarState) {
         }
     };
 
-    // How many items of the run fit (at least one)
-    let visible_count = if needs_scroll {
+    // How many items of the run fit. None may: a bar narrower than its
+    // minimum (a window manager that ignores the window's size range) shows
+    // no tab rather than draw one under an arrow (T0143).
+    let visible_count = if !arrows_fit {
+        0
+    } else if needs_scroll {
         let mut count = 0;
         let mut used = 0;
         for (k, item) in run.iter().enumerate() {
             let lead = if k > 0 { item.lead() } else { 0 };
             let item_w = lead + item.fixed_width() + if item.is_tab { width_of(item) } else { 0 };
-            if used + item_w > available && count > 0 {
+            if used + item_w > available {
                 break;
             }
             used += item_w;
@@ -807,7 +829,7 @@ fn compute_layout(st: &mut TabBarState) {
     st.visible_items = visible_count;
 
     // Add scroll left arrow if needed
-    if needs_scroll {
+    if needs_scroll && arrows_fit {
         st.layout.push(LayoutItem::ScrollLeft {
             x: SCROLL_ARROW_MARGIN,
             enabled: st.scroll_offset > 0,
@@ -871,7 +893,7 @@ fn compute_layout(st: &mut TabBarState) {
     }
 
     // Add scroll right arrow if needed - anchored to the right side
-    if needs_scroll {
+    if needs_scroll && arrows_fit {
         let can_scroll_right = st.scroll_offset + visible_count < scrollable_items.len();
         let right_arrow_x = widget_w - plus_btn_space - SCROLL_ARROW_WIDTH - SCROLL_ARROW_MARGIN;
         st.layout.push(LayoutItem::ScrollRight {
@@ -880,18 +902,44 @@ fn compute_layout(st: &mut TabBarState) {
         });
     }
 
-    // Diff tab (if present) anchored before plus button
+    // The left edge free for the diff tab and the + button: after the left
+    // arrow when it is shown, else after the left padding.
+    let left_free = if needs_scroll && arrows_fit {
+        arrow_slot
+    } else {
+        BAR_PAD_LEFT
+    };
+
+    // Diff tab (if present) anchored before plus button, where it fits
     if diff_tab_width > 0 {
         let diff_x = widget_w - PLUS_RIGHT_GAP - PLUS_SIZE - PLUS_LEFT_GAP - diff_tab_width;
-        st.layout.push(LayoutItem::DiffTab {
-            x: diff_x,
-            width: diff_tab_width,
-        });
+        if diff_x >= left_free {
+            st.layout.push(LayoutItem::DiffTab {
+                x: diff_x,
+                width: diff_tab_width,
+            });
+        }
     }
 
-    // Plus button anchored to the right edge
+    // Plus button anchored to the right edge, where it fits
     let plus_x = widget_w - PLUS_SIZE - PLUS_RIGHT_GAP;
-    st.layout.push(LayoutItem::PlusButton { x: plus_x });
+    if plus_x >= left_free {
+        st.layout.push(LayoutItem::PlusButton { x: plus_x });
+    }
+}
+
+/// The narrowest a tab bar can be and still show its two scroll arrows, one
+/// tab at `MIN_TAB_WIDTH`, and its buttons: the diff tab, `diff_tab_width`
+/// wide (0 for none), and +. Below it, the bar drops tabs, then arrows, then
+/// buttons from view rather than overlap them (T0143).
+pub fn bar_min_width(diff_tab_width: i32) -> i32 {
+    let arrow_slot = SCROLL_ARROW_MARGIN + SCROLL_ARROW_WIDTH + SCROLL_ARROW_MARGIN;
+    let diff_tab_space = if diff_tab_width > 0 {
+        diff_tab_width + TAB_GAP
+    } else {
+        0
+    };
+    2 * arrow_slot + MIN_TAB_WIDTH + PLUS_LEFT_GAP + PLUS_SIZE + PLUS_RIGHT_GAP + diff_tab_space
 }
 
 // --- Hit-testing ---
@@ -2320,6 +2368,106 @@ mod tests {
         });
         for &t in tabs {
             st.tabs[t].group_id = Some(GroupId(id));
+        }
+    }
+
+    /// Each laid-out item's horizontal span [x, x + width), named.
+    fn spans(st: &TabBarState) -> Vec<(String, i32, i32)> {
+        st.layout
+            .iter()
+            .map(|it| match it {
+                LayoutItem::Tab { index, x, width } => (format!("tab {index}"), *x, *width),
+                LayoutItem::GroupLabel { x, width, .. } => ("group label".into(), *x, *width),
+                LayoutItem::CollapsedChip { x, width, .. } => ("chip".into(), *x, *width),
+                LayoutItem::DiffTab { x, width } => ("diff tab".into(), *x, *width),
+                LayoutItem::PlusButton { x } => ("+".into(), *x, PLUS_SIZE),
+                LayoutItem::ScrollLeft { x, .. } => ("left arrow".into(), *x, SCROLL_ARROW_WIDTH),
+                LayoutItem::ScrollRight { x, .. } => ("right arrow".into(), *x, SCROLL_ARROW_WIDTH),
+            })
+            .collect()
+    }
+
+    /// The parts of the bar that overlap or stick out of a `w`-wide bar.
+    fn overlaps(st: &TabBarState, w: i32) -> Vec<String> {
+        let spans = spans(st);
+        let mut out = Vec::new();
+        for (i, (a, ax, aw)) in spans.iter().enumerate() {
+            if *ax < 0 || ax + aw > w {
+                out.push(format!("{w} px: {a} [{ax}, {}) leaves the bar", ax + aw));
+            }
+            for (b, bx, bw) in &spans[i + 1..] {
+                if *ax < bx + bw && *bx < ax + aw {
+                    out.push(format!(
+                        "{w} px: {a} [{ax}, {}) overlaps {b} [{bx}, {})",
+                        ax + aw,
+                        bx + bw
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// T0143: at any width, the arrows, the tabs and the buttons never
+    /// overlap: a bar too narrow for a tab shows none, and one too narrow
+    /// for its arrows drops them, instead of drawing one over another.
+    #[test]
+    fn min_window_tab_bar_never_overlaps() {
+        let mut failures = Vec::new();
+        for diff in [false, true] {
+            let mut st = state_with_tabs(5);
+            if diff {
+                st.diff_tab = Some(DiffTabInfo {
+                    session_id: 1,
+                    title: "Diff: main.rs".into(),
+                    is_active: false,
+                });
+            }
+            for w in 0..=400 {
+                st.widget_w = w;
+                compute_layout(&mut st);
+                failures.extend(overlaps(&st, w));
+            }
+        }
+        failures.truncate(12);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0143: at its minimum width the bar shows both arrows, one whole tab
+    /// and its buttons, none over another; one pixel less and the tab goes.
+    #[test]
+    fn min_window_tab_bar_shows_one_tab_at_its_minimum() {
+        for diff in [None, Some("Diff: main.rs")] {
+            let mut st = state_with_tabs(5);
+            st.diff_tab = diff.map(|title| DiffTabInfo {
+                session_id: 1,
+                title: title.into(),
+                is_active: false,
+            });
+            let diff_w = diff.map_or(0, |t| natural_tab_width(t, st.measure));
+            let min = bar_min_width(diff_w);
+            st.widget_w = min;
+            compute_layout(&mut st);
+            assert_eq!(
+                tab_boxes(&st).len(),
+                1,
+                "one tab at {min} px (diff: {diff:?})"
+            );
+            assert!(overlaps(&st, min).is_empty(), "{:?}", overlaps(&st, min));
+            let kinds: Vec<String> = spans(&st).into_iter().map(|(k, _, _)| k).collect();
+            for part in ["left arrow", "right arrow", "+"] {
+                assert!(
+                    kinds.iter().any(|k| k == part),
+                    "{part} missing at {min} px"
+                );
+            }
+            st.widget_w = min - 1;
+            compute_layout(&mut st);
+            assert!(
+                tab_boxes(&st).is_empty(),
+                "a tab under an arrow at {} px",
+                min - 1
+            );
         }
     }
 

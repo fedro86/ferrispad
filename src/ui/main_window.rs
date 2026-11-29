@@ -15,7 +15,7 @@ use super::diagnostic_panel::DiagnosticPanel;
 use super::editor_container::EditorContainer;
 use super::split_panel::SplitPanel;
 use super::start_page::StartPage;
-use super::status_bar::{STATUS_BAR_HEIGHT, StatusBar};
+use super::status_bar::{STATUS_BAR_HEIGHT, STATUS_BAR_MIN_WIDTH, StatusBar};
 use super::tab_bar::{TAB_BAR_HEIGHT, TabBar};
 use super::terminal_panel::TerminalPanel;
 use super::theme::Themeable;
@@ -45,6 +45,9 @@ pub struct LayoutWidgets {
     /// Column flex holding tab_bar + editor (Left/Right tree positions).
     /// None for Bottom position (editor is in content_row directly).
     pub editor_col: Option<Flex>,
+    /// The editor's minimum window size last applied (T0143); `None` while
+    /// the start page sets its own.
+    pub editor_min_size: Option<(i32, i32)>,
 }
 
 impl LayoutWidgets {
@@ -68,6 +71,7 @@ impl LayoutWidgets {
             tree_position: _,
             start_page: _,
             editor_col: _,
+            editor_min_size: _,
         } = self;
         [
             tree_panel,
@@ -77,6 +81,46 @@ impl LayoutWidgets {
             status_bar,
             toast,
         ]
+    }
+}
+
+/// The fewest text lines the editor keeps in view at the minimum window
+/// height (T0143).
+const MIN_TEXT_LINES: i32 = 3;
+
+/// The main window's minimum size while the editor shows (T0143). Wide
+/// enough for the tab bar's minimum (`TabBar::min_width`, when tabs are on)
+/// and the status bar's, plus whatever the window holds beside the editor
+/// column (tree panel, terminal, dividers); tall enough for
+/// `MIN_TEXT_LINES` lines at `text_size` plus whatever it holds above and
+/// below (menu, tab bar, docked panels, status bar). Measured from the
+/// current layout, so it follows the side panels as they open and close.
+pub fn editor_min_size(
+    wind: &Window,
+    editor: &impl WidgetExt,
+    tab_bar: Option<&TabBar>,
+    text_size: i32,
+) -> (i32, i32) {
+    let content_w = tab_bar
+        .map_or(0, TabBar::min_width)
+        .max(STATUS_BAR_MIN_WIDTH);
+    let chrome_w = (wind.w() - editor.w()).max(0);
+    let chrome_h = (wind.h() - editor.h()).max(0);
+    let line_h = text_size.max(6) + 6;
+    (content_w + chrome_w, chrome_h + MIN_TEXT_LINES * line_h)
+}
+
+/// Make `min` the window's minimum size, growing the window if it is
+/// smaller. Does nothing when `min` is what `applied` says is already set,
+/// so it can run on every loop iteration (T0143).
+pub fn apply_min_size(wind: &mut Window, applied: &mut Option<(i32, i32)>, min: (i32, i32)) {
+    if *applied == Some(min) {
+        return;
+    }
+    *applied = Some(min);
+    wind.size_range(min.0, min.1, 0, 0);
+    if wind.w() < min.0 || wind.h() < min.1 {
+        wind.resize(wind.x(), wind.y(), wind.w().max(min.0), wind.h().max(min.1));
     }
 }
 
@@ -535,6 +579,69 @@ pub mod main_thread_checks {
         }
         w.terminal_panel.close();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0143: the editor's minimum window size keeps the tab bar and the
+    /// status bar at least as wide as they need, and grows with a side
+    /// panel. A window squeezed below it is grown back to it.
+    pub fn min_window_editor_size_fits_the_bars() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let rect = ScreenRect::new(0, 0, 1200, 800);
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        let editor = w.editor_container.editor().clone();
+        let text_size = 14;
+        let alone = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+
+        // A side panel: the terminal, shown the way `TerminalViewShow` does.
+        #[cfg(unix)]
+        {
+            let request = TerminalViewRequest {
+                title: "t".into(),
+                command: Some("/bin/cat".into()),
+                args: vec![],
+                working_dir: None,
+                persistent: false,
+            };
+            w.terminal_panel.show_request(1, &request);
+            let width = w.terminal_panel.current_width();
+            w.content_row.fixed(w.terminal_panel.widget(), width);
+            w.content_row.recalc();
+        }
+        let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+        #[cfg(unix)]
+        assert!(
+            min.0 >= alone.0 + w.terminal_panel.current_width(),
+            "the minimum {min:?} did not grow by the terminal ({alone:?} without it)"
+        );
+
+        // Squeezed far below it: applying the minimum grows the window back.
+        w.wind.resize(0, 0, 200, 150);
+        let mut applied = None;
+        apply_min_size(&mut w.wind, &mut applied, min);
+        assert_eq!(
+            (w.wind.w(), w.wind.h()),
+            min,
+            "the window is not at its minimum"
+        );
+
+        let bar = w.tab_bar.as_ref().expect("tabs on");
+        assert!(
+            bar.widget.w() >= bar.min_width(),
+            "tab bar {} px at the minimum window, it needs {}",
+            bar.widget.w(),
+            bar.min_width()
+        );
+        assert!(
+            w.status_bar.widget().w() >= STATUS_BAR_MIN_WIDTH,
+            "status bar {} px at the minimum window, it needs {STATUS_BAR_MIN_WIDTH}",
+            w.status_bar.widget().w()
+        );
+        assert!(
+            editor.h() >= MIN_TEXT_LINES * (text_size + 6),
+            "the editor shows fewer than {MIN_TEXT_LINES} lines: {} px",
+            editor.h()
+        );
+        w.terminal_panel.close();
     }
 
     /// T0142: the start page switches between one and two columns while the

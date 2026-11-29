@@ -45,6 +45,10 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::live_resize_start_page_switches_columns,
     ),
     (
+        "min_window_editor_size_fits_the_bars",
+        main_window::min_window_editor_size_fits_the_bars,
+    ),
+    (
         "tabs_off_dirty_file_new_keeps_the_text",
         file::tabs_off_dirty_file_new_keeps_the_text,
     ),
