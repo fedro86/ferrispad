@@ -94,6 +94,7 @@ Coordinates are relative to the main window.
 | `file-tree-solarized.sh`, `file-tree-github-eighties.sh`, `file-tree-github-mocha.sh` | `file-tree.sh` on the other built-in themes (T0109) | a scenario that reuses another with different settings |
 | `session-active-tab.sh` | a restored session of three fixtures whose first tab was active (T0128) | a saved session written at source time into the run's own `XDG_DATA_HOME` |
 | `tab-group-menu.sh` | the tab context menu's "Move to group" for groups named `a/b`, `R&D` and `notes` twice, then a pick (T0130) | a right-click (`point`, then `xdotool click 3`) and a popup menu in `shot_screen` |
+| `powershell.sh` | `fixtures/sample.ps1` in the editor: comments, variables, cmdlets, strings and a here-string (T0132) | a syntax's highlighting |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.
