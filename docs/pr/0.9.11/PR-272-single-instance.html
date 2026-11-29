@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open in running window</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #272 · ticket/T0134 → master · cli</div>
+  <h1>Files open in the running window instead of a new instance</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · every double-click on a file in a file manager, and every <code>fpad file</code>, started a new FerrisPad with a window of its own, even with one already open.</div>
+    <div><strong>After</strong> · on Linux and macOS, a launch with files from outside a terminal, such as a file manager, hands them to the FerrisPad already running and exits. The files open as tabs in that window, which is shown. A launch from a terminal, including git running FerrisPad as <code>$EDITOR</code>, keeps a window of its own, as before.</div>
+  </div>
+  <p>johtoGit asked for it in #268, as Notepad++ does. The orchestrator, ferrispad-03, approved a split into four tickets for 0.9.11, in this order:</p>
+  <ul>
+    <li><strong>T0134</strong>, this PR: the Unix socket, the forwarding and its rules;</li>
+    <li>T0136: the Windows endpoint, a named pipe limited to the current user (the reporter is on Windows);</li>
+    <li>T0135: the setting "Open files in the running window" in the Settings dialog;</li>
+    <li>T0137: files opened from the macOS Finder, which sends an open-document event instead of starting a process.</li>
+  </ul>
+  <p>Until T0136 lands, Windows keeps one window per launch.</p>
+  <div class="meta">
+    <span class="chip green"><strong>T0134</strong> in <code>3-done/</code> · verified by the user on Linux</span>
+    <span class="chip"><strong>12</strong> files · +1429 / −9</span>
+    <span class="chip green">gates green</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/272">PR #272 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/268">issue #268</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">f9b2533</code></td>
+      <td>The single-instance service, its wiring in <code>main.rs</code>, <code>--new-window</code>, the tests, two screenshot scenarios, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">ef4c535</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">fe285c8</code></td>
+      <td>Review (ferrispad-90), items 2 to 5: a total deadline per connection, the accept back-off, the peer's uid and the socket's owner, <code>--session default</code>, the <code>-l</code>/<code>-n</code> order, <code>--help</code>, the stale-socket race in the ticket.</td></tr>
+    <tr><td><code class="sha">fd772dc</code></td>
+      <td>Review item 1, the user's choice: a launch from a terminal keeps its own window.</td></tr>
+    <tr><td><code class="sha">4932558</code></td>
+      <td>Docs only: this page, updated for the review.</td></tr>
+    <tr><td><code class="sha">394b03c</code></td>
+      <td>Merge of <code>master</code> (T0133, T0138, T0137): the only conflict was the scenario table in <code>docs/pr/scenarios/README.md</code>, all rows kept.</td></tr>
+    <tr><td>this commit</td>
+      <td>T0137's follow-up: a file opened from Finder brings a minimized window back (<code>Message::ShowMainWindow</code>). Notes on T0138 in the ticket, and the Mac step on this page.</td></tr>
+    <tr><td><code class="sha">(3-done)</code></td>
+      <td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval of 3d88202 and the user's Linux check ("ok 272"). The two decisions recorded there: the back-off stops serving after 5 errors in a row, and a GUI git client without a terminal still gets the forward (<code>--new-window</code> covers it).</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0134: one window, later launches become tabs</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · a second <code>FerrisPad notes.txt</code> opened a second window, which covered the first.</div>
+    <div><strong>After</strong> · it exits with status 0, and <code>notes.txt</code> is a new tab next to <code>hello.rs</code> in the first window.</div>
+  </div>
+  <figure>
+    <img alt="Before and after, light theme: the screen where the first window is, after a second launch with notes.txt" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABkAAAAI5CAMAAADOsAaPAAAAPFBMVEXv8fXY3ePLzNDV1tng4ube4OTj5ens7fG7vL7z9Pirr7PX2t+dn6K9v8MsLS5/hYuNkpdSU1XQ0tZwc3crPmAeAAAgAElEQVR42uydiXqDOAyEg43ByDY+9P7vuhK5IFebbvvtJpk/J2AMpZqOxNVdBwAAAPyAHTYBAAAAGAgAAAAYCAAAABgIAAAAGAgAAAAAAwEAAAADAQAA8N8ZSAAAHLhWCrYJAFf6OBlIsACAA1cOAn0AcK0PGAgAMBAAYCAAwEAAgIEAAAMBAAYCAAwEgI8wEJkSjLGm3Z5raabTjQxuJy4v83Ch4YEMw43GabsWzTyc+9jDzXUH4DcMBPoA4L6BtJhzKdRqvI5lU3KOGqOcQ/S20XqiJwlLiuX+MhtJ1/7uZNpEv6xHoVS3zdPd3puuF+1bm0r4BYO/MRDoA4AHBmJq5ezlQwTSLlIVmpmLJlfMQab4ukqAQqwypea2T8CsfLamz5W+Dl0bHW+avIxtS1sdJUtcN06yrJpFIPuOdF303S5zLcvYrJtKqdUSluRPBNIa0izwBwYCfQBw30BCqtQHLpphJa6cNgKpzXU21lqz5dh4rnEd/jGQhHRrpdbi2SdplfNGILF3OpW9BH/MVfrnKtEsPbIp85xXetOIl4nei+5yXtalmsi2yGduLcsy1j+OiLWztej4KAJJ2rfBrxn8soFAHwB8WYFICEq4M/vK4SrDqoUklCWbiXWzCzazzTVWkRHFSjXGuba1gvZdl330Vi/68mXOMhCSl+bpIsOqZLQZiUCYO8m1eDbSe54pzt7MJW20qwkZz0UWXKqXRczZ14zjnuBPKhDoA0Af9yoQLmURiMRznXk9jwijRMllbGUViMbuJv/yVSLUllnmI86aRdW0EYh0zazVvBbTUuen2YdcbeQ6x+2eWZkki6ejQIJEu3xTgVQtwRvXYrbNueRZnrLsRSBe58LvGfx6BQJ9APCgAiGJ3b1AsvcXJboJ9q5AzFJEi0Aqea9ld7wok7WIVz0EqdLjXiBSh+dKcyGJ9+2hPUm4UksngfBJIBx0FRtV3jb3QdZJEjGfEgQC/q4CgT4AuGsg6SSQwJXIbzMsSkl0I6W6CsTPcZPlZMnHJIQlz/Jk/FyNVOD2UiBSjEtsHwUy7wUiVXdpNZt1yqQnmMhbEvXMWqLToUSvKhBDnus2w1oOEkrvnhaBMGkWB8DvGgj0AcCjCoQlMHNpTMEsR/BWeKmaOUl8c7Ecg9TJ6124QUrjQNz2x/w0/nXEWiCsgzI1JyZdSEicbMlGDxbGUOrqIKE0Tvu3oovTdRGBEEtz+e511eJGfNKycZTWojMWWeEgIfiTCgT6AODBhYTrI3Xt4lS/1pYxp7H3zgRsq9fVkq/Ghpvt2qqj5XusbdN9uG5uj839ZucyAL9lINAHAK93KxNf4nan7hfNZwgE/ImBQB8AvJyBXJ1z/xiD+hx8koFAHwAG8nCFAw75ARgI9AFgIADAQACAgQAAAwEABgIAgIEA8AMDsQYAcMBeGgj0AcC1PmAgAMBAAICBAAADAeC/MZDWuSfpGjYl+BgDeWovsTR/Vk4uYMOD1zUQt3sah00JPsVAnjMEa4an5TSizgGvayD98wYyYFOCzzGQ7olHMOPzekIJAj7KQHpsSvBBFcj3/UMqEBgIgIHAQMBnkL42kOC+/0QFAj5AHzAQAFQdzdrvVCDLse7D66GFoAIBH6CPRwYyjtcD4wgDAe9Hp3E99l8ZiDiDbUcLad1y3uLJSrbv1xXIVk+bDxgIeE193DCQ6RDMk6HpFNmTNzowJT8tYT/CQMD7cMydxvbQQNQvfOz3p1m1HLJd2caxIOm62xXIRPasp11cztGaYrfREwwEvJY+rgxkMjnnMEaOA1ca5FNG0DTUStESyTjpxlu/BD4MBLxDfb6cwD5Nq9MK756F1fscY+t8JKMGYmJM4hwkgzGScx0lMnqF1LECmWLmOLrCPlROIWdPnNtk5kyxL76yJGaD6GmEgYAX1Me1gVBtORo27COPxPo/l1O/m3IRM9H/uayZU8s0ogIB78KSXJl+Ov8Jv38MxGej5kHyEAOJ5EtwfZHkKqcm01OOYalUDhXIJHZRQymJO6Yxc64yYtwN1bjMZajqHKP0iQoEvKI+bhgITyV6faM8lRqjKVKBTDlO3ZynWLSXFGmAgYA3SbDCoo+6xPSQHhtI78tA5DNRUgMpxmY1kNRbqULUX0pUHzmehTVNTFO1TLsaOE1VypeUs1QdtZto9pMWILuRIioQ8JL6uG0gpbHPyXMgNq2ZwnYsOZTMhjjonrDBwkDAu+D0GB9XjiqURwaiF3iIgUgFUqTZvgKhGIwryTVDUot0yZrmVteBLAbSYiEeculzET0ljnZkapzzwHosZGhDg4GAV9THjWMgNPm0kxRrdIUGylKIFOO7Voj65EMhnIUF3ivD0l28va8UvjIQNQbj+5ScHgOhQEHqDuN8IOMOR0Mur0SfqE3RDVGqDpOTk2o+5mJp9KKnMdqk1cjpvBUYCHgxfVyfhTVN++d0+KrsloHDBBgIeC+shr3jNJ0j+l4FEvaXmTvXu4tbj3Z9rydgHdzjfBbWWj0rPZ0/cBoveF194EJCAJaT3IflD357ZCBhXWLsPy5uYHK8jNDhSnTwCfqAgQDU6OEqoO9fSLg3iEOZsXxb3g73L8GV6OCj9AEDAcB0p7tLp4cGEs43Mll93fvGxfWEqEDAB+gDBgKASbYfpUg///2+eyV6cOsy47TD6uQjJy9BBQI+QB8wEACOtxpNXxjI2S/W9rHZc3WeBgMB76+PtYEM09PgH0qBd6BdjrhlIKF/6t/TtvF5PcFAwGvp42QgzkT6ARGA98O4SwPR6zwinR6rr5eP49QIOYG318fJQBolc/8BwCdB7dJAVB/m9DQHVZxHtNaw2cDH6eNoII780A/9Hdw47YbxmlvjAHhx9HYMFyXIoo+zHuS1EctQco7YcODj9LG7KZAr9BD89djh0SwAvCTD8KWBXOvDVz40GPp++BfLBuD/zvMG4tRAAPg8gXzTQCYpQLDhAAzkOik6ViDP0Dv3G9nU4z7+VcLmkO2B3zCQYWsg/eEBfQAYiBYfplsqkMG0oW9hFWHuQejqHXy/pYCWUjL3egrRrpZnLlv6+PMgDxfr13eIC/ADA1n0oQaSA/QBYCAXBOI0qEACZ6f3dz+Hp7+/hJapfSviQs6lrGWwzYJoJUjDpWRaK4SK+/E2sDlth6NDYICnDeSkjzyXlT566APAQKQGTpRPBpIWgThrRR5dK1Hzrd5aVUIfmj0porc+G20UloxMJsk8x/jrgz23FIF4p6laH/adteCaXT5kDplxSaGcDMuaZOt8bsNhfmmwFshh+f3SNOznH7plVYf90vtw+LT/sHcGSm6rSBQ1SCCEmoWg///X7Ua2ZU8yfnGyO3lVOacq8cimgZnhVvdFHqzzMYFsFnHM/5gxKwPeTCCnPup/0AeQQL4vsdo1gVQRpwKZWrU6p7R9r0lroFZb13JLK6W7O3FS99qctqkaHHPd5XTsXY6Im0BGoTOnZi00sEqVnu2h6cPuh1GvFlHqpsvaT0e8PqmPd4EUm9Ws09Gm23wdsR9TnaxXF33VSHGzNSnak/UzjSvtrdmMqbHg7S2smz7qN/QBJJDvcPcEkppXEUjrRVd1mJpsQYVRfJMY1GZP07lfWqp30VWZsu0Mq7n29wrLee9rfqiwdGxdvMlL0wWedu1oDmUXLYNmX00gZS9bV0nWvmWtsjReR8zV91rvS7q1aVLV6cwmP8e57E0rriZeCyedsbcZe+267H6r2aq5SXWh89CBtVTUGWvtxi4vvJ9A3D2BoA8ggbxIIF5yy07LqtmKqVnXVZxlr1q+zLpe8+NNN6+60P967LbEp/qwHdy13tnlFMhu8dm60ZrMVHDE+2Or2B6m1oqzPd6jNBrxs9igZ02UqqgwolxvG3Yr3CbrdC/OhtjT6FMLullqno456bdgXSTTmdVvAL+RQDr6ABLIiwRS1PFuHwSilc1ku7NF6sMN9lInW+WTeernG3JBzDo/CCRPWu/k2rWb+b5OLfQukLjlNiy61xa6vr26/CDydJNw9jr+PIvcBNotOunkZhvCNnetT9sRCKnVMuakzXOzzWOHQOD3Ewj6ABLIdwIRf0sgoe05NgmjYtLVFayymmbn1OLOQU7DfCxw09KomJ4EYtvEVT7s8erij8HFHwsk2P5sur6k8brkm4pjC+0+oo4/Z13nNh17A/sQSDDJbLMqOczuLhBt6lobA+u3oPObbW/AJmrF2Tzx9nd4K4Fc9aEJBH0ACeR7hYRxFpYmkJi/ZV1JrTVbqnkY5takpbiJyLnqrxWWLlkre2KSveXbBrA9KadFv2rHabQqx+W2i67q8RCOwC0WHUIHv2rH4lUgvTY593hdFmlqz206Mll8y86mqleqDO3A3wTSbar5VmFtGjCmoKLTqcbeKLTgrT8kNH0cCQR9AAnks6MaYtnUK2vh4nMaqz0U29bdUk52HzDn8nCTbSvhaGGPyc6pvq87p2H+vh8cynR7NnVd50pSgRjhFqhDZC1/jj5Hpxbfc/Jlvjv0MQ0VXNIh5xHoxqzsT6u6PTnidTiNz8dX+rq3zv3oRb+t2XqnwoJfOspkD+gDSCAvz8I6/zu/WB4vPrDEFy/+oOly73P5wRDPnS0vh1o+HX/5ZDYcZQS/k0DsKBP0ASSQz07jBSCBfHIgVvv2TfjBAQnkMwdy+fXT45fLi8t/CP2ll98b4sIB//De54H84Dj3nAv6AD4P5DMHAvB3sF5+ZQvL4GcHf5s+ft6B/PF5fxTo9Yn1hy8C/MZaezOBoA/4S/Xxjwkkjo8dXGwNHv/+Dwntp9i8j09POD/ptKLTLxfvJ36t8AcSCPoAEsjnApmSJGcCiblcltL/51OZU/y5hqXt5UFMa7fj6S4XL3oxS63sssHXJxD0ASSQFwIpOek6nJfV7XVeWlovx2bvqLXWuzlen/aAn/eDb03Xs+ktQHvrLawfQ2693Uz48Rht9LNJbovVfUuwy6UcAsGqw5cmEPQBJJAXAglhzjIEUlsZAtlSUVfc1RJHH9e5JK26ov7fk78VOa6kEh+stH2e4XJ7Vh+2yxpS2ryGrpvE4bFTupvsxefirG0fAdGPES/Lg0BWO7En+zWm7I/6awhEu/FUWvB1CQR9AAnk9VENclRYVYWiS3RqIm2z+kYXpZ12IE3XqX3CgKTr2lyK5Cb3hZq06VRd0MC8rdsR7+wzDaRo480aantJd4GoG2+SQ2n6dFynnKW59Vkgm8WbQGobA3kTyJI1IqMQ+LIEgj6ABPLyM5+z2B6vCsQ339JFWik124pfJK+pltJslzXt/nJbmWv0Pu/hg0Cm6u0txNf4yyLVjQhb9ItIXJbTfk97XpaoCsh7X5fudZhngZgY5Nb7XSAqYo2Y+QXDlyUQ9AEkkBcWPcsUD4Fs2c6Fs8JIvK3WWPtF7Cqd6/RYu3b0277dLsshEC1/RpxFaGV1EXmYUW/t4WahNlcXv2mZJeIuWkTJnj4K5PIskGHRvZZ5IpFfMHzZFhb6ABLI5wJJNXm/HQLZak26So9KKjVd+LrKl9vlKRCvyul1e6ywelWPrbbcLy1fK7EngWhR9mDqVSDB6qXxnpaog477g68Ecuzx+nor67hVCF+SQNAHkEBeCMQ2X8VHE8h0sUIntyl0dcGu1aQdVT9P29hdPQubXnuQs8LSNnoZZjstWuNrn3sYrvyhJpvsswoeJTap8Jq40NWpp7lYhRWet28PgVwHXlINi2pJv69um73cKoQvSSDoA0ggLwRifyd1WPS2rX4va5TWZLM92v0QRmt+3VrdtXQ6LXqTs8I6LoO68CZhjRbRV9/2vd3ftz66KQ8Be1WnvdlQcVh0bZr0SR3qSSDXgdfQLGK5eO3GVBTw6fAlCQR9AAnk507j1X/2F7fLHMbqW441GIO94EJw5825JczW/LwMernEME58sHgthiziXMX62sOSDsYRGMeLdndxRDwUTmP85ehGGx7jX8e4oA/4kgSCPoAE8lNn/azv7Zx+PJjnwxPrc5P1J7t5c1SAr0gg6ANIIJzGC/CrDgSABPJvPm0U4N/sQABIIFRYADgQABwIAA4E4E8mkOACFRaQQNAHwLsJJBZp4hEIkEDQB8C7DsT7Sey4an5oQAJBHwDvHaa49XFcNT80IIGgD4A3T+OtrWPRgQSCPgDeTSCzo8ICEgj6AHg/gYQthMweL5BA0AfAuwnEZZFWsOhAAkEfAO86EF+K533uQAJBHwDvJhD7vIPIX9oCCQR9ALydQDjrB0gg6APgNxIIFRaQQNAHAA4EAAcCgAMBwIEA4EAAcCAAOBAAHAgACYQKC0gg6AMABwKAAwHAgQDgQABwIAA4EAAcCAAOBIAEQoUFCAQHAoADAcCBAOBAAHAgADgQABwIAA4EAAcCQAKhwgIEggMBwIEA4EAAcCAAOBAAHAgADgQABwJAAkEfQAKhwgLAgQDgQABwIAA4EAAcCAAOBAAHAoADASCBoA8ggVBhAeBAAHAgADgQABwIAA4EAAcCgAMBwIEAkEDQB6APHAgADgQABwKAAwHAgQDgQABwIAA4EAAcCAAJBH0A4EAAcCAAOBAAHAgADgQABwKAAwHAgQCQQKiwgASCPgBwIAA4EAAcCAAOBAAHAoADAcCBAOBAAEggVFhAAkEfADgQABwIAA4EAAcCgAMBwIEA4EAAcCAAJBAqLEAgOBAAHAgADgQABwKAAwHAgQDgQABwIAA4EAASCBUWAA4E4L/s1wENADAQAyH/rjECEpZ8ulsgtUBqgdQCqQVSC6QWSB2Q99EB+cOqBVILpBZILZBaILVAaoHUAqkD8j56HwukFkgtkFogtUBqgdQCqQVSC6QOyPvofSyQWiC1QGqB1AKpBVILpBZILZAH0gF5H7VAaoHUAqkFUgukFkgtkFogdUD+sDog76MWSC2QWiC1QGqB1AKpBVILpA7IH1YPZIHUAqkFUgukFkgtkFogtUBqgdQB+cPqgSyQWiC1QGqB1AKpBVILpBZIHZD30QH5w6oFUgukFkgtkFogtUBqgdQCqQPyPjogf1i1QGqB1AKpBVILpBZILZBaIHVA3kfvY4HUAqkFUgukFkgtkFogtUBqgdQBeR+9jwVSC6QWSC2QWiC1QGqB1AKpA/KH1QF5H7VAaoHUAqkFUgukFkgtkFogdUD+sDog76MWSC2QWiC1QGqB1AKpBVILpA7IH1YPZIHUAqkFUgukFkgtkFogtUBqgdQB+cOqBVILpBZILZBaILVAaoHUAqkD8j46IH9YtUBqgdQCqQVSC6QWSC2QWiB1QN5HB+QPqxZILZBaILVAaoHUAqkFUgukDsj76H0skFogtUBqgdQCqQVSC6QWSC2Qj9YBeR+1QGqB1AKpBVILpBZILZBaIHVA/rA6IO+jFkgtkFogtUBqgdQCqQVSC6QOyB9WD2SB1AKpBVILpBZILZBaILVAaoHUAfnD6oEskFogtUBqgdQCqQVSC6QWSC2Q99EB+cOqBVILpBZILZBaILVAaoHUAqkD8j46IH9YtUBqgdQCqQVSC6QWSC2QWiB1QN5H72OB1AKpBVILpBZILZBaILVAaoHUAXkfvY8FUgukFkgtkFogtUBqgdQCqQPyh9UBeR+1QGqB1AKpBVILpBZILZBaIHVA/rA6IO+jFkgtkFogtUBqgdQCqQVSC6QOyB9WD2SB1AKpBVILpBZILZBaILVAaoHUAfnDqgVSC6QWSC2QWiC1QGqB1AKpA/I+OiB/WLVAaoHUAqkFUgukFkgtkFogdUDeRwfkD6sWSC2QWiC1QGqB1AKpBVILpA7I++h9LJBaILVAaoHUAqkFUgukFkgtkDog76MWSC2QWiC1QGqB1AKpBVILpA7IH1YH5H3UAqkFUgukFkgtkFogtUBqgdQB+cPqgbyPWiC1QGqB1AKpBVILpBZILZA6IH9YPZAFUgukFkgtkFogtUBqgdQCqQXyzTogf1i1QGqB1AKpBVILpBZILZBaIHVA3kcH5A+rFkgtkFogtUBqgdQCqQVSC6QOyPvofSyQWiC1QGqB1AKpBVILpBZILZA6IO+j97FAaoHUAqkFUgukFkgtkFogdUD+sDog76MWSC2QWiC1QGqB1AKpBVILpA7IH1YH5H3UAqkFUgukFkgtkFogtUBqgdQB+cPqgSyQWiC1QGqB1AKpBVILpBZILZA6IH9YPZAFUgukFkgtkFogtUBqgdQCqQPyPjogf1i1QGqB1AKpBVILpBZILZBaIHVA3kcH5A+rFkgtkFogtUBqgdQCqQVSC6QOyPvofSyQWiC1QGqB1AKpBVILpBZILZA6IO+jFkgtkFogtUBqgdQCqQVSC6QOyB9WB+R91AKpBVILpBZILZBaILVAaoHUAfnD6oC8j1ogtUBqgdQCqQVSC6QWSC2QOiB/WD2QBVILpBZILZBaILVAaoHUAqkFUgfkD6sWSC2QWiC1QGqB1AKpBVILpA7I++iA/GHVAqkFUgukFkgtkFogtUBqgdQBeR+9jwVSC6QWSC2QWiC1QGqB1AKpBVIH5H30PhZILZBaILVAaoHUAqkFUgukFsgD6YC8j1ogtUBqgdQCqQVSC6QWSC2QOiB/WB2Q91ELpBZILZBaILVAaoHUAqkFUgfkD6sHskBqgdQCqQVSC6QWSC2QWiC1QOqA/GH1QBZILZBaILVAaoHUAqkFUgukDsj76ID8YdUCqQVSC6QWSC2QWiC1QGqB1AF5Hx2QP6xaILVAaoHUAqkFUgukFkgtkDog76P3sUBqgdQCqQVSC6QWSC2QWiC1QOqAvI/exwKpBVILpBZILZBaILVAaoHUAfnD6oC8j1ogtUBqgdQCqQVSC6QWSC2QOiB/WB2Q91ELpBZILZBaILVAaoHUAqkFUgfkD6sHskBqgdQCqQVSC6QWSC2QWiC1QAp7Z8PdtopF0QGBH8OHQOj//9e5FyTZcZJ2mq5VZ6Z7v7dSWR9Ire/R4SAcYyD0sABIIAAkEAASCAAJBIAEAkACASCBAJBAADAQ9AEYCD0sABIIAAkEgAQCQAIBIIEAkEAASCAAJBAADAR9AAZCDwuABAJAAgEggQCQQABIIAAkEAASCAAJBAADQR+APkggACQQABIIAAkEgAQCQAIBIIEAkEAASCD8owEGgj4ASCAAJBAAEggACQSABAJAAgEggQCQQAAwEHpYgIGgDwASCAAJBIAEAkACASCBAJBAAEggACQQAAyEHhYgEBIIAAkEgAQCQAIBIIEAkEAASCAA//sGYkK4/YB//g3w1/BPeDYQ9AHwgT4uAzExBgAQYjDvQB8A7/RxGYgzBQAG5jmAoA+AD/RxGYj3DgCOx+LPBoI+AN7r48FAAP7vkFL/6KVJ94J3Hx743kAA0MezPn5qIGl5v25Z3i8BvJ7Un1ZY+6bqbZk7xFrNta7/joGgD/ib9fEzA7nF/M6BXIzueQngGxDaYz06E+rDCpdia9FMVdR0rI01u68bCPqAv1ofHxqIibkF33OLKe57s4suhZaP7tRYl23Piyxly9sC30ogNrd89JpsfBRIadYZIyqxvp8CMTb/soGgD0AfPzCQVGOoKWebo/xczFiqsR87jXVBzMovusTbAt9JIC5U246ev2jCvU0LqpLY0iUQXXv7RQNBH4A+fmggdqlLtS40PdzU2mqO0uk6yPHmU6vLXAL4XgJpt6suHwXiVAr6o9d+F4j7ioGgD0AfnxmIM0MgreixeniN1nZTRDE+Sbsu55uztRaHQOCbCeTm/INAbqXdrrkl0rlanMjH27Ys10NCF37VQNAHoI+fJhAd1G3WlZqtLOUSc+vSWhgZSDO7nk6XeFvg2whkz1qup0CcbXtMPhw1mnLLoefcYsnXw4lSazBfSCDoA9DHJ7OwbDLWeDsaLqHLUullvOr69MXIOmuMTT6VwERF+DYsIYa+2FmmWsghFLPUQwsuaRH3UJKsPwtXFu2vJRD0Aejjhwbi5v8j2rhjyT185kRfzk+YOKYpwjdiVKm7l6W+7tG83TyK+WGPX57Giz4AffBJdIDP4JPoAD/XBwYCgIEA/J6BoBCAT/0DfQB8oI9/GQAAgC+AgQAAAAYCAAAYCAAAYCAAAICB/F18OBfng287/fW23rX8tUbvjfk338I6m/fHmuuS3y4cr7zjjYaXS+2/kpVW+VXh51cMX9817J+a8b8jKsBAfpeU47t1XX9Z/lcas/nxsBDTm61LC18u9hTlMktuuVytjQv3toXxUrbFZZy1tXkV+qvGjX4rgNWtlrcaXssisir+vxBRy6OSTczGtoktx0LxKeR2lbPUP5WNgbyQvm7PNZ32dV3DV3pYbc33xpZ9tY9N+/y49WNC+WRDXJvJq3L6nV03PWBb93GgbtpFd00XNmt8lD9r3PRV8WHuBfA6qpRitvEnGrLbqF9lW1NcJzmfC8s+K9yfwshEEAzktQbydvTHFylPm64BoxGk/ScB/FwpO8nSTCDzd9DMBOL9/bhNDGX+Epr7Ye6+oF9yv9Wbv7d6nlnMaBPF1D3YuG7L3GEYiMpqH9vXaOvaXBC7sFnW+X0N3epqeZV8XSM6g5dwyEqUZnva95v7qMJPnHSV9HdU6g5iIIsVyr6WubCtpe+12DaqXva5TQN5O7gLGMifNBD9StKuySPLwuKlXLdd+kmxSqnK6pz11yH7LlufxqQ0lesXm8qdv8n9e7dBD+htrzE2aa72eXDVOCO+tHtbw2hG2m5dB6aqnFIalZ32VsQC1r0mr4fEeWYxDdVHXKucRD8nLbFGdpdLi2ogcmEqpbHdL7JG5Oe9eEvP2tRYLYcUPTnvNbyCUdvWWEkOe2taltYvedS9j62rth7MRjLzJjWvIpJ0LbtM5VwLZsjAbpuoJtQ9j1ivOqqBf2oM5BUGsm4SmveuI1eytCcd9tlyklKXheh1tSTnPrbWs091jVLJxq14SQiyU9EhrA46qOsAAAZESURBVL7PFlOSxCGpY2wRF/BNGgvz5WhScoEkBFlo489tbUXPXNOxViOL/Kfy0jhxqGxbuy+zVRHTkoamRtv6F7CirNLrmtWLxAYlkxiXZWPfts6bDX+eVLW2tyWM4lZx7HY5pOZ2kYLU/5Hhlay1Hfp2iOgY+5oeozI4xrlWMZA898leTrGezQAG8qcNJKdFbrm3vNZFFqIJa03yY7NJ7tRdDaQspq1t6ed9PMyHeHJr3nuSKJAWkYPVnbIbzTQ1EA0Lu+6RNT+Ix8itX7wkBSn2xaq9pGKTaGGRpKBh3eijiiR6yWoiRQ2kLGnaxnysOPfYZQe5lt2cnTJfV81KenlRLU2uv2v7ulEdMJuZXAD+uIFYq1KII0ckCfxJb/2iEVl3E3MJs8KvySxNn/K1U0QjwqhbqNzKsTAfNnbVkugkS82L+CwdJAzkNUNYaQ4vye3XdqlFJwZy9Om1UM0+evdyP7Y9H92cfT65S8NQ9N4sBlKu3Yu6xWUgUYeUJG0UHU4ad3S5t3fjqmz1qduybVaUkfXLX8IYqdJHMF3PPxodF7lN5WhUKWOEymiYuRvIPgykTgNZRX3jgtU7du30ZT0dER9eIzFbpE/k5vjTmLOyraGL1KoYyPEIfDx49LNTNlJ/8aqTZB6nprQzieiTQJ0YMiXnh0INAQQDeY2B+NHJ0dQ8pjINAxk3Y63UNhxhzA25cnJq20gi4yat3f+4jBEiJ9V8rNPnf9NAyjSQ0eB0iDGc5DQ0lDGjRHbTkd/W52Z7zjfx2xHhjyHf4R9Rd9AhYftoINMe5GTjIXqVv8AYQDO9btuuwd+1NfJmwwsEVod0ngxkoAZyTjvs276Y00CWISIz6l+Lv59S7UcMV7PJOj7r49BJwT0wkNcayC5FmxWd83oZSD4MREeE5tY36XzUuXbup4H4NwZyJBA7DWTZZtKZBrIMA5F9Wwg6wcr3rGPC01/WeSprTgM5Esjwj3MA+K2B5DMlDZtKOvK2HWNWSa+BBAKvQfo2e3yfQNoQ04jhb3lvIGfsPxc0e6sM42UgOwaCgbzOQFbr3IzT8Xa7eTMMRLOHd+Op3SxP+Tm2PokjOifV3u8GMtdJijgTyGEg2t6zgcj6m1s0gRh3U9GIxpze/u081WUg8xlI11Fj/XJK2UHnL96fgejDDj8m9kqrzot92WkgfoyLaWDhGQi8xEBEHc5dBmLEQHRe4JTaZwaiI79TRGcvbfSi5s7a49JJ79reaFllxyxeDORlBqJzAaXjXiRT51xnAtG7dM1Vn/sNA9Fh15ZbfVPvekjLu+x+NxD9JEaWdc8JZNzALwOZQ1g6hTjKrrbUHNu6LRo+YsrjVO0hgegQlU7v2mW1RKSml7w9Goicp8qaLE645Vj1SbvKzVv5C+ksMcMsLHiNgexrDu0awtLwEfvQTavltn9sIKq2KSIV3n4GkHporqoMbNKa15ZFX9ocQ7QYyCsMZNt1ymAcXZvzY9tVC1WfT+x2TI7VCs7ben1E9lLHOKT2/7R3brsJwzAYVhMyIYIHad//XRcfSguiVyAO0/dpFwltvYjZ+uvGXksIiG0AWnOf7YH0syd9Wpva1H+qef95zkDOPXa0EHHqp4jZ3ltjYBur/appHGLr3NL1Uw/AeHK8G7Vs8dRCQKy0WKvsf891iGt12dqObmvZD55VAbwer03vGUXyjqWmjh7/IeFnKwOJIFL/nysfqxeK7OaW9ENRn2+2DW/mjnzXCMgbSDmL2N15yUm0GLBaRWCpfVaLFpF4BdToR6/RS8xK8pluBI6iVVnVLtSWdjXoNsO0nWxmk0jOfTCK2KWDm4tpukSX5hN9PYatUOt/02LRP3JFFF+2Hc4xGZZGEoCXpiCjumx35/BUdd1LqEVsralS3Y1T1Y70JQhikD0KJIxUDRQf8V0jIG/y8XI9mqdl87z1h7cpjXryYavxu9wMZ5OXFxCX6+mMPVZbvaj4TtliubfKmJCAwAeE19pPy9YNze3xO1FYhiUMNs4CBOQ7o0Wa954/12wVeSjN2mf+NACAgHw4+Ti1dpJnmy2P3WJxgwYACMg3ZOy85AYAEBAAAEBAAAAAEBAAAEBAAAAAAQEAAAQEAAAAAQEAAAQEAAAQEAAAQEAAAOC/8gfx0hbLcdv15wAAAABJRU5ErkJggg==">
+    <figcaption>Before (master <code class="sha">2d108f9</code>) | after (<code class="sha">fd772dc</code>), light. Scenario <code>single-instance.sh</code>: FerrisPad runs with <code>hello.rs</code>, then a second launch opens <code>notes.txt</code>, with a relative path, from the same directory. The shot is the screen where the first window is. Before: a second window covers it, with <code>notes.txt</code> alone. After: the first window, with two tabs.</figcaption>
+  </figure>
+  <figure>
+    <img alt="Before and after, dark theme: the same" src="data:image/png;base64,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afwWa3/Q8frg+mcDuZ5hPV5whJsCYh8IyN8MJC4VOgYyxYlOvKXAHEd7joO2xRsIzOOkar0OZKnPM6z9w2UZV4ve2nH/VC6TSnO8dcLrxOIW/U4xjrXFGdaSX14APAayP3BqOb6VMt4MYU77a5JwS0DsAwF59xel1v27TPppUz9O13h1bxy+4yCOVwfbNpf8lc8zpnhPg8tXcPcPl3ivzbIc9+87yfn5bYf9ML9+FL9bvDpYxrey95vWsayvnOfnt0iOM7TjgZfj8cc9+jaW4nk6d3wJyz4QkJ+6VMN6/JP6asZhfPy49E+msaXnCVO/w+UIPT5cjys+rHHLH+9xucN5/cb9Hn2fKU3rt0tGpDSdv8341zI9H8MJFrcExD4QkF+41o+/l4SA2AcC4mq88C8HBATEQBAQ+wABAQEBAQEBAQEBAYH/WUDmWuNaDQaCgNgHfBiQOS5PbSAIiH3AhwHpE2nNGRYCYh/wcUDGpX4MBAGxD/AMBDwDgTsCMsc5loEgIPYBnwakteYpOgJiH/APnoG0Nvs+dwTEPuDjgIx3OzAQBMQ+4NOA+Ju2CIh9gICAgICAgICAgICAgICAgICAGAgGIiAgICAgICAgICAgICAgICAgICAGgoEICAgICAgICAgICAgICAgICIh9ICAGAgICAgICAgICAgICAgICAgICYh8IiIGAgICAgICAgICAgICAgICAgIDYB/YhICAgICAgICAgICAgICAgICAgIPaBfQgICAgICAgICAgICAgICAgIiIEgIPYBAgICAgICAgICAgICAgICAgJiIAiIfYCAgICAgICAgICAgICAgICAgBgIBiIgICAgICAgICAgICAgICAgICAgBgICAgICAgICAgICAgICAgICAmIfCIiBgICAgICAgICAgICAgICAgICA2AcCYiAgICAgICAgICAgICAgICAgICD2gX0ICAgICAgICAgICAgICAgICIj/aAiIfYCAgICAgICAgICAgICAgICAgBgIAmIfICAgICAgICAgICAgICAgICAgBoKBCAgICAgICAgICAgICAgICAgICIiBYCACAgICAgICAgICAgICAgICAmIfCIiBgICAgICAgICAgICAgICAgICA2AcCYiAgICAgICAgICAgICAgICAgICD2gX0ICAgICAgICAgICAgICAgICAgIiH1gHwICAgICAgICAgICAgICAgICYiAIiH2AgICAgICAgICAgICAgICAgIAYCAJiHyAgICAgICAgICAgICAgICAgIAaCgQgICAgICAgICAgICAgICAgICAiIgYCAgICAgICAgICAgICAgICAgNgHAmIgICAgICAgICAgICAgICAgICAg9oGAGAgICAgICAgICAgICAgICAgICIh9YB8CAgICAgICAgICAgICAgICAgICYh8gICAgICAgICAgICAgICAgICAGgoDYBwgICAgICAgICAgICAgICAgIiIFgIPYBAgICAgICAgICAgICAgICAgJiIBiIgICAgICAgICAgICAgICAgID4b4aAGAgICAgICAgICAgICAgICAgICIh9ICAGAgICAgICAgICAgICAgICAgICYh/Yh4CAgICAgICAgICAgICAgICAgIDYB/YhICAgICAgICAgICAgICAgICAGgoDYBwgICAgICAgICAgICAgICAgIiIEgIPYBAgICAgICAgICAgICAgICAgJiIBiIgICAgICAgICAgICAgICAgICAgBgIBiIgICAgICAgICAgICAgICAgIPaBgBgICAgICAgICAgICAgICAgICAiIfSAgBgICAgICAgICAgICAgICAgICAmIf2IeAgICAgICAgICAgICAgICAgICA2AcICAgICAgICAgICAgICAgICIiBICD2AQICAgICAgICAgICAgICAgICYiAIiH2AgICA8Ad7d7udtrGAYVQw+kBIaOb+r7YzkgBhwDb+Udx67+XTYmETr0ZvHkQSHwQEBAQEBAQEBAQEBATEQDAQAQEBAQEBAQEBAQEBAQEBAQEBATEQEBAQEBAQEBAQEBAQEBAQEBAQ+0BADAQEBAQEBAQEBAQEBAQEBAQEBMQ+sA8BAQEBAQEBAQEBAQEBAQEBAQEBsQ/sQ0BAQEBAQEBAQEBAQEBAQEBADAQBsQ8QEBAQEBAQEBAQEBAQEBAQEBADQUDsAwQEBAQEBAQEBAQEBAQEBAQExEAwEAEBAQEBAQEBAQEBAQEBAQEBAQExEAxEQEBAQEBAQEBAQEBAQEBAQEDsAwExEBAQEBAQEBAQEBAQEBAQEBAQEPtAQAwEBAQEBAQEBAQEBAQEBAQEBATEPrAPAQEBAQEBAQEBAQEBAQEBAQEBAbEP7ENAQEBAQEBAQEBAQEBAQEBAQAwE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">
+    <figcaption>The same, dark. The scenario's log records the second launch: "still running after 10 s (a window of its own)" before, "exited with status 0" after.</figcaption>
+  </figure>
+
+  <h3>How a launch finds the running window</h3>
+  <ul>
+    <li><strong>Only from outside a terminal.</strong> A launch forwards only when its standard input is not a terminal: a file manager, a desktop launcher, another GUI program. From a terminal, the caller may be waiting for the editor to close: <code>git commit</code>, <code>crontab -e</code>, <code>sudoedit</code>, or a user who typed <code>fpad file</code>. Such a launch keeps a blocking window of its own, as before. This was the user's choice in review; the rule is a field of the pure decision (<code>Launch::from_terminal</code>), with a test.</li>
+    <li><strong>The endpoint.</strong> A Unix socket in <code>$XDG_RUNTIME_DIR/ferrispad</code>, or <code>ferrispad/ipc</code> in the user's cache directory when there is no runtime directory (macOS). The directory is created <code>0700</code>. Before every use it must be a real directory, owned by the current user, with no group or other access. Anything else is refused, not repaired: then nothing listens and nothing forwards. The socket file is <code>0600</code>.</li>
+    <li><strong>One endpoint per session.</strong> The socket is <code>main.sock</code> for an instance started without <code>--session</code>, else <code>s-</code> plus a hash of the name. A launch without <code>--session</code> goes to that main instance, whatever session it has switched to since. A launch with <code>--session work</code> goes only to an instance started with <code>work</code> that still has it open. Otherwise it opens its own window.</li>
+    <li><strong>Waiting costs nothing.</strong> The first instance's listener is a thread blocked in <code>accept</code>. Each request becomes <code>Message</code>s on FLTK's channel, which wake the loop: no timer, no polling.</li>
+    <li><strong>The files take the command-line path.</strong> They are sent as <code>DeferredOpenCliFile</code>, in order, then <code>DeferredGotoLine</code> for <code>--line</code>, <code>FileNew</code> for <code>--new</code>, and a new <code>Message::ShowMainWindow</code> (<code>wind.show()</code>). So a forwarded file meets the same checks as one named on the command line, in <code>resolve_cli_open_target</code>.</li>
+    <li><strong>A crashed instance</strong> leaves its socket file behind. A new instance finds that nothing answers on it, removes it and binds again. At a normal exit, the socket is removed only if its device and inode are still the ones it bound.</li>
+  </ul>
+
+  <h3>Input from the socket is untrusted</h3>
+  <p>A request is one JSON object: <code>v</code>, <code>cwd</code>, <code>files</code>, <code>line</code>, <code>new_tab</code>, <code>session</code>. <code>decode</code> refuses it, logs it and sends no answer when it has:</p>
+  <ul>
+    <li>more than 64 KiB, more than 256 files, or a path over 4096 bytes;</li>
+    <li>another version, an unknown field, or broken JSON;</li>
+    <li>a relative working directory, an empty path, or a NUL;</li>
+    <li>an empty session name, or one over 256 bytes.</li>
+  </ul>
+  <p>Relative paths are joined to the sender's working directory, as the command line does. There is no lexical <code>..</code> folding, which symlinks would make wrong: the CLI checks canonicalize afterwards. The sender only sends what <code>decode</code> would take, otherwise it opens its own window. Since the review:</p>
+  <ul>
+    <li><strong>Each connection has 2 seconds in total,</strong> not per read, then it is dropped. A client that trickles bytes cannot hold the listener.</li>
+    <li><strong>The peer's effective uid must be ours:</strong> <code>SO_PEERCRED</code> on Linux, <code>getpeereid</code> on macOS, through <code>libc</code>, which the build already had. The private directory already keeps other users out; this check holds even if it did not.</li>
+    <li><strong>A launch sends only to a socket its own user owns.</strong></li>
+    <li><strong>Accept errors back off:</strong> 100 ms, doubling, then the listener stops after five in a row. A lasting error, such as running out of file descriptors, never becomes a busy loop.</li>
+  </ul>
+
+  <div class="followup"><strong>Decision (mine, kept by the orchestrator): an instance with tabs off does not listen.</strong> Without tabs, opening a file replaces the open document. When this PR was written, that silently dropped unsaved work. Since T0138 (on master), New and Open ask first. A forwarded file would still raise that prompt in a window the user may not be looking at, which is worse than a second window. So a later launch opens its own window, as before. Revisiting the rule is a possible follow-up.</div>
+  <div class="followup"><strong>T0137's follow-up (the orchestrator's request).</strong> A file opened from the macOS Finder now also brings a minimized window back: <code>open_document_event</code> queues <code>Message::ShowMainWindow</code> after the open, inside its existing <code>catch_unwind</code>. The two ways in do not clash. Forwarding runs before FLTK starts, and a process that forwards exits there. A Finder launch has no file in <code>argv</code>, so it never forwards, and registers its open-document handler once the channel exists.</div>
+  <div class="followup"><strong>Decision (mine): a launch with no file and no <code>--new</code> opens its own window,</strong> as today. Only launches that bring something to open are forwarded. <code>--help</code>, <code>--version</code>, <code>--list-sessions</code> and <code>--mcp-server</code> exit before the question arises.</div>
+
+  <h3>The review (ferrispad-90)</h3>
+  <div class="bad"><strong class="tag">The trickling client, red first.</strong> The 2-second timeout was per <code>read()</code>. A client that sent a byte every 100 ms kept the listener, which serves one connection at a time, busy indefinitely. The test <code>single_instance_trickling_client_is_dropped_at_the_deadline</code> runs such a client against a 300 ms deadline, then a normal launch, which must be answered within 1 s. On <code class="sha">ef4c535</code>:</div>
+  <pre>assertion `left == right` failed
+  left: NoServer
+ right: Sent
+test result: FAILED. 0 passed; 1 failed (2.16 s)</pre>
+  <ul>
+    <li><strong><code>--session default</code></strong> now counts as no <code>--session</code>, and goes to <code>main.sock</code>.</li>
+    <li><strong>At startup, <code>-l</code> applies before <code>-n</code>,</strong> as for a forwarded launch: the line in the last file, then the new tab. Before, the new tab opened first and took the line.</li>
+    <li><strong><code>--help</code></strong> says that only launches from outside a terminal go to the running window, and that <code>--new-window</code> always opens a separate one.</li>
+    <li><strong><code>listen</code>'s liveness probe</strong> (connect, then close) is no longer logged as a malformed message.</li>
+    <li><strong>A rare race</strong> remains: two launches at once just after a crash can each replace the stale socket, and the first then listens where nobody reaches it. At worst one more window opens; the ticket explains it.</li>
+  </ul>
+
+  <h3>Checked in the real app</h3>
+  <p>All in an isolated Xvfb, with <code>shoot.sh</code> and the run's own XDG directories.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Launch, while FerrisPad runs with <code>hello.rs</code></th><th>Result</th></tr>
+    <tr><td><code>FerrisPad notes.txt</code></td><td>forwarded: status 0, a new tab</td></tr>
+    <tr><td><code>FerrisPad --line 2 notes.txt</code></td><td>forwarded: the cursor at Ln 2 of <code>notes.txt</code></td></tr>
+    <tr><td><code>FerrisPad --new-window todo.md</code></td><td>a window of its own</td></tr>
+    <tr><td><code>FerrisPad --session work todo.md</code></td><td>a window of its own</td></tr>
+    <tr><td><code>FerrisPad todo.md</code> from a terminal (through <code>script</code>: stdin <code>/dev/pts/9</code>)</td><td>a window of its own</td></tr>
+    <tr><td>the first instance, idle for 10 s after a forward</td><td>0 CPU ticks, in 3 of 3 runs</td></tr>
+  </table>
+  </div>
+  <p>The first rows come from <code>single-instance.sh</code>, the others from <code>single-instance-flags.sh</code>, whose result is its log.</p>
+  <p><strong>Verified by the user on Linux</strong> ("ok 272"). <strong>Still with the user's Mac:</strong></p>
+  <ul>
+    <li><strong>On a desktop:</strong> restoring a minimized window. Xvfb runs no window manager, so a window cannot be minimized there. <code>wind.show()</code> maps an iconified window again on X11; GNOME on Wayland may only highlight it.</li>
+    <li><strong>On macOS:</strong> a second launch from outside a terminal (<code>FerrisPad file &lt;/dev/null</code>), and a Finder double-click with FerrisPad minimized to the Dock. The file must open as a tab and the window come back.</li>
+  </ul>
+
+  <h3>How to test T0134</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test single_instance</code>
+      <span class="expect">15 tests ok: the format (round-trip, malformed, oversized, bad paths), <code>forwarded_files</code> (a terminal launch, <code>--new-window</code>), <code>named_session</code>, <code>endpoint_key</code>, the trickling client, the accept back-off, the peer's uid and the socket's owner, the private directory (<code>0700</code>; a <code>0755</code> directory and a symlink refused), a second listener refused, a stale socket replaced, a request taken, declined or ignored, the shared session name.</span></li>
+    <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/single-instance.sh &lt;outdir&gt;</code>
+      <span class="expect">the montages above; the log lines quoted in the captions; "idle cpu ticks over 10 s: 0".</span></li>
+    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt; docs/pr/scenarios/single-instance-flags.sh</code>
+      <span class="expect">the log lists the launches as in the table above.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG (Added):</strong> On Linux and macOS, opening a file from a file manager while FerrisPad runs adds it as a tab to the running window instead of opening a new one. A launch from a terminal, or as a program's <code>$EDITOR</code>, still opens its own window, and <code>--new-window</code> always does (#268).</li>
+    <li>Settings, session files, plugins and custom themes are unchanged. Two instances on the same session still merge their session files as before (T0101).</li>
+    <li>New on disk: a socket in <code>$XDG_RUNTIME_DIR/ferrispad/</code> (or <code>&lt;cache&gt;/ferrispad/ipc/</code>) while FerrisPad runs.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Two terminals, one FerrisPad window. From the branch's worktree, with throwaway XDG directories shared by both terminals, so the run never reads or writes your real settings and sessions. Linux.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In the worktree: <code>nix develop -c cargo build</code>
+      <span class="expect"><code>target/debug/FerrisPad</code> exists. Below, <code>&lt;worktree&gt;</code> is its path.</span></li>
+    <li>In terminal 1: <code>export T=$(mktemp -d); export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache</code>, then <code>cd $T &amp;&amp; printf 'one\ntwo\nthree\n' &gt; a.txt &amp;&amp; cp a.txt b.txt &amp;&amp; cp a.txt c.txt</code>
+      <span class="expect"><code>ls $T</code> lists the three files. <code>XDG_RUNTIME_DIR</code> stays your own: the socket is created in <code>$XDG_RUNTIME_DIR/ferrispad/</code>.</span></li>
+    <li>In terminal 1: <code>&lt;worktree&gt;/target/debug/FerrisPad a.txt</code>, then minimize the window.
+      <span class="expect">one window with <code>a.txt</code>; <code>ls -l $XDG_RUNTIME_DIR/ferrispad/</code> shows <code>main.sock</code>, <code>srw-------</code>.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>In terminal 2, with the same three <code>export</code>s and <code>cd $T</code>: <code>&lt;worktree&gt;/target/debug/FerrisPad b.txt &lt;/dev/null; echo $?</code> (<code>&lt;/dev/null</code>: stdin is not a terminal, as from a file manager)
+      <span class="expect">it prints <code>0</code> at once; <code>b.txt</code> is a new tab in the first window, which comes back (on Wayland it may only be highlighted).</span></li>
+    <li><code>&lt;worktree&gt;/target/debug/FerrisPad --line 3 c.txt &lt;/dev/null</code>
+      <span class="expect">a third tab, <code>c.txt</code>, the cursor on line 3.</span></li>
+    <li><code>&lt;worktree&gt;/target/debug/FerrisPad --new-window a.txt &lt;/dev/null</code>
+      <span class="expect">a second window. Close it.</span></li>
+    <li>From terminal 2, without a redirection, as a shell or <code>git commit</code> would: <code>&lt;worktree&gt;/target/debug/FerrisPad c.txt</code>
+      <span class="expect">a window of its own, and the command waits until you close it. Close it.</span></li>
+    <li><code>top -p $(pgrep -o -f 'target/debug/FerrisPad')</code> for a few seconds, then <code>q</code>.
+      <span class="expect">the first instance stays at 0.0 %CPU.</span></li>
+    <li>In terminal 1, press Ctrl+Z, then <code>kill -9 %1</code>. In terminal 2, repeat step 1 of the scenario.
+      <span class="expect">the command does not return: a new window opens with <code>b.txt</code>, so the stale socket was replaced. A third launch from another terminal would now forward to it.</span></li>
+    <li>On a Mac, separately: start FerrisPad, minimize it to the Dock, then double-click a text file associated with FerrisPad in Finder.
+      <span class="expect">the file opens as a tab, and the window comes back from the Dock.</span></li>
+    <li>Close every window, then <code>rm -rf "$T"</code>
+      <span class="expect">the throwaway directories are gone; <code>$XDG_RUNTIME_DIR/ferrispad/</code> holds no socket.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code>
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #272 · branch <code>ticket/T0134</code> · commits <code>f9b2533</code> → <code>3d88202</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0134-single-instance.md</code> · issue #268.
+</footer>
+</div>
+</body>
+</html>

@@ -97,6 +97,8 @@ Coordinates are relative to the main window.
 | `powershell.sh` | `fixtures/sample.ps1` in the editor: comments, variables, cmdlets, strings and a here-string (T0132) | a syntax's highlighting |
 | `tabs-off-unsaved.sh` | tabs off, unsaved text in `hello.rs`, then Ctrl+N: the "Unsaved Changes" prompt, then Cancel (T0138) | `SETTINGS_EXTRA` with tabs off, a conditional shot for a window only the branch shows |
 | `about-licenses.sh` | Help → About, its "Third-party licenses" viewer, then the viewer's end (T0133) | a click at a measured button position (`LICENSES_X`), a key inside a dialog |
+| `single-instance.sh` | a second launch with `notes.txt` while `hello.rs` is open, and the first instance's idle CPU after it (T0134) | a second process started by the scenario, in the run's environment |
+| `single-instance-flags.sh` | later launches with `--line`, `--new-window` and `--session`, logged as forwarded or not (T0134) | a scenario whose result is mostly its log |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.
