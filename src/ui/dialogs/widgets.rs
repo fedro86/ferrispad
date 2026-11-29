@@ -418,6 +418,17 @@ pub fn committed_number(text: &str, range: &RangeInclusive<u32>, previous: u32) 
     }
 }
 
+/// The value a live preview shows while the user types (T0145): like
+/// [`committed_number`], except that a number below the range is most
+/// likely the first digits of a longer one ("1" on the way to "18"), so it
+/// keeps showing `previous` instead of flashing the lower bound.
+pub fn preview_number(text: &str, range: &RangeInclusive<u32>, previous: u32) -> u32 {
+    match text.trim().parse::<i64>() {
+        Ok(v) if v < i64::from(*range.start()) => previous.clamp(*range.start(), *range.end()),
+        _ => committed_number(text, range, previous),
+    }
+}
+
 /// An integer field with a range, built by [`DialogTheme::ranged_int_input`]:
 /// the typed text stays as typed until it is committed.
 #[derive(Clone)]
@@ -446,10 +457,15 @@ impl RangedIntInput {
         self.input.clone()
     }
 
-    /// The value the field stands for now, without rewriting it: a live
-    /// preview follows the typing with it.
+    /// The value the field stands for now, without rewriting it: what a
+    /// commit would write.
     pub fn value(&self) -> u32 {
         committed_number(&self.input.value(), &self.range, self.last.get())
+    }
+
+    /// The value a live preview shows now (see [`preview_number`]).
+    pub fn preview_value(&self) -> u32 {
+        preview_number(&self.input.value(), &self.range, self.last.get())
     }
 
     /// Commit the typed text: the field shows the value it stands for, which
@@ -474,7 +490,23 @@ impl RangedIntInput {
 
 #[cfg(test)]
 mod tests {
-    use super::committed_number;
+    use super::{committed_number, preview_number};
+
+    /// T0145: a live preview keeps the last value while the typed text is
+    /// below the range, the prefix of a longer number.
+    #[test]
+    fn ranged_number_preview_keeps_the_last_value_for_a_prefix() {
+        let range = 6..=96;
+        let preview = |text: &str| preview_number(text, &range, 14);
+        assert_eq!(preview("1"), 14, "\"1\" on the way to \"18\"");
+        assert_eq!(preview("0"), 14);
+        assert_eq!(preview("-5"), 14);
+        assert_eq!(preview("18"), 18);
+        assert_eq!(preview("6"), 6);
+        assert_eq!(preview("200"), 96, "above the range: the upper bound");
+        assert_eq!(preview(""), 14);
+        assert_eq!(preview("abc"), 14);
+    }
 
     /// T0145: what a Font Size field (6–96) commits for a typed text.
     #[test]

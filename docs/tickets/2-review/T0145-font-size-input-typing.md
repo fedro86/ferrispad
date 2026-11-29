@@ -143,3 +143,14 @@ at 18 pt. Leaving the field with "3" (Tab) reads "6" on both. No layout
 change.
 
 The gates (`scripts/gates.sh`) are green.
+
+## Review fix (ferrispad-90 on 625a0ab, optional nit)
+
+The font picker's preview flashed at 6 pt on the first digit of "18",
+because it followed `value()`, the value a commit would write. It now
+follows `preview_value()`, from the pure `preview_number(text, range,
+previous)`: a number below the range (most likely the prefix of a longer
+one) keeps the previous value. Above the range, empty and unreadable text
+behave as in `committed_number`. The field itself is unchanged.
+`ranged_number_preview_keeps_the_last_value_for_a_prefix` checks it: "1",
+"0" and "-5" keep 14, "18" gives 18, "200" gives 96.

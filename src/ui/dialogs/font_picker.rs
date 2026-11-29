@@ -458,7 +458,7 @@ fn update_preview(
     };
     let entry = &entries[entry_idx];
     let font = settings::resolve_font(&entry.fltk_name);
-    let size = size_input.value() as i32;
+    let size = size_input.preview_value() as i32;
     preview.set_text_font(font);
     preview.set_text_size(size);
     preview.redraw();
