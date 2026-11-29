@@ -414,11 +414,10 @@ fn main() {
     w.wind.handle({
         let s = sender;
         move |_wind, event| {
+            // A resize needs no Message: the tab bar, the terminal, a
+            // tab-mode split and the start page relay themselves out in
+            // FLTK's resize itself (T0142).
             match event {
-                fltk::enums::Event::Resize => {
-                    s.send(Message::WindowResize);
-                    false // Let FLTK handle the resize too
-                }
                 fltk::enums::Event::Focus => {
                     s.send(Message::WindowFocusGained);
                     false // Let FLTK handle focus too
@@ -773,17 +772,12 @@ fn main() {
                 }
 
                 // Window events
-                Message::WindowResize | Message::MallocTrim => {
-                    dispatch::handle_window(msg, &mut state, &mut lw);
+                Message::MallocTrim => {
+                    dispatch::handle_malloc_trim();
                     dispatch::DispatchResult::Continue
                 }
 
                 // Sessions
-                Message::StartPageRelayout => {
-                    dispatch::relayout_start_page(&mut state, &mut lw);
-                    dispatch::DispatchResult::Continue
-                }
-
                 Message::SessionShowPicker
                 | Message::SessionSwitchTo(_)
                 | Message::SessionOpenInNewWindow(_)

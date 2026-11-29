@@ -5,6 +5,7 @@
 //! Plugin-driven via the Widget API.
 
 use crate::ui::color::fltk_rgb;
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -125,8 +126,10 @@ pub struct TerminalPanel {
     visible: bool,
     /// Optional divider frame for resizing
     pub divider: Option<Frame>,
-    /// Terminal state (lazy-loaded: None until first show)
-    state: Option<Box<TerminalState>>,
+    /// Terminal state (lazy-loaded: None until first show). Shared with the
+    /// canvas's resize callback, which refits the grid during a live resize
+    /// (T0142).
+    state: TermState,
     /// Shared output buffer — reader thread pushes, FLTK event loop drains
     output_buf: Arc<Mutex<Vec<u8>>>,
     /// Whether the terminal is in dark mode
@@ -142,6 +145,9 @@ pub struct TerminalPanel {
     /// rebuilding the closure.
     font: Arc<Mutex<(Font, i32)>>,
 }
+
+/// The terminal state shared by the panel and its canvas callbacks.
+type TermState = Rc<RefCell<Option<Box<TerminalState>>>>;
 
 /// Internal terminal state, created lazily on first show
 struct TerminalState {
@@ -181,7 +187,26 @@ impl TerminalPanel {
         container.fixed(&header_row, HEADER_HEIGHT);
 
         // Canvas for terminal rendering
-        let canvas = Frame::default();
+        let mut canvas = Frame::default();
+        let state: TermState = Rc::new(RefCell::new(None));
+        let snapshot = Arc::new(Mutex::new(None));
+        let scroll_offset = Arc::new(Mutex::new(0));
+        let font = Arc::new(Mutex::new((DEFAULT_TERM_FONT, DEFAULT_TERM_FONT_SIZE)));
+        // Refit the grid inside FLTK's resize itself, not from a queued
+        // Message: during a macOS live resize the main loop does not run
+        // until the mouse is released (T0142).
+        canvas.resize_callback({
+            let state = Rc::clone(&state);
+            let snapshot = Arc::clone(&snapshot);
+            let scroll_offset = Arc::clone(&scroll_offset);
+            let font = Arc::clone(&font);
+            move |canvas, _x, _y, w, h| {
+                if fit_grid(&state, &font, w, h) {
+                    write_snapshot(&state, &snapshot, &scroll_offset);
+                    canvas.redraw();
+                }
+            }
+        });
 
         container.end();
         container.hide();
@@ -203,13 +228,13 @@ impl TerminalPanel {
             session_id: None,
             visible: false,
             divider: None,
-            state: None,
+            state,
             output_buf: Arc::new(Mutex::new(Vec::new())),
             is_dark: true,
             theme_bg: (40, 44, 52),
-            snapshot: Arc::new(Mutex::new(None)),
-            scroll_offset: Arc::new(Mutex::new(0)),
-            font: Arc::new(Mutex::new((DEFAULT_TERM_FONT, DEFAULT_TERM_FONT_SIZE))),
+            snapshot,
+            scroll_offset,
+            font,
         }
     }
 
@@ -235,7 +260,7 @@ impl TerminalPanel {
         self.header.set_label(&request.title);
 
         // If we already have a live terminal state, just show the container
-        if self.state.is_some() {
+        if self.state.borrow().is_some() {
             self.container.show();
             self.visible = true;
             self.update_snapshot();
@@ -280,7 +305,7 @@ impl TerminalPanel {
                     Self::reader_loop(reader, output_buf, sender);
                 });
 
-                self.state = Some(Box::new(TerminalState {
+                *self.state.borrow_mut() = Some(Box::new(TerminalState {
                     grid,
                     pty: Rc::new(pty),
                     parser,
@@ -339,10 +364,19 @@ impl TerminalPanel {
             std::mem::take(&mut *ob)
         };
 
-        if let Some(ref mut ts) = self.state {
-            let mut handler =
-                crate::app::services::terminal::vte_handler::VteHandler::new(&mut ts.grid);
-            ts.parser.advance(&mut handler, &data);
+        let parsed = match self.state.try_borrow_mut() {
+            Ok(mut guard) => match guard.as_mut() {
+                Some(ts) => {
+                    let mut handler =
+                        crate::app::services::terminal::vte_handler::VteHandler::new(&mut ts.grid);
+                    ts.parser.advance(&mut handler, &data);
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        };
+        if parsed {
             self.update_snapshot();
             self.canvas.redraw();
         }
@@ -350,29 +384,7 @@ impl TerminalPanel {
 
     /// Update the shared snapshot with current grid state
     fn update_snapshot(&self) {
-        if let Some(ref ts) = self.state
-            && let Ok(mut snap) = self.snapshot.lock()
-        {
-            let mut scrollback = Vec::with_capacity(ts.grid.scrollback_len());
-            for i in 0..ts.grid.scrollback_len() {
-                if let Some(line) = ts.grid.scrollback_line(i) {
-                    scrollback.push(line.to_vec());
-                }
-            }
-            *snap = Some(GridSnapshot {
-                cells: ts.grid.cells.clone(),
-                rows: ts.grid.rows,
-                cols: ts.grid.cols,
-                cursor_row: ts.grid.cursor_row,
-                cursor_col: ts.grid.cursor_col,
-                cursor_visible: ts.grid.cursor_visible,
-                scrollback,
-            });
-        }
-        // New output arrives → snap to bottom
-        if let Ok(mut off) = self.scroll_offset.lock() {
-            *off = 0;
-        }
+        write_snapshot(&self.state, &self.snapshot, &self.scroll_offset);
     }
 
     /// Set up the canvas draw callback using a shared snapshot
@@ -508,7 +520,8 @@ impl TerminalPanel {
 
     /// Set up input handler to forward key events to PTY
     fn setup_input_handler(&mut self) {
-        if let Some(ref ts) = self.state {
+        let state = self.state.borrow();
+        if let Some(ts) = state.as_ref() {
             // Hold a Weak handle to the PTY, never a raw pointer. Once close()
             // drops TerminalState (and with it the only Rc<PtySession>), this
             // handle upgrades to None and the write path becomes a safe no-op
@@ -586,15 +599,7 @@ impl TerminalPanel {
 
     /// Get character metrics for the current terminal font/size.
     fn char_metrics(&self) -> (i32, i32) {
-        let (font, size) = self
-            .font
-            .lock()
-            .map(|f| *f)
-            .unwrap_or((DEFAULT_TERM_FONT, DEFAULT_TERM_FONT_SIZE));
-        fltk::draw::set_font(font, size);
-        let char_w = fltk::draw::width("M") as i32;
-        let char_h = fltk::draw::height();
-        (char_w.max(1), char_h.max(1))
+        char_metrics_of(&self.font)
     }
 
     /// Hide the terminal panel
@@ -605,7 +610,8 @@ impl TerminalPanel {
 
     /// Close the terminal — kill the child, drop state, let the reader end.
     pub fn close(&mut self) {
-        if let Some(ts) = self.state.take() {
+        let closed = self.state.borrow_mut().take();
+        if let Some(ts) = closed {
             // Kill the child so the PTY reaches EOF, then drop TerminalState.
             // Dropping it releases the only strong Rc<PtySession>, so any Weak
             // handle in the canvas input closure now upgrades to None (no UAF).
@@ -641,7 +647,7 @@ impl Themeable for TerminalPanel {
         }
 
         // Re-set the draw callback with updated dark mode
-        if self.state.is_some() {
+        if self.state.borrow().is_some() {
             self.setup_draw_callback();
         }
 
@@ -674,6 +680,12 @@ impl TerminalPanel {
     }
 
     /// Get the current width
+    /// The terminal grid's (columns, rows), if a terminal runs (T0142).
+    pub fn grid_size(&self) -> Option<(usize, usize)> {
+        let state = self.state.try_borrow().ok()?;
+        state.as_ref().map(|ts| (ts.grid.cols, ts.grid.rows))
+    }
+
     pub fn current_width(&self) -> i32 {
         if self.container.w() > 0 {
             self.container.w()
@@ -683,27 +695,10 @@ impl TerminalPanel {
     }
 
     /// Handle resize — recalculate grid dimensions and notify PTY
+    /// Fit the grid to the canvas. The canvas's resize callback does it on
+    /// every resize (T0142); this is for a caller that changed the font.
     pub fn handle_resize(&mut self) {
-        let (char_w, char_h) = self.char_metrics();
-        let canvas_w = self.canvas.w();
-        let canvas_h = self.canvas.h();
-        let mut needs_redraw = false;
-        if let Some(ref mut ts) = self.state {
-            if char_w <= 0 || char_h <= 0 || canvas_w <= 0 || canvas_h <= 0 {
-                return;
-            }
-            let usable_w = canvas_w - TERM_PAD * 2;
-            let usable_h = canvas_h - TERM_PAD * 2;
-            let new_cols = (usable_w / char_w).max(10) as usize;
-            let new_rows = (usable_h / char_h).max(3) as usize;
-
-            if new_cols != ts.grid.cols || new_rows != ts.grid.rows {
-                ts.grid.resize(new_cols, new_rows);
-                ts.pty.resize(new_cols as u16, new_rows as u16);
-                needs_redraw = true;
-            }
-        }
-        if needs_redraw {
+        if fit_grid(&self.state, &self.font, self.canvas.w(), self.canvas.h()) {
             self.update_snapshot();
             self.canvas.redraw();
         }
@@ -711,9 +706,84 @@ impl TerminalPanel {
 
     /// Send raw input bytes to the terminal PTY (as if typed by the user).
     pub fn send_input(&self, data: &[u8]) {
-        if let Some(ref ts) = self.state {
+        if let Ok(state) = self.state.try_borrow()
+            && let Some(ts) = state.as_ref()
+        {
             ts.pty.write(data);
         }
+    }
+}
+
+/// The width and height of one cell in the terminal's font.
+fn char_metrics_of(font: &Mutex<(Font, i32)>) -> (i32, i32) {
+    let (font, size) = font
+        .lock()
+        .map(|f| *f)
+        .unwrap_or((DEFAULT_TERM_FONT, DEFAULT_TERM_FONT_SIZE));
+    fltk::draw::set_font(font, size);
+    let char_w = fltk::draw::width("M") as i32;
+    let char_h = fltk::draw::height();
+    (char_w.max(1), char_h.max(1))
+}
+
+/// Fit a running terminal's grid and PTY to a `canvas_w` × `canvas_h`
+/// canvas (T0142). True when the grid changed. Does nothing (false) when no
+/// terminal runs, the size has not crossed a cell, or the state is borrowed
+/// elsewhere: a resize can come from inside another relayout, and the next
+/// resize catches up.
+fn fit_grid(state: &TermState, font: &Mutex<(Font, i32)>, canvas_w: i32, canvas_h: i32) -> bool {
+    let (char_w, char_h) = char_metrics_of(font);
+    if canvas_w <= 0 || canvas_h <= 0 {
+        return false;
+    }
+    let Ok(mut guard) = state.try_borrow_mut() else {
+        return false;
+    };
+    let Some(ts) = guard.as_mut() else {
+        return false;
+    };
+    let usable_w = canvas_w - TERM_PAD * 2;
+    let usable_h = canvas_h - TERM_PAD * 2;
+    let new_cols = (usable_w / char_w).max(10) as usize;
+    let new_rows = (usable_h / char_h).max(3) as usize;
+    if new_cols == ts.grid.cols && new_rows == ts.grid.rows {
+        return false;
+    }
+    ts.grid.resize(new_cols, new_rows);
+    ts.pty.resize(new_cols as u16, new_rows as u16);
+    true
+}
+
+/// Copy the grid into the snapshot the draw callback reads, and scroll it
+/// to the bottom.
+fn write_snapshot(
+    state: &TermState,
+    snapshot: &Mutex<Option<GridSnapshot>>,
+    scroll_offset: &Mutex<usize>,
+) {
+    if let Ok(guard) = state.try_borrow()
+        && let Some(ts) = guard.as_ref()
+        && let Ok(mut snap) = snapshot.lock()
+    {
+        let mut scrollback = Vec::with_capacity(ts.grid.scrollback_len());
+        for i in 0..ts.grid.scrollback_len() {
+            if let Some(line) = ts.grid.scrollback_line(i) {
+                scrollback.push(line.to_vec());
+            }
+        }
+        *snap = Some(GridSnapshot {
+            cells: ts.grid.cells.clone(),
+            rows: ts.grid.rows,
+            cols: ts.grid.cols,
+            cursor_row: ts.grid.cursor_row,
+            cursor_col: ts.grid.cursor_col,
+            cursor_visible: ts.grid.cursor_visible,
+            scrollback,
+        });
+    }
+    // New output arrives → snap to bottom
+    if let Ok(mut off) = scroll_offset.lock() {
+        *off = 0;
     }
 }
 

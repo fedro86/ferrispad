@@ -79,30 +79,6 @@ fn clipped(window: &Window, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Lay the window out, then answer the page's `StartPageRelayout` requests
-/// the way `dispatch::relayout_start_page` does, until it is stable.
-fn settle(
-    page: &mut StartPage,
-    window: &Window,
-    sender: fltk::app::Sender<Message>,
-    receiver: &fltk::app::Receiver<Message>,
-    theme_bg: (u8, u8, u8),
-) {
-    lay_out(window);
-    for _ in 0..3 {
-        let mut relayout = false;
-        while let Some(msg) = receiver.recv() {
-            relayout |= matches!(msg, Message::StartPageRelayout);
-        }
-        if !relayout {
-            return;
-        }
-        page.show(sender, theme_bg, "default", &recent());
-        lay_out(window);
-    }
-    panic!("the start page keeps asking for a relayout");
-}
-
 #[test]
 fn start_page_fits_every_width() {
     let root = tempfile::tempdir().unwrap();
@@ -127,41 +103,34 @@ fn start_page_fits_every_width() {
             column.end();
             window.end();
             page.show(sender, theme_bg, "default", &recent());
-            settle(&mut page, &window, sender, &receiver, theme_bg);
+            lay_out(&window);
             failures.extend(clipped(&window, &format!("{theme_name} {w}x{h}")));
             drop(window);
         }
     }
 
-    // Resizing a shown page across the column threshold: the page asks for
-    // a rebuild (StartPageRelayout), which dispatch answers with show().
+    // Resizing a shown page across the column threshold: the page rebuilds
+    // itself inside the resize (T0142), with no Message and no event-loop
+    // iteration.
     let mut window = Window::new(0, 0, 1100, 760, None);
     let mut column = Flex::default_fill().column();
     let mut page = StartPage::new();
     column.end();
     window.end();
     page.show(sender, DARK, "default", &recent());
-    settle(&mut page, &window, sender, &receiver, DARK);
+    lay_out(&window);
     for (w, h) in [(500, 600), (1100, 760), (420, 380)] {
         window.resize(0, 0, w, h);
         column.resize(0, 0, w, h);
-        // A drag fires several resizes before the request is handled: one
-        // request per build.
+        // A drag fires several resizes.
         for dw in [1, 2, 3] {
             window.resize(0, 0, w + dw, h);
             column.resize(0, 0, w + dw, h);
             lay_out(&window);
         }
-        let mut requests = 0;
-        while let Some(msg) = receiver.recv() {
-            requests += usize::from(matches!(msg, Message::StartPageRelayout));
-        }
-        assert!(requests <= 1, "{requests} relayout requests for one build");
-        if requests == 1 {
-            page.show(sender, DARK, "default", &recent());
-        }
-        settle(&mut page, &window, sender, &receiver, DARK);
         failures.extend(clipped(&window, &format!("resized to {w}x{h}")));
     }
+    let queued = std::iter::from_fn(|| receiver.recv()).count();
+    assert_eq!(queued, 0, "a resize queued {queued} message(s)");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
