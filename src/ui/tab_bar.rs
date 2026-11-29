@@ -1,5 +1,6 @@
 use crate::ui::color::fltk_rgb;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use fltk::{
@@ -14,6 +15,7 @@ use fltk::{
 use super::color::ThemeRgb;
 use super::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg};
 use crate::app::{Document, DocumentId, GroupColor, GroupId, Message, TabGroup};
+use crate::ui::menu::escape_menu_item;
 
 // The geometry follows the editor mock on ferrispad.com (T0127), whose
 // Tailwind classes are exact CSS pixels. Colours stay the theme's.
@@ -1510,6 +1512,40 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
 /// Build the context menu (adds items) but does NOT call popup().
 /// The caller must drop any RefCell borrows before calling popup()
 /// because popup() runs a nested event loop that may re-enter the handler.
+/// The "Move to group" menu paths for `groups`, one per group, in order
+/// (T0130). Each item reads as the group's name (an unnamed group shows
+/// its colour): the name goes through `escape_menu_item`, so `/`, `&`, `@`,
+/// `\` and a leading `_` are text, not menu syntax. Equal names would give
+/// one item, so a later one gets its colour, ` (Blue)`, or if that is taken
+/// too, the lowest free number, ` (2)`.
+fn move_to_group_items(groups: &[GroupInfo]) -> Vec<String> {
+    let mut taken: HashSet<String> = HashSet::new();
+    groups
+        .iter()
+        .map(|ginfo| {
+            let named = !ginfo.name.is_empty();
+            let base = if named {
+                ginfo.name.clone()
+            } else {
+                ginfo.color.as_str().to_string()
+            };
+            let with_color = format!("{base} ({})", ginfo.color.as_str());
+            let label = if !taken.contains(&base) {
+                base
+            } else if named && !taken.contains(&with_color) {
+                with_color
+            } else {
+                (2..)
+                    .map(|n| format!("{base} ({n})"))
+                    .find(|candidate| !taken.contains(candidate))
+                    .unwrap_or(base)
+            };
+            taken.insert(label.clone());
+            format!("Move to group/{}", escape_menu_item(&label))
+        })
+        .collect()
+}
+
 fn build_context_menu(
     st: &TabBarState,
     tab_index: Option<usize>,
@@ -1557,12 +1593,7 @@ fn build_context_menu(
                 Message::TabGroupCreate(tab_id),
             );
 
-            for ginfo in &st.groups {
-                let label = if ginfo.name.is_empty() {
-                    format!("Move to group/{}", ginfo.color.as_str())
-                } else {
-                    format!("Move to group/{}", ginfo.name)
-                };
+            for (ginfo, label) in st.groups.iter().zip(move_to_group_items(&st.groups)) {
                 menu.add_emit(
                     &label,
                     sc,
@@ -2008,6 +2039,120 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn group(id: u64, name: &str, color: GroupColor) -> GroupInfo {
+        GroupInfo {
+            id: GroupId(id),
+            name: name.to_string(),
+            color,
+            collapsed: false,
+        }
+    }
+
+    /// How FLTK reads a menu path: the submenu names, then the item, each
+    /// as it is shown. First `Fl_Menu_::add`: `\` makes the next character
+    /// literal, an unescaped `/` opens a submenu, and an unescaped leading
+    /// `_` is a divider, not text. Then the label drawing: `&&` shows `&`
+    /// and a single `&` underlines the next character (not shown itself);
+    /// a leading single `@` makes the label a symbol, `@@` shows `@`.
+    fn fltk_reads(path: &str) -> Vec<String> {
+        let mut parts = vec![String::new()];
+        let mut chars = path.chars().peekable();
+        let mut at_start = true;
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        parts.last_mut().unwrap().push(next);
+                    }
+                }
+                '/' => {
+                    parts.push(String::new());
+                    at_start = true;
+                    continue;
+                }
+                '_' if at_start => {} // a divider
+                _ => parts.last_mut().unwrap().push(c),
+            }
+            at_start = false;
+        }
+        parts.into_iter().map(|part| shown(&part)).collect()
+    }
+
+    /// A label as FLTK draws it (see `fltk_reads`).
+    fn shown(label: &str) -> String {
+        if label.starts_with('@') && !label.starts_with("@@") {
+            return format!("<symbol {label}>");
+        }
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '&' if chars.peek() == Some(&'&') => {
+                    chars.next();
+                    out.push('&');
+                }
+                '&' => {} // the next character is underlined
+                '@' if chars.peek() == Some(&'@') => {
+                    chars.next();
+                    out.push('@');
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// T0130: a group name in "Move to group" is one item and reads as
+    /// typed, whatever menu syntax it holds.
+    #[test]
+    fn move_to_group_items_read_as_typed() {
+        let names = ["a/b", "R&D", "_x", "@x", "notes@home", "a\\b"];
+        let groups: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| group(i as u64, name, GroupColor::Blue))
+            .collect();
+        let items = move_to_group_items(&groups);
+        let misread: Vec<_> = names
+            .iter()
+            .zip(&items)
+            .filter(|(name, item)| fltk_reads(item) != ["Move to group", **name])
+            .map(|(name, item)| format!("{name:?} -> {item:?} reads {:?}", fltk_reads(item)))
+            .collect();
+        assert!(
+            misread.is_empty(),
+            "misread group names:\n{}",
+            misread.join("\n")
+        );
+    }
+
+    /// T0130: groups with the same name are distinct items; the colour,
+    /// then a number, tells them apart. Unnamed groups show their colour.
+    #[test]
+    fn move_to_group_items_tell_equal_names_apart() {
+        let groups = [
+            group(1, "notes", GroupColor::Blue),
+            group(2, "notes", GroupColor::Green),
+            group(3, "notes", GroupColor::Green),
+            group(4, "", GroupColor::Red),
+            group(5, "", GroupColor::Red),
+        ];
+        let shown: Vec<_> = move_to_group_items(&groups)
+            .iter()
+            .map(|item| fltk_reads(item).join(" / "))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "Move to group / notes",
+                "Move to group / notes (Green)",
+                "Move to group / notes (2)",
+                "Move to group / Red",
+                "Move to group / Red (2)",
+            ]
+        );
+    }
 
     /// A fake text measure, so the layout needs no display: 6 px per
     /// character, 7 in bold.
