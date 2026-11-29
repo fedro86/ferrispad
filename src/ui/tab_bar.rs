@@ -1509,16 +1509,16 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
 
 // --- Context menu ---
 
-/// Build the context menu (adds items) but does NOT call popup().
-/// The caller must drop any RefCell borrows before calling popup()
-/// because popup() runs a nested event loop that may re-enter the handler.
 /// The "Move to group" menu paths for `groups`, one per group, in order
 /// (T0130). Each item reads as the group's name (an unnamed group shows
 /// its colour): the name goes through `escape_menu_item`, so `/`, `&`, `@`,
-/// `\` and a leading `_` are text, not menu syntax. Equal names would give
-/// one item, so a later one gets its colour, ` (Blue)`, or if that is taken
-/// too, the lowest free number, ` (2)`.
+/// `\` and a leading `_` are text, not menu syntax. FLTK merges two items
+/// whose paths are equal once every `&` is removed (`compare()` in
+/// Fl_Menu_add.cxx), so labels are told apart by that key: a later group
+/// whose key is taken gets its colour, ` (Blue)`, or if that is taken too,
+/// the lowest free number, ` (2)`.
 fn move_to_group_items(groups: &[GroupInfo]) -> Vec<String> {
+    let key = |label: &str| label.replace('&', "");
     let mut taken: HashSet<String> = HashSet::new();
     groups
         .iter()
@@ -1530,22 +1530,25 @@ fn move_to_group_items(groups: &[GroupInfo]) -> Vec<String> {
                 ginfo.color.as_str().to_string()
             };
             let with_color = format!("{base} ({})", ginfo.color.as_str());
-            let label = if !taken.contains(&base) {
+            let label = if !taken.contains(&key(&base)) {
                 base
-            } else if named && !taken.contains(&with_color) {
+            } else if named && !taken.contains(&key(&with_color)) {
                 with_color
             } else {
                 (2..)
                     .map(|n| format!("{base} ({n})"))
-                    .find(|candidate| !taken.contains(candidate))
+                    .find(|candidate| !taken.contains(&key(candidate)))
                     .unwrap_or(base)
             };
-            taken.insert(label.clone());
+            taken.insert(key(&label));
             format!("Move to group/{}", escape_menu_item(&label))
         })
         .collect()
 }
 
+/// Build the context menu (adds items) but does NOT call popup().
+/// The caller must drop any RefCell borrows before calling popup()
+/// because popup() runs a nested event loop that may re-enter the handler.
 fn build_context_menu(
     st: &TabBarState,
     tab_index: Option<usize>,
@@ -2034,6 +2037,39 @@ pub mod main_thread_checks {
             "the tab bar refuses FL_ENTER, so FLTK never sends it FL_MOVE"
         );
     }
+
+    /// T0130: on a real FLTK menu, "Move to group" holds one item per
+    /// group. FLTK merges two paths that are equal once every '&' is
+    /// removed (`compare()` in Fl_Menu_add.cxx), so `RD`, `R&D` and
+    /// `R&&D` would be one item, as two `notes` would.
+    pub fn move_to_group_has_one_item_per_group() {
+        let names = ["RD", "R&D", "R&&D", "notes", "notes", "a/b", "a", "_x"];
+        let groups: Vec<GroupInfo> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| GroupInfo {
+                id: GroupId(i as u64),
+                name: name.to_string(),
+                color: GroupColor::Blue,
+                collapsed: false,
+            })
+            .collect();
+        let mut menu = MenuButton::new(0, 0, 1, 1, None);
+        for path in move_to_group_items(&groups) {
+            menu.add(&path, Shortcut::None, MenuFlag::Normal, |_| {});
+        }
+        let items: Vec<String> = (0..menu.size())
+            .filter_map(|i| menu.at(i))
+            .filter(|item| !item.is_submenu())
+            .filter_map(|item| item.label())
+            .filter(|label| !label.is_empty())
+            .collect();
+        assert_eq!(
+            items.len(),
+            names.len(),
+            "one menu item per group; FLTK holds {items:?}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2124,6 +2160,30 @@ mod tests {
             misread.is_empty(),
             "misread group names:\n{}",
             misread.join("\n")
+        );
+    }
+
+    /// T0130 (ferrispad-90's review): FLTK merges menu paths that are
+    /// equal once every '&' is removed, so names that differ only by '&'
+    /// are told apart like equal names.
+    #[test]
+    fn move_to_group_items_tell_ampersand_variants_apart() {
+        let groups = [
+            group(1, "RD", GroupColor::Blue),
+            group(2, "R&D", GroupColor::Blue),
+            group(3, "R&&D", GroupColor::Blue),
+        ];
+        let shown: Vec<_> = move_to_group_items(&groups)
+            .iter()
+            .map(|item| fltk_reads(item).join(" / "))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "Move to group / RD",
+                "Move to group / R&D (Blue)",
+                "Move to group / R&&D (2)",
+            ]
         );
     }
 

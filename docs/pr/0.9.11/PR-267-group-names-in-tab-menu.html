@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0130</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +335 / −6</span>
+    <span class="chip"><strong>5</strong> files · +428 / −6</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/267">PR #267 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/264">issue #264</a></span>
@@ -107,8 +107,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">06b2659</code></td>
       <td>The fix, its red tests, the screenshot scenario, and the ticket in <code>2-review/</code>.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">2ea63e2</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix (ferrispad-90): names that differ only by <code>&amp;</code> are told apart too, proven on a real FLTK menu (red first). The function moves above <code>build_context_menu</code>'s doc comment.</td></tr>
   </table>
   </div>
 </section>
@@ -149,11 +151,17 @@
 
   left: [... "notes", "notes", "notes", "Red", "Red"]
  right: [... "notes", "notes (Green)", "notes (2)", "Red", "Red (2)"]</pre>
+  <div class="bad"><strong class="tag">The review's catch, red first.</strong> ferrispad-90 found that FLTK finds an existing item with <code>compare()</code> (Fl_Menu_add.cxx), which skips every <code>&amp;</code>. So <code>RD</code>, <code>R&amp;D</code> and <code>R&amp;&amp;D</code> were still one item: the first version told labels apart as typed. Labels are now told apart with every <code>&amp;</code> removed. A main-thread check adds the paths to a real <code>MenuButton</code> and counts its items. On the first version:</div>
+  <pre>one menu item per group; FLTK holds ["RD", "notes", "notes (Blue)", "a/b", "a", "_x"]
+  left: 6
+ right: 8</pre>
   <div class="why"><strong>Why the colour first.</strong> Two groups with the same name usually differ in colour, which the tab bar already shows. A number alone would not say which group is which. The rule comes from the ticket.</div>
   <h3>How to test T0130</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --lib move_to_group_items</code>
-      <span class="expect"><code>move_to_group_items_read_as_typed</code> and <code>move_to_group_items_tell_equal_names_apart</code> ok. Before the fix, the failures above.</span></li>
+      <span class="expect"><code>move_to_group_items_read_as_typed</code>, <code>move_to_group_items_tell_equal_names_apart</code> and <code>move_to_group_items_tell_ampersand_variants_apart</code> ok. Before the fix, the failures above.</span></li>
+    <li><code>scripts/gates.sh</code> (the FLTK check runs in <code>tests/fltk_main_thread.rs</code>, on the gates' private display)
+      <span class="expect"><code>move_to_group_has_one_item_per_group ... ok</code>: one menu item per group on a real FLTK menu.</span></li>
     <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/tab-group-menu.sh &lt;outdir&gt; --size 900x500</code>
       <span class="expect">the submenu as in the montages; <code>moved</code> shows <code>notes (2)</code> in green.</span></li>
   </ol>
@@ -198,7 +206,7 @@
 </section>
 
 <footer>
-  Presentation of PR #267 · branch <code>ticket/T0130</code> · commits <code>06b2659</code> → this page ·
+  Presentation of PR #267 · branch <code>ticket/T0130</code> · commits <code>06b2659</code> → the review fix ·
   ticket <code>docs/tickets/2-review/T0130-group-names-in-tab-menu.md</code> · issue #264.
 </footer>
 </div>

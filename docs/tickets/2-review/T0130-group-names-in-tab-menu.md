@@ -100,11 +100,40 @@ should be reachable.
     FLTK keeps the last of two equal paths: the blue one could not be
     reached.
 
+### Review round 1 (ferrispad-90, on 2ea63e2: changes requested)
+
+1. **Names that differ only by `&` still merged.** FLTK finds an existing
+   item with `compare()` (Fl_Menu_add.cxx in fltk-sys 1.5.24), which
+   skips `&` on either side, so `RD`, `R&D` and `R&&D` were one item. The
+   dedupe compared the labels as typed. Fixed: `move_to_group_items` keys
+   `taken` on the label with every `&` removed, for the base, the colour
+   and the number candidates alike.
+   - Red first, on FLTK itself: a main-thread check,
+     `tab_bar::main_thread_checks::move_to_group_has_one_item_per_group`,
+     adds the paths for `RD`, `R&D`, `R&&D`, `notes` ×2, `a/b`, `a`, `_x`
+     to a real `MenuButton` and counts the leaf items. On 2ea63e2's
+     function it failed (`T0130.saved/red-T0130-amp.txt`):
+     ```
+     one menu item per group; FLTK holds ["RD", "notes", "notes (Blue)", "a/b", "a", "_x"]
+       left: 6
+      right: 8
+     ```
+   - A pure test, `move_to_group_items_tell_ampersand_variants_apart`:
+     `RD`, `R&D`, `R&&D` read `RD`, `R&D (Blue)`, `R&&D (2)`.
+2. **Doc comment.** `move_to_group_items` had been inserted between
+   `build_context_menu`'s doc comment and that function. It now sits above
+   that comment.
+
+Gates via `scripts/gates.sh`: lib 732 passed, `fltk_main_thread` 16 passed
+(`T0130.saved/gates-T0130-amp.txt`).
+
 ## How to test
 
-1. `scripts/gates.sh`: green, with `move_to_group_items_read_as_typed` and
-   `move_to_group_items_tell_equal_names_apart` (both failed on master, see
-   What was done).
+1. `scripts/gates.sh`: green, with `move_to_group_items_read_as_typed`,
+   `move_to_group_items_tell_equal_names_apart`,
+   `move_to_group_items_tell_ampersand_variants_apart` and the main-thread
+   check `move_to_group_has_one_item_per_group` (red runs in What was done
+   and Review round 1).
 2. A compare.sh scenario with groups named `a/b`, `R&D` and `notes` twice.
    Right-click an ungrouped tab and open "Move to group".
    - Before: a submenu "a", "RD" with D underlined, and one "notes".
