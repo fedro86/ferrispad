@@ -1113,36 +1113,21 @@ pub fn handle_tree_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidge
 // Window events
 // ---------------------------------------------------------------------------
 
-pub fn handle_window(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
-    match msg {
-        Message::WindowResize => {
-            if let Some(ref mut tab_bar) = state.tab_bar {
-                tab_bar.handle_resize();
+/// `MallocTrim`: hand freed heap pages back to the OS (Linux, glibc). A
+/// window resize needs no Message any more: the panels follow it in FLTK's
+/// resize itself (T0142).
+pub fn handle_malloc_trim() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: malloc_trim is a glibc function that releases free memory
+        // back to the OS. Passing 0 trims all reclaimable heap pages.
+        // This is a no-op on non-glibc systems (guarded by cfg).
+        unsafe {
+            unsafe extern "C" {
+                fn malloc_trim(pad: std::ffi::c_int) -> std::ffi::c_int;
             }
-            lw.terminal_panel.handle_resize();
-            if lw.split_panel.is_visible() && lw.split_panel.is_tab_mode() {
-                let parent = split_parent!(lw);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
-                parent.fixed(lw.split_panel.widget(), full_height);
-                parent.recalc();
-                lw.wind.redraw();
-            }
+            malloc_trim(0);
         }
-        Message::MallocTrim => {
-            #[cfg(target_os = "linux")]
-            {
-                // SAFETY: malloc_trim is a glibc function that releases free memory
-                // back to the OS. Passing 0 trims all reclaimable heap pages.
-                // This is a no-op on non-glibc systems (guarded by cfg).
-                unsafe {
-                    unsafe extern "C" {
-                        fn malloc_trim(pad: std::ffi::c_int) -> std::ffi::c_int;
-                    }
-                    malloc_trim(0);
-                }
-            }
-        }
-        _ => {}
     }
 }
 
@@ -1354,22 +1339,6 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
 // ---------------------------------------------------------------------------
 // Start Page sync
 // ---------------------------------------------------------------------------
-
-/// `StartPageRelayout`: the start page crossed its column threshold while
-/// resized; rebuild it at the new size (T0108).
-pub fn relayout_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
-    if !lw.start_page.visible() {
-        return;
-    }
-    let theme_bg = state.highlight.highlighter().theme_background();
-    let session_name = state.session.current_session_name().to_string();
-    lw.start_page
-        .show(state.sender, theme_bg, &session_name, &state.recent_files);
-    let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
-    parent.layout();
-    lw.start_page.enforce_min_window_size();
-    lw.wind.redraw();
-}
 
 /// Show or hide the start page based on whether any tabs are open.
 /// Called after every dispatched message in the main loop.

@@ -28,6 +28,7 @@ use ferris_pad::app::controllers::session::main_thread_checks as session;
 use ferris_pad::app::controllers::tabs::main_thread_checks as tabs;
 use ferris_pad::app::domain::document::main_thread_checks as document;
 use ferris_pad::ui::dialogs::main_thread_checks as dialogs;
+use ferris_pad::ui::main_window::main_thread_checks as main_window;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
@@ -35,6 +36,14 @@ use ferris_pad::ui::tree_panel::main_thread_checks as tree;
 
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
+    (
+        "live_resize_relayouts_without_the_main_loop",
+        main_window::live_resize_relayouts_without_the_main_loop,
+    ),
+    (
+        "live_resize_start_page_switches_columns",
+        main_window::live_resize_start_page_switches_columns,
+    ),
     (
         "tabs_off_dirty_file_new_keeps_the_text",
         file::tabs_off_dirty_file_new_keeps_the_text,
