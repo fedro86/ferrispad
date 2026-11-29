@@ -1,7 +1,7 @@
 ---
 id: T0132
 title: PowerShell scripts open with syntax highlighting
-status: review
+status: done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -210,6 +210,12 @@ new commit at the orchestrator's request:
 
 A third note, third-party notices in the release archives, stays out of
 scope; the orchestrator takes it to the user.
+
+## User verification
+
+The user verified PR #270 on 2026-11-29 and approved it ("ok 270",
+relayed by the orchestrator, ferrispad-03). The ticket moves to
+`3-done/`.
 
 ## Notes
 
