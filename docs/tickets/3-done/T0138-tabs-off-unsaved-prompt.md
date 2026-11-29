@@ -1,7 +1,7 @@
 ---
 id: T0138
 title: With tabs off, File → New and File → Open ask before discarding unsaved changes
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: moderate
 area: robustness
@@ -178,3 +178,17 @@ is gone and there is no prompt. After, the "Unsaved Changes" prompt
 (Cancel / Discard / Save) shows, and after Cancel the text is still
 there. Xvfb has no window manager, so the prompt is centered on the
 screen rather than over the window, as with `close_tab`'s prompt.
+
+## Review
+
+ferrispad-90 approved 8f7f977: it reproduced the three red main-thread
+checks on master 2d108f9, checked that every tabs-off replace goes through
+`replace_active(&Cleared)`, that `save_or_discard` is `close_tab`'s prompt
+unchanged, that File → Open asks before its dialog, the MCP `open_file`
+change and the montages. Master 5d4d16d was then merged in (89dce7a; the
+only conflict was the scenarios README, both rows kept).
+
+## User verification
+
+The user ran the manual repro with tabs off and approved: "ok 277"
+(2026-11-29).
