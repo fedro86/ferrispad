@@ -175,6 +175,7 @@ impl SettingsMetrics {
                 width(&[
                     "View Options:",
                     "Session Restore:",
+                    "Opening Files:",
                     "Updates:",
                     "Large Files:",
                 ]),
@@ -187,6 +188,7 @@ impl SettingsMetrics {
                     "Off",
                     "Saved Files Only",
                     "Full (including unsaved)",
+                    "Open files in the running window",
                     "Auto-check for updates",
                     "Include pre-releases",
                     "Auto-check plugin updates",
@@ -578,6 +580,23 @@ pub fn build_settings_dialog(
         SessionRestore::Full => session_full.set_value(true),
     }
 
+    // T0135: a later launch's files go to this window (T0134), or not.
+    let mut opening_label = Frame::default()
+        .with_pos(m.right_x, y)
+        .with_size(m.right_w, LABEL_HEIGHT)
+        .with_label("Opening Files:")
+        .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+    opening_label.set_label_color(theme.text);
+    y += LABEL_HEIGHT + 5;
+
+    let mut check_running_window = theme
+        .check_button()
+        .with_pos(m.right_x + 10, y)
+        .with_size(m.right_w - 10, ITEM_HEIGHT)
+        .with_label("Open files in the running window");
+    check_running_window.set_value(current_settings.open_in_running_window);
+    y += ITEM_HEIGHT + SECTION_GAP;
+
     // Updates section
     let mut updates_label = Frame::default()
         .with_pos(m.right_x, y)
@@ -801,6 +820,7 @@ pub fn build_settings_dialog(
             // Window geometry is not edited here; it is saved on close
             window: current.window,
             highlight_current_line: check_current_line.value(),
+            open_in_running_window: check_running_window.value(),
         };
 
         *result_save.borrow_mut() = Some(new_settings);

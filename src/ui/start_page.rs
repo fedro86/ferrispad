@@ -9,7 +9,9 @@
 //! page is shown the window cannot shrink below one column.
 
 use crate::ui::color::fltk_rgb;
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 use fltk::{
     app::Sender,
@@ -121,12 +123,35 @@ fn grid_button_width() -> i32 {
 
 pub struct StartPage {
     flex: Flex,
+    /// Shared with the page's resize callback, which rebuilds it when it
+    /// crosses its column threshold (T0142).
+    page: Rc<RefCell<PageState>>,
+}
+
+/// What the start page was last built with.
+#[derive(Default)]
+struct PageState {
     is_visible: bool,
     last_theme_bg: Option<(u8, u8, u8)>,
     /// Minimum page size of the current build (T0108).
     min_page: (i32, i32),
     /// The recent-files list the page was last drawn with (T0116).
     last_recent: Vec<String>,
+    /// How many columns the current build has (T0142).
+    columns: Option<Columns>,
+    /// `page_columns`'s inputs other than the page size: column width,
+    /// two-column height, scrollbar width.
+    column_params: (i32, i32, i32),
+    /// The last `show`'s inputs, to rebuild the page from inside a resize.
+    last_show: Option<ShowArgs>,
+}
+
+/// `StartPage::show`'s inputs other than the recent-files list.
+#[derive(Clone)]
+struct ShowArgs {
+    sender: Sender<Message>,
+    theme_bg: (u8, u8, u8),
+    session: String,
 }
 
 impl Default for StartPage {
@@ -140,13 +165,41 @@ impl StartPage {
         let mut flex = Flex::default().column();
         flex.end();
         flex.hide();
-        Self {
-            flex,
-            is_visible: false,
-            last_theme_bg: None,
-            min_page: (0, 0),
-            last_recent: Vec::new(),
-        }
+        let page = Rc::new(RefCell::new(PageState::default()));
+        // Rebuild across the column threshold inside FLTK's resize itself,
+        // not from a queued Message: during a macOS live resize the main loop
+        // does not run until the mouse is released (T0142). The page's own
+        // `recalc` below calls this again while `page` is borrowed: that call
+        // returns at once.
+        flex.resize_callback({
+            let page = Rc::clone(&page);
+            move |flex, _x, _y, w, h| {
+                let Ok(mut st) = page.try_borrow_mut() else {
+                    return;
+                };
+                let (column_w, two_h, bar_w) = st.column_params;
+                if !st.is_visible || st.columns == Some(page_columns(w, h, column_w, two_h, bar_w))
+                {
+                    return;
+                }
+                let Some(args) = st.last_show.clone() else {
+                    return;
+                };
+                let recent = st.last_recent.clone();
+                build(
+                    flex,
+                    &mut st,
+                    args.sender,
+                    args.theme_bg,
+                    &args.session,
+                    &recent,
+                );
+                flex.recalc();
+                drop(st);
+                flex.redraw();
+            }
+        });
+        Self { flex, page }
     }
 
     pub fn widget(&self) -> &Flex {
@@ -154,26 +207,35 @@ impl StartPage {
     }
 
     pub fn visible(&self) -> bool {
-        self.is_visible
+        self.page.try_borrow().is_ok_and(|st| st.is_visible)
     }
 
     pub fn last_theme_bg(&self) -> Option<(u8, u8, u8)> {
-        self.last_theme_bg
+        self.page.try_borrow().ok().and_then(|st| st.last_theme_bg)
+    }
+
+    /// One or two columns, as last built; `None` while hidden.
+    pub fn columns(&self) -> Option<Columns> {
+        self.page.try_borrow().ok().and_then(|st| st.columns)
     }
 
     /// The recent-files list the page was last drawn with.
-    pub fn last_recent(&self) -> &[String] {
-        &self.last_recent
+    pub fn last_recent(&self) -> Vec<String> {
+        self.page
+            .try_borrow()
+            .map(|st| st.last_recent.clone())
+            .unwrap_or_default()
     }
 
     pub fn hide(&mut self) {
-        self.is_visible = false;
+        if let Ok(mut st) = self.page.try_borrow_mut() {
+            st.is_visible = false;
+            st.columns = None;
+        }
         self.flex.hide();
         self.flex.clear();
-        // The editor has no minimum window size (T0108).
-        if let Some(mut win) = self.flex.top_window() {
-            win.size_range(1, 1, 0, 0);
-        }
+        // The editor's own minimum takes over: `sync_min_window_size`, in the
+        // same loop iteration (T0143).
     }
 
     /// While the page is shown, keep the window at least one column wide and
@@ -182,7 +244,12 @@ impl StartPage {
     /// bar, side panels). Grows the window if it is smaller. Call after the
     /// page has been laid out.
     pub fn enforce_min_window_size(&self) {
-        if !self.is_visible || self.flex.w() <= 0 {
+        let Ok(st) = self.page.try_borrow() else {
+            return;
+        };
+        let (is_visible, min_page) = (st.is_visible, st.min_page);
+        drop(st);
+        if !is_visible || self.flex.w() <= 0 {
             return;
         }
         let Some(mut win) = self.flex.top_window() else {
@@ -190,7 +257,7 @@ impl StartPage {
         };
         let chrome_w = (win.w() - self.flex.w()).max(0);
         let chrome_h = (win.h() - self.flex.h()).max(0);
-        let (min_w, min_h) = (self.min_page.0 + chrome_w, self.min_page.1 + chrome_h);
+        let (min_w, min_h) = (min_page.0 + chrome_w, min_page.1 + chrome_h);
         win.size_range(min_w, min_h, 0, 0);
         if win.w() < min_w || win.h() < min_h {
             win.resize(win.x(), win.y(), win.w().max(min_w), win.h().max(min_h));
@@ -204,316 +271,338 @@ impl StartPage {
         active_session: &str,
         recent_list: &[String],
     ) {
-        let theme = DialogTheme::from_theme_bg(theme_bg);
-        let bg = fltk_rgb(theme_bg.0, theme_bg.1, theme_bg.2);
-        let card_bg = theme.row_bg;
-        let border_color = theme.text_dim;
-
-        self.flex.clear();
-        self.flex.set_color(bg);
-        self.flex.set_frame(FrameType::FlatBox);
-        self.flex.set_pad(0);
-        self.flex.set_margin(0);
-        self.flex.begin();
-
-        // ── Sizes (T0108) ──
-        let button_w = grid_button_width();
-        let column_w = column_width(button_w);
-        let bar_w = fltk::app::scrollbar_size();
-        // A page that was hidden has no size of its own yet: its parent's
-        // is the best estimate. If the layout then differs, the resize
-        // callback below asks for a rebuild.
-        let (page_w, viewport_h) = match self.flex.parent() {
-            Some(parent) if self.flex.w() <= 0 || self.flex.h() <= 0 => (parent.w(), parent.h()),
-            _ => (self.flex.w(), self.flex.h()),
+        let page = Rc::clone(&self.page);
+        let Ok(mut st) = page.try_borrow_mut() else {
+            return;
         };
-        // The page can scroll, so its minimum width leaves room for the bar.
-        self.min_page = (one_column_min_width(column_w) + bar_w, min_page_height());
-
-        let all_sessions = session::list_sessions();
-        let sessions: Vec<&String> = all_sessions.iter().take(MAX_RECENT).collect();
-        // The same list as File → Open Recent (T0116).
-        let recent = recent_files::start_page_entries(recent_list);
-        self.last_recent = recent_list.to_vec();
-        let max_card_items = sessions.len().max(recent.len()).max(1) as i32;
-        let card_items_h = left_card_h(max_card_items, CHANGELOG_ENTRIES.len());
-        // Left: 2 button rows, 2 gaps of 4, 2 cards, 5 pads between its 6 rows.
-        let left_h = 2 * BTN_H + 2 * 4 + 2 * card_items_h + 5 * BTN_GAP;
-        // Right: 2 button rows, a gap of 4, the changelog, 3 pads.
-        let changelog_two = changelog_h(Columns::Two, card_items_h, CHANGELOG_ENTRIES.len());
-        let changelog_one = changelog_h(Columns::One, card_items_h, CHANGELOG_ENTRIES.len());
-        let right_h = |changelog_h: i32| 2 * BTN_H + 4 + changelog_h + 3 * BTN_GAP;
-        let frame_h = PAGE_MARGIN + TITLE_H + TITLE_GAP + PAGE_MARGIN;
-        let two_h = frame_h + left_h.max(right_h(changelog_two));
-        let one_h = frame_h + left_h + COL_GAP + right_h(changelog_one);
-
-        let columns = page_columns(page_w, viewport_h, column_w, two_h, bar_w);
-        let (changelog_h, body_h, content_h) = match columns {
-            Columns::Two => (changelog_two, two_h - frame_h, two_h),
-            Columns::One => (changelog_one, one_h - frame_h, one_h),
-        };
-
-        // ── Scrolling viewport ──
-        let mut scroll = Scroll::default();
-        scroll.set_type(ScrollType::Vertical);
-        scroll.set_color(bg);
-        scroll.set_frame(FrameType::FlatBox);
-        let mut bar = scroll.scrollbar();
-        crate::ui::scrollbar::style_scrollbar(&mut bar, theme.scroll_track, theme.scroll_thumb);
-        let scrollbar_w = if content_h > viewport_h { bar_w } else { 0 };
-        // Taller than needed when the page is tall: the spacers centre it.
-        let mut content = Flex::new(
-            self.flex.x(),
-            self.flex.y(),
-            (page_w - scrollbar_w).max(0),
-            content_h.max(viewport_h),
-            None,
-        )
-        .column();
-        content.set_color(bg);
-        content.set_frame(FrameType::FlatBox);
-        content.set_pad(0);
-
-        spacer(bg); // top centering
-        fspacer(&mut content, PAGE_MARGIN, bg);
-
-        // ── Title (centered, full width) ──
-        let mut title_col = Flex::default().column();
-        title_col.set_pad(2);
-        title_col.set_color(bg);
-        let t = clabel("FerrisPad", 35, Font::HelveticaBold, theme.text, bg);
-        title_col.fixed(&t, 45);
-        let v = clabel(
-            &format!("v{}", env!("CARGO_PKG_VERSION")),
-            16,
-            Font::Helvetica,
-            theme.text_dim,
-            bg,
+        build(
+            &mut self.flex,
+            &mut st,
+            sender,
+            theme_bg,
+            active_session,
+            recent_list,
         );
-        title_col.fixed(&v, 25);
-        title_col.end();
-        content.fixed(&title_col, TITLE_H);
-
-        fspacer(&mut content, TITLE_GAP, bg);
-
-        // ── Body: one row of two columns, or one centred column ──
-        let mut body = Flex::default().row();
-        body.set_pad(COL_GAP);
-        body.set_color(bg);
-        spacer(bg); // left centering
-        // One column: the left block above the right block, in `stack`.
-        let mut stack = (columns == Columns::One).then(|| {
-            let mut stack = Flex::default().column();
-            stack.set_pad(COL_GAP);
-            stack.set_color(bg);
-            stack
-        });
-
-        // ── LEFT COLUMN ──
-        let mut left = Flex::default().column();
-        left.set_pad(BTN_GAP);
-        left.set_color(bg);
-
-        // Button row 1: [New File] [Open File]
-        let mut row1 = Flex::default().row();
-        row1.set_pad(BTN_GAP);
-        row1.set_color(bg);
-        let mut b1 = action_button("New File", &theme);
-        let s = sender;
-        b1.set_callback(move |_| s.send(Message::FileNew));
-        let mut b2 = action_button("Open File", &theme);
-        let s = sender;
-        b2.set_callback(move |_| s.send(Message::FileOpen));
-        row1.end();
-        left.fixed(&row1, BTN_H);
-
-        // Button row 2: [New Session] [Sessions...]
-        let mut row2 = Flex::default().row();
-        row2.set_pad(BTN_GAP);
-        row2.set_color(bg);
-        let mut b3 = action_button("New Session", &theme);
-        let s = sender;
-        b3.set_callback(move |_| s.send(Message::SessionNewWindow));
-        let mut b4 = action_button("Sessions...", &theme);
-        let s = sender;
-        b4.set_callback(move |_| s.send(Message::SessionShowPicker));
-        row2.end();
-        left.fixed(&row2, BTN_H);
-
-        fspacer(&mut left, 4, bg);
-
-        // Sessions card
-        let mut sess_box = card(&theme, card_bg, border_color);
-        let h = box_header("Recent Sessions", &theme, card_bg);
-        sess_box.fixed(&h, 30);
-        let sep = separator(border_color);
-        sess_box.fixed(&sep, 1);
-        for name in &sessions {
-            let active = *name == active_session;
-            let txt = if active {
-                format!("{} (active)", name)
-            } else {
-                (*name).clone()
-            };
-            let mut btn = hoverable_item(&txt, name, &theme, card_bg, active);
-            sess_box.fixed(&btn, 28);
-            if !active {
-                let s = sender;
-                let n = (*name).clone();
-                btn.set_callback(move |_| s.send(Message::SessionSwitchTo(n.clone())));
-            }
-        }
-        spacer(card_bg);
-        sess_box.end();
-        add_rounded_border(&mut sess_box, card_bg, border_color);
-        left.fixed(&sess_box, card_items_h);
-
-        fspacer(&mut left, 4, bg);
-
-        // Files card
-        let mut files_box = card(&theme, card_bg, border_color);
-        let h = box_header("Recent Files", &theme, card_bg);
-        files_box.fixed(&h, 30);
-        let sep = separator(border_color);
-        files_box.fixed(&sep, 1);
-        // A row must fit the card even in bold (the hover font): the folder
-        // is elided in the middle when it would be cut at the edge (T0116).
-        // The left column is `column_w` wide in both layouts (T0108).
-        let row_w = column_w - 2 * 8 - 8;
-        fltk::draw::set_font(Font::HelveticaBold, 14);
-        for (display, path) in &recent {
-            let short = shorten(path);
-            let label = fit_row_label(display, &short, row_w, |t| fltk::draw::measure(t, false).0);
-            // Measured as plain text above, shown escaped: '@' and '&' are
-            // FLTK specials in a label ("notes@home.md" drew as "notes").
-            let shown = crate::ui::menu::escape_label_text(&label);
-            let mut btn = hoverable_item(&shown, path, &theme, card_bg, false);
-            files_box.fixed(&btn, 28);
-            let s = sender;
-            let p = path.clone();
-            // Like File → Open Recent: a missing file is reported and dropped.
-            btn.set_callback(move |_| s.send(Message::OpenRecentFile(p.clone())));
-        }
-        spacer(card_bg);
-        files_box.end();
-        add_rounded_border(&mut files_box, card_bg, border_color);
-        left.fixed(&files_box, card_items_h);
-
-        left.end();
-
-        // ── RIGHT COLUMN ──
-        let mut right = Flex::default().column();
-        right.set_pad(BTN_GAP);
-        right.set_color(bg);
-
-        // Donate button — height = 2 button rows + gap
-        // Wiki buttons: accent-colored, 2 rows matching the left buttons
-        let mut wiki_row1 = Flex::default().row();
-        wiki_row1.set_color(bg);
-        let mut wb1 = accent_button("Wiki FerrisPad", &theme);
-        wb1.set_callback(|_| {
-            let _ = open::that(WIKI_FERRISPAD);
-        });
-        wiki_row1.end();
-        right.fixed(&wiki_row1, BTN_H);
-
-        let mut wiki_row2 = Flex::default().row();
-        wiki_row2.set_color(bg);
-        let mut wb2 = accent_button("Wiki Plugins", &theme);
-        wb2.set_callback(|_| {
-            let _ = open::that(WIKI_PLUGINS);
-        });
-        wiki_row2.end();
-        right.fixed(&wiki_row2, BTN_H);
-
-        fspacer(&mut right, 4, bg);
-
-        // Changelog / sponsor card — flexible, fills remaining right column to align with left cards
-        let mut sponsor_box = card(&theme, card_bg, border_color);
-        let h = box_header("Changelog", &theme, card_bg);
-        sponsor_box.fixed(&h, 30);
-        let sep = separator(border_color);
-        sponsor_box.fixed(&sep, 1);
-
-        for &entry in CHANGELOG_ENTRIES {
-            let mut item = Frame::default();
-            item.set_label(&format!("  \u{2022} {}", entry));
-            item.set_label_size(14);
-            item.set_label_color(theme.text);
-            item.set_align(Align::Left | Align::Inside | Align::Clip);
-            item.set_frame(FrameType::FlatBox);
-            item.set_color(card_bg);
-            item.set_tooltip(entry);
-            sponsor_box.fixed(&item, 22);
-        }
-
-        spacer(card_bg);
-
-        // "more..." link at the bottom
-        let mut more_btn = hoverable_item("more...", CHANGELOG_URL, &theme, card_bg, true);
-        more_btn.set_align(Align::Right | Align::Inside);
-        sponsor_box.fixed(&more_btn, 25);
-        more_btn.set_callback(|_| {
-            let _ = open::that(CHANGELOG_URL);
-        });
-
-        sponsor_box.end();
-        add_rounded_border(&mut sponsor_box, card_bg, border_color);
-        right.fixed(&sponsor_box, changelog_h);
-
-        right.end();
-
-        match stack.as_mut() {
-            None => {
-                body.fixed(&left, column_w);
-                body.fixed(&right, column_w);
-            }
-            Some(stack) => {
-                stack.fixed(&left, left_h);
-                stack.fixed(&right, right_h(changelog_h));
-                stack.end();
-                body.fixed(stack, column_w);
-            }
-        }
-
-        spacer(bg); // right centering
-        body.end();
-        content.fixed(&body, body_h);
-
-        fspacer(&mut content, PAGE_MARGIN, bg);
-        spacer(bg); // bottom centering
-        content.end();
-        scroll.end();
-
-        // Follow the page's size: within one layout, the content takes the
-        // new width (and at least the new height); crossing the column
-        // threshold rebuilds the page (T0108).
-        let mut content_follow = content.clone();
-        // One request per build: a window drag across the threshold fires a
-        // resize per motion event, and each request rebuilds the page (and
-        // re-reads the session and recent-file lists). The rebuild installs
-        // a new callback with a fresh flag.
-        let relayout_requested = std::cell::Cell::new(false);
-        scroll.resize_callback(move |scroll, x, y, w, h| {
-            if page_columns(w, h, column_w, two_h, bar_w) != columns
-                && !relayout_requested.replace(true)
-            {
-                sender.send(Message::StartPageRelayout);
-            }
-            let bar = if content_h > h { bar_w } else { 0 };
-            content_follow.resize(
-                x,
-                y - scroll.yposition(),
-                (w - bar).max(0),
-                content_h.max(h),
-            );
-        });
-
-        self.flex.end();
-        self.flex.show();
-        self.is_visible = true;
-        self.last_theme_bg = Some(theme_bg);
     }
+}
+
+/// Build the page into `flex`, the start page's own column, and record what
+/// it was built with in `st`.
+fn build(
+    flex: &mut Flex,
+    st: &mut PageState,
+    sender: Sender<Message>,
+    theme_bg: (u8, u8, u8),
+    active_session: &str,
+    recent_list: &[String],
+) {
+    let theme = DialogTheme::from_theme_bg(theme_bg);
+    let bg = fltk_rgb(theme_bg.0, theme_bg.1, theme_bg.2);
+    let card_bg = theme.row_bg;
+    let border_color = theme.text_dim;
+
+    flex.clear();
+    flex.set_color(bg);
+    flex.set_frame(FrameType::FlatBox);
+    flex.set_pad(0);
+    flex.set_margin(0);
+    flex.begin();
+
+    // ── Sizes (T0108) ──
+    let button_w = grid_button_width();
+    let column_w = column_width(button_w);
+    let bar_w = fltk::app::scrollbar_size();
+    // A page that was hidden has no size of its own yet: its parent's
+    // is the best estimate. If the layout then differs, the resize
+    // callback below asks for a rebuild.
+    let (page_w, viewport_h) = match flex.parent() {
+        Some(parent) if flex.w() <= 0 || flex.h() <= 0 => (parent.w(), parent.h()),
+        _ => (flex.w(), flex.h()),
+    };
+    // The page can scroll, so its minimum width leaves room for the bar.
+    st.min_page = (one_column_min_width(column_w) + bar_w, min_page_height());
+
+    let all_sessions = session::list_sessions();
+    let sessions: Vec<&String> = all_sessions.iter().take(MAX_RECENT).collect();
+    // The same list as File → Open Recent (T0116).
+    let recent = recent_files::start_page_entries(recent_list);
+    st.last_recent = recent_list.to_vec();
+    let max_card_items = sessions.len().max(recent.len()).max(1) as i32;
+    let card_items_h = left_card_h(max_card_items, CHANGELOG_ENTRIES.len());
+    // Left: 2 button rows, 2 gaps of 4, 2 cards, 5 pads between its 6 rows.
+    let left_h = 2 * BTN_H + 2 * 4 + 2 * card_items_h + 5 * BTN_GAP;
+    // Right: 2 button rows, a gap of 4, the changelog, 3 pads.
+    let changelog_two = changelog_h(Columns::Two, card_items_h, CHANGELOG_ENTRIES.len());
+    let changelog_one = changelog_h(Columns::One, card_items_h, CHANGELOG_ENTRIES.len());
+    let right_h = |changelog_h: i32| 2 * BTN_H + 4 + changelog_h + 3 * BTN_GAP;
+    let frame_h = PAGE_MARGIN + TITLE_H + TITLE_GAP + PAGE_MARGIN;
+    let two_h = frame_h + left_h.max(right_h(changelog_two));
+    let one_h = frame_h + left_h + COL_GAP + right_h(changelog_one);
+
+    let columns = page_columns(page_w, viewport_h, column_w, two_h, bar_w);
+    st.columns = Some(columns);
+    st.column_params = (column_w, two_h, bar_w);
+    let (changelog_h, body_h, content_h) = match columns {
+        Columns::Two => (changelog_two, two_h - frame_h, two_h),
+        Columns::One => (changelog_one, one_h - frame_h, one_h),
+    };
+
+    // ── Scrolling viewport ──
+    let mut scroll = Scroll::default();
+    scroll.set_type(ScrollType::Vertical);
+    scroll.set_color(bg);
+    scroll.set_frame(FrameType::FlatBox);
+    let mut bar = scroll.scrollbar();
+    crate::ui::scrollbar::style_scrollbar(&mut bar, theme.scroll_track, theme.scroll_thumb);
+    let scrollbar_w = if content_h > viewport_h { bar_w } else { 0 };
+    // Taller than needed when the page is tall: the spacers centre it.
+    let mut content = Flex::new(
+        flex.x(),
+        flex.y(),
+        (page_w - scrollbar_w).max(0),
+        content_h.max(viewport_h),
+        None,
+    )
+    .column();
+    content.set_color(bg);
+    content.set_frame(FrameType::FlatBox);
+    content.set_pad(0);
+
+    spacer(bg); // top centering
+    fspacer(&mut content, PAGE_MARGIN, bg);
+
+    // ── Title (centered, full width) ──
+    let mut title_col = Flex::default().column();
+    title_col.set_pad(2);
+    title_col.set_color(bg);
+    let t = clabel("FerrisPad", 35, Font::HelveticaBold, theme.text, bg);
+    title_col.fixed(&t, 45);
+    let v = clabel(
+        &format!("v{}", env!("CARGO_PKG_VERSION")),
+        16,
+        Font::Helvetica,
+        theme.text_dim,
+        bg,
+    );
+    title_col.fixed(&v, 25);
+    title_col.end();
+    content.fixed(&title_col, TITLE_H);
+
+    fspacer(&mut content, TITLE_GAP, bg);
+
+    // ── Body: one row of two columns, or one centred column ──
+    let mut body = Flex::default().row();
+    body.set_pad(COL_GAP);
+    body.set_color(bg);
+    spacer(bg); // left centering
+    // One column: the left block above the right block, in `stack`.
+    let mut stack = (columns == Columns::One).then(|| {
+        let mut stack = Flex::default().column();
+        stack.set_pad(COL_GAP);
+        stack.set_color(bg);
+        stack
+    });
+
+    // ── LEFT COLUMN ──
+    let mut left = Flex::default().column();
+    left.set_pad(BTN_GAP);
+    left.set_color(bg);
+
+    // Button row 1: [New File] [Open File]
+    let mut row1 = Flex::default().row();
+    row1.set_pad(BTN_GAP);
+    row1.set_color(bg);
+    let mut b1 = action_button("New File", &theme);
+    let s = sender;
+    b1.set_callback(move |_| s.send(Message::FileNew));
+    let mut b2 = action_button("Open File", &theme);
+    let s = sender;
+    b2.set_callback(move |_| s.send(Message::FileOpen));
+    row1.end();
+    left.fixed(&row1, BTN_H);
+
+    // Button row 2: [New Session] [Sessions...]
+    let mut row2 = Flex::default().row();
+    row2.set_pad(BTN_GAP);
+    row2.set_color(bg);
+    let mut b3 = action_button("New Session", &theme);
+    let s = sender;
+    b3.set_callback(move |_| s.send(Message::SessionNewWindow));
+    let mut b4 = action_button("Sessions...", &theme);
+    let s = sender;
+    b4.set_callback(move |_| s.send(Message::SessionShowPicker));
+    row2.end();
+    left.fixed(&row2, BTN_H);
+
+    fspacer(&mut left, 4, bg);
+
+    // Sessions card
+    let mut sess_box = card(&theme, card_bg, border_color);
+    let h = box_header("Recent Sessions", &theme, card_bg);
+    sess_box.fixed(&h, 30);
+    let sep = separator(border_color);
+    sess_box.fixed(&sep, 1);
+    for name in &sessions {
+        let active = *name == active_session;
+        let txt = if active {
+            format!("{} (active)", name)
+        } else {
+            (*name).clone()
+        };
+        let mut btn = hoverable_item(&txt, name, &theme, card_bg, active);
+        sess_box.fixed(&btn, 28);
+        if !active {
+            let s = sender;
+            let n = (*name).clone();
+            btn.set_callback(move |_| s.send(Message::SessionSwitchTo(n.clone())));
+        }
+    }
+    spacer(card_bg);
+    sess_box.end();
+    add_rounded_border(&mut sess_box, card_bg, border_color);
+    left.fixed(&sess_box, card_items_h);
+
+    fspacer(&mut left, 4, bg);
+
+    // Files card
+    let mut files_box = card(&theme, card_bg, border_color);
+    let h = box_header("Recent Files", &theme, card_bg);
+    files_box.fixed(&h, 30);
+    let sep = separator(border_color);
+    files_box.fixed(&sep, 1);
+    // A row must fit the card even in bold (the hover font): the folder
+    // is elided in the middle when it would be cut at the edge (T0116).
+    // The left column is `column_w` wide in both layouts (T0108).
+    let row_w = column_w - 2 * 8 - 8;
+    fltk::draw::set_font(Font::HelveticaBold, 14);
+    for (display, path) in &recent {
+        let short = shorten(path);
+        let label = fit_row_label(display, &short, row_w, |t| fltk::draw::measure(t, false).0);
+        // Measured as plain text above, shown escaped: '@' and '&' are
+        // FLTK specials in a label ("notes@home.md" drew as "notes").
+        let shown = crate::ui::menu::escape_label_text(&label);
+        let mut btn = hoverable_item(&shown, path, &theme, card_bg, false);
+        files_box.fixed(&btn, 28);
+        let s = sender;
+        let p = path.clone();
+        // Like File → Open Recent: a missing file is reported and dropped.
+        btn.set_callback(move |_| s.send(Message::OpenRecentFile(p.clone())));
+    }
+    spacer(card_bg);
+    files_box.end();
+    add_rounded_border(&mut files_box, card_bg, border_color);
+    left.fixed(&files_box, card_items_h);
+
+    left.end();
+
+    // ── RIGHT COLUMN ──
+    let mut right = Flex::default().column();
+    right.set_pad(BTN_GAP);
+    right.set_color(bg);
+
+    // Donate button — height = 2 button rows + gap
+    // Wiki buttons: accent-colored, 2 rows matching the left buttons
+    let mut wiki_row1 = Flex::default().row();
+    wiki_row1.set_color(bg);
+    let mut wb1 = accent_button("Wiki FerrisPad", &theme);
+    wb1.set_callback(|_| {
+        let _ = open::that(WIKI_FERRISPAD);
+    });
+    wiki_row1.end();
+    right.fixed(&wiki_row1, BTN_H);
+
+    let mut wiki_row2 = Flex::default().row();
+    wiki_row2.set_color(bg);
+    let mut wb2 = accent_button("Wiki Plugins", &theme);
+    wb2.set_callback(|_| {
+        let _ = open::that(WIKI_PLUGINS);
+    });
+    wiki_row2.end();
+    right.fixed(&wiki_row2, BTN_H);
+
+    fspacer(&mut right, 4, bg);
+
+    // Changelog / sponsor card — flexible, fills remaining right column to align with left cards
+    let mut sponsor_box = card(&theme, card_bg, border_color);
+    let h = box_header("Changelog", &theme, card_bg);
+    sponsor_box.fixed(&h, 30);
+    let sep = separator(border_color);
+    sponsor_box.fixed(&sep, 1);
+
+    for &entry in CHANGELOG_ENTRIES {
+        let mut item = Frame::default();
+        item.set_label(&format!("  \u{2022} {}", entry));
+        item.set_label_size(14);
+        item.set_label_color(theme.text);
+        item.set_align(Align::Left | Align::Inside | Align::Clip);
+        item.set_frame(FrameType::FlatBox);
+        item.set_color(card_bg);
+        item.set_tooltip(entry);
+        sponsor_box.fixed(&item, 22);
+    }
+
+    spacer(card_bg);
+
+    // "more..." link at the bottom
+    let mut more_btn = hoverable_item("more...", CHANGELOG_URL, &theme, card_bg, true);
+    more_btn.set_align(Align::Right | Align::Inside);
+    sponsor_box.fixed(&more_btn, 25);
+    more_btn.set_callback(|_| {
+        let _ = open::that(CHANGELOG_URL);
+    });
+
+    sponsor_box.end();
+    add_rounded_border(&mut sponsor_box, card_bg, border_color);
+    right.fixed(&sponsor_box, changelog_h);
+
+    right.end();
+
+    match stack.as_mut() {
+        None => {
+            body.fixed(&left, column_w);
+            body.fixed(&right, column_w);
+        }
+        Some(stack) => {
+            stack.fixed(&left, left_h);
+            stack.fixed(&right, right_h(changelog_h));
+            stack.end();
+            body.fixed(stack, column_w);
+        }
+    }
+
+    spacer(bg); // right centering
+    body.end();
+    content.fixed(&body, body_h);
+
+    fspacer(&mut content, PAGE_MARGIN, bg);
+    spacer(bg); // bottom centering
+    content.end();
+    scroll.end();
+
+    // Follow the page's size: within one layout, the content takes the
+    // new width (and at least the new height). Crossing the column
+    // threshold rebuilds the page: the start page column's own resize
+    // callback does that (`StartPage::new`, T0108, T0142).
+    let mut content_follow = content.clone();
+    scroll.resize_callback(move |scroll, x, y, w, h| {
+        let bar = if content_h > h { bar_w } else { 0 };
+        content_follow.resize(
+            x,
+            y - scroll.yposition(),
+            (w - bar).max(0),
+            content_h.max(h),
+        );
+    });
+
+    flex.end();
+    flex.show();
+    st.is_visible = true;
+    st.last_theme_bg = Some(theme_bg);
+    st.last_show = Some(ShowArgs {
+        sender,
+        theme_bg,
+        session: active_session.to_string(),
+    });
 }
 
 // ── Widget helpers ──

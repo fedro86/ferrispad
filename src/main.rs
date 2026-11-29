@@ -171,7 +171,10 @@ fn print_help() {
 /// endpoint this instance may listen on. `None`: no private endpoint (this
 /// launch then opens its own window and never listens).
 #[cfg(any(unix, windows))]
-fn single_instance_forward(cli: &CliArgs) -> Option<single_instance::Endpoint> {
+fn single_instance_forward(
+    cli: &CliArgs,
+    settings: &AppSettings,
+) -> Option<single_instance::Endpoint> {
     let session = single_instance::named_session(cli.session_name.as_deref());
     let path = single_instance::endpoint(session)?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
@@ -181,6 +184,7 @@ fn single_instance_forward(cli: &CliArgs) -> Option<single_instance::Endpoint> {
         new_tab: cli.new_tab,
         new_window: cli.new_window,
         from_terminal: std::io::stdin().is_terminal(),
+        setting_off: !settings.open_in_running_window,
     };
     if let Some(files) = single_instance::forwarded_files(&cli.files, launch)
         && let Ok(cwd) = env::current_dir()
@@ -276,10 +280,26 @@ fn main() {
         }
     }
 
+    // Load settings: plain file reading, before FLTK starts, since the
+    // setting "Open files in the running window" decides the forwarding
+    // just below (T0135).
+    let settings = AppSettings::load();
+
     // A launch with files hands them to the instance already running for
     // its session, and exits (T0134).
     #[cfg(any(unix, windows))]
-    let instance_endpoint = single_instance_forward(&cli_args);
+    let instance_endpoint = single_instance_forward(&cli_args, &settings);
+
+    // Bind at once, before FLTK starts, when this instance will listen:
+    // a burst of launches (several files opened together) then finds the
+    // socket within milliseconds and queues on it, instead of each opening
+    // a window while this one starts up. Serving starts once the state
+    // exists (T0134, T0135).
+    #[cfg(any(unix, windows))]
+    let early_listener = instance_endpoint
+        .as_ref()
+        .filter(|_| settings.tabs_enabled && settings.open_in_running_window)
+        .and_then(|path| single_instance::listen(path).ok());
 
     let _ = fltk_app::lock();
     let app = fltk_app::App::default().with_scheme(fltk_app::AppScheme::Gtk);
@@ -301,9 +321,6 @@ fn main() {
     #[cfg(target_os = "macos")]
     ferris_pad::app::services::open_document::register_open_document_handler();
 
-    // Load settings
-    let settings = AppSettings::load();
-
     // On Windows, FLTK's font lookup is strict: an arbitrary font name (e.g. "Consolas")
     // resolves to Helvetica until `set_fonts("*")` populates the fonts table.
     // To avoid that startup cost for users on the default fonts, only eagerly load
@@ -317,14 +334,6 @@ fn main() {
 
     let tabs_enabled = settings.tabs_enabled;
 
-    // Listen for later launches, unless another instance holds the endpoint
-    // (T0134). Only with tabs: without them, opening a file replaces the
-    // open document, and a launch must never do that to unsaved work. A
-    // launch then opens its own window, as before.
-    #[cfg(any(unix, windows))]
-    let instance_listener = instance_endpoint
-        .filter(|_| tabs_enabled)
-        .and_then(|path| single_instance::listen(&path).ok());
     // The one desktop query at startup; apply_settings below reuses it.
     let initial_dark_mode = settings.theme_mode.resolve_dark(detect_system_dark_mode);
 
@@ -391,15 +400,23 @@ fn main() {
         WindowGeometryTracker::new(settings.window, false, initial_rect);
     ui::main_window::install_geometry_tracking(&mut w.wind, state.window_geometry.clone());
 
+    // Listen for later launches, unless another instance holds the endpoint
+    // (T0134). Only with tabs: without them, opening a file replaces the
+    // open document, and a launch must never do that to unsaved work. And
+    // only with "Open files in the running window" on, which Settings
+    // switches at run time (T0135). A launch then opens its own window.
     #[cfg(any(unix, windows))]
-    let instance_socket = instance_listener.map(|listener| {
-        let cleanup = listener.cleanup();
-        listener.serve(forwarded_request_handler(
-            sender,
-            state.session.shared_name(),
-        ));
-        cleanup
-    });
+    {
+        let session = state.session.shared_name();
+        state.single_instance = Some(
+            ferris_pad::app::controllers::single_instance::SingleInstanceController::new_with(
+                instance_endpoint,
+                early_listener,
+                move || Box::new(forwarded_request_handler(sender, session.clone())),
+            ),
+        );
+        state.sync_single_instance();
+    }
 
     // Bind the initial document's buffer to the editor
     state.bind_active_buffer();
@@ -510,11 +527,10 @@ fn main() {
     w.wind.handle({
         let s = sender;
         move |_wind, event| {
+            // A resize needs no Message: the tab bar, the terminal, a
+            // tab-mode split and the start page relay themselves out in
+            // FLTK's resize itself (T0142).
             match event {
-                fltk::enums::Event::Resize => {
-                    s.send(Message::WindowResize);
-                    false // Let FLTK handle the resize too
-                }
                 fltk::enums::Event::Focus => {
                     s.send(Message::WindowFocusGained);
                     false // Let FLTK handle focus too
@@ -615,6 +631,7 @@ fn main() {
         tree_position: w.tree_position,
         start_page: w.start_page,
         editor_col: w.editor_col,
+        editor_min_size: None,
     };
 
     // Apply the initial theme to every panel (and the menu text colour, with
@@ -869,17 +886,12 @@ fn main() {
                 }
 
                 // Window events
-                Message::WindowResize | Message::MallocTrim => {
-                    dispatch::handle_window(msg, &mut state, &mut lw);
+                Message::MallocTrim => {
+                    dispatch::handle_malloc_trim();
                     dispatch::DispatchResult::Continue
                 }
 
                 // Sessions
-                Message::StartPageRelayout => {
-                    dispatch::relayout_start_page(&mut state, &mut lw);
-                    dispatch::DispatchResult::Continue
-                }
-
                 Message::SessionShowPicker
                 | Message::SessionSwitchTo(_)
                 | Message::SessionOpenInNewWindow(_)
@@ -910,6 +922,8 @@ fn main() {
             if tabs_enabled {
                 dispatch::sync_start_page(&mut state, &mut lw);
             }
+            // The editor's minimum window size, when it shows (T0143).
+            dispatch::sync_min_window_size(&mut state, &mut lw);
         }
 
         // Current-line highlight: also per iteration (cursor moves by mouse or
@@ -939,9 +953,10 @@ fn main() {
         );
     }
 
+    // Stop listening: the socket goes, if it is still ours.
     #[cfg(any(unix, windows))]
-    if let Some(cleanup) = instance_socket {
-        cleanup.remove();
+    if let Some(controller) = state.single_instance.as_mut() {
+        controller.set_listening(false);
     }
 
     // Clean up MCP port file and editor context file

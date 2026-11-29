@@ -580,7 +580,8 @@ pub struct SplitPanel {
     /// Cached theme background for button rebuilds
     theme_bg: (u8, u8, u8),
     /// Whether the split panel is currently in tab mode (full editor area)
-    is_tab_mode: bool,
+    /// Shared with the parent's resize callback (`follow_parent`, T0142).
+    is_tab_mode: Rc<Cell<bool>>,
     /// Height of the docked (non-tab) panel, as last dragged by the user
     docked_height: DockedHeight,
     /// Cached diff title for tab bar display
@@ -710,7 +711,7 @@ impl SplitPanel {
             visible: false,
             is_dark: true,
             theme_bg: (30, 30, 30),
-            is_tab_mode: false,
+            is_tab_mode: Rc::new(Cell::new(false)),
             docked_height: DockedHeight::default(),
             diff_title: String::new(),
             cached_actions: Vec::new(),
@@ -760,7 +761,8 @@ impl SplitPanel {
 
         // Set up common state (title, labels, buffers, actions) — same as show_request
         self.session_id = Some(session_id);
-        self.is_tab_mode = request.display_mode == SplitDisplayMode::Tab;
+        self.is_tab_mode
+            .set(request.display_mode == SplitDisplayMode::Tab);
         self.diff_title = request.title.clone();
         self.cached_actions = request.actions.clone();
         self.cached_session_id = session_id;
@@ -981,7 +983,7 @@ impl SplitPanel {
         }
 
         // Add mode toggle button (shows opposite mode as label)
-        let toggle_label = if self.is_tab_mode {
+        let toggle_label = if self.is_tab_mode.get() {
             "Panel Mode"
         } else {
             "Tab Mode"
@@ -1000,7 +1002,7 @@ impl SplitPanel {
         self.action_bar.fixed(&toggle_btn, 90);
 
         // Add close button only in panel mode (tab mode uses the tab X button)
-        if !self.is_tab_mode {
+        if !self.is_tab_mode.get() {
             let mut close_btn = Button::default().with_size(60, 28).with_label("Close");
             close_btn.set_frame(FrameType::RFlatBox);
             close_btn.set_color(theme.tab_active_bg);
@@ -1023,7 +1025,7 @@ impl SplitPanel {
         self.container.hide();
         self.visible = false;
         self.session_id = None;
-        self.is_tab_mode = false;
+        self.is_tab_mode.set(false);
         self.diff_title.clear();
         self.cached_actions.clear();
         self.left.clear();
@@ -1180,7 +1182,7 @@ impl SplitPanel {
     /// Update header and action bar colors based on tab mode.
     /// In tab mode, uses the diff tab's tinted background; otherwise uses dialog theme bg.
     fn update_tab_mode_colors(&mut self) {
-        if self.is_tab_mode {
+        if self.is_tab_mode.get() {
             let tinted = super::theme::diff_tab_tint_from_bg(self.theme_bg, self.is_dark);
             self.header.set_color(tinted);
             self.action_bar.set_color(tinted);
@@ -1193,7 +1195,33 @@ impl SplitPanel {
 
     /// Whether the panel is currently in tab mode (full editor area)
     pub fn is_tab_mode(&self) -> bool {
-        self.is_tab_mode
+        self.is_tab_mode.get()
+    }
+
+    /// Keep the tab-mode panel as tall as `parent` leaves it (its height
+    /// minus the tab bar) inside FLTK's resize of `parent` itself, not from a
+    /// queued Message: during a macOS live resize the main loop does not run
+    /// until the mouse is released (T0142). `parent` is the column the panel
+    /// sits in (`split_parent!`). Docked, the panel keeps its dragged height.
+    pub fn follow_parent(&self, parent: &mut Flex) {
+        let container = self.container.clone();
+        let tab_mode = Rc::clone(&self.is_tab_mode);
+        // `recalc` resizes `parent` to its own size, which calls this again:
+        // the flag makes that inner call return at once.
+        let busy = Cell::new(false);
+        parent.resize_callback(move |parent, _x, _y, _w, h| {
+            if busy.get() || !(tab_mode.get() && container.visible()) {
+                return;
+            }
+            let want = (h - crate::ui::tab_bar::TAB_BAR_HEIGHT).max(0);
+            if container.h() == want {
+                return;
+            }
+            busy.set(true);
+            parent.fixed(&container, want);
+            parent.recalc();
+            busy.set(false);
+        });
     }
 
     /// Get the cached diff title for tab bar display
@@ -1203,7 +1231,7 @@ impl SplitPanel {
 
     /// Set tab mode on or off
     pub fn set_tab_mode(&mut self, tab_mode: bool) {
-        self.is_tab_mode = tab_mode;
+        self.is_tab_mode.set(tab_mode);
     }
 
     /// Show the panel container without re-parsing data (buffers still populated).

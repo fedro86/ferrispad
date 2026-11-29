@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The macOS app's Info.plist (T0139), the one source for both release.yml
+  and scripts/build-releases.sh. Fill it with render-info-plist.sh; never
+  copy it inline. tests/info_plist.rs renders and checks it.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>@EXECUTABLE@</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.ferrispad.editor</string>
+    <key>CFBundleName</key>
+    <string>@EXECUTABLE@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUNDLE_VERSION@</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>icon.icns</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!--
+      FerrisPad opens text files: it is offered in Finder's "Open With" and
+      accepts drops on its Dock icon, as an alternate editor. The Alternate
+      rank never takes a type's default from another app. Two entries, because
+      LaunchServices ignores CFBundleTypeExtensions in an entry that also has
+      LSItemContentTypes: one by content type, one by extension only.
+    -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Text Document</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.text</string>
+                <string>public.plain-text</string>
+                <string>public.source-code</string>
+                <string>public.script</string>
+                <string>public.shell-script</string>
+                <string>public.json</string>
+                <string>public.xml</string>
+                <string>public.yaml</string>
+                <string>net.daringfireball.markdown</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Text Document (by extension)</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <!--
+              No LSItemContentTypes here, or LaunchServices ignores this list.
+              Extensions macOS may know no text type for. Every extension of
+              the syntaxes in assets/syntaxes/ must be here (tested).
+            -->
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>txt</string>
+                <string>text</string>
+                <string>log</string>
+                <string>md</string>
+                <string>markdown</string>
+                <string>rs</string>
+                <string>toml</string>
+                <string>tml</string>
+                <string>yml</string>
+                <string>yaml</string>
+                <string>json</string>
+                <string>ini</string>
+                <string>cfg</string>
+                <string>conf</string>
+                <string>lua</string>
+                <string>ps1</string>
+                <string>psm1</string>
+                <string>psd1</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

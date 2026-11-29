@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor minimum window size</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #287 · ticket/T0143 → master · ui</div>
+  <h1>The editor window has a minimum size, and the tab bar never draws its parts over each other</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · with a document open, the window could be shrunk to almost nothing. Below some width the tab bar's right arrow was drawn on top of a tab and its buttons overlapped.</div>
+    <div><strong>After</strong> · the window stops at a minimum that fits the tab bar's arrows, one tab and its buttons, the status bar, and three lines of text, plus any side panel. If a window manager ignores that minimum, the bar leaves tabs out of view instead of drawing over them.</div>
+  </div>
+  <p>The user saw it on their Mac on 2026-11-29, while checking T0142, and ferrispad-03 opened it as T0143 for 0.9.11. It applies to
+  every platform. Since T0108 the start page has had a minimum window size while it shows, but the editor deliberately had none.</p>
+  <ul>
+    <li>a pure <code>bar_min_width</code> for the tab bar, and a layout that never overlaps at any width;</li>
+    <li>a window minimum while the editor shows, measured from the live layout, so it follows side panels and the font;</li>
+    <li>the start page hands its minimum over to the editor's when it hides.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0143</strong> in <code>3-done/</code> · verified by the user</span>
+    <span class="chip"><strong>9</strong> files · +638 / −24</span>
+    <span class="chip warn">editor window: new minimum size</span>
+    <span class="chip green">drag: verified by the user</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/287">PR #287 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/286">issue #286</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">161e18d</code></td>
+      <td>The tab bar's layout guard and <code>bar_min_width</code>, the editor's window minimum and its sync in the main loop, the
+      start page's hand-over, three tests, the <code>min-window</code> scenario and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">068206c</code></td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">9f22850</code></td><td>Review fixes (ferrispad-90 on 068206c): the diff tab capped at 220 px, the minimum clamped to the screen's
+      work area, the minimum applied to a collapsed editor too, and the tests for each.</td></tr>
+    <tr><td><code class="sha">c453fea</code></td><td>Docs only: this page, with the screenshots retaken on 9f22850.</td></tr>
+    <tr><td><code class="sha">(3-done)</code></td><td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval and the user's check ("ok 287").</td></tr>
+  </table>
+  </div>
+  <p>The branch starts at master a088771, which is still master's head. It builds on T0142, now on master, which moved the
+  tab bar's relayout into its resize callback.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0143: a minimum size for the editor window</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>compute_layout</code> always showed at least one tab, even where it did not fit between the arrows, and placed the arrows and + without checking that they fit. <code>StartPage::hide</code> set <code>size_range(1, 1, …)</code>.</div>
+    <div><strong>After</strong> · the layout leaves out what does not fit: tabs, then the arrows, then the buttons. The window keeps the editor's minimum while the editor shows.</div>
+  </div>
+  <ul>
+    <li><strong>The tab bar's minimum:</strong> <code>bar_min_width(diff_tab_width)</code>, a pure function: the two arrow slots, one tab at <code>MIN_TAB_WIDTH</code>, and the + button and diff tab with their gaps. That is 168 px without a diff tab. <code>TabBar::min_width</code> applies it with the current diff tab.</li>
+    <li><strong>The diff tab's width:</strong> a diff tab's title comes from a plugin or an agent and can be any length. The tab is at most <code>DIFF_TAB_MAX_WIDTH</code> (220 px) wide, and its title ends in an ellipsis, as a shrunk tab's does. The bar's minimum counts it at that width.</li>
+    <li><strong>The window's minimum:</strong> <code>editor_min_size</code> takes the larger of the tab bar's minimum and the status bar's (<code>STATUS_BAR_MIN_WIDTH</code>, 168 px) and adds everything beside the editor column. For the height it takes three lines at the editor's font size and adds everything above and below. It measures both from the live layout (the window minus the editor), so it follows the tree panel, a terminal, docked panels and the font. This holds even when the editor has collapsed to zero width or less, which is exactly when the minimum is needed. <code>apply_min_size</code> clamps the minimum to the work area of the window's screen, calls <code>size_range</code> only when the result changed, and grows a window that is smaller.</li>
+    <li><strong>When:</strong> <code>dispatch::sync_min_window_size</code> runs on every main-loop iteration, right after <code>sync_start_page</code>, once the window is shown. It costs a few subtractions and a cached compare, and uses no timer. While the start page shows, the page keeps its own, larger minimum (T0108). When it hides, the editor's minimum applies in the same iteration.</li>
+  </ul>
+  <figure>
+    <img alt="FerrisPad with five tabs, the window 140 px wide, dark theme: on master the right arrow is drawn over the tab; on the branch the tab is left out and the arrows and + stand alone" src="data:image/png;base64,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">
+    <figcaption><strong>Left: master a088771. Right: branch 9f22850.</strong> Dark, 140 px wide. Xvfb has no window manager, so the minimum is not enforced there; this shows the bar's own guard. Left, the right arrow is drawn over the tab "hell…". Right, the tab is left out and nothing overlaps.</figcaption>
+  </figure>
+  <figure>
+    <img alt="The same at 140 px, light theme" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUgAAAFnCAMAAADzMCDiAAAATlBMVEXY3ePg4ubv8fXj5OjV1tnLzNDe4OPd3uJ2d3mytLkDAwOnrLfX2N3w8PFcYWZQUVLBxMvn6u7O0di5vMMcHB2Ym581NjeJjI9+gYTTkHsBB6r1AAAWOUlEQVR42uydi7aqKhRAzTehhJDb7v//6AV8hGUpvliNsxiNfaqtNvdcsEQITxBgwYIFCxYsWLBgwYIFCxYsWA4rMaDyy4woEkWiSBSJIlEkikSRKBJF7iJS3uOiviaLDmo2VDt8L7MbOIuEyGhB1lddGqGffYHsNuueqw2FfnZ/3+OeG8QrFcsQ6+svM1qQ9CqTJBHxTLSHzewN5cQe+f35c0mh119mHEU76X62QWTX6y2ZCkr7Jv+73h/dxlRXgPq1uVypjjmzj/bH9AFUVWF/K2skVMZgnEwsyNsfIffbdM7R5e+P0Hu3sahVFXhrHZqIXIl9tFyx3fRR//KJA/8y46jZmMTSfW6iY9Vcp2q3LjLR0c37v2iyoT3uJqr20ah6flctybxe1bShMo6aDZFS1nZLuE58druZIFf+rBrTGYurv0Nl89HRrrXi1DVg7ckGKuMo2nazoVeqWORUtJP2Hwvywzn076a3Gh3tj+U31WbYbe3JBirjayIv6qHZ1J96AIbH/L5P5D35S0Zp7qrVFPbRivzvr4kff3+PeP3JBiTjW7TpkMjvNafN566FncjV2e/B3zHF9d7E46ORq4q/vF7JlhoJkfFb1+J+veefO7u6azFsrLpiE6k5vg25aTjaXZ0Ti/s9jvfp/oBhtCCL4Wfx9ZprYod42Q5z2/0yIw5a4OgPikSRKBJFokgUiSJRJIr0KTIBVH6ZEUWiSBSJIlHkRpEiyFaWQKBIe+dsdQlQpFWyDeWfE1m8OyjEDiLFjiK/MS4tW48xJzL4Vp2yk6rkFsalH3EUYzAdp85d4S6Sv6IWe4n8zuhSH49gDKZUiSYfhcrBY9owsiDcXJrCXUR+Z1xWjmOcgCxqxlaLzJrbLeczkFzyoCrLKuBjzC2MDiIPYXyHpDnbIDJVkLdbE3+D5DwKu3LhfI3ICUanGnkA4yskfzD2WeTNdnZ7eT1EWxVWBx8hOS/DoZQ25RZGxxq5O+MYUjSMbRPZRltjkg+QI8YwrCzKLYzONXJnRhsyqBmbEdnkjKq/RbUs+bVG6pInk5AyCkflIl1EfmR0r5H7Mo6iTfI5kTTjLMtykkk2UyNvtzqeguQ8fCnPcG9hXFMj92QcN5sh3p9Exm2LzvOczdTIRzLdbGTQsd1Y9ySTTk37A+OaGrkn40siT+NmLkfesvQm5nKkavkfErmsWrLspqp2m4HcRH5gdK+R+zK+dS1Sc078KjJ71CpPdiLj/mHVSJ1HP0K2abytEu1JUbp2f6YYXWvk3ozvfbRUp6HvIvXJpulE5v3jWSObIpuFlFLVCLmqRk4zOtbI3RknL7+Keq5DnqbppyubR/L18qtrNlb+WSFygtGpRh7AOAmZpvHqK5t4ZmjlLZGXwSqRr4wuIo9gDL6r2mEYbefuz7ZxtOMYTxe5sUN+isgNHfJi+vjFDiKLvS4Ri2XHdx0f34mxgxRfZ662eAwmBlaqVYMWYvvs2uJjuDN+nQ85aPKL88uaYbTvjFvmbPZg9DKLuG5g99yycmD37OnYNVMN56tcMdWA89r4BQEoIkuRAymi/GXGQDwKIOUhfpkxyIvLwhIeUIhVovyXGV0gzdrdaL/yAlnmv8zoFu09EY8R6Y0RBGTzAyKbHxDJrgy8yFlGAJBMZTUGXOQ8o3/Idna1Bi1yAeM8ZNCwYBqS80jGIE42ABhnIZP8M6SISABBJATGWUhK+CtkkrQfIouIguj+QGCchUwvL5AFIUX7ITTNCAiREBgXJPIRZMZpF2tKqCqEQsiRABgdIRPK0+4jAiEDzoMAnEg/jI6QQ5PReTzZdkI8SqQfRkfIS0Jki0m7Ak+kH0bX/BNdODWYRUHimBQFPJF+GOcho9euRcrbVE6jWAIZ/QHAuP7yKyBRwoEPo53IuB5ShboLO1yRJzLiwC6KRJH/vEic/NqtRh461Vnmv8zoF7L8AZEl1kiskVgjsUaiyMNFiiZnjZiADBrGchqGNdPfW78wGnKW6yUpTK+DFA/GmsC81MsGaWXtsbtICIyzkHWdiMfjHbLKc55Q9ZEFI2GLqniSMJQaMmZNwh8s0i+5SCirrT2sYnfZ1ouEwLio2UiWvkEmTHTPGhXjSgVbQTZNF239nnqz7oNfM3uPvUVCYFwESfL3aPPhI2PGQ6rbjgqsiq+mqkwNCOu8h5TsYu1xhEjfjEsgs7x+h4xY3i99bB6lSSuKJ6eGSrQ8lPWQlJX2HvuL9M64ADKtH+lEIk8Yq9v3BDPB1pmH5IaKM4Mj++BL3YCsPXYX6Z9xAWTdbfIWqZqxdhnpwzBonoolmiqxIc33j8rxHnuL9M84CxnVefypjxbk7Xpm2TNlYd1oyKJtNsQ0Gx5n5ese+4qEwDj/vZo80V/nn+7sEnYJh25Z2OKRqUT+use+IiEwzkJ294Z5QlrLRk1+7sLc//PIzc9H37WQY8huj31FQmBckH8i8+ghi/9ayqSWCWnzjh1tBaXbkBg6u89o23vsnSP9M7pex5bpf224AnV9lddV+BrtkpkXSX/59Yy2vcf+/UjfjJ4HBA4R6YURRaJIFIkiUSSKRJEoEkWiSBT5QyLb4YFwer4NiEgvjK6Ql4Iyc7erqfk2ICK9MLo3m26oZGq+DUzT9sDoDin78SjAIj0wro721HwbtBp5JuPqaE/Nt0GrkWcyro721HwbtBp5JuP6aE/Mt4GrkScyboj2+3wbvBp5HuOmaL/Ot0GskWcxukJGfWd3ar4NiEgvjKsvv6bm26BdIp7JiIMWKBJFokgUiSJRJIpEkSgSRaLIf0CkfLC8SWCLhMA4B5nVMhZNDlokCMb5m1ym0+v8INVICIxL8o941OBzpHfGeciGsToFLhIA4zxkkZAceo0EwLhwLTT87o9vxiWQ6Q+ITKGLTGgS87wBLRIE4xxk3OQsrwPQIkEwLrhZOvxLxBSvtXHQAkWiSBSJIlEkikSRKBJFokgUiSJ/VmSg/wutpAQt0g+jM2SQCsqBi/TB6AxZhaGgJWyRPhjXQBbmtr6FpETot4igIqGJ/rUgVOpFaxUt9EvJre3UllK3uXNEns64OtoxEWmsPzKgnOuHZqQiTWjQ41X66bCdesnTtIhPrJFnMrpDlqn+yJIUhkq/lRY00DWgNCHnUodY/x2ClNZ2YUYvZzVtD4wrzohUnxEv3f+UV6m3IvOo1Ht6m1jzmXajQ/7cLiwlEdVJZ+3zGd3PiJc269D2v78sdQVoH22b6n5yrkBTeztFqdITr844a3tgXJF/BKl0FNPuc56QVrR1uxH6jqHP7dqNCTklR57PuAKybPMPf4MsqejzTxjSQpqTHxl36Nqz6eEiz2dc17WIdFB5mgluQ1pnRM2qt7K2C4skuASSnNX9OZlxDWQoZdfjksUI0vTRivbjMyrDoWdm3rxIQskpOdIHIw5a4OgPikSRKBJFokgUiSJRJIr8HZGkHW0CLdIPoyNkdBHgRfphdG42AXiRfhhRpHeR/WxcGCaE8mwd+8EiT2RcDfkc10v0MwJR5JmMayGfs3GlmR/hAEWeyrgW8jn3EZlnBUCRpzKuhXzOxmXWvBwskacy7hXt+AdqZAzyZDPMxnXzchBPNmcyOkJWkaBFVL2dEQWFI9IPoyNk9+WOcDQblxAiBRyRfhj3GlkBddb2wbgXJCfwh9EOZdwBkoss7b7ECVbk8Yw7QAr97QQBe2D3eEYcIUeRKBJFokgUCVCkXpNirhYi0q4J2jJrd5BID4zOkHolSmCYom5x1ZZZu2NE+mB0hkzbbwubEej+SQBMpA/GXWbooIn0wegIKUk/siKtrDNAfl3Td5ZIP4yOkBeVawLztIzEG+T3NX1nifTDuKHZvD/7vqbPR9M+j3FPyJk1fSBEHsa4J+TMmj4QIg9j3DfaX9f0AamRBzHum3+469C+hxx5EONqyLJS58aqHM3afV/Td77IMxnXzxkPc3XWrN3XNX0e5rVPZMTRHxSJIlEkikSRKBJFokgUiSJ/UeTLvFwA8Wt9ZzKuhnyZlwMp8kzGDc0mAC/yTEYU6Unkc3Xfc7BKr/OLR3cQDTmlpFI/Yh8ivTA6Qtp3Fush+bBiwJqhiwSVPC0iDyL9MLpBWvcDfV3xZ26RN8zQmbux+mnanhjdIO27L/aQqXlPmHszDjN05m6sfkR6YnSDtO8H+r7iz56hW5jZDxDpiXF7tC/DOr/RDJ03kZ4YXVdViYn8I4b8wwGI9MS4+oz4nJczZ0SzOv85Q/ecv/N51j6TcU0frRjP0Jn7RVzaLNTP0Fm/9dOPPJ0RR39QJIpEkSgSRaLI/9u7Fi1HUSBqZjRBtMFRQP//S7eqKBCj6U66E03voXbPxPZRXm49ITHJRGYiM5GZyN9I5HO+WvC1RO6J8WGQH/wkwDsTeQTGh0H+bd6fyCMwfvtjxe9MZPH+RNZxxaRo/nY1fQT71IXPYhf1P943y3x0LyKPwfiNb1QueEV/qM4lLpOeq+LU0nop7OvPbT2kMOajexF5DMYfhE31J/llUfqRwat9s7S3foD01aG9H8YfgAzvNEGo8Pty875Z5qNHELkfxh8mcvx3qMuTf5632Pji0PnoUcVmH4w/B3lqLn/4UbQNkMnRA4ncAeM3QJ6WIP0XSHQ3QCZH9yRyf4zf+waTFOS/ejgXXX0DZHJ0PyKPwPi979RZ5J8z7KhOt/LPfHTHufYBGPPqT15Gy0RmIjORmchMZCbyLqkTeVci78OYicxE/m+IDN8W+s5E7ofxJyCbp4C0GsW+iMjdMP4kbD6eEzZKSqleFdq7YXyH/KMJ43vnyC8xPgoy/r5g/LbQfw19Xnvo/iTP+W29V3c7/4zPzZGHYHwQ5Pz7gvO3hRK8f/gYwfyc39Z7dXsVm2MwPvicX/r7gmFNj95+66E8Js/53Xyv7vVEHoTxMZCL3xcMIClu0OTJc35b79XtRORBGN+o2e3Fb8ZY9NPfj7eQfup/M8bioxdvIv3Hb8ZYnN9IfjPGTGQmMhOZiXxcGq31uxP5HIx3guy3b9WJjf2N0qq5ceXmBU8i8liMd4KsNnV3yq7316q7lNX2lZsXPIvIYzE+Zu1KWKWGefdlDf4ivKXLSSt7ubb2pXq5Rx6E8TFrV9perPjUCy66pNdpKkphV2dUL/fIgzA+aG3dniv1aV7iPYXuMYJWZ/Sv98hjMD5q7St7rY3X6iKC6dQhHnkIxsesjS8Le20YT9X0QtYWB3jkQRjvtnZZlu091obOojqX/Xkci3bvHHkkxrtBgkx0i8ReF6G1mtDCNsnk2KMN53ZUUBFhWytVrC54DZFHYnxk1gCNwvm02ntC3P3m2ZfLlprTK2c2h2F8yvSrmd5/rv1qjHnRIhOZicxEZiI/ITJLlixZsmTJkiVLlixZ/l8yyfF6VyPV1pm9NK+4/epjnNYZ6azfHrSREv9HRKPDjQ62hIxSFvO29jg16iwFXOYar6YDNUYUg8J943wbowf/x6y6GFiZiwCMKO8YiV6zNrGSr8f8uVj75SmDNO3qNtLBsIQ3qXQaBmX0VNSwU2v4p8Zxs0jZFmHb+JEMBi/uYfxw1HtJi5Q5K1CR83x3DlXDqY0nIaqGexpSp5hVA2e5O5js1h9ILadh60wnh8eINPoOM16T3Um8TWdoUAaIGNAjB7y9qcgZEyuPqRd4fBY4ASKV1GWBjxx1xA1dM5nGEw0vpVNem/Hczapt6i9OTmAHvR2i35Ru208/8zb9tc5VtlB+HBYvbvEwbCHdJTvpIsGYxLaeLaC9HqWAs3v6gygIfLd8BxW3QUMXY60k1SNyx1L7MfeYQdIkJ+YUoWXbafRl5a/zWaTUMgwCz7CYOYJ9BJ1oXCEwULqiwYNeGeUeo8i1a1TkIN0on2oqSkfhvhUMYjSRYcEjtDoiI7/qBCrX4J219glrMvRqkfuYtsD7EIZh5yHnHjvkZfAMoBbKCfg03KYbkyl4T0WaRBIkgr1TyyY1v5lTBB4CeODRnsjBH4M8kxCpIIu4iMCgjeFfTbnFjF7Z6JU5hZkkZDWHgSk0DFfggBVmIO8bldQKeY6R07DFtdJemZQ+4rDGGC01qpHGjmgXLYYWiUUArqVot5hROduy0gsQycGMRaltQIUTws4+P7tcQb5WUbSD6okON6vMI9JL4LY0FEcsAzzXzWr9MaA6JZK0NBQk+Ko9nQYu640PtMmjHzDAekpr2lM7RDX4ypdYMvpqGKi89+eFyK0a5NhJKKYGGESkPXKrsLpS9sQ8WJOjtWHM0+xygnOG9SGx8MGSojmeqrmoaes5QGbAiCE8ai6AiYKaC6Q3HZxO/FyISNhXer0pkS71GuWNwzwItj+dHy09ptXjHIgMMYd/VjJN5VcpEpXFXaAI4JMDEm4gkojTXgGep2PHQ4rLzpgutBfOB5okN1gQqZI/KsNMUc/j89RonA6BG+rrQoGYY7T2Fp29lg2DcBIip8S9WzYD3zlc4OMd7VxVZBLwAcUGZyJbdjsyYCVlX1zVB07gFYyqXRAJ8DWGt3QDEWmw7HDDAqwPuKdJ6LHMBRKJKQbTDQ0o5WFMepnS8Rgbr1ql0FDXTKRelUP2EB36cBp+JHlB5JgQafkMjosx/tmHWgGCqCyWDbziwkR2sV82IZ9fE1kKXw+ASF85a1YIibW1ktIJ5FHsXoak/ZZQ4yqmBPuc1CN90ROSC3GkyOcZLy0HMwYrqnYpXdRMb4b2NZH2SyJtQmRQydAXRE6YvKxlF6Zaj1afiVRexA0iYUBOWGuRSEKAvSC0kIriC9QIeO1lyC1QmEiAuxgQU8rBGNNH6ycoM5ELHmN7yMmnNEmdqRHpXGzE7dD2p5yJyICjvEVkJGCDyFKGLBrSfW3wxovQvsB/xTWRXGlHztBEJEYTJGJEMlF4gRq8qud0bNDxURuyG4lMKUimYJ2Pkkgk8DgkPOrYAxWr4kwt5BTbH3u72KQeWfNQ7C0iI7YNIrvYyE2zq+lY54O9izWRrSeHTdwRkWh8KLUWxqEk2wMH1XN2VfO0r45E2sVkYSbS+j42oE15TOfGIUOoZN2BQHE7Wi4yO7c4fWh/Uo8MrZG5RaQLLcMGkTxES9anRiag8I2BpQwERA3XRHJHMIXWFokEbdDUQqa1mA5h4ICGIENIt/E2nMMCkW4x04xE1r63DWhv8QjbpLpB2suJQVOd0TxFXMzRKuxwsQa2K4/ElgyKvnQ3iByixbdyJFw3TXAz1ITtOgycMpHD+3XkRAY78mlFpM/bAEyPwhgnmSmsNE5JwkOFGlOuX7ygqmRoomAjkc1SK+bI3vcwPuJHngzwcoRzNbbqvK15qqL89KInJgz7PR0xfiqeTBFpFWlaRD17pF8uUrdy5OzzW0S2pLfpqP2hdS/fAeEcFBm9zDuviOQkOdAiViWISJj0UcmG0i+VpW1CWNKc0+i69ktrZu6+9HJdavKrP9g5maQNnNsHoFelvQRMnmlKSvV0cgSWfbdTyEv16MJE+YolxyCXu1Z/nimLyeCu0jy6wvNTGV55w2692Pl6BivOCHub8OHV4gck9L57iuIE7toiy0+kVgYLhsg8ZsmSJUuWLFmyZMmSJUuWLFmyZMmSJcu7yH/jKHXXVPKGvAAAAABJRU5ErkJggg==">
+    <figcaption><strong>Left: master a088771. Right: branch 9f22850.</strong> Light, 140 px: the same.</figcaption>
+  </figure>
+  <figure>
+    <img alt="FerrisPad with five tabs at 200 px wide, dark theme, master and branch side by side, the same" src="data:image/png;base64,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">
+    <figcaption><strong>Left: master a088771. Right: branch 9f22850.</strong> Dark, 200 px: above the minimum, both look the same, with one tab between the arrows.</figcaption>
+  </figure>
+  <p>Verified by the user ("ok 287"): the window stops at its minimum while dragged, and the start page hands its minimum back to the editor. The montage's
+  own labels run into each other at these narrow widths, so the captions above name the two sides.</p>
+  <div class="bad"><strong class="tag">The defect.</strong> <code>min_window_tab_bar_never_overlaps</code> lays five tabs out at every
+  width from 0 to 400 px, with and without a diff tab, and looks for parts that overlap or leave the bar. On master's layout
+  it failed at every narrow width, for example <code>15 px: left arrow [6, 30) overlaps + [-13, 7)</code>, and with parts placed
+  outside the bar.
+  After review, <code>min_window_a_long_diff_title_is_capped</code> fails without the cap (the diff tab of a 2771 px title does not fit
+  even at 800 px).</div>
+  <div class="why"><strong>Why measure the chrome live.</strong> The side panels have their own widths and can open and close, and the
+  editor's font sets the line height. The window minus the editor column is exactly what surrounds the editor at any moment, so
+  the minimum needs no list of panels to keep in step.</div>
+  <h3>How to test T0143</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib min_window</code>
+      <span class="expect">4 ok: <code>min_window_tab_bar_never_overlaps</code>, <code>min_window_tab_bar_shows_one_tab_at_its_minimum</code>, <code>min_window_a_long_diff_title_is_capped</code>, <code>min_window_is_clamped_to_the_work_area</code>. On master, the first fails as above.</span></li>
+    <li><code>nix develop -c cargo test --test fltk_main_thread min_window</code> on a private display
+      <span class="expect">ok. On the real main window, laid out first: a window squeezed to 120×100 is grown back to the editor's minimum, where the tab bar, the status bar and three lines fit. With the terminal, the minimum grows by its width. A layout squeezed to 300×200, where the editor collapses to −250 px, reads the same minimum (718, 143) and grows the window to it within the work area. A huge minimum never grows the window past the work area.</span></li>
+    <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/min-window.sh &lt;outdir&gt;</code>
+      <span class="expect">exit 0; the montages above.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under Fixed, "<strong>Narrow Windows</strong>: with a document open, the window can't be made narrower than the tab bar and the status bar need, and the tab bar never draws its arrows or buttons over a tab."</li>
+    <li>A window saved narrower than the new minimum, in <code>window_geometry</code>, opens at the minimum. No setting, session, plugin or theme file changes.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Shrink the window with tabs open, then with a side panel. Run it from the branch's worktree with a throwaway config and data
+  directory, so the run never reads or writes your real settings and sessions.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>
+      <span class="expect">both folders are empty.</span></li>
+    <li><code>nix develop -c cargo run -- docs/pr/scenarios/fixtures/hello.rs docs/pr/scenarios/fixtures/editor.rs docs/pr/scenarios/fixtures/notes.txt docs/pr/scenarios/fixtures/todo.md docs/pr/scenarios/fixtures/sample.ps1</code>
+      <span class="expect">FerrisPad opens with five tabs.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Drag the window's edge as narrow and as short as it goes.
+      <span class="expect">it stops at about 170 px wide; the arrows, one whole tab and + show, nothing overlaps, and at least three lines show.</span></li>
+    <li>Open the file tree (or a terminal panel), then drag again.
+      <span class="expect">it stops wider, by the panel's width.</span></li>
+    <li>Close every tab, so the start page shows, then open a file again.
+      <span class="expect">with the start page, the larger minimum of T0108 holds; with the file open, the editor's smaller one applies again.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code> (fmt, clippy <code>-D warnings</code>, the tests on a private display)
+      <span class="expect">all green, zero warnings. On 9f22850: lib 764 passed (1 ignored), every integration binary ok.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #287 · branch <code>ticket/T0143</code> · commits <code>161e18d</code> → <code>c453fea</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0143-editor-min-window-size.md</code> · issue #286.
+</footer>
+</div>
+</body>
+</html>

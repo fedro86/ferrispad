@@ -17,6 +17,8 @@ pub mod hook_dispatch;
 pub mod plugin;
 pub mod preview;
 pub mod session;
+#[cfg(any(unix, windows))]
+pub mod single_instance;
 pub mod tabs;
 pub mod theme_manager;
 pub mod update;

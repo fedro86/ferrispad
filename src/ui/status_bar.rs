@@ -22,6 +22,10 @@ pub const STATUS_BAR_HEIGHT: i32 = 20;
 /// Approximate character width for Courier at size 12 (pixels).
 const CHAR_WIDTH: i32 = 7;
 
+/// The narrowest the status bar can be and still show a long cursor
+/// position ("Ln 99999, Col 999") with room for a shortened path (T0143).
+pub const STATUS_BAR_MIN_WIDTH: i32 = 24 * CHAR_WIDTH;
+
 pub struct StatusBar {
     frame: Frame,
     last_label: String,

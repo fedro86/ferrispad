@@ -49,3 +49,10 @@ jobs:
       # tests/fltk_main_thread.rs (T0089). Any failing test turns the job red.
       - name: cargo test
         run: cargo test --locked
+
+      # The app's Info.plist (T0139): render the template as release.yml
+      # does and let macOS's own parser check it, without a tag.
+      - name: Info.plist lint
+        run: |
+          bash packaging/macos/render-info-plist.sh FerrisPad 0.0.0-ci target/Info.plist
+          plutil -lint target/Info.plist

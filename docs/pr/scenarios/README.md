@@ -99,6 +99,9 @@ Coordinates are relative to the main window.
 | `about-licenses.sh` | Help → About, its "Third-party licenses" viewer, then the viewer's end (T0133) | a click at a measured button position (`LICENSES_X`), a key inside a dialog |
 | `single-instance.sh` | a second launch with `notes.txt` while `hello.rs` is open, and the first instance's idle CPU after it (T0134) | a second process started by the scenario, in the run's environment |
 | `single-instance-flags.sh` | later launches with `--line`, `--new-window` and `--session`, logged as forwarded or not (T0134) | a scenario whose result is mostly its log |
+| `settings.sh` | File → Settings…, the whole dialog (T0135: "Open files in the running window") | a dialog opened from a menu, at `--font 18` too |
+| `single-instance-setting-off.sh` | `single-instance.sh` with "Open files in the running window" off: the second launch keeps its own window, and no socket exists (T0135) | `SETTINGS_EXTRA` for a setting the scenario is about |
+| `single-instance-live-toggle.sh` | "Open files in the running window" switched off and on again in Settings, with no restart: the sockets and a later launch after each Save, in the log (T0135) | clicks inside a dialog (`click_in`), a result read from the log |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.
