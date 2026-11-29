@@ -117,54 +117,12 @@ build_macos() {
         cp "target/release/${PROJECT_NAME}" "${APP_BUNDLE}/Contents/MacOS/"
         cp THIRD-PARTY-NOTICES.md "${APP_BUNDLE}/Contents/Resources/"
 
-        # Create Info.plist
-        cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleExecutable</key>
-    <string>${PROJECT_NAME}</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.ferrispad.editor</string>
-    <key>CFBundleName</key>
-    <string>${PROJECT_NAME}</string>
-    <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
-    <key>CFBundleShortVersionString</key>
-    <string>${VERSION}</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleIconFile</key>
-    <string>icon.icns</string>
-    <key>CFBundleDocumentTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeExtensions</key>
-            <array>
-                <string>txt</string>
-                <string>md</string>
-                <string>rs</string>
-                <string>toml</string>
-                <string>yml</string>
-                <string>yaml</string>
-            </array>
-            <key>CFBundleTypeName</key>
-            <string>Text File</string>
-            <key>CFBundleTypeRole</key>
-            <string>Editor</string>
-            <key>LSItemContentTypes</key>
-            <array>
-                <string>public.text</string>
-                <string>public.plain-text</string>
-            </array>
-        </dict>
-    </array>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-</dict>
-</plist>
-EOF
+        # Info.plist from the one template, shared with release.yml (T0139)
+        bash packaging/macos/render-info-plist.sh "${PROJECT_NAME}" "${VERSION}" \
+            "${APP_BUNDLE}/Contents/Info.plist"
+        if command -v plutil &> /dev/null; then
+            plutil -lint "${APP_BUNDLE}/Contents/Info.plist"
+        fi
 
         # Generate .icns icon with rounded corners (macOS standard sizes)
         echo -e "${YELLOW}Generating .icns icon...${NC}"

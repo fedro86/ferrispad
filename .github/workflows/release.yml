@@ -208,30 +208,10 @@ jobs:
           cp target/universal/release/${{ env.PROJECT_NAME }} "${APP_BUNDLE}/Contents/MacOS/"
           cp THIRD-PARTY-NOTICES.md "${APP_BUNDLE}/Contents/Resources/"
 
-          cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>CFBundleExecutable</key>
-              <string>${{ env.PROJECT_NAME }}</string>
-              <key>CFBundleIdentifier</key>
-              <string>com.ferrispad.editor</string>
-              <key>CFBundleName</key>
-              <string>${{ env.PROJECT_NAME }}</string>
-              <key>CFBundleVersion</key>
-              <string>${{ steps.get_version.outputs.version }}</string>
-              <key>CFBundleShortVersionString</key>
-              <string>${{ steps.get_version.outputs.version }}</string>
-              <key>CFBundlePackageType</key>
-              <string>APPL</string>
-              <key>CFBundleIconFile</key>
-              <string>icon.icns</string>
-              <key>NSHighResolutionCapable</key>
-              <true/>
-          </dict>
-          </plist>
-          EOF
+          # The one Info.plist template, shared with build-releases.sh (T0139).
+          bash packaging/macos/render-info-plist.sh "${{ env.PROJECT_NAME }}" \
+            "${{ steps.get_version.outputs.version }}" "${APP_BUNDLE}/Contents/Info.plist"
+          plutil -lint "${APP_BUNDLE}/Contents/Info.plist"
 
       - name: Create .icns icon
         run: |
