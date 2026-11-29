@@ -22,6 +22,8 @@ use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -355,11 +357,38 @@ pub fn listen(endpoint: &Endpoint) -> io::Result<Listener> {
     })
 }
 
-/// Nothing to undo at exit: the pipe closes with the process.
-pub struct Cleanup;
+/// Nothing to check before a start at run time: the pipe's DACL is set
+/// when it is created (T0135).
+pub fn prepare(_endpoint: &Endpoint) -> io::Result<()> {
+    Ok(())
+}
 
-impl Cleanup {
-    pub fn remove(self) {}
+/// A listener serving on its thread (T0135): it runs until
+/// [`Server::stop`], which a setting switched off at run time calls.
+pub struct Server {
+    endpoint: Endpoint,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Server {
+    /// Stop serving, cleanly: raise the stop flag, wake the thread's
+    /// blocking `ConnectNamedPipe` by opening our own pipe as a client,
+    /// wait for the thread to end (a request in progress finishes first,
+    /// within its deadline), then close. The pipe goes with its last
+    /// instance handle. No timer and no polling. If even the wake-up
+    /// cannot open the pipe, the thread is left blocked and not waited for.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // The open waits at most IO_TIMEOUT for a busy pipe.
+        let wake = open_pipe(&self.endpoint);
+        if wake.is_ok()
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+        drop(wake);
+    }
 }
 
 /// Read one framed message: a length within the bound, then the bytes.
@@ -379,17 +408,15 @@ fn read_message(pipe: &mut File) -> io::Result<Vec<u8>> {
 }
 
 impl Listener {
-    /// What to undo at exit: nothing on Windows.
-    pub fn cleanup(&self) -> Cleanup {
-        Cleanup
-    }
+    /// Let a listener that never served go: its pipe closes with it.
+    pub fn discard(self) {}
 
     /// Serve on a thread of its own: each valid request goes to `handle`,
     /// whose answer goes back to the sender. The thread blocks in
     /// `ConnectNamedPipe` between launches. The next pipe instance is
     /// created before a request is read, so launches that arrive together
     /// all find one.
-    pub fn serve<F>(self, handle: F) -> std::thread::JoinHandle<()>
+    pub fn serve<F>(self, handle: F) -> Server
     where
         F: FnMut(OpenRequest) -> bool + Send + 'static,
     {
@@ -403,11 +430,14 @@ impl Listener {
     /// thread of its own, and the listener waits for its request at most
     /// `deadline`. A client that stalls or trickles keeps only its own
     /// thread, until it disconnects; the listener goes on to the next.
-    pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> std::thread::JoinHandle<()>
+    pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> Server
     where
         F: FnMut(OpenRequest) -> bool + Send + 'static,
     {
-        std::thread::spawn(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let server_endpoint = self.endpoint.clone();
+        let thread = std::thread::spawn(move || {
             let Listener {
                 endpoint,
                 descriptor,
@@ -419,6 +449,11 @@ impl Listener {
             loop {
                 // SAFETY: `current` is an open pipe instance handle.
                 let connected = unsafe { ConnectNamedPipe(HANDLE(current.as_raw_handle()), None) };
+                // [`Server::stop`] sets the flag, then opens the pipe to
+                // wake this call: that client is not a launch.
+                if stopping.load(Ordering::SeqCst) {
+                    return;
+                }
                 // The next instance, retried with the same back-off as a
                 // connect error: one failure must not end the listener.
                 let next = loop {
@@ -510,7 +545,12 @@ impl Listener {
                 };
                 let _ = answer_tx.send(answer);
             }
-        })
+        });
+        Server {
+            endpoint: server_endpoint,
+            stop,
+            thread: Some(thread),
+        }
     }
 }
 
@@ -645,6 +685,24 @@ mod tests {
         let cwd = std::path::Path::new(r"C:\work");
         let message = encode(cwd, &["a.txt".to_string()], None, false, None).unwrap();
         assert_eq!(forward(&at, &message), Forward::Sent);
+    }
+
+    /// T0135 on Windows: a listener stopped at run time answers no launch,
+    /// and its pipe name can be claimed again; started again, it serves.
+    #[test]
+    fn single_instance_pipe_stops_and_restarts_in_process() {
+        let at = test_endpoint();
+        let cwd = std::path::Path::new(r"C:\work");
+        let message = encode(cwd, &["a.txt".to_string()], None, false, None).unwrap();
+
+        let server = listen(&at).unwrap().serve(|_| true);
+        assert_eq!(forward(&at, &message), Forward::Sent);
+        server.stop();
+        assert_eq!(forward(&at, &message), Forward::NoServer, "stopped");
+
+        let server = listen(&at).expect("the name is free again").serve(|_| true);
+        assert_eq!(forward(&at, &message), Forward::Sent, "restarted");
+        server.stop();
     }
 
     #[test]

@@ -89,7 +89,7 @@
   <div class="followup"><strong>Built on #272.</strong> The branch was cut from <code>ticket/T0134</code>. #272 is on master since <code class="sha">50a9fed</code>, merged in here (no rebase), so the diff is T0136's alone.</div>
   <div class="meta">
     <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +1079 / −50</span>
+    <span class="chip"><strong>10</strong> files · +1204 / −69</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/276">PR #276 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/274">issue #274</a></span>
@@ -121,8 +121,12 @@
       <td>Merge of <code>master</code>, where #272 landed as <code class="sha">50a9fed</code>.</td></tr>
     <tr><td><code class="sha">f998a08</code></td>
       <td>Docs only: this page, updated.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">a9d39c9</code></td>
       <td>The orchestrator's request: CI uploads the Windows release build as an artifact, and the recipe uses it.</td></tr>
+    <tr><td><code class="sha">fe6356b</code></td>
+      <td>Merge of <code>master</code>, where T0135 landed as <code class="sha">1590df5</code>. Both sides of <code>main.rs</code> are kept, for Unix and Windows; the controller is widened to both.</td></tr>
+    <tr><td>this commit</td>
+      <td>The pipe's <code>Server::stop</code>, so the setting switches on Windows too; a stop-and-restart test on windows-latest; the ticket and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -162,6 +166,15 @@
     <li><strong>The SID string</strong> is built from a <code>u32</code>-aligned copy of the SID.</li>
   </ul>
 
+  <h3>T0135 on Windows</h3>
+  <p>T0135 landed first (<code class="sha">1590df5</code>). It brought the setting "Open files in the running window", applied as soon as Settings is saved, and the socket bound early at startup. Merging it (<code class="sha">fe6356b</code>) gives Windows the same:</p>
+  <ul>
+    <li><strong><code>main.rs</code></strong> keeps both sides, under <code>cfg(any(unix, windows))</code> with <code>single_instance::Endpoint</code>: the settings parameter and <code>setting_off</code> in the forwarding decision, the early bind gated on tabs and the setting, the controller synced at startup and stopped at exit, and T0136's <code>bring_to_front</code>. <strong>Checked by eye after the merge</strong>, against both parents.</li>
+    <li><strong>The controller</strong> and its <code>AppState</code> field are <code>cfg(any(unix, windows))</code>. They use one API: <code>endpoint</code>, <code>prepare</code> (the private-directory check on Unix, nothing on Windows), <code>listen</code>, <code>serve</code>, <code>Server::stop</code> and <code>Listener::discard</code>.</li>
+    <li><strong>The pipe's <code>Server::stop</code></strong> sets a stop flag, then wakes the blocking <code>ConnectNamedPipe</code> by opening our own pipe as a client. The listener checks the flag right after <code>ConnectNamedPipe</code> returns and ends. <code>stop</code> joins the thread, and the pipe goes with its last instance handle. No timer and no polling.</li>
+    <li><strong>Test on windows-latest:</strong> <code>single_instance_pipe_stops_and_restarts_in_process</code>. It is Sent, then stopped and NoServer; the name can be claimed again, and after the restart it is Sent.</li>
+  </ul>
+
   <h3>The exchange, and the foreground</h3>
   <ul>
     <li><strong>Framing.</strong> A 4-byte little-endian length, refused over 64 KiB, then the bytes. They then go through the same <code>decode</code> as on Unix: version, unknown fields, file count, paths, session. The answer is one byte: taken or declined.</li>
@@ -186,7 +199,7 @@
         <li>the server's SID equal to this process's;</li>
         <li>the shared format and forwarding rules, the terminal rule among them.</li>
       </ul></td><td>13 of 13 ok</td></tr>
-    <tr><td>Pending the user, Windows</td><td>Explorer double-clicks, restoring a minimized window, the foreground, idle CPU in Task Manager</td><td>the recipe below</td></tr>
+    <tr><td>Pending the user, Windows</td><td>Explorer double-clicks, restoring a minimized window, the foreground, idle CPU in Task Manager, the Settings toggle with no restart</td><td>the recipe below</td></tr>
   </table>
   </div>
   <div class="bad"><strong class="tag">Tried and dropped: Wine.</strong> One run of the check crate's tests under Wine found two things:
@@ -242,6 +255,8 @@
       <span class="expect">one new window with <code>b.txt</code>: nothing was left by the closed instance.</span></li>
     <li>With that window open, in a git repository, from cmd and then from Git Bash: <code>git -c core.editor="'C:/path/to/FerrisPad.exe'"</code> followed by <code>commit --allow-empty</code>
       <span class="expect">a window of its own with <code>COMMIT_EDITMSG</code>, and git waits. Write a message, save, close: the commit is made. If git returns at once with "Aborting commit due to empty commit message", the launch was forwarded: report it.</span></li>
+    <li>With FerrisPad running: File → Settings… → Opening Files → untick "Open files in the running window" → Save. Double-click <code>c.txt</code>.
+      <span class="expect">a window of its own. Close it. Tick the option again → Save, then double-click <code>c.txt</code>: a tab in the running window. No restart in between.</span></li>
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
@@ -251,7 +266,7 @@
 </section>
 
 <footer>
-  Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>0eac117</code> → this page ·
+  Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>fe6356b</code> → this page ·
   ticket <code>docs/tickets/2-review/T0136-windows-single-instance-pipe.md</code> · issue #274, part of #268.
 </footer>
 </div>

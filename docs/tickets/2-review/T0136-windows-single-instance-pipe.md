@@ -148,6 +148,36 @@ current user can reach.
    error, instead of ending the listener at once.
 4. **The SID string** is built from a `u32`-aligned copy of the SID.
 
+### T0135 on Windows (merged from master, 1590df5)
+
+T0135 landed first: the setting "Open files in the running window",
+applied at once when Settings is saved, and the socket bound early at
+startup. Merging it (fe6356b) gives Windows the same:
+
+- **`main.rs`** keeps both sides, under `cfg(any(unix, windows))` with
+  `single_instance::Endpoint`:
+  - the settings parameter and `setting_off` in the forwarding decision;
+  - the early bind, gated on tabs and the setting;
+  - the controller, synced at startup and stopped at exit;
+  - T0136's `bring_to_front`.
+
+  Checked by eye after the merge.
+- **The controller** (`SingleInstanceController`) and its `AppState`
+  field are `cfg(any(unix, windows))`. They use one API on both
+  platforms: `endpoint`, `prepare` (the private-directory check on Unix,
+  nothing on Windows), `listen`, `serve`, `Server::stop` and
+  `Listener::discard`.
+- **The pipe's `Server::stop`** sets a stop flag, then wakes the blocking
+  `ConnectNamedPipe` by opening our own pipe as a client. The listener
+  checks the flag right after `ConnectNamedPipe` returns and ends.
+  `stop` joins the thread, and the pipe goes with its last instance
+  handle. No timer, no polling.
+- **Test on windows-latest:**
+  `single_instance_pipe_stops_and_restarts_in_process`. It is Sent, then
+  stopped and NoServer; the name can be claimed again, and after the
+  restart it is Sent.
+- **The Settings toggle on Windows** is pending the user: recipe step 10.
+
 ### What ran where
 
 - **Linux:**
@@ -230,6 +260,11 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
    save, close: the commit is made. If git returns at once with
    "Aborting commit due to empty commit message", the launch was
    forwarded: report it.
+10. With FerrisPad running: File → Settings… → Opening Files → untick
+    "Open files in the running window" → Save. Double-click `c.txt`.
+    Expected: a window of its own. Close it, tick the option again →
+    Save, double-click `c.txt`: a tab in the running window. No restart
+    in between.
 
 ## Acceptance criteria
 
