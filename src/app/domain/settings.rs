@@ -470,7 +470,7 @@ pub struct AppSettings {
 }
 
 /// How this run read `settings.json` (T0144).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FileState {
     /// Read as it is, or created: every save writes.
     #[default]
@@ -480,11 +480,10 @@ pub enum FileState {
     /// them (only the damaged value changes, to U+FFFD). Automatic saves do
     /// not.
     Lossy,
-    /// Not read at all (no permission, a directory, an I/O error): the
-    /// settings in memory are the defaults. Only the Settings dialog's Save,
-    /// which shows the whole state and sets it back to `Ok`, writes; every
-    /// other save keeps its change for this session only.
-    Unreadable,
+    /// Not read at all (no permission, a directory, an I/O error), with the
+    /// error: the settings in memory are the defaults. Saves keep their
+    /// change for this session only; the Settings dialog's Save asks first.
+    Unreadable(String),
 }
 
 /// Anything but a well-formed `window` object (wrong types, out-of-range
@@ -534,6 +533,22 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), AppError> {
         let _ = fs::remove_file(&tmp);
     }
     result.map_err(AppError::from)
+}
+
+/// Give a replaced settings file the owner's read and write rights only
+/// (T0144): the atomic write keeps the old file's mode, which may be one
+/// that made it unreadable.
+fn make_readable(path: &Path) -> Result<(), AppError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }
 
 fn default_line_numbers() -> bool {
@@ -722,7 +737,7 @@ impl AppSettings {
                     path.display()
                 );
                 Self {
-                    file_state: FileState::Unreadable,
+                    file_state: FileState::Unreadable(e.to_string()),
                     ..Self::default()
                 }
             }
@@ -774,11 +789,53 @@ impl AppSettings {
 
     /// [`AppSettings::save`] to `path`.
     pub fn save_user_to(&self, path: &Path) -> Result<(), AppError> {
-        if self.file_state == FileState::Unreadable {
+        if matches!(self.file_state, FileState::Unreadable(_)) {
             eprintln!("[settings] settings.json could not be read: change kept for this session");
             return Ok(());
         }
         self.save_to(path)
+    }
+
+    /// The Settings dialog's Save of these settings (the ones it shows) to
+    /// the config file. See [`AppSettings::save_from_dialog_to`].
+    pub fn save_from_dialog(
+        self,
+        confirm_replace: impl FnOnce(&str) -> bool,
+    ) -> Result<Self, AppError> {
+        self.save_from_dialog_to(&Self::get_config_path(), confirm_replace)
+    }
+
+    /// The Settings dialog's Save to `path`; returns the settings as they
+    /// stand afterwards (T0144).
+    ///
+    /// When this run could not read the file (`Unreadable`), the dialog
+    /// showed defaults, not the user's settings: `confirm_replace` is asked
+    /// first, with the read error. No (keep for this session): nothing is
+    /// written, and the state stays `Unreadable`. Yes (replace the file):
+    /// the shown settings are written, the file is made readable again
+    /// (`0600` on Unix: the write keeps the old mode, which may be `0000`),
+    /// and the state becomes `Ok`. Otherwise the settings are written as
+    /// before, and a lossy read becomes `Ok` once written back.
+    pub fn save_from_dialog_to(
+        mut self,
+        path: &Path,
+        confirm_replace: impl FnOnce(&str) -> bool,
+    ) -> Result<Self, AppError> {
+        let replacing = match &self.file_state {
+            FileState::Unreadable(error) => {
+                if !confirm_replace(error) {
+                    return Ok(self);
+                }
+                true
+            }
+            FileState::Ok | FileState::Lossy => false,
+        };
+        self.file_state = FileState::Ok;
+        self.save_to(path)?;
+        if replacing {
+            make_readable(path)?;
+        }
+        Ok(self)
     }
 
     /// A save nobody asked for, such as the time of a background update

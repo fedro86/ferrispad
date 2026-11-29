@@ -457,7 +457,10 @@ fn main() {
 
     // settings.json exists but could not be read (T0144): say once that
     // changes hold for this session only. Not a modal: the editor works.
-    if settings.file_state == ferris_pad::app::domain::settings::FileState::Unreadable {
+    if matches!(
+        settings.file_state,
+        ferris_pad::app::domain::settings::FileState::Unreadable(_)
+    ) {
         defer_send(
             sender,
             0.0,

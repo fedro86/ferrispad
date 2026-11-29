@@ -546,7 +546,7 @@ fn settings_load_keeps_an_unreadable_path() {
 
     let loaded = AppSettings::load_from(&path);
 
-    assert_eq!(loaded.file_state, FileState::Unreadable);
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
     let plain = AppSettings {
         file_state: FileState::Ok,
         ..loaded.clone()
@@ -599,7 +599,7 @@ fn settings_load_keeps_a_file_it_may_not_read() {
     loaded.save_user_to(&path).unwrap();
 
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(loaded.file_state, FileState::Unreadable);
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
     assert_eq!(fs::read(&path).unwrap(), original, "the file was replaced");
 }
 
@@ -613,14 +613,14 @@ fn nix_is_root() -> bool {
 /// An unreadable file (here a directory at the path stands in for any read
 /// error a test can make as root too): an incremental user-action save
 /// keeps its change for this session and writes nothing; the Settings
-/// dialog's Save (state set back to `Ok`) writes.
+/// dialog's Save writes only once the user confirms "Replace file".
 #[test]
 fn settings_load_unreadable_file_takes_only_the_dialog_save() {
     let dir = tempdir().unwrap();
     let blocked = dir.path().join("settings.json");
     fs::create_dir(&blocked).unwrap();
     let mut loaded = AppSettings::load_from(&blocked);
-    assert_eq!(loaded.file_state, FileState::Unreadable);
+    assert!(matches!(loaded.file_state, FileState::Unreadable(_)));
 
     // The same in-memory state, saved to a writable path: nothing written.
     let path = dir.path().join("other.json");
@@ -629,10 +629,85 @@ fn settings_load_unreadable_file_takes_only_the_dialog_save() {
     loaded.save_user_to(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"{ \"font_size\": 21 }");
 
-    let from_dialog = AppSettings {
-        file_state: FileState::Ok,
+    let kept = loaded
+        .clone()
+        .save_from_dialog_to(&path, |_| false)
+        .unwrap();
+    assert!(matches!(kept.file_state, FileState::Unreadable(_)));
+    assert_eq!(fs::read(&path).unwrap(), b"{ \"font_size\": 21 }", "kept");
+
+    let replaced = loaded.save_from_dialog_to(&path, |_| true).unwrap();
+    assert_eq!(replaced.file_state, FileState::Ok);
+    assert_eq!(AppSettings::load_from(&path).font_size, 30);
+}
+
+/// The Settings dialog's Save over a file this run could not read (T0144,
+/// the user's test of #289): it shows defaults, not the user's settings.
+/// Answered "Keep for this session", the file stays byte for byte, and
+/// later incremental saves stay skipped.
+#[cfg(unix)]
+#[test]
+fn settings_dialog_save_keeps_an_unreadable_file_on_keep() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = br#"{ "theme_mode": "Dark", "font_size": 21 }"#.to_vec();
+    fs::write(&path, &original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+    let shown = AppSettings {
+        font: "Courier".to_string(),
+        font_size: 18,
         ..loaded
     };
-    from_dialog.save_user_to(&path).unwrap();
-    assert_eq!(AppSettings::load_from(&path).font_size, 30);
+    let mut asked = None;
+    let kept = shown
+        .save_from_dialog_to(&path, |error| {
+            asked = Some(error.to_string());
+            false
+        })
+        .unwrap();
+    kept.save_user_to(&path).unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was replaced");
+    assert!(
+        asked.is_some_and(|e| !e.is_empty()),
+        "the user was not asked"
+    );
+    assert!(matches!(kept.file_state, FileState::Unreadable(_)));
+    assert_eq!(kept.font_size, 18, "kept for this session");
+}
+
+/// Answered "Replace file": the shown settings are written, and the file is
+/// readable on the next run, even when the old one was 0000.
+#[cfg(unix)]
+#[test]
+fn settings_dialog_save_replace_leaves_a_readable_file() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, br#"{ "font_size": 21 }"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+    let shown = AppSettings {
+        font_size: 18,
+        ..loaded
+    };
+    let replaced = shown.save_from_dialog_to(&path, |_| true).unwrap();
+
+    assert_eq!(replaced.file_state, FileState::Ok);
+    let next_run = AppSettings::load_from(&path);
+    assert_eq!(next_run.file_state, FileState::Ok, "not readable next run");
+    assert_eq!(next_run.font_size, 18);
 }
