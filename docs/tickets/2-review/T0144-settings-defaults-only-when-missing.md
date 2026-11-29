@@ -87,8 +87,22 @@ while reviewing T0135 (#285).
       incremental save would write defaults plus one change over the real
       file. They write nothing, and the change holds for this session
       only.
-    - **The Settings dialog's Save** shows the whole state and sets
-      `file_state` back to `Ok`, so it writes in every case.
+    - **The Settings dialog's Save** (`save_from_dialog`): after an
+      unreadable read the dialog shows defaults, not the user's settings,
+      so it asks first, with the themed choice "Replace settings.json?".
+      The question names the read error and the consequence ("your
+      earlier settings in that file are lost").
+      - **"Keep for this session"** is the default button, and Escape:
+        nothing is written, the change holds in memory, the state stays
+        `Unreadable`, and later incremental saves stay skipped.
+      - **"Replace file":** the shown settings are written, the file is
+        made `0600` so the next run can read it (the atomic write keeps
+        the old mode, which may be `0000`), and the state becomes `Ok`.
+      - For `Ok` and `Lossy` it writes as before; a lossy file becomes
+        `Ok` once written back.
+    - **The Settings dialog itself**, in the `Unreadable` state, shows a
+      one-line notice at its top, in the theme's error colour: "settings.json
+      could not be read: these settings start from the defaults."
   - **A one-time notice** for `Unreadable`: a warning toast at startup
     (4 s, not a modal) says "settings.json could not be read: changes
     are kept for this session only".
@@ -96,8 +110,11 @@ while reviewing T0135 (#285).
   - a damaged byte no longer resets the settings;
   - after a lossy read, a save writes U+FFFD where the bad bytes were, so
     only that one value changes;
-  - an unreadable file is never written except by the Settings dialog's
-    Save, and the toast says so.
+  - an unreadable file is never written, except by the Settings dialog's
+    Save after the user confirms "Replace file"; the toast and the
+    dialog's notice say so;
+  - after a lossy read, the dialog shows the damaged value with U+FFFD
+    (`�`): a font name `Mono\xFF` shows as `Mono�` in the Font field.
 - **Tests** (`tests/settings_persistence.rs`):
   - `settings_load_keeps_a_file_with_invalid_utf8`: the file's bytes
     are unchanged and its settings are read (`font_size` 21, word wrap
@@ -112,7 +129,14 @@ while reviewing T0135 (#285).
     file is then readable.
   - `settings_load_unreadable_file_takes_only_the_dialog_save`: after an
     unreadable load, an incremental user-action save writes nothing; the
-    dialog's save (`Ok`) writes.
+    dialog's save writes nothing on Keep, and writes on Replace.
+  - `settings_dialog_save_keeps_an_unreadable_file_on_keep` (Unix, skipped
+    as root): a `0000` file, the dialog's save answered Keep. The file is
+    byte for byte the same, the question carried the error, and a later
+    incremental save stays skipped.
+  - `settings_dialog_save_replace_leaves_a_readable_file` (Unix, skipped
+    as root): answered Replace, the next `load_from` is `Ok` with the
+    shown settings.
   - The `0000` test also makes an incremental user-action save (a font
     size), and the file is unchanged.
 - **In the real app:** the scenario `docs/pr/scenarios/settings-invalid-utf8.sh`
@@ -128,6 +152,42 @@ while reviewing T0135 (#285).
     replaced").
   - On the branch it shows the warning toast, logs "cannot read …:
     Permission denied", and the file is unchanged.
+  - The scenario then opens the second instance's Settings dialog (the
+    notice shows on the branch), presses Save, answers the confirm with
+    Escape (Keep), and quits with Ctrl+Q, so the close-time saves run too.
+    Master: no confirm, "settings.json: replaced". Branch: "confirm:
+    answered Keep for this session", "settings.json: unchanged".
+
+### The user's test, and ferrispad-90's re-review
+
+The user's test of #289 found a real gap:
+1. dark theme saved;
+2. `chmod 000`;
+3. start, where the toast shows;
+4. change the font in the Settings dialog and Save;
+5. quit, `chmod 644`, start.
+
+The file then held the defaults plus Courier 18, and the dark theme was
+gone. The dialog built `FileState::Ok`, so its Save wrote the run's
+defaults over the real file, and the atomic write kept mode `000`, so
+the file still looked untouched. The orchestrator: "the Settings
+dialog's Save always writes" was its call from the round before, and
+wrong for `Unreadable`. Hence the confirm, the notice, the `0600` and
+the tests above.
+
+Red first, on ef78da7 with the two new tests
+(`T0144.saved/red2-run.txt`):
+
+```
+test settings_dialog_save_replace_leaves_a_readable_file ... FAILED
+test settings_dialog_save_keeps_an_unreadable_file_on_keep ... FAILED
+assertion `left == right` failed: not readable next run
+assertion `left == right` failed: the file was replaced
+test result: FAILED. 0 passed; 2 failed
+```
+
+`master` (T0135) was then merged in (bf8f7e3), so the screenshots line
+up with the Settings dialog's "Opening Files" section.
 
 ### Review (ferrispad-90, changes requested)
 
