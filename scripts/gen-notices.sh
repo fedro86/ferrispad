@@ -16,7 +16,8 @@
 #   3. one entry per assets/syntaxes/<Name>.sublime-syntax, quoting its
 #      <Name>.LICENSE.txt;
 #   4. the Rust crates, from cargo-about (scripts/notices/about.toml and
-#      crates.hbs), with their license texts deduplicated;
+#      crates.hbs), with their license texts deduplicated, and a note for
+#      the crates in scripts/notices/no-license-file.txt;
 #   5. the crates that Cargo.lock lists but no target compiles.
 #
 # cargo-about is a build-time tool only: it comes from the nixpkgs pinned in
@@ -52,10 +53,20 @@ lock_packages() {
        END           { if (n != "" && s) print n " " v }' Cargo.lock | sort -u
 }
 
-# The license texts between cargo-about's markers, quoted.
-awk '/^@@TEXT-BEGIN@@$/ { quoting = 1; next }
+# The license texts between cargo-about's markers, quoted, and a note in the
+# entry of each crate listed in no-license-file.txt.
+awk -v list="$notices/no-license-file.txt" '
+     BEGIN { while ((getline line < list) > 0) if (line !~ /^#/ && line != "") bare["## " line] = 1 }
+     /^@@TEXT-BEGIN@@$/ { quoting = 1; next }
      /^@@TEXT-END@@$/   { quoting = 0; next }
      quoting            { sub(/\r$/, ""); sub(/[ \t]+$/, ""); print ($0 == "" ? "" : "    " $0); next }
+     /^License: / && (heading in bare) {
+                          print
+                          print ""
+                          print "This crate ships no license file of its own: the text quoted for it is"
+                          print "the standard text of its license, with that text'"'"'s placeholders."
+                          next }
+     /^## /             { heading = $0 }
                         { print }' "$work/crates.md" > "$work/crates-quoted.md"
 
 {

@@ -49,7 +49,13 @@ mod tests {
             "/THIRD-PARTY-NOTICES.md"
         ))
         .expect("THIRD-PARTY-NOTICES.md is readable");
-        assert_eq!(third_party_notices(), on_disk);
+        // A Windows checkout may have CRLF on disk; build.rs embeds LF.
+        assert_eq!(third_party_notices(), on_disk.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn notices_embedded_text_has_lf_line_endings() {
+        assert!(!third_party_notices().contains('\r'));
     }
 
     #[test]

@@ -157,3 +157,62 @@ fn notices_parse_cargo_lock() {
     let packages: Vec<String> = lock_packages(lock).into_iter().collect();
     assert_eq!(packages, vec!["serde 1.0.1".to_string()]);
 }
+
+/// The placeholders of the licenses' standard texts: a crate's own license
+/// file names its holders instead.
+const PLACEHOLDERS: [&str; 3] = ["<year>", "<owner>", "<copyright holders>"];
+
+/// A crate's license text is quoted from its own file, with its copyright
+/// lines, never the license's generic template. The only exceptions are
+/// the crates that ship no license file (scripts/notices/no-license-file.txt):
+/// a text with a placeholder may be used by them alone, and each of their
+/// entries says so.
+#[test]
+fn notices_quote_the_crates_own_license_files() {
+    let notices = read("THIRD-PARTY-NOTICES.md");
+    let crates_part = notices
+        .split("\n# Rust crates\n")
+        .nth(1)
+        .expect("a `# Rust crates` part");
+    let (entries, texts) = crates_part
+        .split_once("\n# License texts of the Rust crates\n")
+        .expect("a `# License texts of the Rust crates` part");
+    let note = "This crate ships no license file of its own";
+    let bare: BTreeSet<&str> = entries
+        .split("\n## ")
+        .skip(1)
+        .filter(|entry| entry.contains(note))
+        .filter_map(|entry| entry.lines().next())
+        .collect();
+    let listed: BTreeSet<String> = read("scripts/notices/no-license-file.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .collect();
+    assert_eq!(
+        bare,
+        listed.iter().map(String::as_str).collect(),
+        "the entries that say they have no license file, against no-license-file.txt"
+    );
+    let mut failures = Vec::new();
+    for block in texts.split("\n### ").skip(1) {
+        if !PLACEHOLDERS.iter().any(|p| block.contains(p)) {
+            continue;
+        }
+        let title = block.lines().next().unwrap_or("");
+        let users = block
+            .lines()
+            .find_map(|l| l.strip_prefix("Used by: "))
+            .unwrap_or("");
+        for user in users.split(", ") {
+            if !bare.contains(user) {
+                failures.push(format!("{user}: quoted with the template \"{title}\""));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "crates quoted with a license template instead of their own file \
+         (name the file with [<crate>.clarify] in scripts/notices/about.toml): {failures:#?}"
+    );
+}

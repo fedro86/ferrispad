@@ -17,7 +17,8 @@ scenario() {
   click 280 14; click 316 41
   shot about '^About FerrisPad$'
   click_in '^About FerrisPad$' "$LICENSES_X" 297
-  # Before T0133 the About dialog has no such button: nothing opens.
+  # Before T0133 the About dialog has no such button: the click lands on its
+  # full-width Close, which closes About, and no viewer opens.
   if xdotool search --all --onlyvisible --pid "$pid" --name '^Third-party licenses$' >/dev/null; then
     shot licenses '^Third-party licenses$'
     # The end of the notices: the never-compiled list.
@@ -26,5 +27,7 @@ scenario() {
     shot licenses-end '^Third-party licenses$'
     close '^Third-party licenses$'
   fi
-  close '^About FerrisPad$'
+  if xdotool search --all --onlyvisible --pid "$pid" --name '^About FerrisPad$' >/dev/null; then
+    close '^About FerrisPad$'
+  fi
 }

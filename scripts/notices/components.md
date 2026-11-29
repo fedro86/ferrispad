@@ -45,6 +45,15 @@ The Fast Light Toolkit, FerrisPad's user interface library, statically linked.
 Compiled in by: fltk-sys 1.5.24
 License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: https://www.fltk.org/ and https://github.com/fltk/fltk
 
+On Windows, fltk-sys 1.5.24 changes one FLTK file before it builds it: its
+build script (build/source.rs) applies cfltk/fltk.patch to src/Fl_win32.cxx.
+The patch comments out the Windows cleanup that FLTK runs when the program
+exits, and sends FL_ENTER to the top-level window on the first WM_MOUSEMOVE
+after the pointer has left it. On Linux and macOS no patch is applied. The
+patch and the FLTK source it applies to are published in the fltk-sys 1.5.24
+crate, https://crates.io/crates/fltk-sys/1.5.24, and in its repository,
+https://github.com/fltk-rs/fltk-rs.
+
                                  FLTK License
                                December 11, 2001
 
@@ -575,6 +584,36 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
       Ty Coon, President of Vice
 
     That's all there is to it!
+
+## cfltk (in fltk-sys 1.5.24)
+
+The C interface between FLTK's C++ and the Rust bindings, compiled from
+fltk-sys's cfltk/src.
+
+Compiled in by: fltk-sys 1.5.24
+License: MIT. Source: https://github.com/MoAlyousef/cfltk
+
+    MIT License
+
+    Copyright (c) 2019 Mohammed Alyousef
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 ## libjpeg 9f (Independent JPEG Group), bundled with FLTK
 
