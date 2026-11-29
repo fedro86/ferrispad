@@ -287,6 +287,17 @@ fn main() {
     #[cfg(unix)]
     let instance_endpoint = single_instance_forward(&cli_args, &settings);
 
+    // Bind at once, before FLTK starts, when this instance will listen:
+    // a burst of launches (several files opened together) then finds the
+    // socket within milliseconds and queues on it, instead of each opening
+    // a window while this one starts up. Serving starts once the state
+    // exists (T0134, T0135).
+    #[cfg(unix)]
+    let early_listener = instance_endpoint
+        .as_ref()
+        .filter(|_| settings.tabs_enabled && settings.open_in_running_window)
+        .and_then(|path| single_instance::listen(path).ok());
+
     let _ = fltk_app::lock();
     let app = fltk_app::App::default().with_scheme(fltk_app::AppScheme::Gtk);
     fltk_app::set_scrollbar_size(12);
@@ -395,8 +406,9 @@ fn main() {
     {
         let session = state.session.shared_name();
         state.single_instance = Some(
-            ferris_pad::app::controllers::single_instance::SingleInstanceController::new(
+            ferris_pad::app::controllers::single_instance::SingleInstanceController::new_with(
                 instance_endpoint,
+                early_listener,
                 move || Box::new(forwarded_request_handler(sender, session.clone())),
             ),
         );

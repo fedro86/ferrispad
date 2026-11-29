@@ -568,6 +568,8 @@ mod unix {
         /// is left blocked on a socket no one can reach any more.
         pub fn stop(mut self) {
             self.stop.store(true, Ordering::SeqCst);
+            // No timeout on this connect: during a flood of connections
+            // from the same user it could wait on a full backlog.
             if UnixStream::connect(&self.path).is_ok()
                 && let Some(thread) = self.thread.take()
             {

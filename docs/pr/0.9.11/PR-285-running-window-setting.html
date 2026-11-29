@@ -88,7 +88,7 @@
   <p>Part of #268. The orchestrator, ferrispad-03, split the single-instance work into T0134 (Unix socket, landed), T0136 (Windows pipe, approved, #276), this setting, and T0137 (macOS Finder, landed). Default on is the user's call at review.</p>
   <div class="meta">
     <span class="chip"><strong>T0135</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>14</strong> files · +691 / −30</span>
+    <span class="chip"><strong>16</strong> files · +808 / −32</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/285">PR #285 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/284">issue #284</a></span>
@@ -110,8 +110,10 @@
       <td>The option's own section, "Opening Files:", and two screenshot scenarios.</td></tr>
     <tr><td><code class="sha">a7d685f</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">1774cf6</code></td>
       <td>The user's finding: switching the option on took a restart. Now the listener starts and stops when Settings is saved, both ways; the page is updated.</td></tr>
+    <tr><td>this commit</td>
+      <td>ferrispad-90's should-fix: the early bind adopted by the controller, <code>Exec=%F</code> in both <code>.desktop</code> files, a comment on the wake-up.</td></tr>
   </table>
   </div>
 </section>
@@ -171,6 +173,14 @@
     <li><code>tests/running_window_setting.rs</code>: the real main window and <code>AppState</code>, through <code>settings_saved</code>, off and then on. A UI test, on the gates' private display.</li>
   </ul>
 
+  <h3>ferrispad-90's should-fix on the live toggle</h3>
+  <ul>
+    <li><strong>Bind early again.</strong> The live toggle had moved the bind after <code>AppState::new</code>. That left a window of tens to hundreds of milliseconds at startup, in which a burst of launches (several files opened together) each opened a window of their own. <code>main.rs</code> binds right after the settings load again, before FLTK starts, and hands the bound listener to the controller (<code>SingleInstanceController::new_with</code>). The startup <code>set_listening(true)</code> only starts serving it, so connections made in between wait in its backlog. A bound listener never served (the option switched off first) is dropped with its socket. Tests: <code>single_instance_controller_adopts_a_listener_bound_early</code>, where a launch connects before the controller exists and is served once, and <code>single_instance_controller_drops_an_unserved_listener</code>.</li>
+    <li><strong><code>Exec=FerrisPad %F</code></strong> in <code>ferrispad.desktop</code> and the FlatPark <code>.desktop</code>, in place of <code>%f</code>. With <code>%f</code> a file manager starts one process per file; with <code>%F</code> one process gets them all, since the command line already takes several. <strong>This also changes what master did for a multi-file open, for the better:</strong> one window with all the files as tabs, where each file used to get a window of its own.</li>
+    <li><strong>A comment</strong> on <code>Server::stop</code>'s wake-up: the self-connect has no timeout, so a same-user flood of connections could make it wait on a full backlog.</li>
+  </ul>
+  <p>Rerun after these changes: <code>single-instance-live-toggle.sh</code> and <code>single-instance-setting-off.sh</code> give the same logs as above.</p>
+
   <h3>How to test T0135</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test open_in_running_window</code>, then <code>nix develop -c cargo test single_instance_setting_off</code>
@@ -188,6 +198,7 @@
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG (Added),</strong> with T0134's entry: a setting, "Open files in the running window" (on by default), turns the behaviour off for good (#268).</li>
+    <li>The <code>.desktop</code> files open several files in one FerrisPad (<code>%F</code>), where each used to start its own.</li>
     <li><code>settings.json</code> gains <code>open_in_running_window</code>. An older file reads as on, and an older FerrisPad ignores the key. Session files, plugins and custom themes are unchanged.</li>
   </ul>
 </section>

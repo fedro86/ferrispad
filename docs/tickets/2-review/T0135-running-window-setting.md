@@ -124,6 +124,35 @@ both ways.
   - off: 0 sockets, a launch with a window of its own;
   - on again: 1 socket, a launch forwarded.
 
+### ferrispad-90's should-fix on the live toggle (approved at 1774cf6)
+
+- **Bind early again.** The live-toggle change had moved the bind to
+  after `AppState::new`, which left a window of tens to hundreds of
+  milliseconds at startup. In that window a burst of launches, such as
+  several files opened together from a file manager, each opened a
+  window of its own.
+  - `main.rs` binds right after the settings load, before FLTK starts,
+    when tabs and the option are on, as before the live toggle.
+  - It hands the bound `Listener` to the controller
+    (`SingleInstanceController::new_with`). The startup
+    `set_listening(true)` then only starts serving it, and connections
+    made in between wait in its backlog.
+  - A bound listener that is never served (the option switched off
+    first) is dropped with its socket.
+  - Tests: `single_instance_controller_adopts_a_listener_bound_early`
+    (a launch that connects before the controller exists is served
+    once, when serving starts) and
+    `single_instance_controller_drops_an_unserved_listener`.
+- **`Exec=FerrisPad %F`** in `ferrispad.desktop` and the FlatPark
+  `.desktop`, in place of `%f`. With `%f` a file manager starts one
+  process per file; with `%F` one process gets them all, since the
+  command line already takes several files. This also changes what
+  master did for a multi-file open, for the better: one window with all
+  the files as tabs, where each file used to get a window of its own.
+- **A comment on the wake-up.** `Server::stop`'s self-connect has no
+  timeout, so a same-user flood of connections could make it wait on a
+  full backlog.
+
 ## How to test
 
 ### Tests
