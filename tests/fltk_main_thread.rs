@@ -90,6 +90,10 @@ const CHECKS: &[(&str, fn())] = &[
         "tab_bar_accepts_the_pointer",
         tab_bar::tab_bar_accepts_the_pointer,
     ),
+    (
+        "move_to_group_has_one_item_per_group",
+        tab_bar::move_to_group_has_one_item_per_group,
+    ),
 ];
 
 /// libtest flags that take a value (so the value is not read as a filter).
