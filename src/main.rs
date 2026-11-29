@@ -139,7 +139,9 @@ fn print_help() {
              -l, --line <N>       Go to line N after opening (applies to last file)\n    \
              -n, --new            Open a new empty tab\n    \
              -s, --session <NAME> Open a named session (default: \"default\")\n    \
-             --new-window         Open a new window, even if FerrisPad is running\n    \
+             --new-window         Open a new window, even if FerrisPad is running:\n                         \
+             for a program that waits for the editor to close, or a\n                         \
+             remote X session\n    \
              --list-sessions      List available sessions and exit\n    \
              -v, --version        Print version and exit\n    \
              -h, --help           Print this help and exit\n    \
@@ -159,18 +161,14 @@ fn print_help() {
 /// launch then opens its own window and never listens).
 #[cfg(unix)]
 fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
-    let path = single_instance::endpoint(cli.session_name.as_deref())?;
+    let session = single_instance::named_session(cli.session_name.as_deref());
+    let path = single_instance::endpoint(session)?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
     // exited before this point: they never forward.
     if let Some(files) = single_instance::forwarded_files(&cli.files, cli.new_tab, cli.new_window)
         && let Ok(cwd) = env::current_dir()
-        && let Some(message) = single_instance::encode(
-            &cwd,
-            &files,
-            cli.goto_line,
-            cli.new_tab,
-            cli.session_name.as_deref(),
-        )
+        && let Some(message) =
+            single_instance::encode(&cwd, &files, cli.goto_line, cli.new_tab, session)
         && single_instance::forward(&path, &message) == single_instance::Forward::Sent
     {
         std::process::exit(0);
@@ -454,15 +452,17 @@ fn main() {
         file_count += 1;
     }
 
-    // CLI: --line N — jump to line after files are loaded
+    // CLI: --line N — jump to a line of the last file, once the files are
+    // loaded; then --new opens an empty tab. The same order as a launch
+    // forwarded to a running window (T0134).
     if let Some(line) = cli_args.goto_line {
-        let delay = 0.01 + (file_count as f64 * 0.01) + 0.02;
+        let delay = 0.01 + (file_count as f64 * 0.01) + 0.01;
         defer_send(sender, delay, Message::DeferredGotoLine(line));
     }
 
     // CLI: --new — open a new empty tab
     if cli_args.new_tab {
-        let delay = 0.01 + (file_count as f64 * 0.01) + 0.01;
+        let delay = 0.01 + (file_count as f64 * 0.01) + 0.02;
         defer_send(sender, delay, Message::FileNew);
     }
 

@@ -162,6 +162,43 @@ in T0136, T0135 and T0137.
   (GNOME on Wayland may only highlight the window).
 - macOS from a terminal: pending the user.
 
+## Review (ferrispad-90, changes requested at ef4c535)
+
+1. **FerrisPad as `$EDITOR`** (`git commit`, `crontab -e`, `sudoedit`,
+   `git rebase -i`): with a window open, the launch forwards and returns
+   at once, and the calling program takes the file as unchanged. Waiting
+   for the user's decision (document plus `--new-window`, a `--wait`
+   flag, or no forwarding when stdin is a terminal). Not coded yet.
+2. **A total deadline per connection.** The 2 s timeout was per
+   `read()`, so a client sending a byte now and then held the listener,
+   which serves one connection at a time, indefinitely. `read_message`
+   now stops 2 s after the accept, whatever arrives. Red first:
+   `single_instance_trickling_client_is_dropped_at_the_deadline` (a
+   client writing a byte every 100 ms; with a 300 ms deadline the next
+   launch must be served within 1 s). Before the fix: `left: NoServer,
+   right: Sent` after 2.16 s (`T0134.saved/review/red-trickle.txt`).
+3. **Accept errors do not spin.** A failed `accept` (no file descriptors
+   left, say) pauses 100, 200, 400, 800, 1600 ms; the sixth failure in a
+   row stops the listener. Later launches then find nothing accepting and
+   open their own windows. Test: `single_instance_accept_errors_back_off_then_stop`.
+4. **The peer's uid, and the socket's owner.** After `accept`, the peer's
+   effective uid (`SO_PEERCRED` on Linux, `getpeereid` on macOS, through
+   `libc`, which the build already had) must be ours, or the connection
+   is dropped unanswered. Before connecting, a launch checks that the
+   path is a socket owned by its user (`is_own_socket`). nix's `socket`
+   feature would have added a crate (`memoffset`), so it was not used.
+   Test: `single_instance_peer_and_socket_owner_are_this_user`.
+5. **Nits:**
+   - `--session default` counts as no `--session`: it goes to
+     `main.sock` (`named_session`, test
+     `single_instance_default_session_is_no_session`).
+   - The startup order of `-l` and `-n` now matches a forwarded launch:
+     the line in the last file, then the new tab. Before, the new tab
+     opened first and the line applied to it.
+   - `--help` says what `--new-window` is for: a program that waits for
+     the editor to close, or a remote X session.
+   - The stale-socket race, below under *Notes*.
+
 ## How to test
 
 ### Tests
@@ -227,6 +264,13 @@ nix develop -c cargo test single_instance
   T0136 (Windows), T0135 (setting), T0137 (macOS Finder), in that order.
 - Default on is the user's call at review time. It matches Notepad++ and
   the request; `--new-window` restores today's behaviour per launch.
+- **A rare race on a stale socket.** Two launches start at the same
+  moment after an instance crashed. Both find the stale socket, both
+  remove it and bind, and the second removal can take the first's fresh
+  socket away. The first instance then keeps a listener nobody can
+  reach, and later launches go to the second. Nothing is lost: at worst
+  one more window opens. A lock file would close the race; it was left
+  out as not worth the extra file.
 - Bringing a window to the front is limited by the platform: Wayland
   compositors may only flash or highlight it. Report what each platform
   actually does.
