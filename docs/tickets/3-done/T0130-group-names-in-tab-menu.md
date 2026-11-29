@@ -1,7 +1,7 @@
 ---
 id: T0130
 title: Group names show as typed in the tab context menu
-status: review
+status: done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -126,6 +126,12 @@ should be reachable.
 
 Gates via `scripts/gates.sh`: lib 732 passed, `fltk_main_thread` 16 passed
 (`T0130.saved/gates-T0130-amp.txt`).
+
+## User verification
+
+- Approved by the user on 2026-11-29 ("ok 267", relayed by the
+  orchestrator, ferrispad-03).
+- Reviewer: ferrispad-90, APPROVE on fcf184b. CI green on fcf184b.
 
 ## How to test
 
