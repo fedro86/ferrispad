@@ -171,7 +171,7 @@ fn print_help() {
 /// endpoint this instance may listen on. `None`: no private endpoint (this
 /// launch then opens its own window and never listens).
 #[cfg(unix)]
-fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
+fn single_instance_forward(cli: &CliArgs, settings: &AppSettings) -> Option<std::path::PathBuf> {
     let session = single_instance::named_session(cli.session_name.as_deref());
     let path = single_instance::endpoint(session)?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
@@ -181,6 +181,7 @@ fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
         new_tab: cli.new_tab,
         new_window: cli.new_window,
         from_terminal: std::io::stdin().is_terminal(),
+        setting_off: !settings.open_in_running_window,
     };
     if let Some(files) = single_instance::forwarded_files(&cli.files, launch)
         && let Ok(cwd) = env::current_dir()
@@ -276,10 +277,15 @@ fn main() {
         }
     }
 
+    // Load settings: plain file reading, before FLTK starts, since the
+    // setting "Open files in the running window" decides the forwarding
+    // just below (T0135).
+    let settings = AppSettings::load();
+
     // A launch with files hands them to the instance already running for
     // its session, and exits (T0134).
     #[cfg(unix)]
-    let instance_endpoint = single_instance_forward(&cli_args);
+    let instance_endpoint = single_instance_forward(&cli_args, &settings);
 
     let _ = fltk_app::lock();
     let app = fltk_app::App::default().with_scheme(fltk_app::AppScheme::Gtk);
@@ -301,9 +307,6 @@ fn main() {
     #[cfg(target_os = "macos")]
     ferris_pad::app::services::open_document::register_open_document_handler();
 
-    // Load settings
-    let settings = AppSettings::load();
-
     // On Windows, FLTK's font lookup is strict: an arbitrary font name (e.g. "Consolas")
     // resolves to Helvetica until `set_fonts("*")` populates the fonts table.
     // To avoid that startup cost for users on the default fonts, only eagerly load
@@ -319,11 +322,12 @@ fn main() {
 
     // Listen for later launches, unless another instance holds the endpoint
     // (T0134). Only with tabs: without them, opening a file replaces the
-    // open document, and a launch must never do that to unsaved work. A
-    // launch then opens its own window, as before.
+    // open document, and a launch must never do that to unsaved work. And
+    // only with the setting on (T0135): off, no instance listens. A launch
+    // then opens its own window, as before.
     #[cfg(unix)]
     let instance_listener = instance_endpoint
-        .filter(|_| tabs_enabled)
+        .filter(|_| tabs_enabled && settings.open_in_running_window)
         .and_then(|path| single_instance::listen(&path).ok());
     // The one desktop query at startup; apply_settings below reuses it.
     let initial_dark_mode = settings.theme_mode.resolve_dark(detect_system_dark_mode);

@@ -167,13 +167,16 @@ pub struct Launch {
     /// the T0134 review). Such a caller waits for the editor to close, so
     /// the launch keeps a window of its own, as before.
     pub from_terminal: bool,
+    /// The setting "Open files in the running window" is off (T0135).
+    pub setting_off: bool,
 }
 
 /// The files a launch hands to a running instance, or `None` when it opens
 /// its own window: from a terminal, with `--new-window`, or with neither a
-/// file nor `--new`. Folders are left out, as at startup.
+/// file nor `--new`, or with the setting off. Folders are left out, as at
+/// startup.
 pub fn forwarded_files(files: &[String], launch: Launch) -> Option<Vec<String>> {
-    if launch.new_window || launch.from_terminal {
+    if launch.new_window || launch.from_terminal || launch.setting_off {
         return None;
     }
     let files: Vec<String> = files
@@ -643,6 +646,22 @@ mod tests {
         };
         assert_eq!(forwarded_files(&[], new_tab), Some(vec![]), "--new");
         assert_eq!(forwarded_files(&files[1..], plain), None, "only a folder");
+    }
+
+    /// With the setting "Open files in the running window" off, every
+    /// launch keeps its own window (T0135).
+    #[test]
+    fn single_instance_setting_off_is_not_forwarded() {
+        let off = Launch {
+            setting_off: true,
+            ..Launch::default()
+        };
+        assert_eq!(forwarded_files(&["a.txt".to_string()], off), None);
+        let with_new_tab = Launch {
+            new_tab: true,
+            ..off
+        };
+        assert_eq!(forwarded_files(&[], with_new_tab), None);
     }
 
     /// A launch from a terminal (a shell, or `$EDITOR` for git) keeps its

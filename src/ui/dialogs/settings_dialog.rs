@@ -187,6 +187,7 @@ impl SettingsMetrics {
                     "Off",
                     "Saved Files Only",
                     "Full (including unsaved)",
+                    "Open files in the running window",
                     "Auto-check for updates",
                     "Include pre-releases",
                     "Auto-check plugin updates",
@@ -570,13 +571,22 @@ pub fn build_settings_dialog(
         .with_size(m.right_w - 10, ITEM_HEIGHT)
         .with_label("Full (including unsaved)");
     session_group.end();
-    y += ITEM_HEIGHT * 3 + SECTION_GAP;
+    y += ITEM_HEIGHT * 3;
 
     match current_settings.session_restore {
         SessionRestore::Off => session_off.set_value(true),
         SessionRestore::SavedFiles => session_saved.set_value(true),
         SessionRestore::Full => session_full.set_value(true),
     }
+
+    // T0135: a later launch's files go to this window (T0134), or not.
+    let mut check_running_window = theme
+        .check_button()
+        .with_pos(m.right_x + 10, y)
+        .with_size(m.right_w - 10, ITEM_HEIGHT)
+        .with_label("Open files in the running window");
+    check_running_window.set_value(current_settings.open_in_running_window);
+    y += ITEM_HEIGHT + SECTION_GAP;
 
     // Updates section
     let mut updates_label = Frame::default()
@@ -801,6 +811,7 @@ pub fn build_settings_dialog(
             // Window geometry is not edited here; it is saved on close
             window: current.window,
             highlight_current_line: check_current_line.value(),
+            open_in_running_window: check_running_window.value(),
         };
 
         *result_save.borrow_mut() = Some(new_settings);
