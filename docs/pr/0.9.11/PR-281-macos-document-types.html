@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macOS document types</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #281 · ticket/T0139 → master · macos, release</div>
+  <h1>The released macOS app declares the file types it opens, from one Info.plist template</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the FerrisPad.app in the <code>.dmg</code> declared no file types. Finder listed it under "Open With" only after "Other…" and "All Applications", and its Dock icon refused dropped files. A local build declared a few types of its own, so the two builds differed.</div>
+    <div><strong>After</strong> · FerrisPad is listed under "Open With" for text, source, Markdown, JSON, YAML and XML files, and its Dock icon accepts them. It is an alternate editor and never takes over a type's default app. Both builds come from one template.</div>
+  </div>
+  <p>T0137 (PR #279) makes the running app open the files macOS sends it. Its review found that the released
+  <code>.app</code> never asks macOS for them. ferrispad-03 opened this follow-up as T0139 for 0.9.11, part of #268. It depends
+  on T0137 and is branched from it, so this PR shows T0137's commits until #279 lands. Master is merged in then.</p>
+  <ul>
+    <li>one committed template, <code>packaging/macos/Info.plist.in</code>, filled by <code>render-info-plist.sh</code> for <code>release.yml</code> and <code>build-releases.sh</code>;</li>
+    <li>one "Text Document" type, rank <code>Alternate</code>, with nine content types and the extensions FerrisPad highlights;</li>
+    <li>a test that renders the template as the scripts do and parses it, and <code>plutil -lint</code> in the macOS CI job on every PR.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0139</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>7</strong> files · +483 / −72</span>
+    <span class="chip warn">depends on #279</span>
+    <span class="chip warn">Finder / Dock: pending user</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/281">PR #281 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/280">issue #280</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">d1631c2</code> … <code class="sha">9e0d5d5</code></td>
+      <td>T0137's commits (PR #279), the base of this branch. They leave this PR's diff once #279 is on master and master is merged in.</td></tr>
+    <tr><td><code class="sha">d594876</code></td>
+      <td>The template and its render script, both release paths and the macOS CI lint switched to it, the four
+      <code>info_plist</code> tests, and the ticket in <code>2-review/</code>.</td></tr>
+  </table>
+  </div>
+  <p>The size chip counts this ticket's own changes, from <code>ticket/T0137</code>.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0139: one Info.plist, with document types</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>release.yml</code> wrote its plist inline, with no <code>CFBundleDocumentTypes</code>. <code>build-releases.sh</code> wrote another one, with one type (txt, md, rs, toml, yml, yaml; <code>public.text</code>, <code>public.plain-text</code>; no rank).</div>
+    <div><strong>After</strong> · both run <code>bash packaging/macos/render-info-plist.sh &lt;executable&gt; &lt;version&gt; &lt;out&gt;</code> on the one template and lint the result with <code>plutil</code>.</div>
+  </div>
+  <ul>
+    <li><strong>The template</strong> keeps the same identifier (<code>com.ferrispad.editor</code>), package type, icon and high-resolution flag as before. <code>@EXECUTABLE@</code> and <code>@VERSION@</code> are its only placeholders.</li>
+    <li><strong>The script</strong> refuses a name or version with characters outside a plain set, because they land in XML and in a <code>sed</code> expression. It fails if a placeholder is left.</li>
+    <li><strong>The type:</strong> "Text Document", role <code>Editor</code>, <code>LSHandlerRank</code> <code>Alternate</code>. Content types: <code>public.text</code>, <code>public.plain-text</code>, <code>public.source-code</code>, <code>public.script</code>, <code>public.shell-script</code>, <code>public.json</code>, <code>public.xml</code>, <code>public.yaml</code>, <code>net.daringfireball.markdown</code>. Extensions: txt, text, log, md, markdown, rs, toml, tml, yml, yaml, json, ini, cfg, conf, lua, ps1, psm1, psd1.</li>
+    <li><strong>Checked without a tag:</strong> the macOS CI job (<code>macos-gates.yml</code>, on every PR to master) renders the template and runs <code>plutil -lint</code>. <code>release.yml</code> runs the same lint on the real bundle.</li>
+  </ul>
+  <p>No visible change in FerrisPad: this is the app bundle's metadata, read by Finder and the Dock. Pending user on macOS: the recipe below.</p>
+  <div class="why"><strong>Why <code>Alternate</code>.</strong> The ticket keeps the user's defaults. A <code>.txt</code> that opens in TextEdit
+  keeps opening there. FerrisPad is offered next to it, and is used where the user picks it.</div>
+  <div class="bad"><strong class="tag">Red first.</strong> Before the template existed, <code>cargo test --test info_plist</code> failed in all four
+  tests: the render script was missing (<code>exit status: 127</code>), and <code>.github/workflows/release.yml does not render the template</code>.
+  With <code>CFBundleDocumentTypes</code> removed from the template, the two document-type tests fail (<code>CFBundleDocumentTypes is an array</code>).</div>
+  <h3>How to test T0139</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --test info_plist</code>
+      <span class="expect">4 ok: <code>info_plist_fills_name_identifier_and_version</code>, <code>info_plist_offers_ferrispad_as_an_alternate_text_editor</code>, <code>info_plist_lists_every_bundled_syntax_extension</code>, <code>info_plist_has_one_source</code>.</span></li>
+    <li><code>bash packaging/macos/render-info-plist.sh FerrisPad 1.2.3 /tmp/Info.plist</code>, then read the file
+      <span class="expect">the template with FerrisPad and 1.2.3 filled in, nothing else changed.</span></li>
+    <li>The PR's "build + clippy + test (macos)" check
+      <span class="expect">its "Info.plist lint" step ends with <code>target/Info.plist: OK</code>.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under Fixed, "<strong>Open With and the Dock (macOS)</strong>: FerrisPad is offered in Finder's Open With menu for text, source, Markdown, JSON, YAML and XML files, and accepts files dropped on its Dock icon, without becoming the default app for any of them."</li>
+    <li>None of a user's existing files is affected. macOS reads the new types when it registers the updated app.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>#279 (T0137)</strong> lands first; master is merged in here then.</li>
+    <li><strong>Making FerrisPad a default app</strong>, an own type declaration, Windows associations and the Linux <code>.desktop</code> <code>MimeType=</code> list are out of this ticket's scope.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification (macOS)</h2>
+  <p><strong>Which build:</strong> both release paths now fill the same template, so a local build has the released
+  <code>Info.plist</code>, apart from the version: <code>./scripts/build-releases.sh</code> on the Mac, option 3. It also contains T0137's
+  handler. An app started by Finder uses <code>~/Library/Application Support/ferrispad</code>: back it up first.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>Build, then <code>plutil -p FerrisPad.app/Contents/Info.plist | grep -A3 LSHandlerRank</code>
+      <span class="expect"><code>"LSHandlerRank" =&gt; "Alternate"</code>.</span></li>
+    <li>Move <code>FerrisPad.app</code> to <code>/Applications</code> and open it once, then quit it.
+      <span class="expect">macOS now knows the app's types.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Right-click a <code>.md</code> file → Open With.
+      <span class="expect">FerrisPad is in the list, without "Other…" or "All Applications". With the released 0.9.11-rc.1 <code>.app</code> it is not.</span></li>
+    <li>Drag a <code>.txt</code> file onto FerrisPad's Dock icon.
+      <span class="expect">the icon highlights, accepts it, and the file opens in a tab (T0137).</span></li>
+    <li>Double-click a <code>.txt</code> file that opened in TextEdit before.
+      <span class="expect">it still opens in TextEdit.</span></li>
+    <li>Right-click a <code>.ps1</code> or <code>.toml</code> file → Open With.
+      <span class="expect">FerrisPad is listed.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code> (fmt, clippy <code>-D warnings</code>, the tests on a private display)
+      <span class="expect">all green, zero warnings. On d594876: lib 745 passed (1 ignored), every integration binary ok, <code>info_plist</code> included. <code>shellcheck</code> and <code>actionlint</code> report nothing.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #281 · branch <code>ticket/T0139</code> · commits <code>d594876</code> → <code>d594876</code> (on T0137's <code>9e0d5d5</code>) ·
+  ticket <code>docs/tickets/2-review/T0139-macos-document-types.md</code> · issue #280.
+</footer>
+</div>
+</body>
+</html>
