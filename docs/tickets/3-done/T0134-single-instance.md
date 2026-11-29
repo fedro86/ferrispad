@@ -1,7 +1,7 @@
 ---
 id: T0134
 title: Open files in the already running FerrisPad window instead of a new instance
-status: review
+status: done  
 created: 2026-11-29
 severity: ~
 area: ui
@@ -317,3 +317,25 @@ nix develop -c cargo test single_instance
 - Bringing a window to the front is limited by the platform: Wayland
   compositors may only flash or highlight it. Report what each platform
   actually does.
+
+## Decisions at the 3-done step (ferrispad-03)
+
+- **The accept back-off stops serving.** After 5 accept errors in a row
+  (100 → 1600 ms apart, about 3.1 s in all) the listener stops for the
+  rest of the session, and later launches open their own windows. That
+  happens only in an extreme state, such as the process running out of
+  file descriptors. The alternative, retrying at the 1.6 s cap while the
+  error lasts, was weighed. Stopping is simpler and already reviewed.
+  Revisit it if it is ever seen in practice.
+- **Known gap of the terminal rule.** A program that runs `$EDITOR`
+  without a terminal on stdin (a GUI git client, for example) still gets
+  the forward and an immediate exit. `--new-window` covers that case.
+
+## User verification
+
+ferrispad-90 approved 3d88202. The user ran the Linux recipe (forward
+from a non-terminal launch, `--line`, `--new-window`, a terminal launch
+keeping its own window, relaunch after close, stale socket after
+`kill -9`) and approved: "ok 272" (2026-11-29). The macOS steps (a
+launch outside a terminal, and a Finder double-click restoring a window
+minimized to the Dock) stay with the user's Mac.
