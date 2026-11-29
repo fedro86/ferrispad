@@ -175,6 +175,7 @@ impl SettingsMetrics {
                 width(&[
                     "View Options:",
                     "Session Restore:",
+                    "Opening Files:",
                     "Updates:",
                     "Large Files:",
                 ]),
@@ -571,7 +572,7 @@ pub fn build_settings_dialog(
         .with_size(m.right_w - 10, ITEM_HEIGHT)
         .with_label("Full (including unsaved)");
     session_group.end();
-    y += ITEM_HEIGHT * 3;
+    y += ITEM_HEIGHT * 3 + SECTION_GAP;
 
     match current_settings.session_restore {
         SessionRestore::Off => session_off.set_value(true),
@@ -580,6 +581,14 @@ pub fn build_settings_dialog(
     }
 
     // T0135: a later launch's files go to this window (T0134), or not.
+    let mut opening_label = Frame::default()
+        .with_pos(m.right_x, y)
+        .with_size(m.right_w, LABEL_HEIGHT)
+        .with_label("Opening Files:")
+        .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+    opening_label.set_label_color(theme.text);
+    y += LABEL_HEIGHT + 5;
+
     let mut check_running_window = theme
         .check_button()
         .with_pos(m.right_x + 10, y)
