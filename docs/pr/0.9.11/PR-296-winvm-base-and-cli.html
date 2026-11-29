@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #296 · Windows test VM</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #296 · ticket/T0140 → master · process</div>
+  <h1>A headless Windows 11 VM for tests: an unattended base image, throwaway runs, commands over SSH</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · CI only built FerrisPad for Windows. A Windows-only code path (a named pipe, a file association) could not be run on real Windows from this machine. A Wine run had once opened a dialog on the user's real desktop.</div>
+    <div><strong>After</strong> · <code>.claude/skills/winvm/winvm.sh</code> builds a Windows 11 base image once, unattended and headless. It then boots throwaway copies of it, copies a cross-built test binary in, runs it over SSH and returns its exit code, and nothing ever shows on the host's screen.</div>
+  </div>
+  <p>The user asked on 2026-11-29 for a test pipeline on KVM/QEMU that other Claude instances can reuse. The orchestrator (ferrispad-03) set the safety rules: headless only, a private runtime directory, one process group, the SSH forward on 127.0.0.1 only, images outside every repository, no product key, and a hard bound on the build. The skill knows nothing about FerrisPad; only its example uses it.</p>
+  <ul>
+    <li><code>build-base --iso &lt;Win11.iso&gt;</code>: unattended install, then a verification boot before the base counts as ready;</li>
+    <li><code>up</code>, <code>run</code>, <code>put</code>, <code>get</code>, <code>down</code>: a throwaway run on a qcow2 overlay of the read-only base;</li>
+    <li><code>--selftest</code>: the display, network, environment and cleanup barriers, without booting anything.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0140</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>5</strong> files · +1186 / −0</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/296">PR #296 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/295">issue #295</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">62ae97e</code></td>
+      <td>The skill (<code>SKILL.md</code>, <code>winvm.sh</code>, <code>autounattend.xml.in</code>, <code>winvm-setup.ps1</code>) and the ticket.</td></tr>
+    <tr><td><code class="sha">3d7327d</code></td>
+      <td>Merge of master: T0135, T0144 and T0145. No conflict; the gates are green on the result.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>How a run is kept off the desktop</h2>
+  <div class="flow">
+    <div><strong>One start function</strong> · every QEMU start goes through <code>qemu_args</code> and <code>start_vm</code>: <code>-nodefaults -display none</code>, no monitor or serial on stdio, no VNC, SPICE, GTK or SDL. The guest's screen exists only inside QEMU, reachable through QMP on a Unix socket in the run's folder.</div>
+    <div><strong>A cleared environment</strong> · QEMU and swtpm start under <code>env -i</code>: no <code>DISPLAY</code>, <code>WAYLAND_*</code> or session bus, and a private, empty <code>XDG_RUNTIME_DIR</code>.</div>
+    <div><strong>One process group</strong> · <code>setsid</code>. <code>down</code> kills the group and fails if anything of it is left.</div>
+    <div><strong>One way in</strong> · user-mode networking with a single forward, <code>127.0.0.1:&lt;port&gt;</code> to the guest's SSH. No shared folders.</div>
+    <div><strong>A clean machine every time</strong> · a run writes to an overlay that <code>down</code> deletes. The base is read-only once built, and <code>verify-base</code> checks its sha256.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0140: the base image and the command line</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · no way to run a Windows test binary on real Windows from this machine.</div>
+    <div><strong>After</strong> · <code>put</code> a cross-built test, <code>run</code> it, read libtest's output and exit code, <code>down</code>.</div>
+  </div>
+  <p>Three builds were needed. Each failure taught the skill a check that now runs on every build.</p>
+  <ul>
+    <li><strong>The base:</strong> OVMF with Secure Boot and Microsoft's keys, a TPM 2.0 from swtpm, the edition picked by name with an empty product key, so no key is used. One administrator, <code>winvm</code>, with a random password, made in the <code>specialize</code> pass. At first logon, <code>winvm-setup.ps1</code> installs the OpenSSH server with key login only and shuts down.</li>
+    <li><strong>The verification boot:</strong> the base counts as ready only after a throwaway copy answers <code>ssh … ver</code> within 15 min, with C: "Fully Decrypted" and <code>PreventDeviceEncryption</code> set. The install is bounded by <code>WINVM_BUILD_HOURS</code> (2 h).</li>
+    <li><strong>Nothing left behind:</strong> a failed build deletes its build folder (the unattend CD holds the password) and the unready base, and keeps only the last screen. <code>WINVM_KEEP_FAILED=1</code> keeps the base for diagnosis.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a skill and its docs only. FerrisPad's code and UI are untouched.</p>
+  <div class="bad"><strong class="tag">Dropped on the way.</strong> Each of these was seen in a build and fixed:
+    <ul>
+      <li>a fixed 40 s of Enter presses landed in Setup's window. Enter is now sent only until the CD drive has read 50 MB;</li>
+      <li>on 25H2, an oobeSystem <code>LocalAccount</code> in the Administrators group came out a standard user, so sshd never started. The account is now made as SYSTEM in <code>specialize</code>;</li>
+      <li>the verification ran <code>cmd /c ver</code> in a shell that is already <code>cmd.exe</code>, and the nested quoting failed on a healthy guest. It now runs <code>ver</code>;</li>
+      <li>Windows turned on BitLocker by itself, and every run re-encrypted the disk into its overlay: 24 GB in 15 min. <code>PreventDeviceEncryption</code> is now set first, and checked twice;</li>
+      <li><code>put</code> made its folder with PowerShell syntax in a <code>cmd.exe</code> shell. It now uses <code>mkdir</code>, and a failure stops it.</li>
+    </ul>
+  </div>
+  <div class="why"><strong>Why a full VM, not Wine.</strong> Wine reached the user's desktop through its Wayland driver on 2026-11-29, and does not run the real Windows APIs (named pipes, the shell). QEMU with <code>-display none</code> has no path to the desktop at all, and <code>--selftest</code> proves that on every change.</div>
+  <div class="followup"><strong class="tag">Next: T0141.</strong> Screenshots and GUI input (QMP screendump, keys, clicks, permanent autologon) and the first Windows scenario, #276's single-instance pipe. The orchestrator will drive that scenario by hand with these commands.</div>
+  <h3>How to test T0140</h3>
+  <ol class="steps">
+    <li><code>.claude/skills/winvm/winvm.sh --selftest</code>
+      <span class="expect">every line "ok", ending "selftest: all barriers in place". With <code>WINVM_SELFTEST_MUTATE=display</code> (or <code>fwd</code>, <code>disk</code>, <code>env</code>) it fails.</span></li>
+    <li><code>winvm.sh build-base --iso &lt;Win11 ISO&gt;</code>, on a host with <code>/dev/kvm</code>
+      <span class="expect">"base ready" after about an hour. No window opens at any moment.</span></li>
+    <li><code>winvm.sh up</code>, <code>winvm.sh run ver</code>, <code>winvm.sh run exit 3</code>
+      <span class="expect">SSH in about 30 s; "Microsoft Windows [Version 10.0.26200…]" with exit 0; then exit 3.</span></li>
+    <li><code>winvm.sh down</code>, then <code>pgrep -af "qemu-system|swtpm"</code> and <code>winvm.sh verify-base</code>
+      <span class="expect">no process left; "base unchanged".</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Measurements</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>What</th><th>Value</th></tr>
+    <tr><td><code>build-base</code> (install + verification boot)</td><td class="n">58 min</td></tr>
+    <tr><td>Base on disk (apparent size)</td><td class="n">21 GB (22.4 GB)</td></tr>
+    <tr><td><code>up</code> to SSH</td><td class="n">27 s</td></tr>
+    <tr><td>Overlay after a short test run</td><td class="n">52 MB</td></tr>
+    <tr><td><code>down</code></td><td class="n">under 1 s</td></tr>
+  </table>
+  </div>
+  <p>Windows 11 25H2 English x64 (build 26200), host with 16 CPUs and 31 GB of RAM, guest with 4 vCPUs and 6 GB. The base's sha256 is <code>fae53479…2b52a72</code>. Measured on 2026-11-30.</p>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>Nothing a user's files meet. The images live in <code>~/.local/share/winvm</code>, outside every repository.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>T0141:</strong> GUI shots and input, and the #276 scenario (me, next).</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From no base to a Windows test result: build the base, run a cross-built test on it, and leave nothing behind. Run it on the host, where <code>/dev/kvm</code> is (from the VSCode Flatpak terminal, through <code>flatpak-spawn --host</code>). The images go to <code>~/.local/share/winvm</code>; FerrisPad's settings are never read.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>W=.claude/skills/winvm/winvm.sh; $W status</code>
+      <span class="expect">"down", and "no base" if none was built yet.</span></li>
+    <li><code>$W --selftest</code>
+      <span class="expect">"selftest: all barriers in place".</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>$W build-base --iso ~/Downloads/os-windows/Win11_25H2_English_x64_v2.iso</code> (add <code>--force</code> to replace a base)
+      <span class="expect">progress lines every 5 min, then "verifying the base", then "base ready". Nothing appears on your screen.</span></li>
+    <li><code>$W up &amp;&amp; ss -ltnp | grep qemu</code>
+      <span class="expect">"up: ssh on 127.0.0.1:22200"; QEMU listens on 127.0.0.1 only.</span></li>
+    <li>Cross-build a test binary as in SKILL.md's example, then <code>$W put &lt;the .exe&gt; 'C:\t\t.exe' &amp;&amp; $W run 'C:\t\t.exe'</code>
+      <span class="expect">libtest's output from Windows, and its exit code.</span></li>
+    <li><code>$W down; pgrep -af "qemu-system|swtpm"; $W verify-base; du -sh ~/.local/share/winvm</code>
+      <span class="expect">no process; "base unchanged"; about 21 GB.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (cargo fmt --check, clippy <code>-D warnings</code>, and cargo test on a private Xvfb)
+      <span class="expect">all green, zero warnings. The skill adds no Rust code.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>3d7327d</code> ·
+  ticket <code>docs/tickets/2-review/T0140-winvm-base-and-cli.md</code> · issue #295.
+</footer>
+</div>
+</body>
+</html>
