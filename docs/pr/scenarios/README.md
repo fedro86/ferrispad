@@ -96,6 +96,7 @@ Coordinates are relative to the main window.
 | `tab-group-menu.sh` | the tab context menu's "Move to group" for groups named `a/b`, `R&D` and `notes` twice, then a pick (T0130) | a right-click (`point`, then `xdotool click 3`) and a popup menu in `shot_screen` |
 | `powershell.sh` | `fixtures/sample.ps1` in the editor: comments, variables, cmdlets, strings and a here-string (T0132) | a syntax's highlighting |
 | `tabs-off-unsaved.sh` | tabs off, unsaved text in `hello.rs`, then Ctrl+N: the "Unsaved Changes" prompt, then Cancel (T0138) | `SETTINGS_EXTRA` with tabs off, a conditional shot for a window only the branch shows |
+| `about-licenses.sh` | Help → About, its "Third-party licenses" viewer, then the viewer's end (T0133) | a click at a measured button position (`LICENSES_X`), a key inside a dialog |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

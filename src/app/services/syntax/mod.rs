@@ -33,7 +33,8 @@ pub const CHUNK_BYTES: usize = 64 * 1024;
 /// lack, bundled as source and built into one small set of their own, only
 /// when a lookup misses the defaults (T0132). Each one must have a name and
 /// extensions of its own: the defaults are looked up first.
-/// PowerShell's provenance and license: `assets/syntaxes/PowerShell.LICENSE.txt`.
+/// Each one's provenance and license: `assets/syntaxes/<Name>.LICENSE.txt`,
+/// also quoted in `THIRD-PARTY-NOTICES.md` (T0133).
 const EXTRA_SYNTAXES: &[&str] = &[
     include_str!("../../../../assets/syntaxes/TOML.sublime-syntax"),
     include_str!("../../../../assets/syntaxes/PowerShell.sublime-syntax"),

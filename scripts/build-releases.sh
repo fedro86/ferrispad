@@ -115,6 +115,7 @@ build_macos() {
 
         # Copy binary
         cp "target/release/${PROJECT_NAME}" "${APP_BUNDLE}/Contents/MacOS/"
+        cp THIRD-PARTY-NOTICES.md "${APP_BUNDLE}/Contents/Resources/"
 
         # Create Info.plist
         cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
@@ -309,10 +310,12 @@ build_windows() {
             cd target/x86_64-pc-windows-gnu/release
             zip "../../../${BINARY_DIR}/windows/${PROJECT_NAME}-v${VERSION}-windows-x64.zip" ${PROJECT_NAME}.exe
             cd ../../..
+            zip "${BINARY_DIR}/windows/${PROJECT_NAME}-v${VERSION}-windows-x64.zip" THIRD-PARTY-NOTICES.md
             echo -e "${GREEN}✓ Windows zip created: ${BINARY_DIR}/windows/${PROJECT_NAME}-v${VERSION}-windows-x64.zip${NC}"
         else
             echo -e "${YELLOW}⚠ zip not found. Copying .exe only${NC}"
             cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe "${BINARY_DIR}/windows/${PROJECT_NAME}.exe"
+            cp THIRD-PARTY-NOTICES.md "${BINARY_DIR}/windows/"
         fi
     else
         echo -e "${RED}✗ Windows build failed${NC}"

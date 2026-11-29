@@ -46,6 +46,9 @@ hex = "0.4"
 similar = "3"
 portable-pty = "0.9"
 vte = "0.15"
+# Already in the tree through syntect (dump-load): inflates the embedded
+# third-party notices (T0133)
+flate2 = "1.1"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 tikv-jemallocator = "0.6"
@@ -67,6 +70,8 @@ windows = { version = "0.58", features = [
 
 [build-dependencies]
 winres = "0.1"
+# Deflates THIRD-PARTY-NOTICES.md into the binary (T0133)
+flate2 = "1.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -98,4 +103,7 @@ assets = [
     ["icons/hicolor/256x256/apps/ferrispad.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
     ["icons/hicolor/512x512/apps/ferrispad.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
     ["ferrispad.desktop", "usr/share/applications/", "644"],
+    # Debian's place for the package's copyright and licenses: FerrisPad's
+    # own and every third-party notice (T0133). cargo-deb then writes none.
+    ["THIRD-PARTY-NOTICES.md", "usr/share/doc/ferrispad/copyright", "644"],
 ]
