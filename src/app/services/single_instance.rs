@@ -212,6 +212,16 @@ pub fn sids_match(ours: Option<Vec<u8>>, theirs: Option<Vec<u8>>) -> bool {
     matches!((ours, theirs), (Some(a), Some(b)) if !a.is_empty() && a == b)
 }
 
+/// How long to pause after `failures` accept (or connect) errors in a row,
+/// or `None` to stop listening: a lasting error (no file descriptors or
+/// handles left, say) must not become a busy loop. Later launches then
+/// open their own windows.
+pub fn accept_backoff(failures: u32) -> Option<std::time::Duration> {
+    (1..=5)
+        .contains(&failures)
+        .then(|| std::time::Duration::from_millis(100 << (failures - 1)))
+}
+
 /// What became of a forwarded launch.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Forward {
@@ -235,7 +245,8 @@ mod windows_pipe;
 #[cfg(unix)]
 mod unix {
     use super::{
-        ACCEPTED, DECLINED, Forward, MAX_MESSAGE_BYTES, OpenRequest, decode, endpoint_key,
+        ACCEPTED, DECLINED, Forward, MAX_MESSAGE_BYTES, OpenRequest, accept_backoff, decode,
+        endpoint_key,
     };
     use std::io::{self, Read, Write};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -462,16 +473,6 @@ mod unix {
         std::fs::symlink_metadata(path).is_ok_and(|meta| {
             meta.file_type().is_socket() && meta.uid() == nix::unistd::geteuid().as_raw()
         })
-    }
-
-    /// How long to pause after `failures` accept errors in a row, or
-    /// `None` to stop listening: a lasting error (no file descriptors
-    /// left, say) must not become a busy loop. Later launches then open
-    /// their own windows.
-    pub fn accept_backoff(failures: u32) -> Option<Duration> {
-        (1..=5)
-            .contains(&failures)
-            .then(|| Duration::from_millis(100 << (failures - 1)))
     }
 
     impl Listener {

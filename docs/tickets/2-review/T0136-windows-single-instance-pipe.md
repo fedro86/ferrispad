@@ -99,6 +99,33 @@ current user can reach.
     oversized frame dropped and the next one served; the server's SID
     is this process's.
 
+### T0134's review, carried to Windows
+
+`ticket/T0134` was merged in after ferrispad-90's review of #272
+(c6e8065). Its fixes reach the pipe too:
+
+- **A deadline per connection.** A synchronous pipe read has no
+  timeout. Each exchange (read, then write the answer) runs on a thread
+  of its own, and the listener waits at most 2 s for its request. A client
+  that stalls or trickles keeps only its own thread until it disconnects.
+  Test: `single_instance_pipe_trickling_client_does_not_hold_the_listener`.
+- **The client's user.** After a connect, `GetNamedPipeClientProcessId`
+  and the client's token user SID must equal ours, or the connection is
+  dropped unanswered. This is the counterpart of the Unix peer-uid check.
+- **Connect errors** use the shared `accept_backoff`: pauses of 100 ms
+  doubling, then the listener stops after five in a row. Before, it
+  stopped after three, with no pause.
+- **`listen`'s liveness probe** (open, then close) is not logged.
+- **From a terminal** (the user's choice for #272): a launch forwards
+  only when stdin is not a terminal (`std::io::IsTerminal`). On Windows,
+  Rust's `is_terminal` sees a console handle and also the MSYS/Cygwin
+  pseudo-terminals of Git Bash (mintty). So git with FerrisPad as
+  `core.editor`, from cmd, PowerShell or Git Bash, keeps a blocking
+  window. A release build is a GUI-subsystem program: what its stdin is
+  when typed in cmd or PowerShell is part of the user's recipe (steps 3
+  and 9). A GUI git client that starts the editor with no console would
+  forward; `--new-window` in its editor setting avoids that.
+
 ### What ran where
 
 - **Linux:**
@@ -112,7 +139,7 @@ current user can reach.
     -- -D warnings`, clean (`T0136.saved/windows-clippy.txt`).
   - A type error planted in `windows_pipe.rs` was reported, so the
     module is really compiled.
-- **Real Windows:** the new CI step. On cf00512 its 9 tests passed
+- **Real Windows:** the new CI step. On cf00512, before the merge, its 9 tests passed
   (`T0136.saved/ci-windows-tests.txt`), the pipe tests among them. A
   test of the flag alone was added afterwards, since `listen`'s probe
   would hide a flag that does nothing.
@@ -155,8 +182,10 @@ with FerrisPad set as the handler of `.txt` files, and three text files
 2. Double-click `b.txt`. Expected: `b.txt` opens as a second tab in the
    same window, which is restored and comes to the front. Before: a
    second window.
-3. In `cmd`, in that folder: `FerrisPad.exe c.txt`. Expected: the
-   command returns at once; `c.txt` is a third tab.
+3. In `cmd`, in that folder: `FerrisPad.exe c.txt`. Record what
+   happens: a third tab in the running window (stdin is not a console
+   for a GUI program started from cmd), or a window of its own (it is).
+   Either is safe; it tells which rule applies to a typed launch.
 4. `FerrisPad.exe --line 2 a.txt`. Expected: the `a.txt` tab is active,
    the cursor on line 2.
 5. `FerrisPad.exe --new-window b.txt`. Expected: a second window. Close
@@ -167,6 +196,14 @@ with FerrisPad set as the handler of `.txt` files, and three text files
    nothing happens.
 8. Close the window, then double-click `b.txt`. Expected: one new
    window (nothing left from the closed instance).
+9. With that window still open, in a git repository, from cmd and then
+   from Git Bash, run git's commit command with FerrisPad as the editor:
+   `git -c core.editor="'C:/path/to/FerrisPad.exe'"` followed by
+   `commit --allow-empty`. Expected: a window of its own with
+   `COMMIT_EDITMSG`, and git waits until it is closed. Write a message,
+   save, close: the commit is made. If git returns at once with
+   "Aborting commit due to empty commit message", the launch was
+   forwarded: report it.
 
 ## Acceptance criteria
 

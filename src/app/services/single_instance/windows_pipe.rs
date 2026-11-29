@@ -39,9 +39,9 @@ use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-    WaitNamedPipeW,
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_WAIT, WaitNamedPipeW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -359,7 +359,21 @@ impl Listener {
     /// `ConnectNamedPipe` between launches. The next pipe instance is
     /// created before a request is read, so launches that arrive together
     /// all find one.
-    pub fn serve<F>(self, mut handle: F) -> std::thread::JoinHandle<()>
+    pub fn serve<F>(self, handle: F) -> std::thread::JoinHandle<()>
+    where
+        F: FnMut(OpenRequest) -> bool + Send + 'static,
+    {
+        self.serve_with(handle, IO_TIMEOUT)
+    }
+
+    /// [`Self::serve`] with a given per-connection deadline (tests use a
+    /// short one).
+    ///
+    /// A synchronous pipe read has no timeout, so each exchange runs on a
+    /// thread of its own, and the listener waits for its request at most
+    /// `deadline`. A client that stalls or trickles keeps only its own
+    /// thread, until it disconnects; the listener goes on to the next.
+    pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> std::thread::JoinHandle<()>
     where
         F: FnMut(OpenRequest) -> bool + Send + 'static,
     {
@@ -369,10 +383,8 @@ impl Listener {
                 descriptor,
                 first,
             } = self;
+            let ours = current_user_sid();
             let mut current = first;
-            // Errors in a row: a failure that repeats at once must not
-            // become a busy loop. The listener stops instead, and later
-            // launches open their own windows.
             let mut failures = 0;
             loop {
                 // SAFETY: `current` is an open pipe instance handle.
@@ -388,23 +400,55 @@ impl Listener {
                 if let Err(e) = connected
                     && e.code() != ERROR_PIPE_CONNECTED.to_hresult()
                 {
-                    eprintln!("[single-instance] connect failed: {e}");
                     failures += 1;
-                    if failures >= 3 {
+                    let Some(pause) = super::accept_backoff(failures) else {
+                        eprintln!("[single-instance] connect keeps failing ({e}): stopped");
                         return;
-                    }
+                    };
+                    std::thread::sleep(pause);
                     continue;
                 }
                 failures = 0;
-                let mut pipe = File::from(pipe);
-                let request = match read_message(&mut pipe) {
-                    Ok(bytes) => decode(&bytes),
-                    Err(e) => {
+
+                // The DACL already keeps other users out; this holds even
+                // if it did not.
+                let mut client_pid = 0u32;
+                // SAFETY: `pipe` is a connected pipe instance; `client_pid`
+                // a valid out pointer.
+                let known = unsafe {
+                    GetNamedPipeClientProcessId(HANDLE(pipe.as_raw_handle()), &mut client_pid)
+                };
+                if known.is_err() || !super::sids_match(ours.clone(), process_user_sid(client_pid))
+                {
+                    eprintln!("[single-instance] refused a connection from another user");
+                    continue;
+                }
+
+                let (request_tx, request_rx) = mpsc::channel();
+                let (answer_tx, answer_rx) = mpsc::channel::<u8>();
+                std::thread::spawn(move || {
+                    let mut pipe = File::from(pipe);
+                    let _ = request_tx.send(read_message(&mut pipe));
+                    if let Ok(answer) = answer_rx.recv() {
+                        // Wait for the client to read the answer before
+                        // the instance closes (FlushFileBuffers).
+                        let _ = pipe.write_all(&[answer]).and_then(|()| pipe.sync_all());
+                    }
+                });
+                let bytes = match request_rx.recv_timeout(deadline) {
+                    Ok(Ok(bytes)) => bytes,
+                    // `listen`'s liveness probe opens and closes.
+                    Ok(Err(e)) if e.kind() == io::ErrorKind::UnexpectedEof => continue,
+                    Ok(Err(e)) => {
                         eprintln!("[single-instance] read failed: {e}");
                         continue;
                     }
+                    Err(_) => {
+                        eprintln!("[single-instance] the connection's deadline passed");
+                        continue;
+                    }
                 };
-                let answer = match request {
+                let answer = match decode(&bytes) {
                     Ok(request) => {
                         if handle(request) {
                             ACCEPTED
@@ -417,9 +461,7 @@ impl Listener {
                         continue;
                     }
                 };
-                // Wait for the client to read the answer before the
-                // instance closes (FlushFileBuffers).
-                let _ = pipe.write_all(&[answer]).and_then(|()| pipe.sync_all());
+                let _ = answer_tx.send(answer);
             }
         })
     }
@@ -495,6 +537,40 @@ mod tests {
         assert!(raw.read_exact(&mut byte).is_err());
         let message = encode(cwd, &files, None, false, None).unwrap();
         assert_eq!(forward(&at, &message), Forward::Sent);
+    }
+
+    /// A client that sends its frame a byte at a time, never finishing,
+    /// does not hold the listener: the next launch is served.
+    #[test]
+    fn single_instance_pipe_trickling_client_does_not_hold_the_listener() {
+        use std::time::Instant;
+        let at = test_endpoint();
+        listen(&at)
+            .unwrap()
+            .serve_with(|_| true, Duration::from_millis(300));
+        let mut trickler = open_pipe(&at).unwrap();
+        // A valid length, then the bytes one at a time.
+        trickler.write_all(&1000u32.to_le_bytes()).unwrap();
+        let trickle = std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(3) {
+                if trickler.write_all(&[1]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let cwd = std::path::Path::new(r"C:\work");
+        let message = encode(cwd, &["a.txt".to_string()], None, false, None).unwrap();
+        let start = Instant::now();
+        assert_eq!(forward(&at, &message), Forward::Sent);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        trickle.join().unwrap();
     }
 
     #[test]
