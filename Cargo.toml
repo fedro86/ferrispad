@@ -63,6 +63,14 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_System_Threading",
+    # The single-instance pipe (T0136): its DACL, the server's user check,
+    # and the foreground hand-over.
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

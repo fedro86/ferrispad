@@ -185,12 +185,37 @@ pub fn endpoint_key(session: Option<&str>) -> String {
     }
 }
 
+/// Whether the running instance's user is ours (T0136): both SIDs known
+/// and equal. An unknown one never matches.
+pub fn sids_match(ours: Option<Vec<u8>>, theirs: Option<Vec<u8>>) -> bool {
+    matches!((ours, theirs), (Some(a), Some(b)) if !a.is_empty() && a == b)
+}
+
+/// What became of a forwarded launch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Forward {
+    /// The running instance took the files: this launch is done.
+    Sent,
+    /// An instance answered but has another session open.
+    Declined,
+    /// Nothing answered, or not an instance of this user: this launch
+    /// opens its own window.
+    NoServer,
+}
+
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+pub use windows_pipe::*;
+
+#[cfg(windows)]
+mod windows_pipe;
 
 #[cfg(unix)]
 mod unix {
-    use super::{ACCEPTED, DECLINED, MAX_MESSAGE_BYTES, OpenRequest, decode, endpoint_key};
+    use super::{
+        ACCEPTED, DECLINED, Forward, MAX_MESSAGE_BYTES, OpenRequest, decode, endpoint_key,
+    };
     use std::io::{self, Read, Write};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -202,6 +227,9 @@ mod unix {
     /// A socket path longer than this does not fit `sockaddr_un` on every
     /// Unix (104 bytes on macOS, 108 on Linux, with the final NUL).
     const MAX_SOCKET_PATH: usize = 100;
+
+    /// Where a launch finds the running instance: a socket path.
+    pub type Endpoint = PathBuf;
 
     /// The directory that holds the sockets: `$XDG_RUNTIME_DIR/ferrispad`,
     /// else `ferrispad/ipc` in the user's cache directory.
@@ -258,17 +286,6 @@ mod unix {
         (path.as_os_str().len() <= MAX_SOCKET_PATH).then_some(path)
     }
 
-    /// What became of a forwarded launch.
-    #[derive(Debug, PartialEq, Eq)]
-    pub enum Forward {
-        /// The running instance took the files: this launch is done.
-        Sent,
-        /// An instance answered but has another session open.
-        Declined,
-        /// Nothing answered: this launch opens its own window.
-        NoServer,
-    }
-
     /// Send a message to the instance listening at `path`.
     pub fn forward(path: &Path, message: &[u8]) -> Forward {
         let Ok(mut stream) = UnixStream::connect(path) else {
@@ -322,12 +339,21 @@ mod unix {
         })
     }
 
-    /// Remove the socket at `path` if it is still the one `identity` names.
-    pub fn remove_endpoint(path: &Path, identity: (u64, u64)) {
-        if let Ok(meta) = std::fs::symlink_metadata(path)
-            && (meta.dev(), meta.ino()) == identity
-        {
-            let _ = std::fs::remove_file(path);
+    /// What to undo at exit: the socket file, if it is still ours.
+    pub struct Cleanup {
+        path: PathBuf,
+        identity: (u64, u64),
+    }
+
+    impl Cleanup {
+        /// Remove the socket if its device and inode are still the ones
+        /// this instance bound: never another instance's.
+        pub fn remove(self) {
+            if let Ok(meta) = std::fs::symlink_metadata(&self.path)
+                && (meta.dev(), meta.ino()) == self.identity
+            {
+                let _ = std::fs::remove_file(&self.path);
+            }
         }
     }
 
@@ -343,9 +369,12 @@ mod unix {
     }
 
     impl Listener {
-        /// The socket's path and identity, for [`remove_endpoint`] at exit.
-        pub fn path_and_identity(&self) -> (PathBuf, (u64, u64)) {
-            (self.path.clone(), self.identity)
+        /// What to undo at exit ([`Cleanup::remove`]).
+        pub fn cleanup(&self) -> Cleanup {
+            Cleanup {
+                path: self.path.clone(),
+                identity: self.identity,
+            }
         }
 
         /// Serve on a thread of its own: each valid request goes to
@@ -389,11 +418,15 @@ mod unix {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn msg(files: &[&str]) -> Vec<u8> {
         let files: Vec<String> = files.iter().map(|s| s.to_string()).collect();
         encode(Path::new("/home/u/work"), &files, Some(5), false, None).expect("encodes")
     }
 
+    // Unix paths: on Windows `/home/u/work` is not absolute. The Windows
+    // pipe's tests join a relative path to `C:\work`.
+    #[cfg(unix)]
     #[test]
     fn single_instance_round_trip_joins_relative_paths() {
         let request = decode(&msg(&["a.txt", "/etc/hosts", "../b.rs"])).unwrap();
@@ -412,6 +445,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn single_instance_rejects_malformed_messages() {
         let good = msg(&["a.txt"]);
@@ -499,6 +533,20 @@ mod tests {
     }
 
     #[test]
+    fn single_instance_sids_match_only_when_both_known_and_equal() {
+        let sid = || Some(vec![1, 5, 0, 0, 0, 0, 0, 5, 21]);
+        assert!(sids_match(sid(), sid()));
+        assert!(!sids_match(sid(), Some(vec![1, 5, 0, 0, 0, 0, 0, 5, 18])));
+        assert!(!sids_match(sid(), None), "the server's user is unknown");
+        assert!(!sids_match(None, sid()), "ours is unknown");
+        assert!(!sids_match(None, None));
+        assert!(
+            !sids_match(Some(vec![]), Some(vec![])),
+            "empty is not a SID"
+        );
+    }
+
+    #[test]
     fn single_instance_endpoint_key_is_per_session() {
         assert_eq!(endpoint_key(None), "main");
         let work = endpoint_key(Some("work"));
@@ -563,8 +611,7 @@ mod tests {
             assert!(path.exists());
             assert_eq!(forward(&path, b"{}"), Forward::NoServer);
             let replaced = listen(&path).expect("a stale socket is replaced");
-            let (p, identity) = replaced.path_and_identity();
-            remove_endpoint(&p, identity);
+            replaced.cleanup().remove();
             assert!(!path.exists());
         }
 

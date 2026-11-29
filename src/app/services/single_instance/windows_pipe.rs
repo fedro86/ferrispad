@@ -1,0 +1,500 @@
+//! The Windows endpoint (T0136): a named pipe only the current user can
+//! open.
+//!
+//! - **The name** carries a hash of the user's SID and the session key, so
+//!   each user and session has its own.
+//! - **The DACL** grants access to the current user's SID alone, and the
+//!   first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a
+//!   second listener on the name fails.
+//! - **Squatting:** pipe names are shared by every user on the machine, so
+//!   another user could create ours first. Before sending anything, the
+//!   client checks that the server process runs as the same user. It opens
+//!   the pipe at the identification level only, so the server can never
+//!   impersonate it.
+//! - **Remote clients** are refused (`PIPE_REJECT_REMOTE_CLIENTS`).
+//! - **Framing:** a message travels as a 4-byte little-endian length, then
+//!   the bytes; the answer is one byte.
+
+use super::{ACCEPTED, DECLINED, Forward, MAX_MESSAGE_BYTES, OpenRequest, decode, endpoint_key};
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{
+    BOOL, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{
+    GetLengthSid, GetTokenInformation, IsValidSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    WaitNamedPipeW,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+use windows::core::{PCWSTR, PWSTR};
+
+/// How long the client waits for a busy pipe and for the answer.
+const IO_TIMEOUT: Duration = Duration::from_secs(2);
+/// A SID is at most 68 bytes; a `TOKEN_USER` with one is well under this.
+const MAX_TOKEN_USER_BYTES: u32 = 1024;
+
+/// Where a launch finds the running instance: a pipe name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    name: String,
+}
+
+impl Endpoint {
+    fn wide(&self) -> Vec<u16> {
+        std::ffi::OsStr::new(&self.name)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+}
+
+/// The current user's SID, as bytes.
+fn current_user_sid() -> Option<Vec<u8>> {
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no
+    // closing and is valid for the whole process.
+    let process = unsafe { GetCurrentProcess() };
+    token_user_sid(process)
+}
+
+/// The user SID of the process `pid` runs as.
+fn process_user_sid(pid: u32) -> Option<Vec<u8>> {
+    // SAFETY: OpenProcess has no memory preconditions; a failure is an Err.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, BOOL(0), pid) }.ok()?;
+    // SAFETY: the handle was just opened and is owned here alone.
+    let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
+    token_user_sid(HANDLE(process.as_raw_handle()))
+}
+
+/// The user SID in a process's token, copied out as bytes.
+fn token_user_sid(process: HANDLE) -> Option<Vec<u8>> {
+    let mut token = HANDLE::default();
+    // SAFETY: `token` is a valid out pointer; a failure is an Err.
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.ok()?;
+    // SAFETY: the token handle was just opened and is owned here alone.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let token = HANDLE(token.as_raw_handle());
+
+    let mut len = 0u32;
+    // SAFETY: a size query: no buffer, `len` receives the needed size.
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut len) };
+    if len == 0 || len > MAX_TOKEN_USER_BYTES {
+        return None;
+    }
+    // u64 elements: the buffer is aligned for TOKEN_USER.
+    let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: the buffer holds at least `len` bytes.
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast::<c_void>()),
+            len,
+            &mut len,
+        )
+    }
+    .ok()?;
+    // SAFETY: GetTokenInformation filled the buffer with a TOKEN_USER,
+    // whose SID points into the same buffer, alive until the copy below.
+    unsafe {
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let sid = user.User.Sid;
+        if !IsValidSid(sid).as_bool() {
+            return None;
+        }
+        let n = GetLengthSid(sid) as usize;
+        Some(std::slice::from_raw_parts(sid.0.cast::<u8>(), n).to_vec())
+    }
+}
+
+/// The current user's SID as a string (`S-1-5-21-…`), for the DACL.
+fn current_user_sid_string() -> Option<String> {
+    let mut sid = current_user_sid()?;
+    let mut text = PWSTR::null();
+    // SAFETY: `sid` holds a valid SID (checked when it was copied); on
+    // success `text` is a LocalAlloc'd, NUL-terminated string freed below.
+    unsafe {
+        ConvertSidToStringSidW(PSID(sid.as_mut_ptr().cast()), &mut text).ok()?;
+        let string = text.to_string().ok();
+        let _ = LocalFree(HLOCAL(text.0.cast()));
+        string
+    }
+}
+
+/// The pipe for a launch's session: `\\.\pipe\ferrispad-<user>-<key>`,
+/// `<user>` a hash of the user's SID. `None` when the SID cannot be read.
+pub fn endpoint(session: Option<&str>) -> Option<Endpoint> {
+    use sha2::{Digest, Sha256};
+    let sid = current_user_sid()?;
+    let digest = Sha256::digest(&sid);
+    let user: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    Some(Endpoint {
+        name: format!(r"\\.\pipe\ferrispad-{user}-{}", endpoint_key(session)),
+    })
+}
+
+/// Open the pipe at the identification level: the server may learn who we
+/// are, never act as us. A busy pipe is waited for, once.
+fn open_pipe(endpoint: &Endpoint) -> io::Result<File> {
+    let open = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION.0)
+            .open(&endpoint.name)
+    };
+    match open() {
+        Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+            let wide = endpoint.wide();
+            // SAFETY: `wide` is a NUL-terminated UTF-16 name.
+            let ready =
+                unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), IO_TIMEOUT.as_millis() as u32) };
+            if ready.as_bool() { open() } else { Err(e) }
+        }
+        other => other,
+    }
+}
+
+/// Send a message to the instance listening on `endpoint`.
+pub fn forward(endpoint: &Endpoint, message: &[u8]) -> Forward {
+    let Ok(pipe) = open_pipe(endpoint) else {
+        return Forward::NoServer;
+    };
+    let mut server_pid = 0u32;
+    // SAFETY: `pipe` is an open pipe handle; `server_pid` a valid out pointer.
+    let known =
+        unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut server_pid) };
+    if known.is_err() || !super::sids_match(current_user_sid(), process_user_sid(server_pid)) {
+        eprintln!("[single-instance] the pipe's server is not this user's: not forwarded");
+        return Forward::NoServer;
+    }
+    // Let the running instance bring its window to the front: Windows
+    // allows that only to the process that has the foreground, or one it
+    // names. Failing only means the window may stay behind.
+    // SAFETY: no memory preconditions.
+    let _ = unsafe { AllowSetForegroundWindow(server_pid) };
+
+    // The exchange runs on a helper thread, so a server that stalls costs
+    // this launch at most IO_TIMEOUT.
+    let message = message.to_vec();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut pipe = pipe;
+        let answer = (|| -> io::Result<u8> {
+            let len = u32::try_from(message.len()).map_err(io::Error::other)?;
+            pipe.write_all(&len.to_le_bytes())?;
+            pipe.write_all(&message)?;
+            let mut byte = [0u8; 1];
+            pipe.read_exact(&mut byte)?;
+            Ok(byte[0])
+        })();
+        let _ = tx.send(answer);
+    });
+    match rx.recv_timeout(IO_TIMEOUT) {
+        Ok(Ok(ACCEPTED)) => Forward::Sent,
+        Ok(Ok(DECLINED)) => Forward::Declined,
+        _ => Forward::NoServer,
+    }
+}
+
+/// A security descriptor from SDDL, freed on drop.
+struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+// SAFETY: the descriptor is an immutable LocalAlloc'd block, only read by
+// CreateNamedPipeW; moving it to the listener thread is sound.
+unsafe impl Send for SecurityDescriptor {}
+
+impl SecurityDescriptor {
+    /// A protected DACL with one entry: full access for the current user.
+    fn current_user_only() -> io::Result<Self> {
+        let sid = current_user_sid_string()
+            .ok_or_else(|| io::Error::other("cannot read the current user's SID"))?;
+        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid})")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `sddl` is NUL-terminated; on success `descriptor` is a
+        // LocalAlloc'd block, freed in Drop.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+        }
+        .map_err(io::Error::other)?;
+        Ok(Self(descriptor))
+    }
+}
+
+impl Drop for SecurityDescriptor {
+    fn drop(&mut self) {
+        // SAFETY: the block came from LocalAlloc and is freed once.
+        unsafe {
+            let _ = LocalFree(HLOCAL(self.0.0));
+        }
+    }
+}
+
+/// One instance of the pipe, created with the current-user DACL. The
+/// first one of a listener also claims the name.
+fn create_instance(
+    endpoint: &Endpoint,
+    descriptor: &SecurityDescriptor,
+    first: bool,
+) -> io::Result<OwnedHandle> {
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0.0,
+        bInheritHandle: BOOL(0),
+    };
+    let mut open_mode = PIPE_ACCESS_DUPLEX;
+    if first {
+        open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    }
+    let wide = endpoint.wide();
+    // SAFETY: `wide` is NUL-terminated; `attributes` and the descriptor it
+    // points to outlive the call.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(wide.as_ptr()),
+            open_mode,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            4096,
+            MAX_MESSAGE_BYTES as u32 + 4,
+            0,
+            Some(&attributes),
+        )
+    };
+    if handle.is_invalid() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a valid handle, just created and owned here alone.
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
+}
+
+/// A claimed pipe name, not yet serving.
+pub struct Listener {
+    endpoint: Endpoint,
+    descriptor: SecurityDescriptor,
+    first: OwnedHandle,
+}
+
+/// Claim the pipe name. Another listener on it, alive or another user's,
+/// keeps it: a pipe that opens is left alone (`AddrInUse`), and
+/// `FILE_FLAG_FIRST_PIPE_INSTANCE` refuses a name that exists. Both, since
+/// Wine does not honour the flag, and a second server on one name would
+/// split the launches between two windows. A crashed instance leaves
+/// nothing behind: its pipe goes with its last handle.
+pub fn listen(endpoint: &Endpoint) -> io::Result<Listener> {
+    if open_pipe(endpoint).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another instance listens on this pipe",
+        ));
+    }
+    let descriptor = SecurityDescriptor::current_user_only()?;
+    let first = create_instance(endpoint, &descriptor, true)?;
+    Ok(Listener {
+        endpoint: endpoint.clone(),
+        descriptor,
+        first,
+    })
+}
+
+/// Nothing to undo at exit: the pipe closes with the process.
+pub struct Cleanup;
+
+impl Cleanup {
+    pub fn remove(self) {}
+}
+
+/// Read one framed message: a length within the bound, then the bytes.
+fn read_message(pipe: &mut File) -> io::Result<Vec<u8>> {
+    let mut len = [0u8; 4];
+    pipe.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_MESSAGE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "message too large",
+        ));
+    }
+    let mut bytes = vec![0u8; len];
+    pipe.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+impl Listener {
+    /// What to undo at exit: nothing on Windows.
+    pub fn cleanup(&self) -> Cleanup {
+        Cleanup
+    }
+
+    /// Serve on a thread of its own: each valid request goes to `handle`,
+    /// whose answer goes back to the sender. The thread blocks in
+    /// `ConnectNamedPipe` between launches. The next pipe instance is
+    /// created before a request is read, so launches that arrive together
+    /// all find one.
+    pub fn serve<F>(self, mut handle: F) -> std::thread::JoinHandle<()>
+    where
+        F: FnMut(OpenRequest) -> bool + Send + 'static,
+    {
+        std::thread::spawn(move || {
+            let Listener {
+                endpoint,
+                descriptor,
+                first,
+            } = self;
+            let mut current = first;
+            // Errors in a row: a failure that repeats at once must not
+            // become a busy loop. The listener stops instead, and later
+            // launches open their own windows.
+            let mut failures = 0;
+            loop {
+                // SAFETY: `current` is an open pipe instance handle.
+                let connected = unsafe { ConnectNamedPipe(HANDLE(current.as_raw_handle()), None) };
+                let next = match create_instance(&endpoint, &descriptor, false) {
+                    Ok(next) => next,
+                    Err(e) => {
+                        eprintln!("[single-instance] no further pipe instance: {e}");
+                        return;
+                    }
+                };
+                let pipe = std::mem::replace(&mut current, next);
+                if let Err(e) = connected
+                    && e.code() != ERROR_PIPE_CONNECTED.to_hresult()
+                {
+                    eprintln!("[single-instance] connect failed: {e}");
+                    failures += 1;
+                    if failures >= 3 {
+                        return;
+                    }
+                    continue;
+                }
+                failures = 0;
+                let mut pipe = File::from(pipe);
+                let request = match read_message(&mut pipe) {
+                    Ok(bytes) => decode(&bytes),
+                    Err(e) => {
+                        eprintln!("[single-instance] read failed: {e}");
+                        continue;
+                    }
+                };
+                let answer = match request {
+                    Ok(request) => {
+                        if handle(request) {
+                            ACCEPTED
+                        } else {
+                            DECLINED
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[single-instance] message dropped: {e}");
+                        continue;
+                    }
+                };
+                // Wait for the client to read the answer before the
+                // instance closes (FlushFileBuffers).
+                let _ = pipe.write_all(&[answer]).and_then(|()| pipe.sync_all());
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::encode;
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A pipe name of this test's own, so tests never meet each other or a
+    /// running FerrisPad.
+    fn test_endpoint() -> Endpoint {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        endpoint(Some(&format!("test-{}-{n}", std::process::id()))).expect("a SID")
+    }
+
+    #[test]
+    fn single_instance_pipe_name_is_per_user_and_session() {
+        let main = endpoint(None).unwrap();
+        assert!(main.name.starts_with(r"\\.\pipe\ferrispad-"), "{main:?}");
+        assert!(main.name.ends_with("-main"), "{main:?}");
+        assert_ne!(main, endpoint(Some("work")).unwrap());
+    }
+
+    #[test]
+    fn single_instance_pipe_second_listener_is_refused() {
+        let at = test_endpoint();
+        let _first = listen(&at).expect("the first listener claims the name");
+        assert!(listen(&at).is_err(), "FILE_FLAG_FIRST_PIPE_INSTANCE");
+    }
+
+    #[test]
+    fn single_instance_pipe_request_reaches_the_handler() {
+        let at = test_endpoint();
+        assert_eq!(forward(&at, b"{}"), Forward::NoServer, "nothing listens");
+        let (tx, rx) = mpsc::channel();
+        listen(&at).unwrap().serve(move |request| {
+            let take = request.session.is_none();
+            tx.send(request).unwrap();
+            take
+        });
+        let cwd = std::path::Path::new(r"C:\work");
+        let files = vec!["a.txt".to_string()];
+        let message = encode(cwd, &files, Some(3), false, None).unwrap();
+        assert_eq!(forward(&at, &message), Forward::Sent);
+        let got = rx.recv().unwrap();
+        assert_eq!(got.files, vec![r"C:\work\a.txt".to_string()]);
+        assert_eq!(got.line, Some(3));
+
+        let message = encode(cwd, &files, None, false, Some("work")).unwrap();
+        assert_eq!(forward(&at, &message), Forward::Declined);
+        rx.recv().unwrap();
+
+        // An oversized frame is dropped without an answer; the listener
+        // serves the next launch.
+        let mut raw = open_pipe(&at).unwrap();
+        raw.write_all(&(MAX_MESSAGE_BYTES as u32 + 1).to_le_bytes())
+            .unwrap();
+        let mut byte = [0u8; 1];
+        assert!(raw.read_exact(&mut byte).is_err());
+        let message = encode(cwd, &files, None, false, None).unwrap();
+        assert_eq!(forward(&at, &message), Forward::Sent);
+    }
+
+    #[test]
+    fn single_instance_pipe_server_is_this_user() {
+        let ours = current_user_sid();
+        assert!(ours.is_some());
+        assert!(super::super::sids_match(
+            ours,
+            process_user_sid(std::process::id())
+        ));
+        assert!(current_user_sid_string().unwrap().starts_with("S-1-"));
+    }
+}

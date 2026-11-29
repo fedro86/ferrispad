@@ -1,0 +1,191 @@
+---
+id: T0136
+title: On Windows, files open in the running window through a per-user named pipe
+status: review
+created: 2026-11-29
+severity: ~
+area: ui
+release: 0.9.11
+depends-on: [T0134]
+issue: 274
+---
+
+## Goal
+
+T0134 makes a second launch forward its files to the running FerrisPad
+on Linux and macOS, through a Unix socket. On Windows each double-click
+still opens a new window, and the reporter of #268 is on Windows. This
+ticket gives Windows the same behaviour, with an endpoint that only the
+current user can reach.
+
+## In scope
+
+- **The endpoint:** a named pipe whose name includes the current user's
+  SID and the session key from T0134. It is created with a DACL that
+  grants access to the current user only, and with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, so that a second listener on the same
+  name fails.
+- **Squatting:** the pipe namespace is shared by all users. Before
+  sending, the client checks the server's identity:
+  `GetNamedPipeServerProcessId`, then that process's token user SID must
+  equal its own. A mismatch means no forwarding and a normal new window.
+- **Waiting costs no CPU:** a blocking `ConnectNamedPipe` thread sends a
+  `Message`, as on Unix. No polling.
+- **Bringing the window to the front:** the client calls
+  `AllowSetForegroundWindow` for the server's process before sending, so
+  the running window may take the foreground.
+- **The same format and checks as T0134:** the message format and its
+  bounds are shared, not copied.
+- The `windows` crate gets the features this needs (Pipes, Security,
+  Authorization, UI_WindowsAndMessaging), nothing else.
+
+## Out of scope
+
+- The setting (T0135) and the macOS document events (T0137).
+- Changes to the installer or to "Open with" registration.
+
+## What was done
+
+- **The branch** is cut from `ticket/T0134`, whose format, CLI rules and
+  main.rs wiring it reuses. It lands after T0134; once #272 merges,
+  `master` is merged into it.
+- **`src/app/services/single_instance/windows_pipe.rs`** (new,
+  `cfg(windows)`), with the same API as the Unix endpoint (`endpoint`,
+  `forward`, `listen`, `Listener::serve`, `Cleanup`), so `main.rs` only
+  widens its `cfg(unix)` to `cfg(any(unix, windows))`:
+  - **The name** is `\\.\pipe\ferrispad-<user>-<key>`: `<user>` is
+    16 hex digits of the SHA-256 of the current user's SID, and `<key>`
+    is T0134's session key.
+  - **The DACL:** the SDDL `D:P(A;;GA;;;<user SID>)`, a protected DACL
+    with one entry, full access for the current user.
+  - **The pipe** is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` on its
+    first instance and `PIPE_REJECT_REMOTE_CLIENTS`, in byte mode.
+  - **Before creating it,** `listen` tries to open the pipe and backs
+    off (`AddrInUse`) if a server answers. This is defence in depth:
+    Wine was seen ignoring `FILE_FLAG_FIRST_PIPE_INSTANCE`, and two
+    servers on one name would split the launches between two windows.
+  - **The client** opens the pipe with `SECURITY_IDENTIFICATION`, so the
+    server can identify it but never impersonate it, and waits once for
+    a busy pipe (`WaitNamedPipeW`, 2 s).
+  - **The server-user check:** the client reads
+    `GetNamedPipeServerProcessId`, then that process's token user SID,
+    which must equal its own (`sids_match`, which fails closed). Then it
+    calls `AllowSetForegroundWindow(server_pid)`.
+  - **Framing:** a 4-byte little-endian length, refused over 64 KiB,
+    then the bytes, then the same `decode` as on Unix. The answer is one
+    byte. The client's exchange runs on a helper thread with a 2 s
+    timeout.
+  - **Waiting costs no CPU:** a thread blocked in `ConnectNamedPipe`.
+    It creates the next instance before reading a request, so launches
+    that arrive together each find one. After 3 connect failures in a
+    row it stops (no busy loop), and later launches open their own
+    windows.
+- **`ui::main_window::bring_to_front`:** `show()`, then on Windows
+  `IsIconic` → `ShowWindow(SW_RESTORE)` and `SetForegroundWindow`.
+  `Message::ShowMainWindow` calls it.
+- **`Cargo.toml`:** the `windows` features `Win32_Security`,
+  `Win32_Security_Authorization`, `Win32_Storage_FileSystem`,
+  `Win32_System_IO`, `Win32_System_Pipes` and
+  `Win32_UI_WindowsAndMessaging`.
+- **CI:** the `windows-build` job runs
+  `cargo test --locked --lib single_instance` after its release build.
+  `--lib` leaves out `tests/` and the doctests; the filter keeps only the
+  single_instance unit tests, none of which builds an FLTK widget.
+- **Tests:**
+  - shared: `sids_match`;
+  - Windows (`windows_pipe::tests`): the pipe name per user and
+    session; a second listener refused; a request taken, declined, an
+    oversized frame dropped and the next one served; the server's SID
+    is this process's.
+
+### What ran where
+
+- **Linux:**
+  - `cargo test single_instance`: 11 tests, green (the Unix endpoint and
+    the shared format);
+  - full gates, green.
+- **The Windows target, compile only:**
+  - The tool: a check crate (`T0136.saved/wincheck`) that holds only the
+    two `single_instance` files and the `bring_to_front` block.
+  - The run: `cargo clippy --target x86_64-pc-windows-gnu --all-targets
+    -- -D warnings`, clean (`T0136.saved/windows-clippy.txt`).
+  - A type error planted in `windows_pipe.rs` was reported, so the
+    module is really compiled.
+- **Real Windows:** the new CI step, on this PR's head.
+- **Wine (one run, 2026-11-29):**
+  - it ran the check crate's tests and showed two things: two
+    Unix-path format tests (now `cfg(unix)`), and Wine ignoring
+    `FILE_FLAG_FIRST_PIPE_INSTANCE`, which led to the `AddrInUse` probe;
+  - that run opened a Wine dialog on the user's desktop, because the
+    real `XDG_RUNTIME_DIR` was kept. The orchestrator stopped it, the
+    prefix is deleted, and Wine is no longer run;
+  - the evidence is CI.
+- **Pending the user, on Windows:** Explorer double-clicks, restoring a
+  minimized window, the foreground hand-over, and idle CPU in Task
+  Manager.
+
+## How to test
+
+### Tests
+
+```bash
+nix develop -c cargo test single_instance          # Linux: 11 tests
+cargo test --locked --lib single_instance          # Windows (CI step)
+```
+
+On Windows, beside the shared ones:
+`single_instance_pipe_name_is_per_user_and_session`,
+`single_instance_pipe_second_listener_is_refused`,
+`single_instance_pipe_request_reaches_the_handler` and
+`single_instance_pipe_server_is_this_user`.
+
+### Manual check (pending the user on Windows)
+
+Use a build of this branch (the CI artifact or `cargo build --release`)
+with FerrisPad set as the handler of `.txt` files, and three text files
+`a.txt`, `b.txt`, `c.txt` in one folder.
+
+1. Double-click `a.txt` in Explorer, then minimize the window.
+   Expected: one FerrisPad window with `a.txt`.
+2. Double-click `b.txt`. Expected: `b.txt` opens as a second tab in the
+   same window, which is restored and comes to the front. Before: a
+   second window.
+3. In `cmd`, in that folder: `FerrisPad.exe c.txt`. Expected: the
+   command returns at once; `c.txt` is a third tab.
+4. `FerrisPad.exe --line 2 a.txt`. Expected: the `a.txt` tab is active,
+   the cursor on line 2.
+5. `FerrisPad.exe --new-window b.txt`. Expected: a second window. Close
+   it.
+6. `FerrisPad.exe --session work c.txt`. Expected: a separate window for
+   session `work`. Close it.
+7. Task Manager → Details → `FerrisPad.exe`: CPU stays at 0 while
+   nothing happens.
+8. Close the window, then double-click `b.txt`. Expected: one new
+   window (nothing left from the closed instance).
+
+## Acceptance criteria
+
+- [ ] A second launch on Windows opens its files in the running window
+      and exits (pending the user).
+- [x] Only the current user can open the pipe (DACL), and a pipe owned
+      by another user is never written to (the CI step runs the tests on
+      real Windows).
+- [x] 0% CPU when idle; no polling (a blocking `ConnectNamedPipe`).
+- [x] `cargo test`, `cargo clippy --all-targets --all-features`, and
+      `cargo fmt --check` all pass with zero warnings (CI Windows build
+      green).
+
+## Affected files
+
+- The T0134 service under `src/app/services/`: a Windows module beside
+  the Unix one.
+- `Cargo.toml`: `windows` features.
+- `src/main.rs`: the Windows path uses the endpoint instead of the cfg
+  fallback.
+
+## Notes
+
+- Part of #268 (split from T0134 by the orchestrator, ferrispad-03).
+- Order: after T0134, before T0135.
+- None of this can run on Linux; the CI Windows build compiles it and
+  the user verifies it on Windows.

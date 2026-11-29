@@ -18,7 +18,7 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::services::editor_context::EditorContextWriter;
 use crate::app::services::session;
 use crate::app::services::shortcut_registry::ShortcutRegistry;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
     UpdateCheckResult, check_for_updates, is_flatpak, should_check_now,
@@ -45,8 +45,8 @@ struct CliArgs {
     session_name: Option<String>,
     list_sessions: bool,
     /// `--new-window`: never hand the files to a running instance (T0134).
-    // Read only where an endpoint exists; Windows gets one in T0136.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    // Read only where an endpoint exists (Unix and Windows).
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     new_window: bool,
 }
 
@@ -157,8 +157,8 @@ fn print_help() {
 /// Forward this launch to the running instance and exit, or return the
 /// endpoint this instance may listen on. `None`: no private endpoint (this
 /// launch then opens its own window and never listens).
-#[cfg(unix)]
-fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
+#[cfg(any(unix, windows))]
+fn single_instance_forward(cli: &CliArgs) -> Option<single_instance::Endpoint> {
     let path = single_instance::endpoint(cli.session_name.as_deref())?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
     // exited before this point: they never forward.
@@ -182,7 +182,7 @@ fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
 /// launch that named a session is taken only while that session is the one
 /// open here. The files then go the way of command-line files, in order,
 /// and the window is shown.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn forwarded_request_handler(
     sender: fltk_app::Sender<Message>,
     session: std::sync::Arc<std::sync::Mutex<String>>,
@@ -263,7 +263,7 @@ fn main() {
 
     // A launch with files hands them to the instance already running for
     // its session, and exits (T0134).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let instance_endpoint = single_instance_forward(&cli_args);
 
     let _ = fltk_app::lock();
@@ -299,7 +299,7 @@ fn main() {
     // (T0134). Only with tabs: without them, opening a file replaces the
     // open document, and a launch must never do that to unsaved work. A
     // launch then opens its own window, as before.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let instance_listener = instance_endpoint
         .filter(|_| tabs_enabled)
         .and_then(|path| single_instance::listen(&path).ok());
@@ -369,14 +369,14 @@ fn main() {
         WindowGeometryTracker::new(settings.window, false, initial_rect);
     ui::main_window::install_geometry_tracking(&mut w.wind, state.window_geometry.clone());
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let instance_socket = instance_listener.map(|listener| {
-        let endpoint = listener.path_and_identity();
+        let cleanup = listener.cleanup();
         listener.serve(forwarded_request_handler(
             sender,
             state.session.shared_name(),
         ));
-        endpoint
+        cleanup
     });
 
     // Bind the initial document's buffer to the editor
@@ -867,9 +867,7 @@ fn main() {
                 }
 
                 Message::ShowMainWindow => {
-                    // Maps a minimized window again and raises it where the
-                    // platform lets an app do so (not on Wayland).
-                    lw.wind.show();
+                    ui::main_window::bring_to_front(&mut lw.wind);
                     dispatch::DispatchResult::Continue
                 }
 
@@ -917,9 +915,9 @@ fn main() {
         );
     }
 
-    #[cfg(unix)]
-    if let Some((path, identity)) = instance_socket {
-        single_instance::remove_endpoint(&path, identity);
+    #[cfg(any(unix, windows))]
+    if let Some(cleanup) = instance_socket {
+        cleanup.remove();
     }
 
     // Clean up MCP port file and editor context file

@@ -117,3 +117,11 @@ jobs:
       # The same build release.yml runs; --locked also fails on Cargo.lock drift.
       - name: cargo build --release
         run: cargo build --release --locked
+
+      # The single-instance pipe (T0136) on a real Windows: its current-user
+      # DACL, FILE_FLAG_FIRST_PIPE_INSTANCE and the server-user check, which
+      # Linux cannot run. `--lib` leaves out tests/ and the doctests; the
+      # filter keeps only the single_instance unit tests, none of which
+      # builds an FLTK widget or opens a window.
+      - name: cargo test single_instance
+        run: cargo test --locked --lib single_instance

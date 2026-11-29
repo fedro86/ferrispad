@@ -174,6 +174,33 @@ pub fn install_geometry_tracking(wind: &mut Window, tracker: Rc<RefCell<WindowGe
     });
 }
 
+/// Show the main window after a later launch forwarded its files here
+/// (T0134, T0136). `show()` maps a minimized window again and raises it on
+/// X11 (a Wayland compositor decides for itself, and may only highlight
+/// it). On Windows it is also restored and given the foreground, which
+/// Windows allows because the launch passed its foreground right on with
+/// `AllowSetForegroundWindow`.
+pub fn bring_to_front(wind: &mut Window) {
+    wind.show();
+    #[cfg(target_os = "windows")]
+    if wind.shown() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        // SAFETY: the window is shown, so its HWND is valid; these calls
+        // take only the handle and report failure in their return value,
+        // which is ignored (the window then stays where it is).
+        unsafe {
+            let hwnd = HWND(wind.raw_handle());
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
 /// Whether FLTK runs its Wayland backend. Exact (asks FLTK), but only valid
 /// once the display is open, i.e. after the first `show()`.
 pub fn using_wayland() -> bool {
