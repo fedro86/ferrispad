@@ -78,6 +78,55 @@ The same channels as T0084. Re-check each one before tagging:
    - the `flatpark` job is skipped;
    - `/releases/latest` still prints `0.9.10`.
 
+## What was done (2026-11-29)
+
+- `CHANGELOG.md` `## [0.9.11-rc.1] - 2026-11-29`. It opens with the same
+  one-line pre-release note as 0.9.10-rc.1. It has these sections:
+  - **Added:** Recent Files (T0116);
+  - **Changed:**
+    - Tab Bar (T0127);
+    - Start Page (T0108);
+    - File Tree (T0104, T0109, T0126);
+    - Large Files (T0095, with the instruction counts T0095 measured:
+      −39 % per key on `min8.js`, −45 % to open `multi8.js`);
+  - **Fixed:**
+    - Unsaved Text With Two Windows (T0101; it says that 0.9.10's known
+      issue is resolved);
+    - Active Tab After Restore (T0128);
+    - Markdown Preview in Flatpak (T0119);
+    - Status Bar Crash (T0124);
+    - Tab Labels (T0112);
+    - Dialog Labels (T0110);
+    - Tab Group Names (T0130).
+- Left out: process, CI, docs and test-only tickets (T0073, T0106, T0111,
+  T0115, T0117, T0118, T0120–T0123, T0125, T0129). The section has no
+  Security heading. A word scan for "security", "finding", "private",
+  "integration", "sandbox", "hardening", "untrusted" and "crafted" finds
+  nothing.
+- The T0130 line was written from its ticket's goal, before T0130's PR
+  existed. It is re-checked against the PR once that lands, and master is
+  merged in then.
+- `scripts/bump-version.sh -y 0.9.11-rc.1`, committed by the script
+  (3d25920): `Cargo.toml` and `scripts/build-releases.sh`. README uses
+  `<version>` placeholders, so the script changes nothing there. A build
+  updated `Cargo.lock`'s `FerrisPad` entry (827e33c).
+- Start page: the six changelog lines are now
+  - "New compact tab bar"
+  - "File → Open Recent"
+  - "Responsive start page"
+  - "Markdown preview in Flatpak"
+  - "Session restore fixes"
+  - "Readable file tree colors"
+  
+  They replace the six 0.9.10 lines; the count stays the same.
+- Seen in the app: `compare.sh` on `start-page.sh`, tag 0.9.10 vs the
+  branch, light and dark, at font 16 and 18
+  (`ferrispad-wt/uitest-T0131/start*`). The page shows `v0.9.11-rc.1`, and
+  every line fits inside the card with room to spare.
+- `awk` extraction (release.yml's) prints the section.
+- Gates green, saved in `ferrispad-wt/T0131.saved/gates-T0131.txt`: lib
+  729 passed (1 ignored), every integration binary ok.
+
 ## Acceptance criteria
 
 - The user approved the CHANGELOG text and the PR.
