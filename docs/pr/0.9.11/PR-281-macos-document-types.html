@@ -87,7 +87,7 @@
   </div>
   <p>T0137 (PR #279) makes the running app open the files macOS sends it. Its review found that the released
   <code>.app</code> never asks macOS for them. ferrispad-03 opened this follow-up as T0139 for 0.9.11, part of #268. It depends
-  on T0137 and is branched from it, so this PR shows T0137's commits until #279 lands. Master is merged in then.</p>
+  on T0137 and was branched from it. #279 is now on master (9a5afd9), and master is merged in.</p>
   <ul>
     <li>one committed template, <code>packaging/macos/Info.plist.in</code>, filled by <code>render-info-plist.sh</code> for <code>release.yml</code> and <code>build-releases.sh</code>;</li>
     <li>one "Text Document" type, rank <code>Alternate</code>, with nine content types and the extensions FerrisPad highlights;</li>
@@ -96,7 +96,7 @@
   <div class="meta">
     <span class="chip"><strong>T0139</strong> in <code>2-review/</code></span>
     <span class="chip"><strong>7</strong> files · +483 / −72</span>
-    <span class="chip warn">depends on #279</span>
+    <span class="chip">after #279 (merged)</span>
     <span class="chip warn">Finder / Dock: pending user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/281">PR #281 on GitHub</a></span>
@@ -109,14 +109,18 @@
   <div class="scroll">
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
-    <tr><td><code class="sha">d1631c2</code> … <code class="sha">9e0d5d5</code></td>
-      <td>T0137's commits (PR #279), the base of this branch. They leave this PR's diff once #279 is on master and master is merged in.</td></tr>
     <tr><td><code class="sha">d594876</code></td>
       <td>The template and its render script, both release paths and the macOS CI lint switched to it, the four
       <code>info_plist</code> tests, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">7daca13</code></td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">178ead9</code></td><td>Merge of master 9a5afd9 (#279, T0137).</td></tr>
+    <tr><td><code class="sha">this commit</code></td><td>Removes the stale <code>2-review/</code> copy of T0137's ticket; this page updated.</td></tr>
   </table>
   </div>
-  <p>The size chip counts this ticket's own changes, from <code>ticket/T0137</code>.</p>
+  <p>The branch started on <code>ticket/T0137</code>. <code class="sha">178ead9</code> merges master 9a5afd9, which holds #279
+  (T0137) squashed, so T0137's commits leave this PR's diff. The conflict was the #279 page, taken from master. The next
+  commit removes the stale <code>2-review/</code> copy of T0137's ticket that the merge left (master moved it to
+  <code>3-done/</code>).</p>
 </section>
 
 <section class="card ticket">
@@ -144,7 +148,7 @@
     <li><code>bash packaging/macos/render-info-plist.sh FerrisPad 1.2.3 /tmp/Info.plist</code>, then read the file
       <span class="expect">the template with FerrisPad and 1.2.3 filled in, nothing else changed.</span></li>
     <li>The PR's "build + clippy + test (macos)" check
-      <span class="expect">its "Info.plist lint" step ends with <code>target/Info.plist: OK</code>.</span></li>
+      <span class="expect">its "Info.plist lint" step ends with <code>target/Info.plist: OK</code> (seen on 7daca13).</span></li>
   </ol>
 </section>
 
@@ -159,7 +163,6 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>#279 (T0137)</strong> lands first; master is merged in here then.</li>
     <li><strong>Making FerrisPad a default app</strong>, an own type declaration, Windows associations and the Linux <code>.desktop</code> <code>MimeType=</code> list are out of this ticket's scope.</li>
   </ul>
 </section>
@@ -195,7 +198,7 @@
 </section>
 
 <footer>
-  Presentation of PR #281 · branch <code>ticket/T0139</code> · commits <code>d594876</code> → <code>d594876</code> (on T0137's <code>9e0d5d5</code>) ·
+  Presentation of PR #281 · branch <code>ticket/T0139</code> · commits <code>d594876</code> → <code>this commit</code> ·
   ticket <code>docs/tickets/2-review/T0139-macos-document-types.md</code> · issue #280.
 </footer>
 </div>
