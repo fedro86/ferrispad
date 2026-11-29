@@ -16,7 +16,7 @@ use super::editor_container::EditorContainer;
 use super::split_panel::SplitPanel;
 use super::start_page::StartPage;
 use super::status_bar::{STATUS_BAR_HEIGHT, STATUS_BAR_MIN_WIDTH, StatusBar};
-use super::tab_bar::{TAB_BAR_HEIGHT, TabBar};
+use super::tab_bar::{TabBar, bar_height};
 use super::terminal_panel::TerminalPanel;
 use super::theme::Themeable;
 use super::toast::Toast;
@@ -347,7 +347,7 @@ pub fn build_main_window(
             editor_col.set_pad(0);
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                editor_col.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                editor_col.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -392,7 +392,7 @@ pub fn build_main_window(
             editor_col.set_pad(0);
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                editor_col.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                editor_col.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -438,7 +438,7 @@ pub fn build_main_window(
             // No tree panel in the row — just tab bar + start page + editor
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                content_row.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                content_row.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -554,7 +554,7 @@ pub mod main_thread_checks {
         w.split_panel.set_tab_mode(true);
         w.split_panel.show_existing();
         let mut parent = w.right_col.clone().unwrap_or_else(|| w.flex.clone());
-        parent.fixed(w.split_panel.widget(), parent.h() - TAB_BAR_HEIGHT);
+        parent.fixed(w.split_panel.widget(), parent.h() - bar_height());
         parent.recalc();
 
         let grid_before = w.terminal_panel.grid_size();
@@ -580,7 +580,7 @@ pub mod main_thread_checks {
                 "terminal grid still {grid_before:?} after the window lost 200 px of height"
             ));
         }
-        let want = parent.h() - TAB_BAR_HEIGHT;
+        let want = parent.h() - bar_height();
         if w.split_panel.widget().h() != want {
             failures.push(format!(
                 "tab-mode split is {} px tall, its parent leaves {want}",

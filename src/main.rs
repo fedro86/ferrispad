@@ -349,6 +349,10 @@ fn main() {
         restore_geometry(settings.window, &screens, TITLE_BAR_ESTIMATE);
 
     // Build UI widgets (tab bar included only when tabs enabled)
+    // The tab bar's text size, before the bar and the layouts that follow
+    // its height are built (T0147).
+    ui::tab_bar::set_text_size(settings.tab_font_size);
+
     let mut w = build_main_window(tabs_enabled, &sender, tree_position, initial_rect);
 
     // Build shortcut registry from settings

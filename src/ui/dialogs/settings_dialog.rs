@@ -821,6 +821,7 @@ pub fn build_settings_dialog(
             window: current.window,
             highlight_current_line: check_current_line.value(),
             open_in_running_window: check_running_window.value(),
+            tab_font_size: current.tab_font_size,
         };
 
         *result_save.borrow_mut() = Some(new_settings);

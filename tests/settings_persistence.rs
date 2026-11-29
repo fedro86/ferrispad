@@ -53,6 +53,7 @@ fn test_settings_roundtrip_all_fields() {
         }),
         highlight_current_line: false,
         open_in_running_window: false,
+        tab_font_size: 15,
     };
 
     let json = serde_json::to_string_pretty(&settings).unwrap();

@@ -32,7 +32,10 @@ use crate::app::plugins::widgets::{
 };
 
 /// Height of the tree panel header: the tab bar's, so the two line up
-const HEADER_HEIGHT: i32 = super::tab_bar::TAB_BAR_HEIGHT;
+/// The header row matches the tab bar beside it, at its live height (T0147).
+fn header_height() -> i32 {
+    super::tab_bar::bar_height()
+}
 
 /// Height of the search bar row
 const SEARCH_HEIGHT: i32 = 24;
@@ -148,7 +151,7 @@ impl TreePanel {
         header_row.fixed(&refresh_btn, 24);
         header_row.fixed(&close_btn, 24);
         header_row.end();
-        container.fixed(&header_row, HEADER_HEIGHT);
+        container.fixed(&header_row, header_height());
 
         // Search row (separate from header, below it)
         let mut search_row = Flex::default().row();
@@ -797,7 +800,7 @@ impl TreePanel {
     /// Get the current panel height for flex layout (bottom position)
     pub fn current_height(&self) -> i32 {
         if self.visible {
-            HEADER_HEIGHT + SEARCH_HEIGHT + DEFAULT_HEIGHT
+            header_height() + SEARCH_HEIGHT + DEFAULT_HEIGHT
         } else {
             0
         }

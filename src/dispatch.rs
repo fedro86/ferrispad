@@ -27,7 +27,7 @@ use crate::ui::dialogs::session_picker::{
 use crate::ui::dialogs::update::check_for_updates_ui;
 use crate::ui::divider::{DockEdge, dragged_size};
 use crate::ui::main_window::LayoutWidgets;
-use crate::ui::tab_bar::TAB_BAR_HEIGHT;
+use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
 
 /// Result from a dispatch handler that may request quit.
@@ -820,7 +820,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
 
             let parent = split_parent!(lw);
             if is_tab_mode {
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
@@ -925,7 +925,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             if lw.split_panel.session_id() == Some(session_id) {
                 lw.split_panel.show_existing();
                 let parent = split_parent!(lw);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
@@ -955,7 +955,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 }
             } else {
                 lw.split_panel.set_tab_mode(true);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
