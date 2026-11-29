@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
@@ -28,6 +29,9 @@ pub struct SessionController {
     current_session_name: String,
     /// What this instance has had in the current session (T0101).
     ownership: session::Ownership,
+    /// A copy of the current session name for another thread, kept in
+    /// step by [`Self::set_session_name`] (T0134): see [`Self::shared_name`].
+    shared_name: Option<Arc<Mutex<String>>>,
 }
 
 impl Default for SessionController {
@@ -37,6 +41,7 @@ impl Default for SessionController {
             session_dirty: false,
             current_session_name: DEFAULT_SESSION_NAME.to_string(),
             ownership: session::Ownership::default(),
+            shared_name: None,
         }
     }
 }
@@ -50,6 +55,16 @@ impl SessionController {
         }
     }
 
+    /// The current session name, shared with another thread and kept up to
+    /// date when the session changes. The single-instance listener reads it
+    /// to take only the launches for the session open here (T0134).
+    pub fn shared_name(&mut self) -> Arc<Mutex<String>> {
+        let name = &self.current_session_name;
+        self.shared_name
+            .get_or_insert_with(|| Arc::new(Mutex::new(name.clone())))
+            .clone()
+    }
+
     /// Get the current session name.
     pub fn current_session_name(&self) -> &str {
         &self.current_session_name
@@ -57,6 +72,11 @@ impl SessionController {
 
     /// Set the current session name.
     pub fn set_session_name(&mut self, name: String) {
+        if let Some(shared) = &self.shared_name
+            && let Ok(mut current) = shared.lock()
+        {
+            current.clone_from(&name);
+        }
         self.current_session_name = name;
         // A different session file: nothing had in it yet (T0101).
         self.ownership = session::Ownership::default();
@@ -539,5 +559,22 @@ pub mod main_thread_checks {
             active_not_kept_last, "b.txt",
             "SavedFiles, the active untitled tab after b.txt"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The single-instance listener's copy of the session name follows a
+    /// switch (T0134).
+    #[test]
+    fn single_instance_shared_name_follows_the_session() {
+        let mut controller = SessionController::with_session_name("work".to_string());
+        let shared = controller.shared_name();
+        assert_eq!(shared.lock().unwrap().as_str(), "work");
+        controller.set_session_name("other".to_string());
+        assert_eq!(shared.lock().unwrap().as_str(), "other");
+        assert!(Arc::ptr_eq(&shared, &controller.shared_name()));
     }
 }

@@ -26,6 +26,9 @@ pub enum Message {
     FileQuit,
     WindowClose,
     WindowFocusGained,
+    /// Show the main window, restoring it if minimized, after a later
+    /// launch forwarded its files here (T0134).
+    ShowMainWindow,
 
     // Tabs
     TabSwitch(DocumentId),

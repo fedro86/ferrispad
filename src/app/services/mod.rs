@@ -23,6 +23,7 @@ pub mod recent_files;
 pub mod scope_atoms;
 pub mod session;
 pub mod shortcut_registry;
+pub mod single_instance;
 pub mod syntax;
 pub mod system_appearance;
 pub mod terminal;
