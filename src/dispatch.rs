@@ -1350,7 +1350,10 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         lw.editor_min_size = None;
         return;
     }
-    if !state.editor.visible() || state.editor.w() <= 0 {
+    // Not before the window exists. A collapsed editor (width <= 0) is
+    // exactly when the minimum is needed, so it does not stop this; the
+    // work-area clamp in `apply_min_size` keeps a stale reading on screen.
+    if !lw.wind.shown() || !state.editor.visible() {
         return;
     }
     let min = crate::ui::main_window::editor_min_size(

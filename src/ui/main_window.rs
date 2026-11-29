@@ -110,10 +110,20 @@ pub fn editor_min_size(
     (content_w + chrome_w, chrome_h + MIN_TEXT_LINES * line_h)
 }
 
-/// Make `min` the window's minimum size, growing the window if it is
-/// smaller. Does nothing when `min` is what `applied` says is already set,
-/// so it can run on every loop iteration (T0143).
+/// `min`, but never larger than the screen's work area `work` (width,
+/// height): a minimum the screen cannot hold would push the window off it.
+pub fn clamp_to_work_area(min: (i32, i32), work: (i32, i32)) -> (i32, i32) {
+    (min.0.min(work.0.max(1)), min.1.min(work.1.max(1)))
+}
+
+/// Make `min` the window's minimum size, clamped to the work area of the
+/// screen the window is on, and grow the window if it is smaller. Does
+/// nothing when that is what `applied` says is already set, so it can run on
+/// every loop iteration (T0143).
 pub fn apply_min_size(wind: &mut Window, applied: &mut Option<(i32, i32)>, min: (i32, i32)) {
+    let screen = fltk::app::screen_num(wind.x() + wind.w() / 2, wind.y() + wind.h() / 2);
+    let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+    let min = clamp_to_work_area(min, (work_w, work_h));
     if *applied == Some(min) {
         return;
     }
@@ -590,40 +600,32 @@ pub mod main_thread_checks {
         let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
         let editor = w.editor_container.editor().clone();
         let text_size = 14;
+        // Lay the window out: until a real resize, Flex has not sized the
+        // editor, and the window minus the editor means nothing.
+        let lay_out = |w: &mut MainWidgets| {
+            w.wind.resize(0, 0, 1201, 800);
+            w.wind.resize(0, 0, 1200, 800);
+        };
+        lay_out(&mut w);
+        let screen = fltk::app::screen_num(0, 0);
+        let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+
+        // The editor alone: squeezed far below its minimum, the window is
+        // grown back, and there the tab bar, the status bar and three lines
+        // fit.
         let alone = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
-
-        // A side panel: the terminal, shown the way `TerminalViewShow` does.
-        #[cfg(unix)]
-        {
-            let request = TerminalViewRequest {
-                title: "t".into(),
-                command: Some("/bin/cat".into()),
-                args: vec![],
-                working_dir: None,
-                persistent: false,
-            };
-            w.terminal_panel.show_request(1, &request);
-            let width = w.terminal_panel.current_width();
-            w.content_row.fixed(w.terminal_panel.widget(), width);
-            w.content_row.recalc();
-        }
-        let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
-        #[cfg(unix)]
         assert!(
-            min.0 >= alone.0 + w.terminal_panel.current_width(),
-            "the minimum {min:?} did not grow by the terminal ({alone:?} without it)"
+            alone.0 <= work_w && alone.1 <= work_h,
+            "the editor's minimum {alone:?} does not fit this {work_w}x{work_h} screen"
         );
-
-        // Squeezed far below it: applying the minimum grows the window back.
-        w.wind.resize(0, 0, 200, 150);
+        w.wind.resize(0, 0, 120, 100);
         let mut applied = None;
-        apply_min_size(&mut w.wind, &mut applied, min);
+        apply_min_size(&mut w.wind, &mut applied, alone);
         assert_eq!(
             (w.wind.w(), w.wind.h()),
-            min,
+            alone,
             "the window is not at its minimum"
         );
-
         let bar = w.tab_bar.as_ref().expect("tabs on");
         assert!(
             bar.widget.w() >= bar.min_width(),
@@ -641,7 +643,60 @@ pub mod main_thread_checks {
             "the editor shows fewer than {MIN_TEXT_LINES} lines: {} px",
             editor.h()
         );
-        w.terminal_panel.close();
+
+        // A side panel: the terminal, shown the way `TerminalViewShow` does.
+        #[cfg(unix)]
+        {
+            lay_out(&mut w);
+            let request = TerminalViewRequest {
+                title: "t".into(),
+                command: Some("/bin/cat".into()),
+                args: vec![],
+                working_dir: None,
+                persistent: false,
+            };
+            w.terminal_panel.show_request(1, &request);
+            let width = w.terminal_panel.current_width();
+            w.content_row.fixed(w.terminal_panel.widget(), width);
+            w.content_row.recalc();
+            lay_out(&mut w);
+            let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+            assert!(
+                min.0 >= alone.0 + width,
+                "the minimum {min:?} did not grow by the terminal ({alone:?} without it)"
+            );
+
+            // Squeezed until the editor collapses (narrower than the
+            // terminal): the minimum read from that layout is the same, and
+            // still grows the window, within the screen's work area.
+            w.wind.resize(0, 0, 300, 200);
+            assert!(
+                editor.w() <= 0,
+                "the editor did not collapse: {} px",
+                editor.w()
+            );
+            let squeezed = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+            assert_eq!(squeezed, min, "the minimum read from a collapsed editor");
+            let want = clamp_to_work_area(min, (work_w, work_h));
+            let mut applied = None;
+            apply_min_size(&mut w.wind, &mut applied, squeezed);
+            assert_eq!(
+                (w.wind.w(), w.wind.h()),
+                (want.0.max(300), want.1.max(200)),
+                "not grown to the minimum {min:?} within the {work_w}x{work_h} work area"
+            );
+            w.terminal_panel.close();
+        }
+
+        // Never past the screen's work area, whatever the minimum.
+        let mut huge = None;
+        apply_min_size(&mut w.wind, &mut huge, (100_000, 100_000));
+        assert!(
+            w.wind.w() <= work_w && w.wind.h() <= work_h,
+            "the window grew to {}x{}, past the {work_w}x{work_h} work area",
+            w.wind.w(),
+            w.wind.h()
+        );
     }
 
     /// T0142: the start page switches between one and two columns while the
@@ -675,6 +730,17 @@ pub mod main_thread_checks {
 
 #[cfg(test)]
 mod tests {
+    use super::clamp_to_work_area;
+
+    /// T0143: the minimum never asks for more than the screen's work area.
+    #[test]
+    fn min_window_is_clamped_to_the_work_area() {
+        assert_eq!(clamp_to_work_area((718, 143), (1920, 1040)), (718, 143));
+        assert_eq!(clamp_to_work_area((2900, 143), (1920, 1040)), (1920, 143));
+        assert_eq!(clamp_to_work_area((300, 5000), (1280, 760)), (300, 760));
+        assert_eq!(clamp_to_work_area((300, 200), (0, 0)), (1, 1));
+    }
+
     use super::*;
 
     #[test]

@@ -95,6 +95,10 @@ const PLUS_LEFT_GAP: i32 = 8;
 const PLUS_FONT_SIZE: i32 = 12;
 
 const SCROLL_ARROW_WIDTH: i32 = 24;
+/// The widest the diff tab gets (T0143). Its title comes from a plugin or an
+/// agent and can be any length; past this it ends in an ellipsis, as a
+/// shrunk tab does.
+const DIFF_TAB_MAX_WIDTH: i32 = 220;
 const SCROLL_ARROW_MARGIN: i32 = 6;
 
 struct TabInfo {
@@ -742,11 +746,11 @@ fn compute_layout(st: &mut TabBarState) {
 
     st.total_items = scrollable_items.len();
 
-    // The diff tab (if present) sits before the + button, at its own width.
-    let diff_tab_width = st
-        .diff_tab
-        .as_ref()
-        .map_or(0, |dt| natural_tab_width(&dt.title, measure));
+    // The diff tab (if present) sits before the + button, at its own width
+    // up to DIFF_TAB_MAX_WIDTH.
+    let diff_tab_width = st.diff_tab.as_ref().map_or(0, |dt| {
+        natural_tab_width(&dt.title, measure).min(DIFF_TAB_MAX_WIDTH)
+    });
     let diff_tab_space = if diff_tab_width > 0 {
         diff_tab_width + TAB_GAP
     } else {
@@ -935,7 +939,7 @@ fn compute_layout(st: &mut TabBarState) {
 pub fn bar_min_width(diff_tab_width: i32) -> i32 {
     let arrow_slot = SCROLL_ARROW_MARGIN + SCROLL_ARROW_WIDTH + SCROLL_ARROW_MARGIN;
     let diff_tab_space = if diff_tab_width > 0 {
-        diff_tab_width + TAB_GAP
+        diff_tab_width.min(DIFF_TAB_MAX_WIDTH) + TAB_GAP
     } else {
         0
     };
@@ -2431,6 +2435,27 @@ mod tests {
         }
         failures.truncate(12);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0143: a diff tab's title can be any length (a plugin or an agent
+    /// sets it); the tab, and the bar's minimum, stop at DIFF_TAB_MAX_WIDTH.
+    #[test]
+    fn min_window_a_long_diff_title_is_capped() {
+        let title = format!("Diff: {}", "very_long_path/".repeat(30));
+        let mut st = state_with_tabs(3);
+        assert!(natural_tab_width(&title, st.measure) > 2000);
+        st.diff_tab = Some(DiffTabInfo {
+            session_id: 1,
+            title,
+            is_active: true,
+        });
+        compute_layout(&mut st);
+        let diff = spans(&st)
+            .into_iter()
+            .find(|(k, _, _)| k == "diff tab")
+            .expect("the diff tab is laid out at 800 px");
+        assert!(diff.2 <= DIFF_TAB_MAX_WIDTH, "diff tab {} px wide", diff.2);
+        assert!(bar_min_width(5000) <= bar_min_width(0) + DIFF_TAB_MAX_WIDTH + TAB_GAP);
     }
 
     /// T0143: at its minimum width the bar shows both arrows, one whole tab

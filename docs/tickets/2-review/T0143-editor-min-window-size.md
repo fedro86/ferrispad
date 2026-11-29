@@ -182,3 +182,38 @@ Build this branch on the Mac (`nix develop -c cargo run`).
 3. Close every tab (the start page), then reopen a file.
    Expected: with the start page, the window keeps the start page's larger
    minimum; with a file open, the editor's smaller one applies again.
+
+## Review fixes (ferrispad-90 on 068206c)
+
+1. **A long diff title.** The diff tab's title comes from a plugin or an
+   agent. At its natural width, "Diff: " plus "very_long_path/" ×30 gave
+   2771 px, so `size_range` and a resize past any screen.
+   - The diff tab is now laid out at most `DIFF_TAB_MAX_WIDTH` (220 px)
+     wide. Its title ends in an ellipsis, as `draw_tab_title` already does
+     for a shrunk tab. `bar_min_width` counts it at that width.
+   - `apply_min_size` clamps the minimum to the work area of the screen the
+     window is on (`screen_num` + `screen_work_area`), through the pure
+     `clamp_to_work_area`.
+   - Tests: `min_window_a_long_diff_title_is_capped` (a 2000+ px title is
+     laid out at most 220 px, and the bar minimum grows by at most that),
+     `min_window_is_clamped_to_the_work_area`, and in the main-thread check
+     a 100 000 × 100 000 minimum never grows the window past the work area.
+   - Mutation (`T0143.saved/red-diff-cap.txt`): without the cap, the diff
+     tab doesn't fit even at 800 px and is left out, and the test fails.
+2. **A collapsed editor.** `sync_min_window_size` returned when the
+   editor's width was ≤ 0, which is exactly when the minimum is needed.
+   With the terminal open at 300×200, the editor is −250 px wide, and the
+   right minimum, (718, 143), was never applied.
+   - The guard is now "the window is not shown yet" (and the editor is not
+     hidden by the start page). The work-area clamp keeps a stale reading
+     on screen.
+   - The main-thread check now lays the window out first; until a real
+     resize, Flex has not sized the editor. It squeezes a terminal layout
+     to 300×200 until the editor collapses, and asserts:
+     - the minimum read there is the same as at full size, (718, 143);
+     - applying it grows the window to that minimum, clamped to the work
+       area (Xvfb's screen is 640×480).
+   - The bars-fit part runs without the terminal, where the minimum fits
+     the test screen.
+3. **Screenshots** reshot on the branch head, with text captions on the
+   page, because the montage labels collide at these narrow widths.
