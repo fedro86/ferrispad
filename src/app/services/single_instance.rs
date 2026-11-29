@@ -155,11 +155,25 @@ pub fn decode(bytes: &[u8]) -> Result<OpenRequest, DecodeError> {
     })
 }
 
+/// How a launch was started, as far as forwarding cares.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Launch {
+    /// `--new`.
+    pub new_tab: bool,
+    /// `--new-window`.
+    pub new_window: bool,
+    /// Standard input is a terminal: typed in a shell, or run as `$EDITOR`
+    /// by `git commit`, `crontab -e`, `sudoedit` (the user's choice for
+    /// the T0134 review). Such a caller waits for the editor to close, so
+    /// the launch keeps a window of its own, as before.
+    pub from_terminal: bool,
+}
+
 /// The files a launch hands to a running instance, or `None` when it opens
-/// its own window: with `--new-window`, or with neither a file nor `--new`.
-/// Folders are left out, as at startup.
-pub fn forwarded_files(files: &[String], new_tab: bool, new_window: bool) -> Option<Vec<String>> {
-    if new_window {
+/// its own window: from a terminal, with `--new-window`, or with neither a
+/// file nor `--new`. Folders are left out, as at startup.
+pub fn forwarded_files(files: &[String], launch: Launch) -> Option<Vec<String>> {
+    if launch.new_window || launch.from_terminal {
         return None;
     }
     let files: Vec<String> = files
@@ -167,7 +181,7 @@ pub fn forwarded_files(files: &[String], new_tab: bool, new_window: bool) -> Opt
         .filter(|f| !Path::new(f).is_dir())
         .cloned()
         .collect();
-    (!files.is_empty() || new_tab).then_some(files)
+    (!files.is_empty() || launch.new_tab).then_some(files)
 }
 
 /// The session a launch names, for the endpoint and the request:
@@ -611,19 +625,41 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_string();
         let files = vec!["a.txt".to_string(), folder];
+        let plain = Launch::default();
         assert_eq!(
-            forwarded_files(&files, false, false),
+            forwarded_files(&files, plain),
             Some(vec!["a.txt".to_string()]),
             "a folder is left out"
         );
-        assert_eq!(forwarded_files(&files, false, true), None, "--new-window");
-        assert_eq!(forwarded_files(&[], false, false), None, "a bare launch");
-        assert_eq!(forwarded_files(&[], true, false), Some(vec![]), "--new");
-        assert_eq!(
-            forwarded_files(&files[1..], false, false),
-            None,
-            "only a folder"
-        );
+        let new_window = Launch {
+            new_window: true,
+            ..plain
+        };
+        assert_eq!(forwarded_files(&files, new_window), None, "--new-window");
+        assert_eq!(forwarded_files(&[], plain), None, "a bare launch");
+        let new_tab = Launch {
+            new_tab: true,
+            ..plain
+        };
+        assert_eq!(forwarded_files(&[], new_tab), Some(vec![]), "--new");
+        assert_eq!(forwarded_files(&files[1..], plain), None, "only a folder");
+    }
+
+    /// A launch from a terminal (a shell, or `$EDITOR` for git) keeps its
+    /// own window, files or not, `--new` or not.
+    #[test]
+    fn single_instance_launch_from_a_terminal_is_not_forwarded() {
+        let terminal = Launch {
+            from_terminal: true,
+            ..Launch::default()
+        };
+        let files = vec!["COMMIT_EDITMSG".to_string()];
+        assert_eq!(forwarded_files(&files, terminal), None);
+        let with_new_tab = Launch {
+            new_tab: true,
+            ..terminal
+        };
+        assert_eq!(forwarded_files(&files, with_new_tab), None);
     }
 
     #[test]

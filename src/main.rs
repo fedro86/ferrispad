@@ -139,9 +139,11 @@ fn print_help() {
              -l, --line <N>       Go to line N after opening (applies to last file)\n    \
              -n, --new            Open a new empty tab\n    \
              -s, --session <NAME> Open a named session (default: \"default\")\n    \
-             --new-window         Open a new window, even if FerrisPad is running:\n                         \
-             for a program that waits for the editor to close, or a\n                         \
-             remote X session\n    \
+             --new-window         Always open a separate window. Without it, files\n                         \
+             launched outside a terminal (from a file manager,\n                         \
+             say) open as tabs in the FerrisPad already running;\n                         \
+             from a terminal, or as a program's $EDITOR, they\n                         \
+             always get a window of their own\n    \
              --list-sessions      List available sessions and exit\n    \
              -v, --version        Print version and exit\n    \
              -h, --help           Print this help and exit\n    \
@@ -165,7 +167,13 @@ fn single_instance_forward(cli: &CliArgs) -> Option<std::path::PathBuf> {
     let path = single_instance::endpoint(session)?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
     // exited before this point: they never forward.
-    if let Some(files) = single_instance::forwarded_files(&cli.files, cli.new_tab, cli.new_window)
+    use std::io::IsTerminal;
+    let launch = single_instance::Launch {
+        new_tab: cli.new_tab,
+        new_window: cli.new_window,
+        from_terminal: std::io::stdin().is_terminal(),
+    };
+    if let Some(files) = single_instance::forwarded_files(&cli.files, launch)
         && let Ok(cwd) = env::current_dir()
         && let Some(message) =
             single_instance::encode(&cwd, &files, cli.goto_line, cli.new_tab, session)
