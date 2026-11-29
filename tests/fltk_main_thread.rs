@@ -22,6 +22,7 @@ mod support;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 
+use ferris_pad::app::controllers::file::main_thread_checks as file;
 use ferris_pad::app::controllers::highlight::main_thread_checks as highlight;
 use ferris_pad::app::controllers::session::main_thread_checks as session;
 use ferris_pad::app::controllers::tabs::main_thread_checks as tabs;
@@ -34,6 +35,34 @@ use ferris_pad::ui::tree_panel::main_thread_checks as tree;
 
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
+    (
+        "tabs_off_dirty_file_new_keeps_the_text",
+        file::tabs_off_dirty_file_new_keeps_the_text,
+    ),
+    (
+        "tabs_off_dirty_open_keeps_the_text",
+        file::tabs_off_dirty_open_keeps_the_text,
+    ),
+    (
+        "tabs_off_dirty_cli_new_file_keeps_the_text",
+        file::tabs_off_dirty_cli_new_file_keeps_the_text,
+    ),
+    (
+        "tabs_off_clean_document_is_replaced_at_once",
+        file::tabs_off_clean_document_is_replaced_at_once,
+    ),
+    (
+        "tabs_off_dirty_file_open_asks_before_the_dialog",
+        file::tabs_off_dirty_file_open_asks_before_the_dialog,
+    ),
+    (
+        "tabs_off_dirty_new_after_consent_empties_it",
+        file::tabs_off_dirty_new_after_consent_empties_it,
+    ),
+    (
+        "tabs_on_dirty_file_new_adds_a_tab",
+        file::tabs_on_dirty_file_new_adds_a_tab,
+    ),
     (
         "child_index_invariant_matches_bundled_fltk",
         scrollbar::child_index_invariant_matches_bundled_fltk,
