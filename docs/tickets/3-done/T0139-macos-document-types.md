@@ -1,7 +1,7 @@
 ---
 id: T0139
 title: The released macOS app declares the file types it opens, from one Info.plist template
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: ~
 area: process
@@ -228,3 +228,16 @@ T0137's open-document handler. As with any app started by Finder, it uses
    - Test: `info_plist_bundle_version_drops_the_build_suffix`.
 5. **Mac recipe:** a new step, Get Info → "Open with" on a `.toml` and on a
    `.ps1`: FerrisPad is listed (the by-extension entry).
+
+## Review
+
+ferrispad-90 approved a6fd5d8 after one round: the extensions in an
+entry of their own (LaunchServices ignores CFBundleTypeExtensions next to
+LSItemContentTypes), the wording, and a numeric CFBundleVersion.
+
+## User verification
+
+The user checked a local `build-releases.sh` build of this branch on
+their Mac (Open With without "All Applications", .toml and .ps1 by
+extension, a Dock drop, existing defaults kept) and approved: "ok 281"
+(2026-11-29).

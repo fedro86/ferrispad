@@ -94,10 +94,10 @@
     <li>a test that renders the template as the scripts do and parses it, and <code>plutil -lint</code> in the macOS CI job on every PR.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0139</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0139</strong> in <code>3-done/</code> · verified by the user</span>
     <span class="chip"><strong>7</strong> files · +585 / −72</span>
     <span class="chip">after #279 (merged)</span>
-    <span class="chip warn">Finder / Dock: pending user</span>
+    <span class="chip green">Finder / Dock: verified by the user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/281">PR #281 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/280">issue #280</a></span>
@@ -117,7 +117,8 @@
     <tr><td><code class="sha">acce0a9</code></td><td>Removes the stale <code>2-review/</code> copy of T0137's ticket; this page updated.</td></tr>
     <tr><td><code class="sha">58aebef</code></td><td>Review fixes (ferrispad-90 on acce0a9): the extensions in an entry of their own, a test that forbids mixing,
       a numeric <code>CFBundleVersion</code>, the wording, and a Mac step for <code>.toml</code> and <code>.ps1</code>.</td></tr>
-    <tr><td><code class="sha">this commit</code></td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">a6fd5d8</code></td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">(3-done)</code></td><td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval and the user's Mac check ("ok 281").</td></tr>
   </table>
   </div>
   <p>The branch started on <code>ticket/T0137</code>. <code class="sha">178ead9</code> merges master 9a5afd9, which holds #279
@@ -139,7 +140,7 @@
     <li><strong>What the UTIs reach:</strong> <code>public.text</code> also covers RTF and HTML. FerrisPad offers to open them, and shows their raw markup. UTF-16 text is refused by FerrisPad's UTF-8 open, as it already is today.</li>
     <li><strong>Checked without a tag:</strong> the macOS CI job (<code>macos-gates.yml</code>, on every PR to master) renders the template and runs <code>plutil -lint</code>. <code>release.yml</code> runs the same lint on the real bundle.</li>
   </ul>
-  <p>No visible change in FerrisPad: this is the app bundle's metadata, read by Finder and the Dock. Pending user on macOS: the recipe below.</p>
+  <p>No visible change in FerrisPad: this is the app bundle's metadata, read by Finder and the Dock. Verified by the user on macOS ("ok 281") with a local build of this branch.</p>
   <div class="why"><strong>Why <code>Alternate</code>.</strong> The ticket keeps the user's defaults. A <code>.txt</code> that opens in TextEdit
   keeps opening there: FerrisPad never takes a type's default from another app. It is offered next to it, and is used where the user picks it.</div>
   <div class="bad"><strong class="tag">Red first.</strong> Before the template existed, <code>cargo test --test info_plist</code> failed in all four
@@ -205,8 +206,8 @@
 </section>
 
 <footer>
-  Presentation of PR #281 · branch <code>ticket/T0139</code> · commits <code>d594876</code> → <code>this commit</code> ·
-  ticket <code>docs/tickets/2-review/T0139-macos-document-types.md</code> · issue #280.
+  Presentation of PR #281 · branch <code>ticket/T0139</code> · commits <code>d594876</code> → <code>a6fd5d8</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0139-macos-document-types.md</code> · issue #280.
 </footer>
 </div>
 </body>
