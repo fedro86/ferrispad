@@ -87,6 +87,11 @@ current user can reach.
   `Win32_Security_Authorization`, `Win32_Storage_FileSystem`,
   `Win32_System_IO`, `Win32_System_Pipes` and
   `Win32_UI_WindowsAndMessaging`.
+- **CI artifact:** the `windows-build` job uploads its
+  `target/release/FerrisPad.exe` as `FerrisPad-windows-x64-<short sha of
+  the head>` (`actions/upload-artifact@v7`, kept 3 days), so the user can
+  test a pull request on Windows without a toolchain (the orchestrator's
+  request; it was planned for T0141).
 - **CI:** the `windows-build` job runs
   `cargo test --locked --lib single_instance` after its release build.
   `--lib` leaves out `tests/` and the doctests; the filter keeps only the
@@ -190,8 +195,11 @@ On Windows, beside the shared ones:
 
 ### Manual check (pending the user on Windows)
 
-Use a **release** build of this branch (`cargo build --release`): a debug
-build is a console program, so the terminal rule behaves differently
+Use the **release** build from this PR's latest CI run: on GitHub, the PR
+→ Checks → `build (windows x64)` → Artifacts →
+`FerrisPad-windows-x64-<short sha>` (kept 3 days). Unzip it and use that
+`FerrisPad.exe`; no Rust or MSVC toolchain is needed. A debug build would
+not do: it is a console program, so the terminal rule behaves differently
 there. Set FerrisPad as the handler of `.txt` files, and put three text
 files `a.txt`, `b.txt`, `c.txt` in one folder.
 

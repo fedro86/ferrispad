@@ -89,7 +89,7 @@
   <div class="followup"><strong>Built on #272.</strong> The branch was cut from <code>ticket/T0134</code>. #272 is on master since <code class="sha">50a9fed</code>, merged in here (no rebase), so the diff is T0136's alone.</div>
   <div class="meta">
     <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +1052 / −50</span>
+    <span class="chip"><strong>7</strong> files · +1079 / −50</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/276">PR #276 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/274">issue #274</a></span>
@@ -119,8 +119,10 @@
       <td>ferrispad-90's notes after the approval: the silent client, the next-instance back-off, the aligned SID, the CI step's timeout; the recipe asks for a release build.</td></tr>
     <tr><td><code class="sha">0eac117</code></td>
       <td>Merge of <code>master</code>, where #272 landed as <code class="sha">50a9fed</code>.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">f998a08</code></td>
       <td>Docs only: this page, updated.</td></tr>
+    <tr><td>this commit</td>
+      <td>The orchestrator's request: CI uploads the Windows release build as an artifact, and the recipe uses it.</td></tr>
   </table>
   </div>
 </section>
@@ -208,13 +210,13 @@
   <ul>
     <li><strong>CHANGELOG (Added),</strong> with T0134's entry: opening a file while FerrisPad runs adds it as a tab to the running window, now on Windows too (#268).</li>
     <li>Settings, session files, plugins and custom themes are unchanged. Nothing is written to disk: the pipe lives only while FerrisPad runs.</li>
-    <li>CI: the <code>windows-build</code> job also runs the <code>single_instance</code> unit tests.</li>
+    <li>CI: the <code>windows-build</code> job also runs the <code>single_instance</code> unit tests, and uploads its release <code>FerrisPad.exe</code> as an artifact, <code>FerrisPad-windows-x64-&lt;short sha&gt;</code>, kept 3 days.</li>
   </ul>
 </section>
 
 <section class="card">
   <h2>End-to-end verification (Windows)</h2>
-  <p>Pending the user: nothing below could run here. Use a <strong>release</strong> build of this branch (<code>cargo build --release</code> on Windows): a debug build is a console program, so the terminal rule behaves differently there. Set FerrisPad as the handler of <code>.txt</code> files. Use a fresh folder with three text files, <code>a.txt</code>, <code>b.txt</code> and <code>c.txt</code>, a few lines each.</p>
+  <p>Pending the user: nothing below could run here. Use the <strong>release</strong> build from this PR's latest CI run: on GitHub, PR #276 → Checks → <code>build (windows x64)</code> → Artifacts → <code>FerrisPad-windows-x64-&lt;short sha&gt;</code> (kept 3 days). Unzip it and use that <code>FerrisPad.exe</code>; no Rust or MSVC toolchain is needed. A debug build would not do: it is a console program, so the terminal rule behaves differently there. Set FerrisPad as the handler of <code>.txt</code> files. Use a fresh folder with three text files, <code>a.txt</code>, <code>b.txt</code> and <code>c.txt</code>, a few lines each.</p>
   <h3>Starting state</h3>
   <ol class="steps">
     <li>Close every FerrisPad window. Task Manager → Details: no <code>FerrisPad.exe</code>.
