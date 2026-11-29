@@ -3,6 +3,7 @@ mod highlighter;
 pub mod style_map;
 
 use crate::ui::color::fltk_rgb;
+use std::cell::OnceCell;
 use std::path::Path;
 
 use fltk::enums::Font;
@@ -28,7 +29,15 @@ const CHUNK_SIZE: usize = 2000;
 /// by [`is_long_line`] do not count.
 pub const CHUNK_BYTES: usize = 64 * 1024;
 
-const TOML_SYNTAX: &str = include_str!("../../../../assets/syntaxes/TOML.sublime-syntax");
+/// Syntaxes that `syntect`'s defaults (Sublime Text's default packages)
+/// lack, bundled as source and built into one small set of their own, only
+/// when a lookup misses the defaults (T0132). Each one must have a name and
+/// extensions of its own: the defaults are looked up first.
+/// PowerShell's provenance and license: `assets/syntaxes/PowerShell.LICENSE.txt`.
+const EXTRA_SYNTAXES: &[&str] = &[
+    include_str!("../../../../assets/syntaxes/TOML.sublime-syntax"),
+    include_str!("../../../../assets/syntaxes/PowerShell.sublime-syntax"),
+];
 
 struct ChunkedState {
     doc_id: DocumentId,
@@ -53,50 +62,58 @@ pub struct ChunkOutput {
 /// Lazily-loaded syntect internals. None until first highlight request.
 struct SyntaxHighlighterInner {
     syntax_set: SyntaxSet,
-    toml_syntax_set: SyntaxSet,
+    /// [`EXTRA_SYNTAXES`], built on the first lookup the defaults miss.
+    extra_syntax_set: OnceCell<SyntaxSet>,
     theme_set: ThemeSet,
     chunked: Option<ChunkedState>,
 }
 
 impl SyntaxHighlighterInner {
-    /// Find a syntax by name across both sets (TOML first, then defaults).
+    /// The extra set, built the first time it is needed.
+    fn extras(&self) -> &SyntaxSet {
+        self.extra_syntax_set.get_or_init(build_extra_syntax_set)
+    }
+
+    /// Find a syntax by name across both sets (defaults first, then extras).
     fn find_syntax_by_name(&self, name: &str) -> Option<&SyntaxReference> {
-        self.toml_syntax_set
+        self.syntax_set
             .find_syntax_by_name(name)
-            .or_else(|| self.syntax_set.find_syntax_by_name(name))
+            .or_else(|| self.extras().find_syntax_by_name(name))
     }
 
     /// Find a syntax by file extension across both sets.
     fn find_syntax_by_extension(&self, ext: &str) -> Option<&SyntaxReference> {
-        self.toml_syntax_set
+        self.syntax_set
             .find_syntax_by_extension(ext)
-            .or_else(|| self.syntax_set.find_syntax_by_extension(ext))
+            .or_else(|| self.extras().find_syntax_by_extension(ext))
     }
 
     /// Get the SyntaxSet that owns a given syntax (needed for parse_line).
     fn syntax_set_for(&self, syntax_name: &str) -> &SyntaxSet {
-        if self
-            .toml_syntax_set
-            .find_syntax_by_name(syntax_name)
-            .is_some()
-        {
-            &self.toml_syntax_set
-        } else {
+        if self.syntax_set.find_syntax_by_name(syntax_name).is_some() {
             &self.syntax_set
+        } else {
+            self.extras()
         }
     }
+}
+
+/// A tiny separate set with only [`EXTRA_SYNTAXES`]: building it compiles
+/// none of the defaults again. A source that fails to load is left out, and
+/// a test checks that none does.
+fn build_extra_syntax_set() -> SyntaxSet {
+    let mut builder = SyntaxSetBuilder::new();
+    for source in EXTRA_SYNTAXES {
+        if let Ok(definition) = SyntaxDefinition::load_from_str(source, true, None) {
+            builder.add(definition);
+        }
+    }
+    builder.build()
 }
 
 fn init_inner(custom_themes: &[(String, Theme)]) -> SyntaxHighlighterInner {
     // Load pre-compiled defaults AS-IS (no builder conversion = no regex recompilation)
     let syntax_set = SyntaxSet::load_defaults_newlines();
-
-    // Build a tiny separate set with ONLY the TOML syntax
-    let mut toml_builder = SyntaxSetBuilder::new();
-    if let Ok(toml_def) = SyntaxDefinition::load_from_str(TOML_SYNTAX, true, None) {
-        toml_builder.add(toml_def);
-    }
-    let toml_syntax_set = toml_builder.build();
 
     let mut theme_set = ThemeSet::load_defaults();
     for (key, theme) in custom_themes {
@@ -105,7 +122,7 @@ fn init_inner(custom_themes: &[(String, Theme)]) -> SyntaxHighlighterInner {
 
     SyntaxHighlighterInner {
         syntax_set,
-        toml_syntax_set,
+        extra_syntax_set: OnceCell::new(),
         theme_set,
         chunked: None,
     }
@@ -843,12 +860,23 @@ mod tests {
         styles: &mut String,
         checkpoints: &mut SparseCheckpoints,
     ) -> (usize, usize) {
-        let first = h.highlight_incremental(text, 0, checkpoints, "JavaScript", 0);
+        edit_and_continue_in(h, text, styles, checkpoints, "JavaScript")
+    }
+
+    /// [`edit_and_continue`] for a given syntax.
+    fn edit_and_continue_in(
+        h: &mut SyntaxHighlighter,
+        text: &str,
+        styles: &mut String,
+        checkpoints: &mut SparseCheckpoints,
+        syntax: &str,
+    ) -> (usize, usize) {
+        let first = h.highlight_incremental(text, 0, checkpoints, syntax, 0);
         apply_result(styles, &first);
         let sync_bytes = first.style_chars.len();
         let (mut resume, mut steps) = (first.resume, 1);
         while let Some(point) = resume {
-            let next = h.highlight_resume(text, point, checkpoints, "JavaScript");
+            let next = h.highlight_resume(text, point, checkpoints, syntax);
             apply_result(styles, &next);
             resume = next.resume;
             steps += 1;
@@ -939,5 +967,114 @@ mod tests {
             "stopped early: {sync_bytes} bytes"
         );
         assert_eq!(styles, h.highlight_full(&closed, "JavaScript").style_string);
+    }
+
+    // --- T0132: PowerShell scripts are highlighted (GitHub #269) ---
+
+    /// A comment, variables, a cmdlet pipeline, both string kinds and a
+    /// here-string.
+    const PS_SAMPLE: &str = "# Remove old logs\n\
+        $path = \"C:\\logs\\$env:USERNAME\"\n\
+        Get-ChildItem -Path $path -Filter '*.log' | Remove-Item -Force\n\
+        $body = @\"\n\
+        Hello $name\n\
+        \"@\n";
+
+    #[test]
+    fn powershell_extensions_are_detected() {
+        let mut h = js();
+        for path in ["deploy.ps1", "Tools.psm1", "Tools.psd1"] {
+            assert_eq!(
+                h.detect_syntax(path).as_deref(),
+                Some("PowerShell"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn powershell_sample_is_highlighted() {
+        let mut h = js();
+        let full = h.highlight_full(PS_SAMPLE, "PowerShell").style_string;
+        assert!(
+            distinct_styles(&full) >= 4,
+            "only {} styles: {full:?}",
+            distinct_styles(&full)
+        );
+        let (chunked, _) = chunked_styles(&mut h, PS_SAMPLE, "PowerShell");
+        assert_eq!(chunked, full, "the chunked path agrees");
+
+        // The highlighter drops a line's parse error silently: check that
+        // there is none.
+        let set = build_extra_syntax_set();
+        let syntax = set.find_syntax_by_name("PowerShell").expect("loaded");
+        let mut state = ParseState::new(syntax);
+        for line in LinesWithEndings::new(PS_SAMPLE) {
+            if let Err(e) = state.parse_line(line, &set) {
+                panic!("{line:?}: {e}");
+            }
+        }
+    }
+
+    /// The incremental and resume paths find PowerShell's own set too: a
+    /// text past the budget, highlighted from no checkpoint, pauses and
+    /// continues to exactly the full highlight.
+    #[test]
+    fn powershell_incremental_and_resume_match_full() {
+        let mut text = String::new();
+        while text.len() <= 2 * INCREMENTAL_BUDGET {
+            text.push_str(PS_SAMPLE);
+        }
+        let mut h = js();
+        let full = h.highlight_full(&text, "PowerShell").style_string;
+        let mut styles = make_default_style(&text);
+        let mut checkpoints = SparseCheckpoints::new();
+        let (sync_bytes, steps) =
+            edit_and_continue_in(&mut h, &text, &mut styles, &mut checkpoints, "PowerShell");
+        assert!(steps > 1, "no pause: {steps} step, {sync_bytes} bytes");
+        assert_eq!(styles, full);
+    }
+
+    #[test]
+    fn every_extra_syntax_loads_and_links() {
+        let set = build_extra_syntax_set();
+        let names: Vec<&str> = set.syntaxes().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names.len(),
+            EXTRA_SYNTAXES.len(),
+            "a source failed to load: {names:?}"
+        );
+        assert!(
+            names.contains(&"TOML") && names.contains(&"PowerShell"),
+            "{names:?}"
+        );
+        let unlinked = set.find_unlinked_contexts();
+        assert!(unlinked.is_empty(), "unresolved references: {unlinked:?}");
+
+        // The defaults are looked up first: an extra syntax whose name or
+        // extension they also claim would never be reached.
+        let defaults = SyntaxSet::load_defaults_newlines();
+        for syntax in set.syntaxes() {
+            assert!(
+                defaults.find_syntax_by_name(&syntax.name).is_none(),
+                "{} is a default",
+                syntax.name
+            );
+            for ext in &syntax.file_extensions {
+                let owner = defaults.find_syntax_by_extension(ext);
+                assert!(owner.is_none(), "{ext} is {:?}'s", owner.map(|s| &s.name));
+            }
+        }
+    }
+
+    #[test]
+    fn extra_syntaxes_are_built_only_when_the_defaults_miss() {
+        let mut h = js();
+        assert_eq!(h.detect_syntax("main.rs").as_deref(), Some("Rust"));
+        let built =
+            |h: &SyntaxHighlighter| h.inner.as_ref().unwrap().extra_syntax_set.get().is_some();
+        assert!(!built(&h), "a default syntax builds no extras");
+        assert_eq!(h.detect_syntax("Cargo.toml").as_deref(), Some("TOML"));
+        assert!(built(&h));
     }
 }
