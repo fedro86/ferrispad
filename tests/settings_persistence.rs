@@ -52,6 +52,7 @@ fn test_settings_roundtrip_all_fields() {
             maximized: true,
         }),
         highlight_current_line: false,
+        open_in_running_window: false,
         // Never written: it describes this run's read, not a setting.
         file_state: FileState::Ok,
     };
@@ -248,6 +249,23 @@ fn test_current_line_default_on() {
     let json = serde_json::to_string(&off).unwrap();
     let loaded: AppSettings = serde_json::from_str(&json).unwrap();
     assert!(!loaded.highlight_current_line);
+}
+
+#[test]
+fn test_open_in_running_window_default_on() {
+    // An old settings.json without the field: on (T0135).
+    let old: AppSettings = serde_json::from_str(r#"{ "font_size": 14 }"#).unwrap();
+    assert!(old.open_in_running_window);
+    assert!(AppSettings::default().open_in_running_window);
+
+    // An explicit false roundtrips.
+    let off = AppSettings {
+        open_in_running_window: false,
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&off).unwrap();
+    let loaded: AppSettings = serde_json::from_str(&json).unwrap();
+    assert!(!loaded.open_in_running_window);
 }
 
 // ---------------------------------------------------------------------------

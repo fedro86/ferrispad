@@ -463,6 +463,11 @@ pub struct AppSettings {
     /// for an older settings.json without the field.
     pub highlight_current_line: bool,
 
+    /// Files launched from outside a terminal open as tabs in the FerrisPad
+    /// already running (T0134). Off: every launch opens its own window and
+    /// no instance listens for others (T0135). On by default, also for an
+    /// older settings.json without the field.
+    pub open_in_running_window: bool,
     /// How this run read `settings.json` (T0144), which decides what may
     /// write it back. Never written to the file.
     #[serde(skip)]
@@ -662,6 +667,7 @@ impl Default for AppSettings {
             max_editable_size_mb: default_max_editable_size_mb(),
             window: None,
             highlight_current_line: true,
+            open_in_running_window: true,
             file_state: FileState::Ok,
         }
     }

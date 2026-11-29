@@ -1340,6 +1340,31 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
 // Start Page sync
 // ---------------------------------------------------------------------------
 
+/// Keep the window at least the editor's minimum size while the editor
+/// shows (T0143): the tab bar, one tab, the status bar and a few lines, plus
+/// the side panels. The start page sets its own, larger minimum while it
+/// shows. Cheap: recomputes from the layout, and calls `size_range` only when
+/// the minimum changed.
+pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    if lw.start_page.visible() {
+        lw.editor_min_size = None;
+        return;
+    }
+    // Not before the window exists. A collapsed editor (width <= 0) is
+    // exactly when the minimum is needed, so it does not stop this; the
+    // work-area clamp in `apply_min_size` keeps a stale reading on screen.
+    if !lw.wind.shown() || !state.editor.visible() {
+        return;
+    }
+    let min = crate::ui::main_window::editor_min_size(
+        &lw.wind,
+        &state.editor,
+        state.tab_bar.as_ref(),
+        state.editor.text_size(),
+    );
+    crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
+}
+
 /// Show or hide the start page based on whether any tabs are open.
 /// Called after every dispatched message in the main loop.
 ///
