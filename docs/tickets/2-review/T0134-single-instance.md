@@ -258,6 +258,9 @@ nix develop -c cargo test single_instance
    listen.
 9. The idle CPU of the running instance stays at 0% (`top`) with the
    endpoint open.
+10. On a Mac: start FerrisPad, minimize it to the Dock, then double-click
+    a text file associated with FerrisPad in Finder. Expected: the file
+    opens as a tab, and the window comes back from the Dock.
 
 ## Acceptance criteria
 
@@ -289,6 +292,21 @@ nix develop -c cargo test single_instance
   T0136 (Windows), T0135 (setting), T0137 (macOS Finder), in that order.
 - Default on is the user's call at review time. It matches Notepad++ and
   the request; `--new-window` restores today's behaviour per launch.
+- **Tabs off, since T0138.** With tabs off, New and Open now ask before
+  discarding unsaved changes (T0138, on master since 24ac4cf). This
+  ticket still keeps an instance with tabs off from listening: the
+  prompt would come up in a window the user may not be looking at, which
+  is worse than a second window (the orchestrator's call). Revisiting
+  the rule is a possible follow-up.
+- **T0137's follow-up.** T0137 (macOS Finder opens, 9a5afd9) left one:
+  an open-document event did not bring back a minimized window.
+  `open_document_event` now queues `Message::ShowMainWindow` after the
+  open, inside its existing `catch_unwind`. The two paths do not clash
+  in `main.rs`: forwarding runs before FLTK starts, and a process that
+  forwards exits there. A Finder launch has no file in `argv`, so it
+  never forwards; it registers the open-document handler once the
+  channel exists, as before. Pending the user on a Mac (step 10 of the
+  manual check).
 - **A rare race on a stale socket.** Two launches start at the same
   moment after an instance crashed. Both find the stale socket, both
   remove it and bind, and the second removal can take the first's fresh

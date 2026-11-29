@@ -10,7 +10,8 @@
 //! off, the unsaved-changes prompt once T0138 lands). Nothing here drops
 //! duplicates: opening a file that is already open switches to its tab
 //! (`open_file`), so a file from both `argv` and an event, or opened twice,
-//! never makes a second tab.
+//! never makes a second tab. The window is then shown, restored if it was
+//! minimized (`Message::ShowMainWindow`, T0134).
 
 /// How long after an open-document event its file is opened. At launch, the
 /// session restore and the `argv` files are queued with delays from 0 to
@@ -72,11 +73,17 @@ fn open_document_event(raw: *const std::os::raw::c_char) {
     // copied before the call returns.
     let bytes = unsafe { std::ffi::CStr::from_ptr(raw) }.to_bytes();
     match open_document_path(bytes) {
-        Some(path) => defer_send(
-            fltk::app::Sender::<Message>::get(),
-            OPEN_DOCUMENT_DELAY,
-            Message::DeferredOpenCliFile(path),
-        ),
+        Some(path) => {
+            let sender = fltk::app::Sender::<Message>::get();
+            defer_send(
+                sender,
+                OPEN_DOCUMENT_DELAY,
+                Message::DeferredOpenCliFile(path),
+            );
+            // A file opened from Finder brings a minimized window back, as
+            // a launch forwarded to the running window does (T0134).
+            defer_send(sender, OPEN_DOCUMENT_DELAY, Message::ShowMainWindow);
+        }
         None => eprintln!("[open-document] ignored a path that is not absolute UTF-8"),
     }
 }
