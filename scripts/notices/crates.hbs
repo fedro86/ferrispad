@@ -1,0 +1,19 @@
+{{#each crates}}{{#if (ne package.name "FerrisPad")}}
+## {{{package.name}}} {{{package.version}}}
+
+License: {{{license}}}{{#if package.repository}}. Source: {{{package.repository}}}{{/if}}
+{{/if}}{{/each}}
+# License texts of the Rust crates
+
+Each text below is quoted from the crates' own files, once for all the
+crates that ship it word for word.
+{{#each licenses}}
+
+### {{{name}}} ({{{id}}}), text {{@index}}
+
+Used by: {{#each used_by}}{{{crate.name}}} {{{crate.version}}}{{#unless @last}}, {{/unless}}{{/each}}
+
+@@TEXT-BEGIN@@
+{{{text}}}
+@@TEXT-END@@
+{{/each}}

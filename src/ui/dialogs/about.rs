@@ -8,11 +8,17 @@ use fltk::{
 };
 
 use super::DialogTheme;
+use super::licenses::{LICENSES_TITLE, show_licenses_dialog};
+
+/// The narrowest an About button gets, however short its label.
+const BUTTON_MIN_WIDTH: i32 = 100;
 
 /// The About dialog's window and widgets, built but not shown (a seam for
 /// the layout tests).
 pub struct AboutUi {
     pub dialog: Window,
+    /// Opens the third-party license notices (T0133).
+    pub licenses_btn: fltk::button::Button,
     pub close_btn: fltk::button::Button,
 }
 
@@ -88,14 +94,36 @@ pub fn build_about_dialog(theme: &DialogTheme, theme_bg: (u8, u8, u8)) -> AboutU
     info_frame.set_color(dialog_bg);
     flex.fixed(&info_frame, 120);
 
-    // Close button
+    // Third-party licenses and Close, side by side and centered (T0133).
+    let label_w = |label: &str| {
+        super::max_label_width(&[label], fltk::app::font_size()).max(BUTTON_MIN_WIDTH)
+    };
+    let licenses_w = label_w(LICENSES_TITLE);
+    let close_w = label_w("Close");
+    let mut button_row = Flex::default();
+    button_row.set_type(fltk::group::FlexType::Row);
+    button_row.set_spacing(10);
+    let mut left = Frame::default();
+    left.set_frame(FrameType::FlatBox);
+    left.set_color(dialog_bg);
+    let licenses_btn = theme.secondary_button().with_label(LICENSES_TITLE);
+    button_row.fixed(&licenses_btn, licenses_w);
     let close_btn = theme.button().with_label("Close");
-    flex.fixed(&close_btn, 35);
+    button_row.fixed(&close_btn, close_w);
+    let mut right = Frame::default();
+    right.set_frame(FrameType::FlatBox);
+    right.set_color(dialog_bg);
+    button_row.end();
+    flex.fixed(&button_row, 35);
 
     flex.end();
     dialog.end();
     drop(top_level);
-    AboutUi { dialog, close_btn }
+    AboutUi {
+        dialog,
+        licenses_btn,
+        close_btn,
+    }
 }
 
 /// Show About dialog
@@ -104,6 +132,7 @@ pub fn show_about_dialog(theme_bg: (u8, u8, u8)) {
 
     let AboutUi {
         mut dialog,
+        mut licenses_btn,
         mut close_btn,
     } = build_about_dialog(&theme, theme_bg);
     // Only a flag until show(): setting it after the build draws the same.
@@ -113,6 +142,7 @@ pub fn show_about_dialog(theme_bg: (u8, u8, u8)) {
     close_btn.set_callback(move |_| {
         dialog_close.hide();
     });
+    licenses_btn.set_callback(move |_| show_licenses_dialog(theme_bg));
 
     dialog.show();
     theme.apply_titlebar(&dialog);
