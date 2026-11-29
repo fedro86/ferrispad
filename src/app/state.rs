@@ -465,42 +465,55 @@ impl AppState {
     }
 
     /// Close a tab by id. Returns true if the app should exit (no tabs remaining).
-    pub fn close_tab(&mut self, id: DocumentId) -> bool {
-        // Check if document is dirty
-        if let Some(doc) = self.tab_manager.doc_by_id(id)
-            && doc.is_dirty()
-        {
-            let name = doc.display_name.clone();
-            let choice = show_themed_choice(
-                self.highlight.highlighter().theme_background(),
-                "Unsaved Changes",
-                &format!("\"{}\" has unsaved changes.", name),
-                "Save",
-                "Discard",
-                "Cancel",
-            );
+    /// Before a document's text is discarded (its tab closed, or with tabs
+    /// off its text replaced, T0138): when it has unsaved changes, ask
+    /// "Save / Discard / Cancel". True when the caller may go on: the
+    /// document was clean, saved, or discarded. A save that fails or is
+    /// cancelled (Save As closed) keeps it, and returns false.
+    pub fn save_or_discard(&mut self, id: DocumentId) -> bool {
+        let Some(doc) = self.tab_manager.doc_by_id(id) else {
+            return true;
+        };
+        if !doc.is_dirty() {
+            return true;
+        }
+        let name = doc.display_name.clone();
+        let choice = show_themed_choice(
+            self.highlight.highlighter().theme_background(),
+            "Unsaved Changes",
+            &format!("\"{}\" has unsaved changes.", name),
+            "Save",
+            "Discard",
+            "Cancel",
+        );
 
-            match choice {
-                Some(0) => {
-                    let was_active = self.tab_manager.active_id();
-                    if was_active != Some(id) {
-                        self.switch_to_document(id);
-                    }
-                    self.file_save();
-                    if let Some(doc) = self.tab_manager.doc_by_id(id)
-                        && doc.is_dirty()
-                    {
-                        if let Some(prev) = was_active
-                            && prev != id
-                        {
-                            self.switch_to_document(prev);
-                        }
-                        return false;
-                    }
+        match choice {
+            Some(0) => {
+                let was_active = self.tab_manager.active_id();
+                if was_active != Some(id) {
+                    self.switch_to_document(id);
                 }
-                Some(1) => {}
-                _ => return false,
+                self.file_save();
+                if let Some(doc) = self.tab_manager.doc_by_id(id)
+                    && doc.is_dirty()
+                {
+                    if let Some(prev) = was_active
+                        && prev != id
+                    {
+                        self.switch_to_document(prev);
+                    }
+                    return false;
+                }
+                true
             }
+            Some(1) => true,
+            _ => false,
+        }
+    }
+
+    pub fn close_tab(&mut self, id: DocumentId) -> bool {
+        if !self.save_or_discard(id) {
+            return false;
         }
 
         // Call plugin hook before closing
@@ -607,6 +620,25 @@ impl AppState {
                     show_themed_message(theme_bg, "Error", &message);
                 }
                 FileAction::RememberRecent(path) => self.remember_recent(&path),
+                FileAction::ConfirmReplace(request) => {
+                    // Tabs off, unsaved text: the same prompt as closing a
+                    // tab, then the request itself (T0138).
+                    let proceed = match self.tab_manager.active_id() {
+                        Some(id) => self.save_or_discard(id),
+                        None => true,
+                    };
+                    if proceed {
+                        let theme_bg = self.highlight.highlighter().theme_background();
+                        let actions = self.file.replace_with_consent(
+                            request,
+                            &mut self.tab_manager,
+                            &self.settings,
+                            theme_bg,
+                            self.tabs_enabled,
+                        );
+                        self.dispatch_file_actions(actions);
+                    }
+                }
             }
         }
     }
