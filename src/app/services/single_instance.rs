@@ -155,11 +155,25 @@ pub fn decode(bytes: &[u8]) -> Result<OpenRequest, DecodeError> {
     })
 }
 
+/// How a launch was started, as far as forwarding cares.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Launch {
+    /// `--new`.
+    pub new_tab: bool,
+    /// `--new-window`.
+    pub new_window: bool,
+    /// Standard input is a terminal: typed in a shell, or run as `$EDITOR`
+    /// by `git commit`, `crontab -e`, `sudoedit` (the user's choice for
+    /// the T0134 review). Such a caller waits for the editor to close, so
+    /// the launch keeps a window of its own, as before.
+    pub from_terminal: bool,
+}
+
 /// The files a launch hands to a running instance, or `None` when it opens
-/// its own window: with `--new-window`, or with neither a file nor `--new`.
-/// Folders are left out, as at startup.
-pub fn forwarded_files(files: &[String], new_tab: bool, new_window: bool) -> Option<Vec<String>> {
-    if new_window {
+/// its own window: from a terminal, with `--new-window`, or with neither a
+/// file nor `--new`. Folders are left out, as at startup.
+pub fn forwarded_files(files: &[String], launch: Launch) -> Option<Vec<String>> {
+    if launch.new_window || launch.from_terminal {
         return None;
     }
     let files: Vec<String> = files
@@ -167,7 +181,14 @@ pub fn forwarded_files(files: &[String], new_tab: bool, new_window: bool) -> Opt
         .filter(|f| !Path::new(f).is_dir())
         .cloned()
         .collect();
-    (!files.is_empty() || new_tab).then_some(files)
+    (!files.is_empty() || launch.new_tab).then_some(files)
+}
+
+/// The session a launch names, for the endpoint and the request:
+/// `--session default` counts as no `--session` (T0134 review), so it
+/// reaches the instance started without one.
+pub fn named_session(session: Option<&str>) -> Option<&str> {
+    session.filter(|name| *name != crate::app::services::session::DEFAULT_SESSION_NAME)
 }
 
 /// The endpoint's name for the session a launch names: `main` without
@@ -220,7 +241,7 @@ mod unix {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// How long either side waits on the other before giving up.
     const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -288,6 +309,9 @@ mod unix {
 
     /// Send a message to the instance listening at `path`.
     pub fn forward(path: &Path, message: &[u8]) -> Forward {
+        if !is_own_socket(path) {
+            return Forward::NoServer;
+        }
         let Ok(mut stream) = UnixStream::connect(path) else {
             return Forward::NoServer;
         };
@@ -357,15 +381,97 @@ mod unix {
         }
     }
 
-    /// Read one message, bounded and with a timeout.
-    fn read_message(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
-        stream.set_read_timeout(Some(IO_TIMEOUT))?;
-        stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    /// Read one message, bounded in size and in total time: the deadline
+    /// runs from the start, so a client that trickles bytes cannot hold
+    /// the listener past it.
+    fn read_message(stream: &mut UnixStream, deadline: Duration) -> io::Result<Vec<u8>> {
+        let end = Instant::now() + deadline;
         let mut bytes = Vec::new();
-        stream
-            .take(MAX_MESSAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
+        let mut chunk = [0u8; 4096];
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the connection's deadline passed",
+                ));
+            }
+            stream.set_read_timeout(Some(left))?;
+            let n = stream.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            if bytes.len() + n > MAX_MESSAGE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("message larger than {MAX_MESSAGE_BYTES} bytes"),
+                ));
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        stream.set_write_timeout(Some(left.max(Duration::from_millis(10))))?;
         Ok(bytes)
+    }
+
+    /// The effective uid of the process at the other end of `stream`.
+    pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+        use std::os::fd::AsRawFd;
+        let fd = stream.as_raw_fd();
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let mut cred = libc::ucred {
+                pid: 0,
+                uid: 0,
+                gid: 0,
+            };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: `fd` is an open socket for the call's duration;
+            // `cred` and `len` are valid, and `len` holds `cred`'s size.
+            let r = unsafe {
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&raw mut cred).cast(),
+                    &mut len,
+                )
+            };
+            if r != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(cred.uid)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
+            // SAFETY: `fd` is an open socket for the call's duration; `uid`
+            // and `gid` are valid out pointers.
+            let r = unsafe { libc::getpeereid(fd, &mut uid, &mut gid) };
+            if r != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(uid)
+        }
+    }
+
+    /// Whether `path` is a socket owned by this user. A launch sends
+    /// nothing to anything else.
+    pub fn is_own_socket(path: &Path) -> bool {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.file_type().is_socket() && meta.uid() == nix::unistd::geteuid().as_raw()
+        })
+    }
+
+    /// How long to pause after `failures` accept errors in a row, or
+    /// `None` to stop listening: a lasting error (no file descriptors
+    /// left, say) must not become a busy loop. Later launches then open
+    /// their own windows.
+    pub fn accept_backoff(failures: u32) -> Option<Duration> {
+        (1..=5)
+            .contains(&failures)
+            .then(|| Duration::from_millis(100 << (failures - 1)))
     }
 
     impl Listener {
@@ -380,14 +486,50 @@ mod unix {
         /// Serve on a thread of its own: each valid request goes to
         /// `handle`, whose answer (taken or not) goes back to the sender.
         /// The thread blocks in `accept` between launches.
-        pub fn serve<F>(self, mut handle: F) -> std::thread::JoinHandle<()>
+        pub fn serve<F>(self, handle: F) -> std::thread::JoinHandle<()>
+        where
+            F: FnMut(OpenRequest) -> bool + Send + 'static,
+        {
+            self.serve_with(handle, IO_TIMEOUT)
+        }
+
+        /// [`Self::serve`] with a given per-connection deadline (tests use
+        /// a short one).
+        pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> std::thread::JoinHandle<()>
         where
             F: FnMut(OpenRequest) -> bool + Send + 'static,
         {
             std::thread::spawn(move || {
+                let uid = nix::unistd::geteuid().as_raw();
+                let mut failures = 0;
                 for stream in self.listener.incoming() {
-                    let Ok(mut stream) = stream else { continue };
-                    let request = match read_message(&mut stream) {
+                    let mut stream = match stream {
+                        Ok(stream) => {
+                            failures = 0;
+                            stream
+                        }
+                        Err(e) => {
+                            failures += 1;
+                            let Some(pause) = accept_backoff(failures) else {
+                                eprintln!("[single-instance] accept keeps failing ({e}): stopped");
+                                return;
+                            };
+                            std::thread::sleep(pause);
+                            continue;
+                        }
+                    };
+                    // The directory already keeps other users out; this
+                    // holds even if it did not.
+                    match peer_uid(&stream) {
+                        Ok(peer) if peer == uid => {}
+                        _ => {
+                            eprintln!("[single-instance] refused a connection from another user");
+                            continue;
+                        }
+                    }
+                    let request = match read_message(&mut stream, deadline) {
+                        // `listen`'s liveness probe connects and closes.
+                        Ok(bytes) if bytes.is_empty() => continue,
                         Ok(bytes) => decode(&bytes),
                         Err(e) => {
                             eprintln!("[single-instance] read failed: {e}");
@@ -517,19 +659,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_string();
         let files = vec!["a.txt".to_string(), folder];
+        let plain = Launch::default();
         assert_eq!(
-            forwarded_files(&files, false, false),
+            forwarded_files(&files, plain),
             Some(vec!["a.txt".to_string()]),
             "a folder is left out"
         );
-        assert_eq!(forwarded_files(&files, false, true), None, "--new-window");
-        assert_eq!(forwarded_files(&[], false, false), None, "a bare launch");
-        assert_eq!(forwarded_files(&[], true, false), Some(vec![]), "--new");
-        assert_eq!(
-            forwarded_files(&files[1..], false, false),
-            None,
-            "only a folder"
-        );
+        let new_window = Launch {
+            new_window: true,
+            ..plain
+        };
+        assert_eq!(forwarded_files(&files, new_window), None, "--new-window");
+        assert_eq!(forwarded_files(&[], plain), None, "a bare launch");
+        let new_tab = Launch {
+            new_tab: true,
+            ..plain
+        };
+        assert_eq!(forwarded_files(&[], new_tab), Some(vec![]), "--new");
+        assert_eq!(forwarded_files(&files[1..], plain), None, "only a folder");
+    }
+
+    /// A launch from a terminal (a shell, or `$EDITOR` for git) keeps its
+    /// own window, files or not, `--new` or not.
+    #[test]
+    fn single_instance_launch_from_a_terminal_is_not_forwarded() {
+        let terminal = Launch {
+            from_terminal: true,
+            ..Launch::default()
+        };
+        let files = vec!["COMMIT_EDITMSG".to_string()];
+        assert_eq!(forwarded_files(&files, terminal), None);
+        let with_new_tab = Launch {
+            new_tab: true,
+            ..terminal
+        };
+        assert_eq!(forwarded_files(&files, with_new_tab), None);
+    }
+
+    #[test]
+    fn single_instance_default_session_is_no_session() {
+        assert_eq!(named_session(None), None);
+        assert_eq!(named_session(Some("default")), None);
+        assert_eq!(named_session(Some("work")), Some("work"));
     }
 
     #[test]
@@ -613,6 +784,75 @@ mod tests {
             let replaced = listen(&path).expect("a stale socket is replaced");
             replaced.cleanup().remove();
             assert!(!path.exists());
+        }
+
+        /// A client that sends a byte now and then, never finishing, must
+        /// not hold the listener: it is dropped at the connection's
+        /// deadline, and the next launch is served.
+        #[test]
+        fn single_instance_trickling_client_is_dropped_at_the_deadline() {
+            use std::io::Write;
+            use std::time::{Duration, Instant};
+            let (_tmp, dir) = private_dir();
+            let path = endpoint_in(&dir, None).unwrap();
+            listen(&path)
+                .unwrap()
+                .serve_with(|_| true, Duration::from_millis(300));
+
+            let trickle_path = path.clone();
+            let trickler = std::thread::spawn(move || {
+                let mut stream = std::os::unix::net::UnixStream::connect(trickle_path).unwrap();
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(4) {
+                    if stream.write_all(b" ").is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(100));
+
+            let files = vec!["a.txt".to_string()];
+            let message = encode(std::path::Path::new("/w"), &files, None, false, None).unwrap();
+            let start = Instant::now();
+            assert_eq!(forward(&path, &message), Forward::Sent);
+            assert!(
+                start.elapsed() < Duration::from_secs(1),
+                "{:?}",
+                start.elapsed()
+            );
+            trickler.join().unwrap();
+        }
+
+        #[test]
+        fn single_instance_peer_and_socket_owner_are_this_user() {
+            let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+            assert_eq!(peer_uid(&a).unwrap(), nix::unistd::geteuid().as_raw());
+
+            let (_tmp, dir) = private_dir();
+            let path = endpoint_in(&dir, None).unwrap();
+            assert!(!is_own_socket(&path), "nothing there yet");
+            let _listener = listen(&path).unwrap();
+            assert!(is_own_socket(&path));
+            let file = dir.join("plain");
+            std::fs::write(&file, b"").unwrap();
+            assert!(!is_own_socket(&file), "a regular file is not a socket");
+            assert_eq!(forward(&file, b"{}"), Forward::NoServer);
+        }
+
+        #[test]
+        fn single_instance_accept_errors_back_off_then_stop() {
+            use std::time::Duration;
+            let pauses: Vec<_> = (1..=6).map(accept_backoff).collect();
+            assert_eq!(
+                pauses,
+                [100, 200, 400, 800, 1600]
+                    .map(|ms| Some(Duration::from_millis(ms)))
+                    .into_iter()
+                    .chain([None])
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(accept_backoff(0), None, "no error, no pause");
         }
 
         #[test]

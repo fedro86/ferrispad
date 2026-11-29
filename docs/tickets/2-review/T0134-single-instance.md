@@ -35,7 +35,9 @@ in T0136, T0135 and T0137.
   `Message`s, which wake the FLTK loop: **no polling, no timer.** A stale
   socket left by a crashed instance is detected (nothing accepts) and
   replaced.
-- **Forwarding.** A launch with files, or with `--new`, connects to the
+- **Forwarding.** A launch with files, or with `--new`, started outside
+  a terminal (standard input is not a terminal: a file manager, a
+  desktop launcher, another GUI program), connects to the
   socket of its session, sends its arguments and its working directory,
   waits for the answer, and exits without opening a window. The running
   instance opens each file as a tab through the same path as CLI files
@@ -92,7 +94,8 @@ in T0136, T0135 and T0137.
     `cwd`.
   - **`encode`** builds nothing the receiver would refuse: such a launch
     opens its own window.
-  - **`forwarded_files`:** `--new-window` never forwards; a launch
+  - **`forwarded_files`:** a launch from a terminal (added in review)
+    and `--new-window` never forward; a launch
     forwards only with a file or `--new`; folders are left out, as at
     startup.
   - **`endpoint_key`:** `main` without `--session`, else `s-` plus 16
@@ -133,7 +136,8 @@ in T0136, T0135 and T0137.
   the current session name, kept in step by `set_session_name`. The
   listener thread reads it.
 - **Tests:**
-  - `cargo test single_instance`: 10 tests.
+  - `cargo test single_instance`: 10 tests at first, 15 after the
+    review.
   - The format: round-trip; malformed, oversized, wrong version, extra
     field, bad paths, empty session.
   - `forwarded_files` and `endpoint_key`.
@@ -162,6 +166,55 @@ in T0136, T0135 and T0137.
   (GNOME on Wayland may only highlight the window).
 - macOS from a terminal: pending the user.
 
+## Review (ferrispad-90, changes requested at ef4c535)
+
+1. **FerrisPad as `$EDITOR`** (`git commit`, `crontab -e`, `sudoedit`,
+   `git rebase -i`). With a window open, the launch forwarded and
+   returned at once, so the calling program took the file as unchanged.
+   - **The user's choice (option c):** no forwarding when standard input
+     is a terminal (`std::io::IsTerminal`).
+   - **What forwards:** file-manager double-clicks and other GUI
+     launches.
+   - **What keeps its own blocking window, as before:** git, crontab,
+     sudoedit, and a typed `fpad file`.
+   - **The rule** is a field of the pure decision (`Launch::from_terminal`
+     in `forwarded_files`), tested with the bit injected:
+     `single_instance_launch_from_a_terminal_is_not_forwarded`.
+   - **`--help`** says it, and that `--new-window` always opens a
+     separate window.
+   - **In the real app:** `single-instance-flags.sh` launches through
+     `script`, so with a pseudo-terminal as stdin (`/dev/pts/9` in the
+     log). That launch keeps a window of its own.
+2. **A total deadline per connection.** The 2 s timeout was per
+   `read()`, so a client sending a byte now and then held the listener,
+   which serves one connection at a time, indefinitely. `read_message`
+   now stops 2 s after the accept, whatever arrives. Red first:
+   `single_instance_trickling_client_is_dropped_at_the_deadline` (a
+   client writing a byte every 100 ms; with a 300 ms deadline the next
+   launch must be served within 1 s). Before the fix: `left: NoServer,
+   right: Sent` after 2.16 s (`T0134.saved/review/red-trickle.txt`).
+3. **Accept errors do not spin.** A failed `accept` (no file descriptors
+   left, say) pauses 100, 200, 400, 800, 1600 ms; the sixth failure in a
+   row stops the listener. Later launches then find nothing accepting and
+   open their own windows. Test: `single_instance_accept_errors_back_off_then_stop`.
+4. **The peer's uid, and the socket's owner.** After `accept`, the peer's
+   effective uid (`SO_PEERCRED` on Linux, `getpeereid` on macOS, through
+   `libc`, which the build already had) must be ours, or the connection
+   is dropped unanswered. Before connecting, a launch checks that the
+   path is a socket owned by its user (`is_own_socket`). nix's `socket`
+   feature would have added a crate (`memoffset`), so it was not used.
+   Test: `single_instance_peer_and_socket_owner_are_this_user`.
+5. **Nits:**
+   - `--session default` counts as no `--session`: it goes to
+     `main.sock` (`named_session`, test
+     `single_instance_default_session_is_no_session`).
+   - The startup order of `-l` and `-n` now matches a forwarded launch:
+     the line in the last file, then the new tab. Before, the new tab
+     opened first and the line applied to it.
+   - `--help` says what `--new-window` is for: a program that waits for
+     the editor to close, or a remote X session.
+   - The stale-socket race, below under *Notes*.
+
 ## How to test
 
 ### Tests
@@ -184,19 +237,26 @@ nix develop -c cargo test single_instance
 1. With a throwaway config (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
    `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` in a fresh temp folder):
    `cargo run -- a.txt`, then minimize the window.
-2. In another terminal, with the same variables: `cargo run -- b.txt`.
-   Expected: the second command exits at once; `b.txt` opens as a new tab
-   in the first window, which comes back. Before: a second window.
-3. `cargo run -- --line 5 c.rs` opens `c.rs` in the same window at line 5.
-4. `cargo run -- --new-window d.txt` opens a second window.
-5. Close every window, run step 2 again: a new window opens normally
+2. In another terminal, with the same variables, launch as a file
+   manager would, with stdin not a terminal:
+   `target/debug/FerrisPad b.txt </dev/null`. Expected: the command
+   exits at once; `b.txt` opens as a new tab in the first window, which
+   comes back. Before: a second window.
+3. `target/debug/FerrisPad --line 5 c.rs </dev/null` opens `c.rs` in the
+   same window at line 5.
+4. `target/debug/FerrisPad --new-window d.txt </dev/null` opens a second
+   window.
+5. From the terminal, as a shell or `git commit` would:
+   `target/debug/FerrisPad e.txt` (no redirection). Expected: a window
+   of its own, and the command waits until it is closed.
+6. Close every window, run step 2 again: a new window opens normally
    (no stale endpoint).
-6. Kill the running instance (`kill -9`), then run step 2: a new window
+7. Kill the running instance (`kill -9`), then run step 2: a new window
    opens; the stale socket is replaced.
-7. In the first window's settings, turn tabs off and restart it. Then
+8. In the first window's settings, turn tabs off and restart it. Then
    step 2 opens a second window: an instance without tabs does not
    listen.
-8. The idle CPU of the running instance stays at 0% (`top`) with the
+9. The idle CPU of the running instance stays at 0% (`top`) with the
    endpoint open.
 
 ## Acceptance criteria
@@ -207,6 +267,8 @@ nix develop -c cargo test single_instance
 - [x] Malformed or oversized input is rejected without a panic.
 - [x] `--new-window` turns the behaviour off; an explicit different
       `--session` starts its own instance.
+- [x] A launch from a terminal (a shell, `$EDITOR`) keeps its own
+      window.
 - [x] 0% CPU when idle with the endpoint open; no polling.
 - [x] `cargo test`, `cargo clippy --all-targets --all-features`, and
       `cargo fmt --check` all pass with zero warnings.
@@ -227,6 +289,13 @@ nix develop -c cargo test single_instance
   T0136 (Windows), T0135 (setting), T0137 (macOS Finder), in that order.
 - Default on is the user's call at review time. It matches Notepad++ and
   the request; `--new-window` restores today's behaviour per launch.
+- **A rare race on a stale socket.** Two launches start at the same
+  moment after an instance crashed. Both find the stale socket, both
+  remove it and bind, and the second removal can take the first's fresh
+  socket away. The first instance then keeps a listener nobody can
+  reach, and later launches go to the second. Nothing is lost: at worst
+  one more window opens. A lock file would close the race; it was left
+  out as not worth the extra file.
 - Bringing a window to the front is limited by the platform: Wayland
   compositors may only flash or highlight it. Report what each platform
   actually does.
