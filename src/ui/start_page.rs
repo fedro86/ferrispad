@@ -32,12 +32,12 @@ const CHANGELOG_URL: &str = "https://github.com/fedro86/ferrispad/blob/master/CH
 
 /// Recent changelog entries: (description, version_tag).
 const CHANGELOG_ENTRIES: &[&str] = &[
-    "Plugin sandbox hardening",
-    "No stalls on long lines",
-    "Custom themes & theme manager",
-    "Current-line highlight",
-    "Window size remembered",
-    "Blue, readable selection",
+    "New compact tab bar",
+    "File → Open Recent",
+    "Responsive start page",
+    "Markdown preview in Flatpak",
+    "Session restore fixes",
+    "Readable file tree colors",
 ];
 
 const BTN_W: i32 = 150;
