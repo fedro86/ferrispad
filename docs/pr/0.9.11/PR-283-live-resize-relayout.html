@@ -95,9 +95,9 @@
     <li>a check resizes the real main window with no event-loop iteration, the effect of Cocoa's tracking loop.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0142</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0142</strong> in <code>3-done/</code> · verified by the user</span>
     <span class="chip"><strong>12</strong> files · +981 / −500</span>
-    <span class="chip warn">macOS drag: pending user</span>
+    <span class="chip green">macOS drag: verified by the user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/283">PR #283 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/282">issue #282</a></span>
@@ -112,9 +112,13 @@
     <tr><td><code class="sha">6f0ff70</code></td>
       <td>The four resize callbacks, the two messages removed, the two red checks, the start-page layout test adapted, the
       <code>live-resize</code> scenario and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">0236ceb</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">(3-done)</code></td>
+      <td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval and the user's Mac check ("ok 283"). The narrow-window overlap the user saw predates this ticket and is T0143.</td></tr>
   </table>
   </div>
-  <p>The branch starts at master 9a5afd9, which is still master's head. No merge was needed.</p>
+  <p>The branch starts at master 9a5afd9. Master later gained #272 (T0134); GitHub merges it in before the squash.</p>
 </section>
 
 <section class="card ticket">
@@ -140,7 +144,7 @@
   </figure>
   <p>All six shots of the scenario (wide, narrow, wide again; light and dark) compare pixel-identical with ImageMagick
   (<code>compare -metric AE</code>: 0). The fix itself cannot be seen under Xvfb, which has no live-resize loop.
-  Pending user on macOS: drag the window's edge with tabs, a terminal and the start page (recipe below).</p>
+  Verified by the user on macOS ("ok 283"): the tab bar, terminal and start page follow the edge during the drag. Below some width the tab bar overlaps itself; that predates this PR and is T0143.</p>
   <div class="bad"><strong class="tag">The defect.</strong> Red checks on master's code (<code>cargo test --test fltk_main_thread live_resize</code>):
   <code>live_resize_relayouts_without_the_main_loop</code> builds the real main window, shows a terminal and a tab-mode split the way
   <code>dispatch</code> does, then calls <code>wind.resize(…)</code> without draining the channel or running the loop. It failed with:
@@ -202,8 +206,8 @@
 </section>
 
 <footer>
-  Presentation of PR #283 · branch <code>ticket/T0142</code> · commits <code>6f0ff70</code> → <code>6f0ff70</code> ·
-  ticket <code>docs/tickets/2-review/T0142-live-resize-relayout.md</code> · issue #282.
+  Presentation of PR #283 · branch <code>ticket/T0142</code> · commits <code>6f0ff70</code> → <code>0236ceb</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0142-live-resize-relayout.md</code> · issue #282.
 </footer>
 </div>
 </body>

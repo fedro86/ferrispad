@@ -1,7 +1,7 @@
 ---
 id: T0142
 title: The tab bar, terminal, split view and start page follow the window while it is being resized
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -199,3 +199,19 @@ Build this branch on the Mac (`nix develop -c cargo run`, or the local
    across the point where the two columns become one.
    Expected: the page switches to one column during the drag, not on
    release.
+
+## Review
+
+ferrispad-90 approved 0236ceb: every new callback uses try_borrow(_mut),
+the start page rebuilds after FLTK has laid out its children, nothing
+references the removed messages, and the red runs and Linux montages
+(pixel-identical) were reproduced.
+
+## User verification
+
+The user dragged the window's edge on their Mac: the tab bar, terminal and
+start page follow during the drag. "ok 283" (2026-11-29).
+
+The same check showed that below some width the tab bar's right arrow
+covers a tab and its buttons overlap. That predates this ticket (the
+editor has no minimum window size since T0108) and is T0143.
