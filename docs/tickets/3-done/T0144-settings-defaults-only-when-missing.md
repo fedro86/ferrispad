@@ -1,7 +1,7 @@
 ---
 id: T0144
 title: settings.json is replaced by the defaults only when it is missing, never after another read error
-status: review
+status: done            # todo | review | done
 created: 2026-11-29
 severity: moderate
 area: robustness
@@ -273,3 +273,11 @@ nix develop -c cargo test settings_load
 ## Notes
 
 - Origin: ferrispad-90's review of T0135 (#285), 2026-11-29.
+
+## User verification
+
+ferrispad-90 approved c2b432e. The user repeated the test: dark theme
+saved, settings.json made unreadable, the Settings dialog's notice and
+its "Replace settings.json?" question answered with Keep, then the
+file's permissions restored and the dark theme back. "ok 289"
+(2026-11-30).
