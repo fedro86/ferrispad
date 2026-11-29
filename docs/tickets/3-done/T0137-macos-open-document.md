@@ -1,7 +1,7 @@
 ---
 id: T0137
 title: On macOS, files opened from Finder open in FerrisPad
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: ~
 area: ui
@@ -207,3 +207,15 @@ its session and settings are used.
    T0139.
 5. **The same file twice.** Double-click the file from step 2 again.
    Expected: FerrisPad switches to its tab; no second tab.
+
+## Review
+
+ferrispad-90 approved 9e0d5d5 after one round of changes (the Info.plist
+facts, the C callback registered directly with catch_unwind, wording).
+
+## User verification
+
+The user ran the macOS recipe on their Mac with a local
+`build-releases.sh` build of this branch and approved: "ok 279"
+(2026-11-29). T0138 is on master (24ac4cf), so the tabs-off prompt now
+applies to Finder opens too.

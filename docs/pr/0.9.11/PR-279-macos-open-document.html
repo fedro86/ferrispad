@@ -95,9 +95,9 @@
     <li>a file already open switches to its tab, so the same file never gets a second tab.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0137</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0137</strong> in <code>3-done/</code> · verified by the user</span>
     <span class="chip"><strong>4</strong> files · +334 / −0</span>
-    <span class="chip warn">macOS behaviour: pending user</span>
+    <span class="chip green">macOS recipe: verified by the user on a Mac</span>
     <span class="chip warn">released Info.plist: no doc types</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/279">PR #279 on GitHub</a></span>
@@ -119,9 +119,13 @@
       <td>Review fixes (ferrispad-90 on ad92c76): the callback is an <code>extern "C" fn</code> registered directly, its body inside
       <code>catch_unwind</code>; the Info.plist facts corrected (the local build declares text types, the released <code>.app</code> none);
       the recipe names its build; duplicates, T0138 and the minimized-window follow-up worded exactly.</td></tr>
+    <tr><td><code class="sha">9e0d5d5</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">(this)</code></td>
+      <td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval and the user's Mac check ("ok 279"); this page updated.</td></tr>
   </table>
   </div>
-  <p>The branch starts at master 5d4d16d, which is still master's head. No merge was needed.</p>
+  <p>The branch starts at master 5d4d16d. Master later gained #277 (T0138); GitHub merges it in before the squash.</p>
 </section>
 
 <section class="card">
@@ -133,7 +137,7 @@
     <tr><td>fmt, clippy <code>-D warnings</code>, all tests</td><td>Linux, this session (<code>scripts/gates.sh</code>)</td><td>green; lib 745 passed (1 ignored)</td></tr>
     <tr><td>The macOS-only code: <code>register_open_document_handler</code> and its call in <code>main.rs</code>, built and linted</td><td>CI, job "build + clippy + test (macos)"</td><td>success on d1631c2; for 3536fdf, see the PR's checks</td></tr>
     <tr><td>Linux arm64 and Windows builds and tests</td><td>CI</td><td>success on d1631c2 (also Linux x86_64 "fmt + clippy + test")</td></tr>
-    <tr><td>Finder at launch and while running, Open With, Dock, the same file twice</td><td>the user's Mac (recipe below)</td><td>pending</td></tr>
+    <tr><td>Finder at launch and while running, Open With, Dock, the same file twice</td><td>the user's Mac (recipe below)</td><td>ok ("ok 279")</td></tr>
   </table>
   </div>
   <p>The callback itself, <code>on_open_document</code>, is built for macOS and for the tests, so its code compiles on Linux
@@ -220,8 +224,8 @@
 </section>
 
 <footer>
-  Presentation of PR #279 · branch <code>ticket/T0137</code> · commits <code>d1631c2</code> → <code>3536fdf</code> ·
-  ticket <code>docs/tickets/2-review/T0137-macos-open-document.md</code> · issue #278.
+  Presentation of PR #279 · branch <code>ticket/T0137</code> · commits <code>d1631c2</code> → <code>9e0d5d5</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0137-macos-open-document.md</code> · issue #278.
 </footer>
 </div>
 </body>
