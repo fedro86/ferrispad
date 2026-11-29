@@ -9,7 +9,7 @@ use fltk::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::app::domain::settings::default_syntax_theme;
+use crate::app::domain::settings::{FileState, default_syntax_theme};
 use crate::app::{AppSettings, SessionRestore, SyntaxTheme, ThemeMode, ThemeRef, UpdateChannel};
 
 use super::DialogTheme;
@@ -28,6 +28,11 @@ const LEFT_COL: i32 = 15;
 const LABEL_HEIGHT: i32 = 20;
 const ITEM_HEIGHT: i32 = 22;
 const SECTION_GAP: i32 = 15;
+/// The notice above the columns when settings.json could not be read.
+const NOTICE_HEIGHT: i32 = 24;
+/// Its text (T0144).
+pub const UNREADABLE_NOTICE: &str =
+    "settings.json could not be read: these settings start from the defaults.";
 
 /// What the Settings dialog asks of its caller while it is open. The dialog
 /// is modal, so the caller acts from inside the dialog loop.
@@ -247,8 +252,23 @@ pub fn build_settings_dialog(
     vpack.set_color(theme.bg);
     theme.style_scroll(&mut vpack);
 
+    // settings.json could not be read (T0144): say so above both columns,
+    // since what the dialog shows started from the defaults.
+    let top = if matches!(current_settings.file_state, FileState::Unreadable(_)) {
+        let mut notice = Frame::default()
+            .with_pos(LEFT_COL, 12)
+            .with_size(m.right_x + m.right_w - LEFT_COL, NOTICE_HEIGHT)
+            .with_label(UNREADABLE_NOTICE)
+            .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+        notice.set_label_size(13);
+        notice.set_label_color(theme.error_color());
+        15 + NOTICE_HEIGHT
+    } else {
+        15
+    };
+
     // ============ LEFT COLUMN - Appearance ============
-    let mut y = 15;
+    let mut y = top;
 
     // Theme section
     let mut theme_label = Frame::default()
@@ -492,7 +512,7 @@ pub fn build_settings_dialog(
     let left_bottom = y + ITEM_HEIGHT;
 
     // ============ RIGHT COLUMN - Behavior ============
-    let mut y = 15;
+    let mut y = top;
 
     // View options section
     let mut view_label = Frame::default()
@@ -821,6 +841,9 @@ pub fn build_settings_dialog(
             window: current.window,
             highlight_current_line: check_current_line.value(),
             open_in_running_window: check_running_window.value(),
+            // How this run read settings.json: the Save decides from it
+            // whether to ask before writing (T0144).
+            file_state: current.file_state.clone(),
         };
 
         *result_save.borrow_mut() = Some(new_settings);
