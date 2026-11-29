@@ -89,7 +89,7 @@
   <div class="followup"><strong>Built on #272.</strong> The branch was cut from <code>ticket/T0134</code>. #272 is on master since <code class="sha">50a9fed</code>, merged in here (no rebase), so the diff is T0136's alone.</div>
   <div class="meta">
     <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>10</strong> files · +1204 / −69</span>
+    <span class="chip"><strong>10</strong> files · +1219 / −69</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/276">PR #276 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/274">issue #274</a></span>
@@ -125,8 +125,10 @@
       <td>The orchestrator's request: CI uploads the Windows release build as an artifact, and the recipe uses it.</td></tr>
     <tr><td><code class="sha">fe6356b</code></td>
       <td>Merge of <code>master</code>, where T0135 landed as <code class="sha">1590df5</code>. Both sides of <code>main.rs</code> are kept, for Unix and Windows; the controller is widened to both.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">18724f7</code></td>
       <td>The pipe's <code>Server::stop</code>, so the setting switches on Windows too; a stop-and-restart test on windows-latest; the ticket and this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>ferrispad-90's corner: a stop raised while the next pipe instance is being created returns at once, dropping it, so no orphan instance holds the name.</td></tr>
   </table>
   </div>
 </section>
@@ -172,6 +174,7 @@
     <li><strong><code>main.rs</code></strong> keeps both sides, under <code>cfg(any(unix, windows))</code> with <code>single_instance::Endpoint</code>: the settings parameter and <code>setting_off</code> in the forwarding decision, the early bind gated on tabs and the setting, the controller synced at startup and stopped at exit, and T0136's <code>bring_to_front</code>. <strong>Checked by eye after the merge</strong>, against both parents.</li>
     <li><strong>The controller</strong> and its <code>AppState</code> field are <code>cfg(any(unix, windows))</code>. They use one API: <code>endpoint</code>, <code>prepare</code> (the private-directory check on Unix, nothing on Windows), <code>listen</code>, <code>serve</code>, <code>Server::stop</code> and <code>Listener::discard</code>.</li>
     <li><strong>The pipe's <code>Server::stop</code></strong> sets a stop flag, then wakes the blocking <code>ConnectNamedPipe</code> by opening our own pipe as a client. The listener checks the flag right after <code>ConnectNamedPipe</code> returns and ends. <code>stop</code> joins the thread, and the pipe goes with its last instance handle. No timer and no polling.</li>
+    <li><strong>A stop during the next instance's creation</strong> (its back-off included) is checked right after it, and the listener returns, dropping that instance. No orphan holds the name, so a later restart's probe does not take it for a live instance. A comment says why; a test cannot make <code>CreateNamedPipeW</code> fail on demand.</li>
     <li><strong>Test on windows-latest:</strong> <code>single_instance_pipe_stops_and_restarts_in_process</code>. It is Sent, then stopped and NoServer; the name can be claimed again, and after the restart it is Sent.</li>
   </ul>
 

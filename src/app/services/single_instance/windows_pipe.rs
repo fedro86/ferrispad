@@ -474,6 +474,15 @@ impl Listener {
                 let Some(next) = next else {
                     return;
                 };
+                // A stop raised while the next instance was being created
+                // (during its back-off, say): return now, dropping `next`.
+                // Otherwise that instance would sit orphaned in
+                // ConnectNamedPipe, holding the name, and a later restart's
+                // probe would take our own orphan for a live instance. Not
+                // tested: CreateNamedPipeW cannot be made to fail on demand.
+                if stopping.load(Ordering::SeqCst) {
+                    return;
+                }
                 let pipe = std::mem::replace(&mut current, next);
                 if let Err(e) = connected
                     && e.code() != ERROR_PIPE_CONNECTED.to_hresult()

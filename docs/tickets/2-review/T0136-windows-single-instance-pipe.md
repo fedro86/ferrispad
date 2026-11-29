@@ -172,6 +172,12 @@ startup. Merging it (fe6356b) gives Windows the same:
   checks the flag right after `ConnectNamedPipe` returns and ends.
   `stop` joins the thread, and the pipe goes with its last instance
   handle. No timer, no polling.
+- **A stop during the next instance's creation** (ferrispad-90, approved
+  at 18724f7): the listener checks the stop flag again right after the
+  next instance is created, its back-off included, and returns, dropping
+  it. No orphan instance holds the name, so a later restart's probe does
+  not take it for a live instance. A comment says why; a test cannot make
+  `CreateNamedPipeW` fail on demand.
 - **Test on windows-latest:**
   `single_instance_pipe_stops_and_restarts_in_process`. It is Sent, then
   stopped and NoServer; the name can be claimed again, and after the
