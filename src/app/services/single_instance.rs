@@ -219,6 +219,8 @@ mod unix {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     /// How long either side waits on the other before giving up.
@@ -460,7 +462,7 @@ mod unix {
         /// Serve on a thread of its own: each valid request goes to
         /// `handle`, whose answer (taken or not) goes back to the sender.
         /// The thread blocks in `accept` between launches.
-        pub fn serve<F>(self, handle: F) -> std::thread::JoinHandle<()>
+        pub fn serve<F>(self, handle: F) -> Server
         where
             F: FnMut(OpenRequest) -> bool + Send + 'static,
         {
@@ -469,14 +471,22 @@ mod unix {
 
         /// [`Self::serve`] with a given per-connection deadline (tests use
         /// a short one).
-        pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> std::thread::JoinHandle<()>
+        pub fn serve_with<F>(self, mut handle: F, deadline: Duration) -> Server
         where
             F: FnMut(OpenRequest) -> bool + Send + 'static,
         {
-            std::thread::spawn(move || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (path, identity) = (self.path.clone(), self.identity);
+            let stopping = stop.clone();
+            let thread = std::thread::spawn(move || {
                 let uid = nix::unistd::geteuid().as_raw();
                 let mut failures = 0;
                 for stream in self.listener.incoming() {
+                    // [`Server::stop`] sets the flag, then connects to wake
+                    // this `accept`: that connection is not a launch.
+                    if stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let mut stream = match stream {
                         Ok(stream) => {
                             failures = 0;
@@ -525,7 +535,45 @@ mod unix {
                     };
                     let _ = stream.write_all(&[answer]);
                 }
-            })
+            });
+            Server {
+                path,
+                identity,
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    /// A listener serving on its thread (T0135): it runs until
+    /// [`Server::stop`], which a setting switched off at run time calls.
+    pub struct Server {
+        path: PathBuf,
+        identity: (u64, u64),
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Server {
+        /// The socket it serves on.
+        pub fn path(&self) -> &Path {
+            &self.path
+        }
+
+        /// Stop serving, cleanly: raise the stop flag, wake the thread's
+        /// blocking `accept` with a connection of our own, wait for the
+        /// thread to end (a request in progress finishes first, within its
+        /// deadline), then remove the socket if it is still ours. No timer
+        /// and no polling. If even the wake-up cannot connect, the thread
+        /// is left blocked on a socket no one can reach any more.
+        pub fn stop(mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if UnixStream::connect(&self.path).is_ok()
+                && let Some(thread) = self.thread.take()
+            {
+                let _ = thread.join();
+            }
+            remove_endpoint(&self.path, self.identity);
         }
     }
 }
@@ -825,6 +873,29 @@ mod tests {
                     .collect::<Vec<_>>()
             );
             assert_eq!(accept_backoff(0), None, "no error, no pause");
+        }
+
+        /// T0135: a listener stopped at run time removes its socket and
+        /// answers no launch; started again, it serves as before.
+        #[test]
+        fn single_instance_listener_stops_and_restarts_in_process() {
+            let (_tmp, dir) = private_dir();
+            let path = endpoint_in(&dir, None).unwrap();
+            let files = vec!["a.txt".to_string()];
+            let message = encode(std::path::Path::new("/w"), &files, None, false, None).unwrap();
+
+            let server = listen(&path).unwrap().serve(|_| true);
+            assert_eq!(forward(&path, &message), Forward::Sent);
+            assert_eq!(server.path(), path.as_path());
+
+            server.stop();
+            assert!(!path.exists(), "the socket is removed on stop");
+            assert_eq!(forward(&path, &message), Forward::NoServer);
+
+            let server = listen(&path).unwrap().serve(|_| true);
+            assert!(path.exists(), "the socket is back");
+            assert_eq!(forward(&path, &message), Forward::Sent);
+            server.stop();
         }
 
         #[test]

@@ -76,6 +76,54 @@ on every launch.
   `main.rs` code runs under `cfg(any(unix, windows))`. The setting then
   gates the Windows pipe through the same lines.
 
+## User verification, and the change it asked for
+
+The user tested #285 on 2026-11-29: it works. One finding: switching the
+option **on** needed a restart. The running instance decided to listen
+only at startup, while **off** took effect at once, because the next
+launch reads `settings.json`. The user chose to apply it immediately,
+both ways.
+
+- **`single_instance::Server`** (Unix): `Listener::serve` now returns a
+  `Server` instead of a bare thread handle. `Server::stop` stops it
+  cleanly: it raises a stop flag, wakes the blocking `accept` with a
+  connection of its own (the thread sees the flag and ends), joins the
+  thread, and removes the socket if it is still ours.
+  - There is no timer and no polling.
+  - A request in progress finishes first, within its 2 s deadline.
+  - A self-connect was chosen over `shutdown(2)` on the listening socket,
+    which wakes `accept` on Linux but not on macOS.
+- **`controllers::single_instance::SingleInstanceController`:** holds
+  this instance's endpoint and a factory for the request handler.
+  - `set_listening(true)` starts serving, with the private directory
+    checked again and a stale socket replaced, as at startup.
+  - `set_listening(false)` stops serving and removes the socket.
+  - A live instance on the endpoint keeps it.
+- **`AppState::settings_saved`** (the Settings dialog's Save) applies the
+  settings, then `sync_single_instance`: it listens while tabs are on
+  (fixed for the run) and the option is on. `main.rs` builds the
+  controller after `AppState`, calls the same sync at startup, and stops
+  the listener at exit. That replaces its own bind, serve and remove.
+- **For Windows,** after #276 lands: the controller only uses `endpoint`,
+  `listen`, `serve` and `Server::stop`. The pipe's `Server::stop` will
+  wake `ConnectNamedPipe` the same way, with a client connection of its
+  own.
+- **Tests:**
+  - `single_instance_listener_stops_and_restarts_in_process`: Sent, then
+    stop: no socket and NoServer, then a new start: the socket is back
+    and Sent.
+  - `single_instance_controller_follows_the_setting` and
+    `..._without_endpoint_never_listens`.
+  - `tests/running_window_setting.rs`: the real main window and
+    `AppState`, with `settings_saved` off, then on. A UI test, run on the
+    gates' private display.
+- **In the real app:** `single-instance-live-toggle.sh` switches the
+  option in the Settings dialog, off and then on, with no restart. The
+  log after each Save:
+  - on at startup: 1 socket, a launch forwarded;
+  - off: 0 sockets, a launch with a window of its own;
+  - on again: 1 socket, a launch forwarded.
+
 ## How to test
 
 ### Tests
@@ -106,11 +154,10 @@ nix develop -c cargo test single_instance_setting_off
    "Opening Files:") → Save.
 4. `target/debug/FerrisPad c.txt </dev/null` again. Expected: a second
    window.
-5. Close every window, start `target/debug/FerrisPad a.txt` again (the
-   setting still off), then step 2. Expected: a second window, and
-   `ls $XDG_RUNTIME_DIR/ferrispad/` shows no `main.sock`.
-6. Tick the setting again, Save, restart the first window, repeat
-   step 2. Expected: `b.txt` is a tab again.
+5. Without restarting anything: `ls $XDG_RUNTIME_DIR/ferrispad/`.
+   Expected: no `main.sock`; the first window stopped listening on Save.
+6. Settings → tick the option again → Save, still with no restart.
+   `ls` shows `main.sock` again, and step 2 opens `b.txt` as a tab.
 
 ## Acceptance criteria
 

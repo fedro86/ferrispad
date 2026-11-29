@@ -83,12 +83,12 @@
   <h1>A setting turns off opening files in the running window</h1>
   <div class="flow">
     <div><strong>Before</strong> · since T0134 (#272), a launch with files from a file manager always went to the FerrisPad already running. Only <code>--new-window</code> opted out, one launch at a time.</div>
-    <div><strong>After</strong> · File → Settings… → "Opening Files:" → "Open files in the running window". It is on by default. Off, every launch opens its own window, as before T0134, and no FerrisPad listens for others.</div>
+    <div><strong>After</strong> · File → Settings… → "Opening Files:" → "Open files in the running window". It is on by default. Off, every launch opens its own window, as before T0134, and no FerrisPad listens for others. Switching it takes effect when Settings is saved, both ways, with no restart.</div>
   </div>
   <p>Part of #268. The orchestrator, ferrispad-03, split the single-instance work into T0134 (Unix socket, landed), T0136 (Windows pipe, approved, #276), this setting, and T0137 (macOS Finder, landed). Default on is the user's call at review.</p>
   <div class="meta">
     <span class="chip"><strong>T0135</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>9</strong> files · +264 / −10</span>
+    <span class="chip"><strong>14</strong> files · +691 / −30</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/285">PR #285 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/284">issue #284</a></span>
@@ -108,8 +108,10 @@
       <td>Merge of <code>master</code> after #272 landed.</td></tr>
     <tr><td><code class="sha">052dfba</code></td>
       <td>The option's own section, "Opening Files:", and two screenshot scenarios.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">a7d685f</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>The user's finding: switching the option on took a restart. Now the listener starts and stops when Settings is saved, both ways; the page is updated.</td></tr>
   </table>
   </div>
 </section>
@@ -135,7 +137,7 @@
     <li><strong>It is read by the launching process,</strong> from the shared <code>settings.json</code>. Settings now load before the forwarding decision. That is plain file reading, still before FLTK starts; the later load is gone, and the same value serves the rest of startup.</li>
     <li><strong>Off: no forwarding.</strong> <code>Launch::setting_off</code> joins the pure decision next to <code>--new-window</code> and the terminal rule, so <code>forwarded_files</code> returns nothing. Test: <code>single_instance_setting_off_is_not_forwarded</code>.</li>
     <li><strong>Off: no listener.</strong> An instance started with the setting off does not bind the socket (<code>tabs_enabled &amp;&amp; settings.open_in_running_window</code>).</li>
-    <li><strong>Changing it takes effect at the next launch.</strong> A running instance keeps the listener it started with, but a launch with the setting off never sends to it. With the setting back on, the first launch that finds no listener becomes the one.</li>
+    <li><strong>Changing it takes effect at once, both ways.</strong> Saving Settings starts or stops the running instance's listener (see below). Off also holds for every later launch, which reads the setting before it looks for a running window.</li>
     <li><strong>On every platform.</strong> On Windows the same <code>main.rs</code> lines gate the pipe once T0136 (#276) lands.</li>
     <li><strong>Old settings files</strong> without the key read as on, by the T0100 rule. Test: <code>test_open_in_running_window_default_on</code>, which also round-trips an explicit false.</li>
   </ul>
@@ -146,6 +148,29 @@
   </figure>
   <p>With the setting at its default, <code>single-instance.sh</code> on this branch still forwards (status 0), with 0 idle CPU ticks over 10 s.</p>
 
+  <h3>The user's finding: switching it on took a restart</h3>
+  <p>The user tested this PR on 2026-11-29: it works, with one finding. Switching the option <strong>on</strong> needed a restart, because the running instance decided to listen only at startup; <strong>off</strong> already held at once, since the next launch reads <code>settings.json</code>. The user chose to apply it immediately, both ways.</p>
+  <ul>
+    <li><strong>A stoppable listener.</strong> <code>Listener::serve</code> now returns a <code>Server</code>. <code>Server::stop</code> raises a stop flag, wakes the blocking <code>accept</code> with a connection of its own, joins the thread, and removes the socket if it is still ours. A request in progress finishes first, within its 2-second deadline. There is no timer and no polling. A self-connect was chosen over <code>shutdown(2)</code> on the listening socket, which wakes <code>accept</code> on Linux but not on macOS.</li>
+    <li><strong>A controller.</strong> <code>SingleInstanceController</code> holds the endpoint and a factory for the request handler. <code>set_listening(true)</code> starts serving, with the private directory checked again and a stale socket replaced, as at startup; <code>set_listening(false)</code> stops serving.</li>
+    <li><strong>The Settings Save.</strong> <code>AppState::settings_saved</code> applies the settings, then listens while tabs are on and the option is on. <code>main.rs</code> builds the controller, calls the same sync at startup, and stops the listener at exit.</li>
+    <li><strong>For Windows</strong>, once #276 lands: the controller only uses <code>endpoint</code>, <code>listen</code>, <code>serve</code> and <code>Server::stop</code>. The pipe's stop will wake <code>ConnectNamedPipe</code> the same way, with a client connection of its own.</li>
+  </ul>
+  <div class="scroll">
+  <table>
+    <tr><th>In the real app (<code>single-instance-live-toggle.sh</code>, no restart)</th><th>Sockets</th><th>A later launch</th></tr>
+    <tr><td>at startup, the option on</td><td>1</td><td>forwarded (status 0)</td></tr>
+    <tr><td>Settings → untick → Save</td><td>0</td><td>a window of its own</td></tr>
+    <tr><td>Settings → tick → Save</td><td>1</td><td>forwarded (status 0)</td></tr>
+  </table>
+  </div>
+  <p>Tests:</p>
+  <ul>
+    <li><code>single_instance_listener_stops_and_restarts_in_process</code>: Sent; then stopped, no socket and NoServer; then started again, the socket back and Sent.</li>
+    <li><code>single_instance_controller_follows_the_setting</code> and <code>single_instance_controller_without_endpoint_never_listens</code>.</li>
+    <li><code>tests/running_window_setting.rs</code>: the real main window and <code>AppState</code>, through <code>settings_saved</code>, off and then on. A UI test, on the gates' private display.</li>
+  </ul>
+
   <h3>How to test T0135</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test open_in_running_window</code>, then <code>nix develop -c cargo test single_instance_setting_off</code>
@@ -154,6 +179,8 @@
       <span class="expect">the dialog montages above.</span></li>
     <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/single-instance-setting-off.sh &lt;outdir&gt;</code>
       <span class="expect">the last montage; the logs as in its caption.</span></li>
+    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt; docs/pr/scenarios/single-instance-live-toggle.sh</code>
+      <span class="expect">the log as in the table above.</span></li>
   </ol>
 </section>
 
@@ -185,10 +212,10 @@
       <span class="expect">the dialog closes.</span></li>
     <li>In terminal 2: <code>&lt;worktree&gt;/target/debug/FerrisPad c.txt &lt;/dev/null</code>
       <span class="expect">a second window with <code>c.txt</code>. Close it.</span></li>
-    <li>Close the first window. In terminal 1, start it again: <code>&lt;worktree&gt;/target/debug/FerrisPad a.txt</code>. Then <code>ls $XDG_RUNTIME_DIR/ferrispad/</code>
-      <span class="expect">no <code>main.sock</code>: with the setting off, nothing listens.</span></li>
-    <li>Settings → tick the option again → Save. Close the window and start it again from terminal 1, then repeat step 1.
-      <span class="expect"><code>b.txt</code> is a tab again.</span></li>
+    <li>Without restarting anything: <code>ls $XDG_RUNTIME_DIR/ferrispad/</code>
+      <span class="expect">no <code>main.sock</code>: the first window stopped listening when Settings was saved.</span></li>
+    <li>Settings → tick the option again → Save, still with no restart. Then <code>ls $XDG_RUNTIME_DIR/ferrispad/</code>, and repeat step 1 with <code>b.txt</code>.
+      <span class="expect"><code>main.sock</code> is back, and <code>b.txt</code> becomes a tab of the first window (it switches to that tab).</span></li>
     <li>Close every window, then <code>rm -rf /tmp/t0135</code>
       <span class="expect">the throwaway directories are gone.</span></li>
   </ol>

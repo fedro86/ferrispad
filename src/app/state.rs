@@ -112,6 +112,10 @@ pub struct AppState {
     /// Recently opened files, most recent first (T0116). Read once at
     /// startup, written on every change.
     pub recent_files: Vec<String>,
+    /// The listener for later launches (T0134), switched when Settings is
+    /// saved (T0135). `None` until `main.rs` sets it up.
+    #[cfg(unix)]
+    pub single_instance: Option<crate::app::controllers::single_instance::SingleInstanceController>,
 }
 
 impl AppState {
@@ -235,6 +239,8 @@ impl AppState {
             pending_diff_reviews: HashMap::new(),
             window_geometry: Rc::new(RefCell::new(WindowGeometryTracker::default())),
             recent_files,
+            #[cfg(unix)]
+            single_instance: None,
         }
     }
 
@@ -1143,7 +1149,27 @@ impl AppState {
             let is_dark = new_settings
                 .theme_mode
                 .resolve_dark(detect_system_dark_mode);
-            self.apply_settings(new_settings, is_dark);
+            self.settings_saved(new_settings, is_dark);
+        }
+    }
+
+    /// Settings saved from the dialog: apply them, then start or stop the
+    /// listener for later launches as they now say (T0135), at once.
+    pub fn settings_saved(&mut self, new_settings: AppSettings, is_dark: bool) {
+        self.apply_settings(new_settings, is_dark);
+        self.sync_single_instance();
+    }
+
+    /// Listen for later launches while tabs are on (fixed for the run) and
+    /// "Open files in the running window" is on; stop otherwise (T0134,
+    /// T0135).
+    pub fn sync_single_instance(&mut self) {
+        #[cfg(unix)]
+        {
+            let wanted = self.tabs_enabled && self.settings.borrow().open_in_running_window;
+            if let Some(controller) = self.single_instance.as_mut() {
+                controller.set_listening(wanted);
+            }
         }
     }
 

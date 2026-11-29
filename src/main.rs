@@ -320,15 +320,6 @@ fn main() {
 
     let tabs_enabled = settings.tabs_enabled;
 
-    // Listen for later launches, unless another instance holds the endpoint
-    // (T0134). Only with tabs: without them, opening a file replaces the
-    // open document, and a launch must never do that to unsaved work. And
-    // only with the setting on (T0135): off, no instance listens. A launch
-    // then opens its own window, as before.
-    #[cfg(unix)]
-    let instance_listener = instance_endpoint
-        .filter(|_| tabs_enabled && settings.open_in_running_window)
-        .and_then(|path| single_instance::listen(&path).ok());
     // The one desktop query at startup; apply_settings below reuses it.
     let initial_dark_mode = settings.theme_mode.resolve_dark(detect_system_dark_mode);
 
@@ -395,15 +386,22 @@ fn main() {
         WindowGeometryTracker::new(settings.window, false, initial_rect);
     ui::main_window::install_geometry_tracking(&mut w.wind, state.window_geometry.clone());
 
+    // Listen for later launches, unless another instance holds the endpoint
+    // (T0134). Only with tabs: without them, opening a file replaces the
+    // open document, and a launch must never do that to unsaved work. And
+    // only with "Open files in the running window" on, which Settings
+    // switches at run time (T0135). A launch then opens its own window.
     #[cfg(unix)]
-    let instance_socket = instance_listener.map(|listener| {
-        let endpoint = listener.path_and_identity();
-        listener.serve(forwarded_request_handler(
-            sender,
-            state.session.shared_name(),
-        ));
-        endpoint
-    });
+    {
+        let session = state.session.shared_name();
+        state.single_instance = Some(
+            ferris_pad::app::controllers::single_instance::SingleInstanceController::new(
+                instance_endpoint,
+                move || Box::new(forwarded_request_handler(sender, session.clone())),
+            ),
+        );
+        state.sync_single_instance();
+    }
 
     // Bind the initial document's buffer to the editor
     state.bind_active_buffer();
@@ -945,9 +943,10 @@ fn main() {
         );
     }
 
+    // Stop listening: the socket goes, if it is still ours.
     #[cfg(unix)]
-    if let Some((path, identity)) = instance_socket {
-        single_instance::remove_endpoint(&path, identity);
+    if let Some(controller) = state.single_instance.as_mut() {
+        controller.set_listening(false);
     }
 
     // Clean up MCP port file and editor context file
