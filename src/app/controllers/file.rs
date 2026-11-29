@@ -56,6 +56,60 @@ pub enum FileAction {
     /// A named file was opened or saved as: put it at the top of the
     /// recent-files list (T0116).
     RememberRecent(String),
+    /// With tabs off, `Replace` would discard the one document's unsaved
+    /// changes: ask Save / Discard / Cancel first, then run it through
+    /// [`FileController::replace_with_consent`] (T0138).
+    ConfirmReplace(Replace),
+}
+
+/// A request that, with tabs off, replaces the one document's text (T0138).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replace {
+    /// File → New.
+    New,
+    /// File → Open: the file dialog comes after the answer.
+    OpenDialog,
+    /// Open this file (Open Recent, a deferred open, an agent's open).
+    /// `remember` puts it in the recent files (an agent's open does not).
+    OpenPath { path: String, remember: bool },
+    /// A path from the command line, which may be a new file.
+    OpenCliPath(String),
+}
+
+/// Proof that the active document may be replaced: with tabs on nothing is
+/// replaced, with tabs off it has no unsaved changes, or the user answered
+/// the prompt (T0138). Only [`clear_replace`] and
+/// [`FileController::replace_with_consent`] make one, and
+/// [`replace_active`], the one way to the document a tabs-off open or New
+/// overwrites, takes it: a new path that forgets to ask does not compile.
+pub struct Cleared(());
+
+/// Whether `request` may replace the active document now: `Err` holds the
+/// action that asks the user first.
+fn clear_replace(
+    tab_manager: &TabManager,
+    tabs_enabled: bool,
+    request: impl FnOnce() -> Replace,
+) -> Result<Cleared, Vec<FileAction>> {
+    if replace_needs_consent(tab_manager, tabs_enabled) {
+        Err(vec![FileAction::ConfirmReplace(request())])
+    } else {
+        Ok(Cleared(()))
+    }
+}
+
+/// True when replacing the active document would discard unsaved changes:
+/// tabs are off and the one document is dirty (T0138).
+pub fn replace_needs_consent(tab_manager: &TabManager, tabs_enabled: bool) -> bool {
+    !tabs_enabled && tab_manager.active_doc().is_some_and(|doc| doc.is_dirty())
+}
+
+/// The active document, for a tabs-off New or open to overwrite.
+fn replace_active<'a>(
+    tab_manager: &'a mut TabManager,
+    _cleared: &Cleared,
+) -> Option<&'a mut crate::app::domain::document::Document> {
+    tab_manager.active_doc_mut()
 }
 
 /// Kind of external change detected for an open document.
@@ -104,8 +158,82 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         tabs_enabled: bool,
     ) -> Vec<FileAction> {
-        let mut actions =
-            self.open_file_unrecorded(path.clone(), tab_manager, settings, theme_bg, tabs_enabled);
+        let request = || Replace::OpenPath {
+            path: path.clone(),
+            remember: true,
+        };
+        match clear_replace(tab_manager, tabs_enabled, request) {
+            Ok(cleared) => self.open_file_cleared(
+                path,
+                tab_manager,
+                settings,
+                theme_bg,
+                tabs_enabled,
+                &cleared,
+            ),
+            Err(ask) => ask,
+        }
+    }
+
+    /// Run `request` once the user has answered Save or Discard to the
+    /// unsaved-changes prompt of [`FileAction::ConfirmReplace`] (T0138).
+    pub fn replace_with_consent(
+        &mut self,
+        request: Replace,
+        tab_manager: &mut TabManager,
+        settings: &Rc<RefCell<AppSettings>>,
+        theme_bg: (u8, u8, u8),
+        tabs_enabled: bool,
+    ) -> Vec<FileAction> {
+        let cleared = Cleared(());
+        match request {
+            Replace::New => self.new_document(tab_manager, tabs_enabled, &cleared),
+            Replace::OpenDialog => {
+                self.open_dialog(tab_manager, settings, theme_bg, tabs_enabled, &cleared)
+            }
+            Replace::OpenPath { path, remember } => {
+                let actions = self.open_file_cleared(
+                    path,
+                    tab_manager,
+                    settings,
+                    theme_bg,
+                    tabs_enabled,
+                    &cleared,
+                );
+                if remember {
+                    actions
+                } else {
+                    Self::without_recent(actions)
+                }
+            }
+            Replace::OpenCliPath(path) => self.open_cli_path_cleared(
+                path,
+                tab_manager,
+                settings,
+                theme_bg,
+                tabs_enabled,
+                &cleared,
+            ),
+        }
+    }
+
+    fn open_file_cleared(
+        &mut self,
+        path: String,
+        tab_manager: &mut TabManager,
+        settings: &Rc<RefCell<AppSettings>>,
+        theme_bg: (u8, u8, u8),
+        tabs_enabled: bool,
+        cleared: &Cleared,
+    ) -> Vec<FileAction> {
+        let mut actions = self.open_file_unrecorded(
+            path.clone(),
+            tab_manager,
+            settings,
+            theme_bg,
+            tabs_enabled,
+            cleared,
+        );
         if opened(&actions) {
             actions.push(FileAction::RememberRecent(path));
         }
@@ -118,6 +246,15 @@ impl FileController {
         actions
             .into_iter()
             .filter(|a| !matches!(a, FileAction::RememberRecent(_)))
+            .map(|a| match a {
+                FileAction::ConfirmReplace(Replace::OpenPath { path, .. }) => {
+                    FileAction::ConfirmReplace(Replace::OpenPath {
+                        path,
+                        remember: false,
+                    })
+                }
+                other => other,
+            })
             .collect()
     }
 
@@ -128,6 +265,7 @@ impl FileController {
         settings: &Rc<RefCell<AppSettings>>,
         theme_bg: (u8, u8, u8),
         tabs_enabled: bool,
+        cleared: &Cleared,
     ) -> Vec<FileAction> {
         // Remember the parent directory for future open/save dialogs
         let path_ref = std::path::Path::new(&path);
@@ -167,35 +305,29 @@ impl FileController {
                                 req.end_byte,
                                 tab_manager,
                                 tabs_enabled,
+                                cleared,
                             );
                         }
                         return vec![];
                     }
-                    TooLargeAction::OpenTail => {
-                        let filename = path_ref
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("file")
-                            .to_string();
-                        match read_tail(path_ref, TAIL_LINE_COUNT) {
-                            Ok((content, start_byte)) => {
-                                return self.open_tail_content(
-                                    path,
-                                    content,
-                                    &filename,
-                                    start_byte,
-                                    tab_manager,
-                                    tabs_enabled,
-                                );
-                            }
-                            Err(e) => {
-                                return vec![FileAction::ShowError(format!(
-                                    "Failed to read file tail: {}",
-                                    e
-                                ))];
-                            }
+                    TooLargeAction::OpenTail => match read_tail(path_ref, TAIL_LINE_COUNT) {
+                        Ok((content, start_byte)) => {
+                            return self.open_tail_content(
+                                path,
+                                content,
+                                start_byte,
+                                tab_manager,
+                                tabs_enabled,
+                                cleared,
+                            );
                         }
-                    }
+                        Err(e) => {
+                            return vec![FileAction::ShowError(format!(
+                                "Failed to read file tail: {}",
+                                e
+                            ))];
+                        }
+                    },
                     TooLargeAction::OpenChunk(start_line, end_line) => {
                         let filename = path_ref
                             .file_name()
@@ -214,6 +346,7 @@ impl FileController {
                                     end_byte,
                                     tab_manager,
                                     tabs_enabled,
+                                    cleared,
                                 );
                             }
                             Err(e) => {
@@ -238,6 +371,7 @@ impl FileController {
                             buffer,
                             tab_manager,
                             tabs_enabled,
+                            cleared,
                         );
                     }
                     StreamLoadResult::Cancelled => return vec![],
@@ -255,7 +389,9 @@ impl FileController {
         }
 
         match fs::read_to_string(&path) {
-            Ok(content) => self.open_file_content(path, content, tab_manager, tabs_enabled),
+            Ok(content) => {
+                self.open_file_content(path, content, tab_manager, tabs_enabled, cleared)
+            }
             Err(e) => {
                 vec![FileAction::ShowError(format!("Error opening file: {}", e))]
             }
@@ -273,26 +409,62 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         tabs_enabled: bool,
     ) -> Vec<FileAction> {
+        match clear_replace(tab_manager, tabs_enabled, || {
+            Replace::OpenCliPath(path.clone())
+        }) {
+            Ok(cleared) => self.open_cli_path_cleared(
+                path,
+                tab_manager,
+                settings,
+                theme_bg,
+                tabs_enabled,
+                &cleared,
+            ),
+            Err(ask) => ask,
+        }
+    }
+
+    fn open_cli_path_cleared(
+        &mut self,
+        path: String,
+        tab_manager: &mut TabManager,
+        settings: &Rc<RefCell<AppSettings>>,
+        theme_bg: (u8, u8, u8),
+        tabs_enabled: bool,
+        cleared: &Cleared,
+    ) -> Vec<FileAction> {
         match resolve_cli_open_target(&path) {
             CliOpenTarget::Open(path) => {
-                self.open_file(path, tab_manager, settings, theme_bg, tabs_enabled)
+                self.open_file_cleared(path, tab_manager, settings, theme_bg, tabs_enabled, cleared)
             }
             CliOpenTarget::NewFile(path) => {
                 if let Some(parent) = std::path::Path::new(&path).parent() {
                     self.last_open_directory = Some(parent.to_string_lossy().to_string());
                 }
-                self.open_file_content(path, String::new(), tab_manager, tabs_enabled)
+                self.open_file_content(path, String::new(), tab_manager, tabs_enabled, cleared)
             }
             CliOpenTarget::Invalid(message) => vec![FileAction::ShowError(message)],
         }
     }
 
     pub fn file_new(&self, tab_manager: &mut TabManager, tabs_enabled: bool) -> Vec<FileAction> {
+        match clear_replace(tab_manager, tabs_enabled, || Replace::New) {
+            Ok(cleared) => self.new_document(tab_manager, tabs_enabled, &cleared),
+            Err(ask) => ask,
+        }
+    }
+
+    fn new_document(
+        &self,
+        tab_manager: &mut TabManager,
+        tabs_enabled: bool,
+        cleared: &Cleared,
+    ) -> Vec<FileAction> {
         if tabs_enabled {
             let id = tab_manager.add_untitled();
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
-            if let Some(doc) = tab_manager.active_doc_mut() {
+            if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.buffer.set_text("");
                 doc.has_unsaved_changes.set(false);
                 doc.set_untitled(1);
@@ -307,6 +479,8 @@ impl FileController {
         }
     }
 
+    /// File → Open. With tabs off and unsaved changes, the user answers
+    /// the prompt before the file dialog shows (T0138).
     pub fn file_open(
         &mut self,
         tab_manager: &mut TabManager,
@@ -314,16 +488,39 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         tabs_enabled: bool,
     ) -> Vec<FileAction> {
+        match clear_replace(tab_manager, tabs_enabled, || Replace::OpenDialog) {
+            Ok(cleared) => {
+                self.open_dialog(tab_manager, settings, theme_bg, tabs_enabled, &cleared)
+            }
+            Err(ask) => ask,
+        }
+    }
+
+    fn open_dialog(
+        &mut self,
+        tab_manager: &mut TabManager,
+        settings: &Rc<RefCell<AppSettings>>,
+        theme_bg: (u8, u8, u8),
+        tabs_enabled: bool,
+        cleared: &Cleared,
+    ) -> Vec<FileAction> {
         let dir = self.last_open_directory.as_deref();
         if tabs_enabled {
             let paths = native_open_multi_dialog(dir, theme_bg);
             let mut actions = Vec::new();
             for path in paths {
-                actions.extend(self.open_file(path, tab_manager, settings, theme_bg, tabs_enabled));
+                actions.extend(self.open_file_cleared(
+                    path,
+                    tab_manager,
+                    settings,
+                    theme_bg,
+                    tabs_enabled,
+                    cleared,
+                ));
             }
             actions
         } else if let Some(path) = native_open_dialog(dir, theme_bg) {
-            self.open_file(path, tab_manager, settings, theme_bg, tabs_enabled)
+            self.open_file_cleared(path, tab_manager, settings, theme_bg, tabs_enabled, cleared)
         } else {
             vec![]
         }
@@ -626,6 +823,7 @@ impl FileController {
         content: String,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
+        cleared: &Cleared,
     ) -> Vec<FileAction> {
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
@@ -667,7 +865,7 @@ impl FileController {
             }
             actions
         } else {
-            if let Some(doc) = tab_manager.active_doc_mut() {
+            if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.buffer.set_text(&content);
                 doc.has_unsaved_changes.set(false);
                 doc.file_path = Some(path.clone());
@@ -698,6 +896,7 @@ impl FileController {
         buffer: fltk::text::TextBuffer,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
+        cleared: &Cleared,
     ) -> Vec<FileAction> {
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
@@ -727,7 +926,7 @@ impl FileController {
             }
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
-            if let Some(doc) = tab_manager.active_doc_mut() {
+            if let Some(doc) = replace_active(tab_manager, cleared) {
                 let content = crate::app::infrastructure::buffer::buffer_text_no_leak(&buffer);
                 doc.buffer.set_text(&content);
                 doc.has_unsaved_changes.set(false);
@@ -744,12 +943,17 @@ impl FileController {
         &self,
         path: String,
         content: String,
-        filename: &str,
         start_byte: u64,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
+        cleared: &Cleared,
     ) -> Vec<FileAction> {
         use crate::app::domain::document::PartialFileInfo;
+        let filename = std::path::Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
 
         if tabs_enabled {
             let empty_untitled = if tab_manager.count() == 1 {
@@ -781,7 +985,7 @@ impl FileController {
                 FileAction::DeferOpenHooks { path, content },
             ]
         } else {
-            if let Some(doc) = tab_manager.active_doc_mut() {
+            if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.buffer.set_text(&content);
                 doc.has_unsaved_changes.set(false);
                 doc.file_path = Some(path.clone());
@@ -808,6 +1012,7 @@ impl FileController {
         end_byte: u64,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
+        cleared: &Cleared,
     ) -> Vec<FileAction> {
         use crate::app::domain::document::PartialFileInfo;
 
@@ -846,7 +1051,7 @@ impl FileController {
                 FileAction::DeferOpenHooks { path, content },
             ]
         } else {
-            if let Some(doc) = tab_manager.active_doc_mut() {
+            if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.buffer.set_text(&content);
                 doc.has_unsaved_changes.set(false);
                 doc.file_path = Some(path.clone());
@@ -945,6 +1150,170 @@ fn strip_verbatim_prefix(p: std::path::PathBuf) -> std::path::PathBuf {
 #[cfg(not(windows))]
 fn strip_verbatim_prefix(p: std::path::PathBuf) -> std::path::PathBuf {
     p
+}
+
+/// With tabs off there is one document, and New or Open replace it (T0138).
+/// These build documents (FLTK text buffers), so they run on the main
+/// thread from `tests/fltk_main_thread.rs` (T0089); not public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::domain::messages::Message;
+
+    /// One untitled document holding "hello", typed and not saved.
+    fn dirty_single_document() -> TabManager {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let doc = tabs.active_doc_mut().expect("the untitled document");
+        doc.buffer.set_text("hello");
+        doc.has_unsaved_changes.set(true);
+        tabs
+    }
+
+    fn assert_kept(tabs: &TabManager, what: &str) {
+        let doc = tabs.active_doc().expect("the document");
+        assert_eq!(
+            buffer_text_no_leak(&doc.buffer),
+            "hello",
+            "{what} replaced the unsaved text without asking"
+        );
+        assert!(doc.is_dirty(), "{what} marked the unsaved text as saved");
+    }
+
+    fn settings() -> Rc<RefCell<AppSettings>> {
+        Rc::new(RefCell::new(AppSettings::default()))
+    }
+
+    /// A folder of this process's own under the system temp dir (`tempfile`
+    /// is a dev-dependency, and these checks live in the library).
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ferrispad-checks-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    /// `actions` is exactly the request to ask about `request` first.
+    fn assert_asks(actions: &[FileAction], request: &Replace) {
+        assert!(
+            matches!(actions, [FileAction::ConfirmReplace(r)] if r == request),
+            "expected only ConfirmReplace({request:?}), got {} action(s)",
+            actions.len()
+        );
+    }
+
+    fn asks_nothing(actions: &[FileAction]) -> bool {
+        !actions
+            .iter()
+            .any(|a| matches!(a, FileAction::ConfirmReplace(_)))
+    }
+
+    pub fn tabs_off_dirty_file_new_keeps_the_text() {
+        let mut tabs = dirty_single_document();
+        let actions = FileController::default().file_new(&mut tabs, false);
+        assert_kept(&tabs, "File → New");
+        assert_asks(&actions, &Replace::New);
+    }
+
+    pub fn tabs_off_dirty_open_keeps_the_text() {
+        let dir = scratch_dir("open");
+        let file = dir.join("other.txt");
+        std::fs::write(&file, "other").expect("fixture");
+        let mut tabs = dirty_single_document();
+        let path = file.to_string_lossy().into_owned();
+        let mut files = FileController::default();
+        let actions = files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), false);
+        assert_kept(&tabs, "Opening a file");
+        let request = Replace::OpenPath {
+            path: path.clone(),
+            remember: true,
+        };
+        assert_asks(&actions, &request);
+        // An agent's open (MCP) asks too, and stays out of the recent files.
+        assert_asks(
+            &FileController::without_recent(actions),
+            &Replace::OpenPath {
+                path: path.clone(),
+                remember: false,
+            },
+        );
+
+        // After Save or Discard, the open runs and is remembered as recent.
+        let done = files.replace_with_consent(request, &mut tabs, &settings(), (0, 0, 0), false);
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir(&dir);
+        let doc = tabs.active_doc().expect("the document");
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "other");
+        assert!(!doc.is_dirty());
+        assert_eq!(doc.file_path.as_deref(), Some(path.as_str()));
+        assert!(
+            done.iter()
+                .any(|a| matches!(a, FileAction::RememberRecent(p) if *p == path))
+        );
+    }
+
+    pub fn tabs_off_dirty_cli_new_file_keeps_the_text() {
+        let dir = scratch_dir("cli");
+        let missing = dir.join("new.txt");
+        let mut tabs = dirty_single_document();
+        let path = missing.to_string_lossy().into_owned();
+        let actions = FileController::default().open_cli_path(
+            path.clone(),
+            &mut tabs,
+            &settings(),
+            (0, 0, 0),
+            false,
+        );
+        let _ = std::fs::remove_dir(&dir);
+        assert_kept(&tabs, "A new file from the command line");
+        assert_asks(&actions, &Replace::OpenCliPath(path));
+    }
+
+    /// File → Open asks before the file dialog: the request is the dialog
+    /// itself, and nothing is shown until the answer.
+    pub fn tabs_off_dirty_file_open_asks_before_the_dialog() {
+        let mut tabs = dirty_single_document();
+        let actions = FileController::default().file_open(&mut tabs, &settings(), (0, 0, 0), false);
+        assert_kept(&tabs, "File → Open");
+        assert_asks(&actions, &Replace::OpenDialog);
+    }
+
+    /// After the user's Discard, File → New empties the document.
+    pub fn tabs_off_dirty_new_after_consent_empties_it() {
+        let mut tabs = dirty_single_document();
+        let _ = FileController::default().replace_with_consent(
+            Replace::New,
+            &mut tabs,
+            &settings(),
+            (0, 0, 0),
+            false,
+        );
+        let doc = tabs.active_doc().expect("the document");
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "");
+        assert!(!doc.is_dirty());
+    }
+
+    /// With tabs on nothing is replaced: New adds a tab without asking.
+    pub fn tabs_on_dirty_file_new_adds_a_tab() {
+        let mut tabs = dirty_single_document();
+        let actions = FileController::default().file_new(&mut tabs, true);
+        assert_eq!(tabs.count(), 2);
+        assert!(asks_nothing(&actions));
+    }
+
+    pub fn tabs_off_clean_document_is_replaced_at_once() {
+        let mut tabs = dirty_single_document();
+        tabs.active_doc().expect("doc").mark_clean();
+        let actions = FileController::default().file_new(&mut tabs, false);
+        let doc = tabs.active_doc().expect("the document");
+        assert_eq!(
+            buffer_text_no_leak(&doc.buffer),
+            "",
+            "File → New on a saved text"
+        );
+        assert!(asks_nothing(&actions));
+    }
 }
 
 #[cfg(test)]
