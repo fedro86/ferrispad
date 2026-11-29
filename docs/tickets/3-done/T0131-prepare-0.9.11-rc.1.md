@@ -1,7 +1,7 @@
 ---
 id: T0131
 title: Prepare the 0.9.11-rc.1 release candidate
-status: review
+status: done
 created: 2026-11-29
 severity: ~
 area: process
@@ -101,8 +101,11 @@ The same channels as T0084. Re-check each one before tagging:
 - Left out: process, CI, docs and test-only tickets (T0073, T0106, T0111,
   T0115, T0117, T0118, T0120–T0123, T0125, T0129).
 - The T0130 line was written from its ticket's goal, before T0130's PR
-  existed. It is re-checked against the PR once that lands, and master is
-  merged in then.
+  existed. Master 76b8d8c (T0130, #267) was merged in as 516b156, with no
+  conflicts. The line was re-checked against what landed: names show as
+  typed, `/`, `&` and a leading `_` included. It is unchanged. Gates on
+  516b156: lib 732 passed (1 ignored), saved in
+  `ferrispad-wt/T0131.saved/gates-T0131-merge.txt`.
 - `scripts/bump-version.sh -y 0.9.11-rc.1`, committed by the script
   (3d25920): `Cargo.toml` and `scripts/build-releases.sh`. README uses
   `<version>` placeholders, so the script changes nothing there. A build
@@ -135,3 +138,20 @@ The same channels as T0084. Re-check each one before tagging:
 - `CHANGELOG.md`
 - `Cargo.toml`, `Cargo.lock`, `scripts/build-releases.sh`
 - the start-page changelog entries (wherever T0084 put them)
+
+## User verification
+
+The user approved PR #266 on 2026-11-29 ("ok, poi puoi procedere anche
+con 266"), relayed by the orchestrator (ferrispad-03). The approval covers
+the CHANGELOG text as the page quotes it. The Tab Group Names line stayed
+as approved: the orchestrator chose not to add a sentence about groups
+with the same name for rc.1, and keeps it for the stable 0.9.11 section.
+
+The reviewer (ferrispad-90):
+- approved 7b03b70 after one text trim (7bc5586);
+- approved the master merge 516b156.
+
+The tag `0.9.11-rc.1` and the checks of "Where the RC must not appear"
+follow after the merge; they are the orchestrator's.
+
+This commit only moves the ticket and updates the page.

@@ -99,9 +99,9 @@
     <li>six new lines in the start page's Changelog card.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0131</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +168 / −9</span>
-    <span class="chip warn">changelog text: needs the user's OK</span>
+    <span class="chip"><strong>T0131</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>6</strong> files · +188 / −9</span>
+    <span class="chip green">changelog approved by the user</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/266">PR #266 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/265">issue #265</a></span>
@@ -125,12 +125,16 @@
       <td>Docs only: the ticket records what was done.</td></tr>
     <tr><td><code class="sha">7b03b70</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td><code class="sha">this commit</code></td>
+    <tr><td><code class="sha">7bc5586</code></td>
       <td>Docs only: the ticket record and this page, trimmed.</td></tr>
+    <tr><td><code class="sha">516b156</code></td>
+      <td>Merge of master 76b8d8c, which brings T0130 (#267). No conflicts.</td></tr>
+    <tr><td><code class="sha">this commit</code></td>
+      <td>Docs only: the user approved the PR (2026-11-29); the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
-  <p>The branch starts at master e75ef21, which is still master's head. T0130 (the tab group names) is not on master
-  yet. Its changelog line is already in the section, and master will be merged in once T0130 lands.</p>
+  <p>The branch started at master e75ef21. Master 76b8d8c, with T0130 (the tab group names, #267), was merged in as
+  516b156, with no conflicts. T0130's changelog line was re-checked against what landed and is unchanged.</p>
 </section>
 
 <section class="card ticket">
@@ -142,8 +146,8 @@
     the updater.</div>
   </div>
   <h3>The changelog section, as testers will read it</h3>
-  <div class="followup"><strong class="tag">For the user's OK.</strong> This is the text <code>release.yml</code>
-  publishes on the GitHub pre-release.
+  <div class="followup"><strong class="tag">Approved by the user.</strong> This is the text <code>release.yml</code>
+  publishes on the GitHub pre-release; the user approved it on 2026-11-29.
   <p>Release candidate: it is published as a GitHub pre-release only. The website, FlatPark and the in-app updater on the stable channel stay on 0.9.10.</p>
 <h3>Added</h3>
 <ul>
@@ -232,8 +236,6 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>T0130:</strong> its line is written from its ticket's goal. Once its PR lands, the line is checked
-      against it and master is merged into this branch.</li>
     <li><strong>The tag</strong> <code>0.9.11-rc.1</code>: the orchestrator's, after this PR lands, with the user's OK.</li>
   </ul>
 </section>
@@ -264,13 +266,13 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code> (fmt, clippy <code>-D warnings</code>, the tests on a private display)
-      <span class="expect">all green, zero warnings. On 827e33c: lib 729 passed (1 ignored), and every integration binary is ok.</span></li>
+      <span class="expect">all green, zero warnings. On 516b156: lib 732 passed (1 ignored), and every integration binary is ok.</span></li>
   </ol>
 </section>
 
 <footer>
   Presentation of PR #266 · branch <code>ticket/T0131</code> · commits <code>7c29829</code> → <code>this commit</code> ·
-  ticket <code>docs/tickets/2-review/T0131-prepare-0.9.11-rc.1.md</code> · issue #265.
+  ticket <code>docs/tickets/3-done/T0131-prepare-0.9.11-rc.1.md</code> · issue #265.
 </footer>
 </div>
 </body>
