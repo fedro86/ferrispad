@@ -442,12 +442,12 @@ pub fn handle_update(msg: Message, state: &mut AppState) {
             );
             let mut s = state.settings.borrow_mut();
             s.last_update_check = current_timestamp();
-            let _ = s.save();
+            let _ = s.save_automatic();
         }
         Message::BackgroundUpdateResult(None) => {
             let mut s = state.settings.borrow_mut();
             s.last_update_check = current_timestamp();
-            let _ = s.save();
+            let _ = s.save_automatic();
         }
         Message::ShowBannerUpdate => {
             let theme_bg = state.highlight.highlighter().theme_background();
