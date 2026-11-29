@@ -86,6 +86,12 @@ highlighting at all.
     `EXTRA_SYNTAXES` loads, the set has no unresolved context
     (`find_unlinked_contexts`), and the defaults claim none of their
     names or extensions.
+  - `powershell_incremental_and_resume_match_full` (added in review): a
+    PowerShell text past the incremental budget, highlighted from no
+    checkpoint, pauses and continues to exactly the full highlight. So
+    the incremental and resume paths are proven to use PowerShell's own
+    set. Checked by mutation: with `highlight_resume` given the default
+    set, the test fails (a panic inside `syntect`'s parser).
   - `extra_syntaxes_are_built_only_when_the_defaults_miss`: detecting
     `main.rs` builds no extra set; detecting `Cargo.toml` builds it.
 - **Screenshots**: scenario `docs/pr/scenarios/powershell.sh` with the
@@ -127,10 +133,12 @@ Each figure is the median of 20 fresh processes, on the fixture
 | RSS after highlighting `sample.ps1` | — | 12 198 KiB (+1 418 KiB over the setup) |
 
 - The setup runs on the first highlight, not at startup, as before.
-- A user who never opens a TOML or PowerShell file now pays less than on
-  `master`: TOML is no longer built for every file.
-- The first PowerShell (or TOML) file pays 6.7 ms once, to load and
-  link both extra syntaxes. Its regexes compile lazily, as they are met.
+- A user whose files all have extensions that `syntect`'s defaults know
+  now pays less than on `master`: TOML is no longer built for every file.
+- The first file whose extension the defaults do not know pays 6.7 ms
+  once, to load and link both extra syntaxes. That is a PowerShell or
+  TOML file, but also, say, a `.log` file. A file with no extension
+  builds nothing. The regexes compile lazily, as they are met.
 - Nothing runs when idle: the set is built in reaction to a file being
   opened, and never again.
 - Larger input: the 2 470-line upstream test file
@@ -154,7 +162,7 @@ nix develop -c cargo test --lib syntax
 - Before the fix: `powershell_extensions_are_detected` and
   `powershell_sample_is_highlighted` fail (`None` instead of
   `Some("PowerShell")`; 1 style).
-- After the fix: all `syntax` tests pass (23), and the full suite stays
+- After the fix: all `syntax` tests pass (24), and the full suite stays
   green.
 
 ### Manual repro
@@ -188,6 +196,20 @@ nix develop -c cargo test --lib syntax
   `assets/syntaxes/PowerShell.LICENSE.txt`.
 - `docs/pr/scenarios/powershell.sh`, `docs/pr/scenarios/fixtures/sample.ps1`,
   `docs/pr/scenarios/README.md`.
+
+## Review
+
+ferrispad-90 approved 55f91e5 with two optional notes, both applied in a
+new commit at the orchestrator's request:
+
+1. The one-time 6.7 ms is paid by the first file whose extension the
+   defaults do not know, not only by a PowerShell or TOML file (wording
+   under *Measurements* and on the page).
+2. A committed test for the incremental and resume paths on PowerShell:
+   `powershell_incremental_and_resume_match_full`.
+
+A third note, third-party notices in the release archives, stays out of
+scope; the orchestrator takes it to the user.
 
 ## Notes
 

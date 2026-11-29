@@ -860,12 +860,23 @@ mod tests {
         styles: &mut String,
         checkpoints: &mut SparseCheckpoints,
     ) -> (usize, usize) {
-        let first = h.highlight_incremental(text, 0, checkpoints, "JavaScript", 0);
+        edit_and_continue_in(h, text, styles, checkpoints, "JavaScript")
+    }
+
+    /// [`edit_and_continue`] for a given syntax.
+    fn edit_and_continue_in(
+        h: &mut SyntaxHighlighter,
+        text: &str,
+        styles: &mut String,
+        checkpoints: &mut SparseCheckpoints,
+        syntax: &str,
+    ) -> (usize, usize) {
+        let first = h.highlight_incremental(text, 0, checkpoints, syntax, 0);
         apply_result(styles, &first);
         let sync_bytes = first.style_chars.len();
         let (mut resume, mut steps) = (first.resume, 1);
         while let Some(point) = resume {
-            let next = h.highlight_resume(text, point, checkpoints, "JavaScript");
+            let next = h.highlight_resume(text, point, checkpoints, syntax);
             apply_result(styles, &next);
             resume = next.resume;
             steps += 1;
@@ -1003,6 +1014,25 @@ mod tests {
                 panic!("{line:?}: {e}");
             }
         }
+    }
+
+    /// The incremental and resume paths find PowerShell's own set too: a
+    /// text past the budget, highlighted from no checkpoint, pauses and
+    /// continues to exactly the full highlight.
+    #[test]
+    fn powershell_incremental_and_resume_match_full() {
+        let mut text = String::new();
+        while text.len() <= 2 * INCREMENTAL_BUDGET {
+            text.push_str(PS_SAMPLE);
+        }
+        let mut h = js();
+        let full = h.highlight_full(&text, "PowerShell").style_string;
+        let mut styles = make_default_style(&text);
+        let mut checkpoints = SparseCheckpoints::new();
+        let (sync_bytes, steps) =
+            edit_and_continue_in(&mut h, &text, &mut styles, &mut checkpoints, "PowerShell");
+        assert!(steps > 1, "no pause: {steps} step, {sync_bytes} bytes");
+        assert_eq!(styles, full);
     }
 
     #[test]
