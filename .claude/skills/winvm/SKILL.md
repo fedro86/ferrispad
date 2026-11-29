@@ -1,0 +1,153 @@
+---
+name: winvm
+description: A headless Windows 11 test VM under KVM/QEMU. Build an unattended base image once from a Windows 11 ISO, then boot throwaway copies of it, copy files in and out, and run commands over SSH, without ever showing anything on the host's desktop. Use when a change must be checked on real Windows (a Windows-only code path, a cross-built test binary, an installer), not only built for it.
+---
+
+# winvm: a throwaway Windows 11 VM for tests
+
+`winvm.sh` (next to this file) gives a Claude session a Windows 11 machine
+it can boot, use and throw away, headless, on a Linux host with KVM. It
+knows nothing about the project that uses it: copy this folder into any
+project or Claude setup as is.
+
+## When to use it
+
+- A change touches Windows-only code (`#[cfg(windows)]`, a named pipe, a
+  registry key, a file association) and CI only **builds** for Windows.
+- A test binary cross-built on the host must run on real Windows.
+- Not for screenshots or GUI input. A command over SSH runs in a
+  non-interactive session, where GUI apps never appear. That is a separate
+  feature, still to come.
+
+## Commands
+
+```bash
+W=.claude/skills/winvm/winvm.sh            # run them on the host, where /dev/kvm is
+$W --selftest                              # the barriers below, without booting anything
+$W build-base --iso ~/Downloads/Win11.iso  # once: unattended install into the base image
+$W up                                      # boot a throwaway copy, wait for SSH
+$W run ver                                 # output and exit code of a command
+$W put ./t.exe 'C:\t\t.exe'                # copy in (the folder is created)
+$W get 'C:\t\out.txt' ./out.txt            # copy out
+$W down                                    # stop it; the copy is deleted
+$W status | verify-base | print-cmd up
+```
+
+From a sandbox without `/dev/kvm` (for example a Flatpak terminal), run them
+on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
+
+- `run` passes its arguments as one command line to the guest's default
+  shell, `cmd.exe`. Its exit code is the remote one. Every call is limited
+  to `WINVM_TIMEOUT` seconds (600), after which it exits with 124. Since
+  the shell is `cmd.exe` already, write `run ver`, not `run cmd /c ver`:
+  a nested `cmd /c` gets the quoting wrong and fails.
+- One run at a time. `up` refuses while one is up.
+- Missing tools (`qemu-system-x86_64`, `qemu-img`, `swtpm`, `xorriso`,
+  `socat`, OpenSSH) come from nixpkgs through `nix shell`, and OVMF from
+  `nixpkgs#OVMFFull.fd`. `WINVM_NIX_FLAGS="--inputs-from ."` takes them from
+  the current flake's pinned nixpkgs instead of the registry's.
+
+## The barriers: nothing reaches the host's desktop
+
+A Wine run once opened a dialog on a user's real desktop through Wine's
+Wayland driver, and QEMU's default display would do the same. So every
+QEMU start goes through one function, which `--selftest` checks:
+
+1. **No display.** `-nodefaults -display none -monitor none -serial none`;
+   no VNC, SPICE, GTK or SDL. The guest's screen exists only inside QEMU,
+   reachable through QMP on a Unix socket in the run's own folder.
+2. **No desktop in the environment.** QEMU and swtpm start under `env -i`,
+   with no `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or session bus,
+   and a private, empty `XDG_RUNTIME_DIR`.
+3. **One process group.** swtpm and QEMU start under `setsid`. `down`
+   kills the group and fails if anything of it is left.
+4. **One way in.** User-mode networking with a single forward,
+   `127.0.0.1:<port>` to the guest's SSH. There are no shared folders. The
+   guest can reach the internet outward (NAT); nothing outside the host
+   can reach it.
+5. **A clean machine every time.** A run boots a qcow2 overlay on the
+   base, and `down` deletes it. The base is read-only once built.
+   `verify-base` checks it against its sha256.
+
+`--selftest` exits 0 with every barrier "ok". Its test seam
+`WINVM_SELFTEST_MUTATE=display|fwd|disk|env` removes one barrier, and the
+self-test must then fail. `print-cmd build|up` prints the exact environment
+and QEMU command line a start would use, without starting anything.
+
+## The base image
+
+`build-base --iso <ISO>` installs Windows 11 unattended, headless, into
+`$WINVM_HOME/base/` (default `~/.local/share/winvm`, outside every repo):
+
+- the firmware is OVMF with Secure Boot and Microsoft's keys
+  (`OVMF_VARS.ms.fd`), with a TPM 2.0 from swtpm;
+- the edition is picked by name (`WINVM_EDITION`, default "Windows 11
+  Pro"). **No product key**: Windows stays unactivated;
+- there is one local administrator, `winvm`, with a random password in
+  `$WINVM_HOME/base/password` (mode 0600). It is created in the
+  `specialize` pass as SYSTEM, with `net user` and `net localgroup`: on
+  Windows 11 25H2 an oobeSystem `LocalAccount` in the Administrators group
+  came out a standard user. At first logon, `winvm-setup.ps1` installs the
+  OpenSSH server (downloaded from Windows Update through the NAT) with key
+  login only, using an ed25519 key made for this base
+  (`$WINVM_HOME/base/id_ed25519`). It also turns sleep off and shuts down.
+  It logs to `%USERPROFILE%\winvm-setup.log`, and fails loudly when it is
+  not elevated;
+- the base counts as ready only after a **verification boot**: a throwaway
+  overlay on the new base must answer `ssh … ver` within 15 min, with C:
+  fully decrypted and `PreventDeviceEncryption` set. Otherwise
+  `build-base` fails, and nothing is marked ready. The install itself is
+  bounded by `WINVM_BUILD_HOURS` (2 h);
+- **no BitLocker**: Windows 11 24H2 and later turn on device encryption by
+  themselves on a machine with a TPM and Secure Boot, and every run would
+  then rewrite the whole disk into its overlay (about 20 GB, seen on the
+  second build). The `specialize` pass sets `PreventDeviceEncryption`
+  before that can start, and `winvm-setup.ps1` refuses to finish on an
+  encrypting disk;
+- the only input is QMP. Enter is sent every 0.5 s to get past "Press any
+  key to boot from CD", and **only until** the CD drive has read 50 MB, the
+  sign that Windows PE is loading. Later presses would land in Setup's
+  window: the first build's late presses opened Setup's Support link and
+  its Cancel dialog. A screendump to `$WINVM_HOME/build/progress.ppm` every
+  5 min shows the progress;
+- the empty product key (`<Key></Key>`, `WillShowUI Never`) is enough.
+  Setup picks the edition by name and asks for no key, so no key is used,
+  not even Microsoft's generic installation keys.
+
+The unattend CD holds the password, so it is deleted after the build.
+The account exists only in this throwaway VM.
+
+**Nothing is left behind.** `down` deletes the run's overlay, and
+`build-base --force` deletes the old base before it starts. A build that
+fails, for any reason, deletes its build directory (the unattend CD and
+the verification overlay, which BitLocker once grew to 24 GB) and the
+unready base. It keeps only the last screen, `$WINVM_HOME/failed-build.ppm`.
+With `WINVM_KEEP_FAILED=1` the failed base stays for diagnosis, and the
+next `--force` replaces it. `--selftest` checks these three paths on
+dummy files, and checks that nothing outside `$WINVM_HOME` is ever removed.
+
+**Cost**, measured with Windows 11 25H2 (build 26200) on a 16-CPU host:
+
+- disk: the base takes 21 GB (22.4 GB apparent), and can grow sparsely up
+  to `WINVM_DISK` (64G). A run's overlay starts empty and holds only that
+  run's writes: about 50 MB for a short run of tests;
+- `build-base`: 58 min, the unattended install (about 55 min, including
+  the OpenSSH download) plus the verification boot;
+- `up`: 27 s to SSH; `down`: under 1 s;
+- while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and `WINVM_MEM`
+  (6G) of RAM. Nothing runs while it is down.
+
+## Example: run a project's Windows tests on real Windows
+
+The guest needs no Rust toolchain. Cross-build the test binary on the host,
+copy it in, and run it. For FerrisPad:
+
+```bash
+nix develop -c cargo test --no-run --target x86_64-pc-windows-gnu --test <name>
+# prints the path of the .exe under target/x86_64-pc-windows-gnu/debug/deps/
+W=.claude/skills/winvm/winvm.sh
+$W up
+$W put target/x86_64-pc-windows-gnu/debug/deps/<name>-<hash>.exe 'C:\t\t.exe'
+$W run 'C:\t\t.exe' <filter>        # libtest output; exit code 0 when all pass
+$W down
+```

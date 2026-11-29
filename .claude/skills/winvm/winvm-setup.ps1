@@ -1,0 +1,60 @@
+# winvm: first-logon setup of the base image (run once, by autounattend).
+# OpenSSH server with key login only for the test account, no sleep, then
+# shut down: winvm.sh build-base waits for that shutdown. On an error the
+# machine stays up, so build-base times out and keeps a screenshot.
+$ErrorActionPreference = 'Stop'
+# The profile is always writable, so the transcript exists even when the
+# rest fails (C:\ is not writable without elevation).
+Start-Transcript -Path (Join-Path $env:USERPROFILE 'winvm-setup.log')
+$src = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    throw 'winvm-setup.ps1 runs unelevated: the test account is not an administrator'
+}
+
+Write-Output 'winvm-setup: elevated; installing the OpenSSH server'
+if (-not (Get-Service -Name sshd -ErrorAction SilentlyContinue)) {
+    Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+}
+Set-Service -Name sshd -StartupType Automatic
+Start-Service -Name sshd   # writes the host keys and sshd_config
+
+$cfg = 'C:\ProgramData\ssh\sshd_config'
+$text = Get-Content -Raw $cfg
+$text = $text -replace '(?m)^#?\s*PasswordAuthentication\s+\S+', 'PasswordAuthentication no'
+$text = $text -replace '(?m)^#?\s*PubkeyAuthentication\s+\S+', 'PubkeyAuthentication yes'
+if ($text -notmatch '(?m)^PasswordAuthentication no') { $text += "`r`nPasswordAuthentication no`r`n" }
+Set-Content -Path $cfg -Value $text -Encoding ascii
+
+# The test account is an administrator: its key goes to the shared file,
+# readable by Administrators and SYSTEM only, or sshd ignores it.
+$ak = 'C:\ProgramData\ssh\administrators_authorized_keys'
+Copy-Item -Path (Join-Path $src 'winvm.pub') -Destination $ak -Force
+icacls.exe $ak /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+
+if (-not (Get-NetFirewallRule -Name 'winvm-sshd' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name 'winvm-sshd' -DisplayName 'OpenSSH (winvm)' -Enabled True `
+        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow | Out-Null
+}
+Restart-Service -Name sshd
+
+Write-Output "sshd: $((Get-Service -Name sshd).Status)"
+
+powercfg.exe /hibernate off
+powercfg.exe /change standby-timeout-ac 0
+powercfg.exe /change monitor-timeout-ac 0
+
+# autounattend sets PreventDeviceEncryption in the specialize pass. A disk
+# that BitLocker encrypts anyway would make every run rewrite it into its
+# overlay, so the base must not be built on one.
+$bde = (manage-bde.exe -status C: | Select-String 'Conversion Status').ToString()
+Write-Output "BitLocker C: $bde"
+if ($bde -notmatch 'Fully Decrypted') {
+    throw "BitLocker is encrypting C: ($bde): device encryption was not prevented"
+}
+
+Write-Output 'winvm-setup: done, shutting down'
+Stop-Transcript
+shutdown.exe /s /t 5 /f
