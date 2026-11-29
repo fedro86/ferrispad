@@ -1,0 +1,96 @@
+//! Files opened from Finder on macOS (T0137).
+//!
+//! Finder never starts a second FerrisPad to open a document. LaunchServices
+//! sends an open-document event to the running app, and at first launch too,
+//! with no file in `argv`. FLTK turns each event into a call of the callback
+//! registered with `fltk::app::raw_open_callback`, one path per call, on the
+//! main thread. Each path takes the command line's way in
+//! (`Message::DeferredOpenCliFile`, then `resolve_cli_open_target` and
+//! `FileController::open_cli_path`), with the same checks and, with tabs
+//! off, the same unsaved-changes prompt. A file that is already open
+//! switches to its tab, so a file from both `argv` and an event never makes
+//! a second tab.
+
+/// How long after an open-document event its file is opened. At launch, the
+/// session restore and the `argv` files are queued with delays from 0 to
+/// about 0.01 s after the window is built; an event comes later, so a file
+/// from Finder opens after them, in the order the events came.
+pub const OPEN_DOCUMENT_DELAY: f64 = 0.01;
+
+/// The path an open-document event names, if FerrisPad should open it: valid
+/// UTF-8, absolute, and free of NUL bytes. LaunchServices sends absolute
+/// paths; anything else is not a file Finder asked for and is dropped.
+pub fn open_document_path(raw: &[u8]) -> Option<String> {
+    let path = std::str::from_utf8(raw).ok()?;
+    if path.is_empty() || path.contains('\0') || !std::path::Path::new(path).is_absolute() {
+        return None;
+    }
+    Some(path.to_string())
+}
+
+/// Register the open-document handler. Call it right after the message
+/// channel exists and before the event loop first runs: FLTK drops the files
+/// of a launch event that arrives while no handler is registered.
+#[cfg(target_os = "macos")]
+pub fn register_open_document_handler() {
+    fltk::app::raw_open_callback(Some(on_open_document));
+}
+
+/// FLTK's open-document callback: one path per call, on the main thread.
+/// Also built for the tests, so its code compiles off macOS too; there it is
+/// only called with input that never reaches FLTK.
+#[cfg(any(target_os = "macos", test))]
+fn on_open_document(raw: *const std::os::raw::c_char) {
+    use crate::app::domain::messages::Message;
+    use crate::app::infrastructure::defer::defer_send;
+
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: FLTK (Fl_cocoa.mm, `application:openFile:` and
+    // `drain_dropped_files_list`) passes a NUL-terminated C string that it
+    // owns and keeps alive for the whole call; it is only read here, and
+    // copied before the call returns.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(raw) }.to_bytes();
+    match open_document_path(bytes) {
+        Some(path) => defer_send(
+            fltk::app::Sender::<Message>::get(),
+            OPEN_DOCUMENT_DELAY,
+            Message::DeferredOpenCliFile(path),
+        ),
+        None => eprintln!("[open-document] ignored a path that is not absolute UTF-8"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{on_open_document, open_document_path};
+
+    #[test]
+    fn open_document_absolute_utf8_path_is_kept() {
+        assert_eq!(
+            open_document_path("/Users/me/notes é.txt".as_bytes()),
+            Some("/Users/me/notes é.txt".to_string())
+        );
+    }
+
+    #[test]
+    fn open_document_relative_empty_or_non_utf8_is_dropped() {
+        assert_eq!(open_document_path(b"notes.txt"), None);
+        assert_eq!(open_document_path(b"./notes.txt"), None);
+        assert_eq!(open_document_path(b""), None);
+        assert_eq!(open_document_path(b"/Users/me/\xff.txt"), None);
+        assert_eq!(open_document_path(b"/Users/me/a\0b"), None);
+    }
+
+    /// The callback returns at once on input it must not open, before any
+    /// FLTK call: a null pointer, a relative path, a non-UTF-8 name.
+    #[test]
+    fn open_document_callback_ignores_what_it_must_not_open() {
+        on_open_document(std::ptr::null());
+        let relative = std::ffi::CString::new("notes.txt").expect("C string");
+        on_open_document(relative.as_ptr());
+        let bad = std::ffi::CString::new(b"/tmp/\xff.txt".to_vec()).expect("C string");
+        on_open_document(bad.as_ptr());
+    }
+}
