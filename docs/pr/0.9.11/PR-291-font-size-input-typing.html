@@ -92,7 +92,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0145</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +388 / −42</span>
+    <span class="chip"><strong>7</strong> files · +431 / −42</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/291">PR #291 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/290">issue #290</a></span>
@@ -106,6 +106,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">700a60c</code></td>
       <td>The ranged field, both Font Size fields on it, the red test, the pure rule's test, the scenario and the ticket.</td></tr>
+    <tr><td><code class="sha">625a0ab</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">b2a9783</code></td>
+      <td>Review fix: the picker's preview keeps its size while a prefix below the range is typed (<code>preview_number</code>, with its unit test).</td></tr>
   </table>
   </div>
 </section>
@@ -121,7 +125,7 @@
     <li><strong>The constructor:</strong> <code>DialogTheme::ranged_int_input(range, value)</code> builds the themed <code>IntInput</code> and returns a <code>RangedIntInput</code>. Its <code>value()</code> is what the field stands for now, without rewriting it. Its <code>commit()</code> writes that value into the field and remembers it.</li>
     <li><strong>When it commits:</strong> the field commits itself on <code>Unfocus</code> and on Enter. Settings commits on Save, and the font picker on OK.</li>
     <li><strong>The pure rule:</strong> <code>committed_number(text, range, previous)</code> clamps the text to the range. An empty or unreadable text gives the previous value, and a digit string too long to parse gives the upper bound.</li>
-    <li><strong>The picker's preview</strong> follows <code>value()</code> while typing, so "1" previews at 6 pt and "18" at 18 pt, and the field still reads "1".</li>
+    <li><strong>The picker's preview</strong> follows <code>preview_value()</code> while typing. A number below the range, such as the "1" of "18", keeps the previous size instead of flashing at 6 pt; "18" previews at 18 pt. The field still reads what was typed. (ferrispad-90's review nit.)</li>
     <li><strong>One range:</strong> <code>FONT_SIZE_RANGE</code> (6..=96) in <code>settings.rs</code> is used by both dialogs and <code>AppSettings::font_size_clamped</code>.</li>
   </ul>
   <figure>
@@ -147,13 +151,13 @@
   <h3>How to test T0145</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test ranged_number</code> (under <code>xvfb-run -a</code>, as the gates run it)
-      <span class="expect">2 tests pass. <code>ranged_number_commits_the_text_clamped_to_the_range</code>: "18" → 18, "1" → 6, "200" → 96, "" and "abc" → the previous value. <code>ranged_number_field_takes_digits_in_order_and_clamps_on_commit</code>: "1", then "18"; leaving the field with "3", "200" and "" gives "6", "96" and "96". Before the fix, the second failed with "6" after the first key.</span></li>
+      <span class="expect">3 tests pass. <code>ranged_number_preview_keeps_the_last_value_for_a_prefix</code>: "1" keeps the previous value, "18" → 18. <code>ranged_number_commits_the_text_clamped_to_the_range</code>: "18" → 18, "1" → 6, "200" → 96, "" and "abc" → the previous value. <code>ranged_number_field_takes_digits_in_order_and_clamps_on_commit</code>: "1", then "18"; leaving the field with "3", "200" and "" gives "6", "96" and "96". Before the fix, the second failed with "6" after the first key.</span></li>
     <li>File → Settings…, Font Size: select all, type "18"
       <span class="expect">the field reads "18" (master: "68").</span></li>
     <li>Select all, type "2", press Tab
       <span class="expect">the field reads "6", the lower bound.</span></li>
     <li>Format → Font → More Fonts…, Size: select all, type "18"
-      <span class="expect">"18", with the preview drawn at 18 pt. OK applies size 18 to the editor.</span></li>
+      <span class="expect">"18", with the preview drawn at 18 pt; on the "1" it kept its previous size. OK applies size 18 to the editor.</span></li>
   </ol>
 </section>
 
@@ -197,7 +201,7 @@
     <li>Select all, type "24", click Save. Open a new tab and type some text
       <span class="expect">the editor text is drawn at 24 pt. <code>$XDG_CONFIG_HOME/ferrispad/settings.json</code> has <code>"font_size": 24</code>.</span></li>
     <li>Format → Font → More Fonts…, Size: select all, type "1"
-      <span class="expect">the field reads "1", and the preview is drawn small (6 pt).</span></li>
+      <span class="expect">the field reads "1", and the preview stays at 24 pt, the saved size: a "1" is the start of a longer number.</span></li>
     <li>Type "4", then click OK
       <span class="expect">the field read "14" with the preview at 14 pt. After OK the editor text is drawn at 14 pt.</span></li>
   </ol>
@@ -209,7 +213,7 @@
 </section>
 
 <footer>
-  Presentation of PR #291 · branch <code>ticket/T0145</code> · commits <code>700a60c</code> → <code>700a60c</code> ·
+  Presentation of PR #291 · branch <code>ticket/T0145</code> · commits <code>700a60c</code> → <code>b2a9783</code> (this page is committed after it) ·
   ticket <code>docs/tickets/2-review/T0145-font-size-input-typing.md</code> · issue #290.
 </footer>
 </div>
