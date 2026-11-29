@@ -1,7 +1,7 @@
 ---
 id: T0134
 title: Open files in the already running FerrisPad window instead of a new instance
-status: review
+status: done  
 created: 2026-11-29
 severity: ~
 area: ui
