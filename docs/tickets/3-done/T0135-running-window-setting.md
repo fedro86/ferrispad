@@ -1,7 +1,7 @@
 ---
 id: T0135
 title: A setting turns off opening files in the running window
-status: review
+status: done
 created: 2026-11-29
 severity: ~
 area: ui
@@ -78,8 +78,8 @@ on every launch.
 
 ## User verification, and the change it asked for
 
-The user tested #285 on 2026-11-29: it works. One finding: switching the
-option **on** needed a restart. The running instance decided to listen
+The user tested #285 on 2026-11-29: it works. The user's test showed that
+switching it on took a restart. The running instance decided to listen
 only at startup, while **off** took effect at once, because the next
 launch reads `settings.json`. The user chose to apply it immediately,
 both ways.
@@ -204,6 +204,14 @@ nix develop -c cargo test single_instance_setting_off
 - `docs/pr/scenarios/`: `settings.sh` (no scenario showed the Settings
   dialog) and `single-instance-setting-off.sh`, listed in its README.
 - `tests/settings_persistence.rs`: the default and the round trip.
+
+## User verification
+
+The user verified PR #285 at e04b65e on 2026-11-29 and approved it
+("ok 285", relayed by the orchestrator, ferrispad-03). Verified:
+"Open files in the running window" switched in File → Settings… →
+Opening Files, off and then on again, with no restart, each change
+holding at once for the next launch. The ticket moves to `3-done/`.
 
 ## Notes
 

@@ -87,8 +87,8 @@
   </div>
   <p>Part of #268. The orchestrator, ferrispad-03, split the single-instance work into T0134 (Unix socket, landed), T0136 (Windows pipe, approved, #276), this setting, and T0137 (macOS Finder, landed). Default on is the user's call at review.</p>
   <div class="meta">
-    <span class="chip"><strong>T0135</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>16</strong> files · +808 / −32</span>
+    <span class="chip"><strong>T0135</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>16</strong> files · +816 / −32</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/285">PR #285 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/284">issue #284</a></span>
@@ -111,9 +111,11 @@
     <tr><td><code class="sha">a7d685f</code></td>
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">1774cf6</code></td>
-      <td>The user's finding: switching the option on took a restart. Now the listener starts and stops when Settings is saved, both ways; the page is updated.</td></tr>
-    <tr><td>this commit</td>
+      <td>The user's test showed that switching it on took a restart. Now the listener starts and stops when Settings is saved, both ways; the page is updated.</td></tr>
+    <tr><td><code class="sha">e04b65e</code></td>
       <td>ferrispad-90's should-fix: the early bind adopted by the controller, <code>Exec=%F</code> in both <code>.desktop</code> files, a comment on the wake-up.</td></tr>
+    <tr><td>this commit</td>
+      <td>The user verified the PR on 2026-11-29 ("ok 285"): the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -150,8 +152,8 @@
   </figure>
   <p>With the setting at its default, <code>single-instance.sh</code> on this branch still forwards (status 0), with 0 idle CPU ticks over 10 s.</p>
 
-  <h3>The user's finding: switching it on took a restart</h3>
-  <p>The user tested this PR on 2026-11-29: it works, with one finding. Switching the option <strong>on</strong> needed a restart, because the running instance decided to listen only at startup; <strong>off</strong> already held at once, since the next launch reads <code>settings.json</code>. The user chose to apply it immediately, both ways.</p>
+  <h3>The user's test showed that switching it on took a restart</h3>
+  <p>The user tested this PR on 2026-11-29: it works. The user's test showed that switching it <strong>on</strong> took a restart, because the running instance decided to listen only at startup; <strong>off</strong> already held at once, since the next launch reads <code>settings.json</code>. The user chose to apply it immediately, both ways.</p>
   <ul>
     <li><strong>A stoppable listener.</strong> <code>Listener::serve</code> now returns a <code>Server</code>. <code>Server::stop</code> raises a stop flag, wakes the blocking <code>accept</code> with a connection of its own, joins the thread, and removes the socket if it is still ours. A request in progress finishes first, within its 2-second deadline. There is no timer and no polling. A self-connect was chosen over <code>shutdown(2)</code> on the listening socket, which wakes <code>accept</code> on Linux but not on macOS.</li>
     <li><strong>A controller.</strong> <code>SingleInstanceController</code> holds the endpoint and a factory for the request handler. <code>set_listening(true)</code> starts serving, with the private directory checked again and a stale socket replaced, as at startup; <code>set_listening(false)</code> stops serving.</li>
@@ -238,8 +240,8 @@
 </section>
 
 <footer>
-  Presentation of PR #285 · branch <code>ticket/T0135</code> (from <code>ticket/T0134</code>) · commits <code>5cfa9d3</code> → <code>052dfba</code> → this page ·
-  ticket <code>docs/tickets/2-review/T0135-running-window-setting.md</code> · issue #284, part of #268.
+  Presentation of PR #285 · branch <code>ticket/T0135</code> (from <code>ticket/T0134</code>) · commits <code>5cfa9d3</code> → the move to <code>3-done/</code> ·
+  ticket <code>docs/tickets/3-done/T0135-running-window-setting.md</code> · issue #284, part of #268.
 </footer>
 </div>
 </body>
