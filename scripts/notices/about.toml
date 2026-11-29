@@ -1,0 +1,27 @@
+# cargo-about configuration for THIRD-PARTY-NOTICES.md (T0133).
+# Run scripts/gen-notices.sh, never cargo-about directly.
+
+# Every target: Cargo.lock's crates for all four release targets (Linux
+# amd64/arm64, Windows x64, macOS universal) are covered, so no `targets`.
+# Dev-dependencies are kept too: the notices then match Cargo.lock as a
+# whole, which a test can check without cargo.
+ignore-build-dependencies = false
+ignore-dev-dependencies = false
+
+# When a crate offers a choice, the first license here that it offers is the
+# one listed. MIT first: it is FerrisPad's own and the shortest to carry.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "0BSD",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+    "Unlicense",
+]

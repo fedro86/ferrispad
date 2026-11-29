@@ -85,6 +85,14 @@ fn parse_cli_args() -> CliArgs {
                     println!("FerrisPad {}", env!("CARGO_PKG_VERSION"));
                     std::process::exit(0);
                 }
+                "--licenses" => {
+                    // write_all, not println!: a closed pipe (`| head`) is
+                    // not a panic (T0133).
+                    use std::io::Write;
+                    let notices = ferris_pad::app::services::notices::third_party_notices();
+                    let _ = std::io::stdout().lock().write_all(notices.as_bytes());
+                    std::process::exit(0);
+                }
                 "--line" | "-l" => {
                     i += 1;
                     if let Some(n) = raw.get(i).and_then(|s| s.parse::<usize>().ok()) {
@@ -133,6 +141,7 @@ fn print_help() {
              -s, --session <NAME> Open a named session (default: \"default\")\n    \
              --list-sessions      List available sessions and exit\n    \
              -v, --version        Print version and exit\n    \
+             --licenses           Print the third-party license notices and exit\n    \
              -h, --help           Print this help and exit\n    \
              --mcp-server         Run as MCP bridge (internal)\n\n\
          EXAMPLES:\n    \

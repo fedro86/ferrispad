@@ -95,6 +95,7 @@ Coordinates are relative to the main window.
 | `session-active-tab.sh` | a restored session of three fixtures whose first tab was active (T0128) | a saved session written at source time into the run's own `XDG_DATA_HOME` |
 | `tab-group-menu.sh` | the tab context menu's "Move to group" for groups named `a/b`, `R&D` and `notes` twice, then a pick (T0130) | a right-click (`point`, then `xdotool click 3`) and a popup menu in `shot_screen` |
 | `powershell.sh` | `fixtures/sample.ps1` in the editor: comments, variables, cmdlets, strings and a here-string (T0132) | a syntax's highlighting |
+| `about-licenses.sh` | Help → About, its "Third-party licenses" viewer, then the viewer's end (T0133) | a click at a measured button position (`LICENSES_X`), a key inside a dialog |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

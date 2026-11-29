@@ -9,6 +9,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "ed25519-dalek",
+ "flate2",
  "fltk",
  "fltk-sys",
  "hex",

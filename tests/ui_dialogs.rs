@@ -214,6 +214,7 @@ fn run_only_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
         find::{build_find_dialog, build_replace_dialog},
         font_picker::build_font_picker,
         goto_line::build_goto_line_dialog,
+        licenses::build_licenses_dialog,
         session_picker::build_new_session_dialog,
     };
     let mut dialogs = vec![
@@ -226,6 +227,14 @@ fn run_only_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
         ),
         ("new session", build_new_session_dialog(theme).dialog_win),
         ("about", build_about_dialog(theme, bg).dialog),
+        (
+            "third-party licenses",
+            build_licenses_dialog(
+                theme,
+                &ferris_pad::app::services::notices::third_party_notices(),
+            )
+            .window,
+        ),
         (
             "message",
             build_themed_message(bg, "Go To Line", "Please enter a valid line number"),
