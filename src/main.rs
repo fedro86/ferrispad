@@ -524,11 +524,10 @@ fn main() {
     w.wind.handle({
         let s = sender;
         move |_wind, event| {
+            // A resize needs no Message: the tab bar, the terminal, a
+            // tab-mode split and the start page relay themselves out in
+            // FLTK's resize itself (T0142).
             match event {
-                fltk::enums::Event::Resize => {
-                    s.send(Message::WindowResize);
-                    false // Let FLTK handle the resize too
-                }
                 fltk::enums::Event::Focus => {
                     s.send(Message::WindowFocusGained);
                     false // Let FLTK handle focus too
@@ -629,6 +628,7 @@ fn main() {
         tree_position: w.tree_position,
         start_page: w.start_page,
         editor_col: w.editor_col,
+        editor_min_size: None,
     };
 
     // Apply the initial theme to every panel (and the menu text colour, with
@@ -883,17 +883,12 @@ fn main() {
                 }
 
                 // Window events
-                Message::WindowResize | Message::MallocTrim => {
-                    dispatch::handle_window(msg, &mut state, &mut lw);
+                Message::MallocTrim => {
+                    dispatch::handle_malloc_trim();
                     dispatch::DispatchResult::Continue
                 }
 
                 // Sessions
-                Message::StartPageRelayout => {
-                    dispatch::relayout_start_page(&mut state, &mut lw);
-                    dispatch::DispatchResult::Continue
-                }
-
                 Message::SessionShowPicker
                 | Message::SessionSwitchTo(_)
                 | Message::SessionOpenInNewWindow(_)
@@ -926,6 +921,8 @@ fn main() {
             if tabs_enabled {
                 dispatch::sync_start_page(&mut state, &mut lw);
             }
+            // The editor's minimum window size, when it shows (T0143).
+            dispatch::sync_min_window_size(&mut state, &mut lw);
         }
 
         // Current-line highlight: also per iteration (cursor moves by mouse or

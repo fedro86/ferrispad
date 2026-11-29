@@ -1113,36 +1113,21 @@ pub fn handle_tree_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidge
 // Window events
 // ---------------------------------------------------------------------------
 
-pub fn handle_window(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
-    match msg {
-        Message::WindowResize => {
-            if let Some(ref mut tab_bar) = state.tab_bar {
-                tab_bar.handle_resize();
+/// `MallocTrim`: hand freed heap pages back to the OS (Linux, glibc). A
+/// window resize needs no Message any more: the panels follow it in FLTK's
+/// resize itself (T0142).
+pub fn handle_malloc_trim() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: malloc_trim is a glibc function that releases free memory
+        // back to the OS. Passing 0 trims all reclaimable heap pages.
+        // This is a no-op on non-glibc systems (guarded by cfg).
+        unsafe {
+            unsafe extern "C" {
+                fn malloc_trim(pad: std::ffi::c_int) -> std::ffi::c_int;
             }
-            lw.terminal_panel.handle_resize();
-            if lw.split_panel.is_visible() && lw.split_panel.is_tab_mode() {
-                let parent = split_parent!(lw);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
-                parent.fixed(lw.split_panel.widget(), full_height);
-                parent.recalc();
-                lw.wind.redraw();
-            }
+            malloc_trim(0);
         }
-        Message::MallocTrim => {
-            #[cfg(target_os = "linux")]
-            {
-                // SAFETY: malloc_trim is a glibc function that releases free memory
-                // back to the OS. Passing 0 trims all reclaimable heap pages.
-                // This is a no-op on non-glibc systems (guarded by cfg).
-                unsafe {
-                    unsafe extern "C" {
-                        fn malloc_trim(pad: std::ffi::c_int) -> std::ffi::c_int;
-                    }
-                    malloc_trim(0);
-                }
-            }
-        }
-        _ => {}
     }
 }
 
@@ -1355,20 +1340,29 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
 // Start Page sync
 // ---------------------------------------------------------------------------
 
-/// `StartPageRelayout`: the start page crossed its column threshold while
-/// resized; rebuild it at the new size (T0108).
-pub fn relayout_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
-    if !lw.start_page.visible() {
+/// Keep the window at least the editor's minimum size while the editor
+/// shows (T0143): the tab bar, one tab, the status bar and a few lines, plus
+/// the side panels. The start page sets its own, larger minimum while it
+/// shows. Cheap: recomputes from the layout, and calls `size_range` only when
+/// the minimum changed.
+pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    if lw.start_page.visible() {
+        lw.editor_min_size = None;
         return;
     }
-    let theme_bg = state.highlight.highlighter().theme_background();
-    let session_name = state.session.current_session_name().to_string();
-    lw.start_page
-        .show(state.sender, theme_bg, &session_name, &state.recent_files);
-    let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
-    parent.layout();
-    lw.start_page.enforce_min_window_size();
-    lw.wind.redraw();
+    // Not before the window exists. A collapsed editor (width <= 0) is
+    // exactly when the minimum is needed, so it does not stop this; the
+    // work-area clamp in `apply_min_size` keeps a stale reading on screen.
+    if !lw.wind.shown() || !state.editor.visible() {
+        return;
+    }
+    let min = crate::ui::main_window::editor_min_size(
+        &lw.wind,
+        &state.editor,
+        state.tab_bar.as_ref(),
+        state.editor.text_size(),
+    );
+    crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
 }
 
 /// Show or hide the start page based on whether any tabs are open.
