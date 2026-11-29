@@ -3,13 +3,14 @@
 //! Finder never starts a second FerrisPad to open a document. LaunchServices
 //! sends an open-document event to the running app, and at first launch too,
 //! with no file in `argv`. FLTK turns each event into a call of the callback
-//! registered with `fltk::app::raw_open_callback`, one path per call, on the
+//! registered with FLTK's `Fl_open_callback`, one path per call, on the
 //! main thread. Each path takes the command line's way in
 //! (`Message::DeferredOpenCliFile`, then `resolve_cli_open_target` and
-//! `FileController::open_cli_path`), with the same checks and, with tabs
-//! off, the same unsaved-changes prompt. A file that is already open
-//! switches to its tab, so a file from both `argv` and an event never makes
-//! a second tab.
+//! `FileController::open_cli_path`), with the same checks (and, with tabs
+//! off, the unsaved-changes prompt once T0138 lands). Nothing here drops
+//! duplicates: opening a file that is already open switches to its tab
+//! (`open_file`), so a file from both `argv` and an event, or opened twice,
+//! never makes a second tab.
 
 /// How long after an open-document event its file is opened. At launch, the
 /// session restore and the `argv` files are queued with delays from 0 to
@@ -33,14 +34,32 @@ pub fn open_document_path(raw: &[u8]) -> Option<String> {
 /// of a launch event that arrives while no handler is registered.
 #[cfg(target_os = "macos")]
 pub fn register_open_document_handler() {
-    fltk::app::raw_open_callback(Some(on_open_document));
+    // Registered directly, not through `fltk::app::raw_open_callback`, which
+    // transmutes a Rust-ABI fn pointer into FLTK's C callback type.
+    // SAFETY: `on_open_document` has exactly the C signature FLTK expects
+    // (`void (*)(const char *)`), captures nothing, and does not unwind: its
+    // body runs inside `catch_unwind`.
+    unsafe { fltk_sys::fl::Fl_open_callback(Some(on_open_document)) };
 }
 
-/// FLTK's open-document callback: one path per call, on the main thread.
-/// Also built for the tests, so its code compiles off macOS too; there it is
-/// only called with input that never reaches FLTK.
+/// FLTK's open-document callback, with FLTK's C signature: one path per
+/// call, on the main thread. Also built for the tests, so its code compiles
+/// off macOS too; there it is only called with input that never reaches
+/// FLTK. No panic may cross into FLTK's C++ code, so the body runs inside
+/// `catch_unwind`, and a panic is logged and the path dropped.
 #[cfg(any(target_os = "macos", test))]
-fn on_open_document(raw: *const std::os::raw::c_char) {
+extern "C" fn on_open_document(raw: *const std::os::raw::c_char) {
+    let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        open_document_event(raw);
+    }));
+    if handled.is_err() {
+        eprintln!("[open-document] a panic while handling an open-document event");
+    }
+}
+
+/// The body of [`on_open_document`].
+#[cfg(any(target_os = "macos", test))]
+fn open_document_event(raw: *const std::os::raw::c_char) {
     use crate::app::domain::messages::Message;
     use crate::app::infrastructure::defer::defer_send;
 
@@ -84,9 +103,11 @@ mod tests {
     }
 
     /// The callback returns at once on input it must not open, before any
-    /// FLTK call: a null pointer, a relative path, a non-UTF-8 name.
+    /// FLTK call: a null pointer, a relative path, a non-UTF-8 name. It also
+    /// has the exact type `Fl_open_callback` takes, checked here off macOS.
     #[test]
     fn open_document_callback_ignores_what_it_must_not_open() {
+        let _: Option<unsafe extern "C" fn(*const std::os::raw::c_char)> = Some(on_open_document);
         on_open_document(std::ptr::null());
         let relative = std::ffi::CString::new("notes.txt").expect("C string");
         on_open_document(relative.as_ptr());
