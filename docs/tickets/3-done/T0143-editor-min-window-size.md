@@ -1,7 +1,7 @@
 ---
 id: T0143
 title: The editor window has a minimum size, so the tab bar and the status bar never overlap
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -217,3 +217,16 @@ Build this branch on the Mac (`nix develop -c cargo run`).
      the test screen.
 3. **Screenshots** reshot on the branch head, with text captions on the
    page, because the montage labels collide at these narrow widths.
+
+## Review
+
+ferrispad-90 approved c453fea after one round of changes: the diff tab
+is capped at 220 px with an ellipsis, the minimum is clamped to the
+screen's work area, and a collapsed editor no longer skips the minimum.
+
+## User verification
+
+The user dragged the window narrower with five tabs open, and checked
+the start-page hand-over, then approved: "ok 287" (2026-11-29). The
+terminal panel is opened only by a plugin, so its larger minimum was
+left to the main-thread check, which opens it in the real window.
