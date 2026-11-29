@@ -243,6 +243,10 @@ impl SyntaxTheme {
     }
 }
 
+/// The font sizes FerrisPad renders, in points. The Settings and font
+/// picker fields commit within it (T0145).
+pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 6..=96;
+
 /// Prefix of a custom-theme reference in `settings.json`: `"custom:<id>"`.
 pub const CUSTOM_THEME_PREFIX: &str = "custom:";
 
@@ -648,7 +652,8 @@ impl AppSettings {
     /// different limits) that would otherwise leave the editor unreadable
     /// until the user explicitly picks a new size.
     pub fn font_size_clamped(&self) -> i32 {
-        (self.font_size as i32).clamp(6, 96)
+        self.font_size
+            .clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end()) as i32
     }
 
     /// Get the syntax theme for the current mode
