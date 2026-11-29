@@ -1,7 +1,7 @@
 ---
 id: T0145
 title: A font size can be typed digit by digit; the 6–96 range is applied when the field is left or saved
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -154,3 +154,9 @@ one) keeps the previous value. Above the range, empty and unreadable text
 behave as in `committed_number`. The field itself is unchanged.
 `ranged_number_preview_keeps_the_last_value_for_a_prefix` checks it: "1",
 "0" and "-5" keep 14, "18" gives 18, "200" gives 96.
+
+## User verification
+
+ferrispad-90 approved 625a0ab, and the preview nit was added in b2a9783.
+The user typed sizes digit by digit in Settings and in the font picker,
+and approved: "ok 291" (2026-11-30).
