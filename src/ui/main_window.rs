@@ -91,7 +91,9 @@ const MIN_TEXT_LINES: i32 = 3;
 /// The main window's minimum size while the editor shows (T0143). Wide
 /// enough for the tab bar's minimum (`TabBar::min_width`, when tabs are on)
 /// and the status bar's, plus whatever the window holds beside the editor
-/// column (tree panel, terminal, dividers); tall enough for
+/// column (tree panel, terminal, dividers), and never narrower than
+/// `menu_w`, the menu bar's natural width (`menu::menu_bar_min_width`,
+/// T0146): the menu bar spans the whole window. Tall enough for
 /// `MIN_TEXT_LINES` lines at `text_size` plus whatever it holds above and
 /// below (menu, tab bar, docked panels, status bar). Measured from the
 /// current layout, so it follows the side panels as they open and close.
@@ -100,6 +102,7 @@ pub fn editor_min_size(
     editor: &impl WidgetExt,
     tab_bar: Option<&TabBar>,
     text_size: i32,
+    menu_w: i32,
 ) -> (i32, i32) {
     let content_w = tab_bar
         .map_or(0, TabBar::min_width)
@@ -107,7 +110,10 @@ pub fn editor_min_size(
     let chrome_w = (wind.w() - editor.w()).max(0);
     let chrome_h = (wind.h() - editor.h()).max(0);
     let line_h = text_size.max(6) + 6;
-    (content_w + chrome_w, chrome_h + MIN_TEXT_LINES * line_h)
+    (
+        (content_w + chrome_w).max(menu_w),
+        chrome_h + MIN_TEXT_LINES * line_h,
+    )
 }
 
 /// `min`, but never larger than the screen's work area `work` (width,
@@ -613,7 +619,7 @@ pub mod main_thread_checks {
         // The editor alone: squeezed far below its minimum, the window is
         // grown back, and there the tab bar, the status bar and three lines
         // fit.
-        let alone = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+        let alone = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
         assert!(
             alone.0 <= work_w && alone.1 <= work_h,
             "the editor's minimum {alone:?} does not fit this {work_w}x{work_h} screen"
@@ -660,7 +666,7 @@ pub mod main_thread_checks {
             w.content_row.fixed(w.terminal_panel.widget(), width);
             w.content_row.recalc();
             lay_out(&mut w);
-            let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+            let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
             assert!(
                 min.0 >= alone.0 + width,
                 "the minimum {min:?} did not grow by the terminal ({alone:?} without it)"
@@ -675,7 +681,7 @@ pub mod main_thread_checks {
                 "the editor did not collapse: {} px",
                 editor.w()
             );
-            let squeezed = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size);
+            let squeezed = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
             assert_eq!(squeezed, min, "the minimum read from a collapsed editor");
             let want = clamp_to_work_area(min, (work_w, work_h));
             let mut applied = None;
@@ -697,6 +703,77 @@ pub mod main_thread_checks {
             w.wind.w(),
             w.wind.h()
         );
+    }
+
+    /// T0146: at the minimum window width every top-level menu is whole, on
+    /// the editor and on the start page: the menu bar's natural width (to
+    /// the last menu, "Help", plus its margin) fits in the window.
+    pub fn min_window_fits_the_menu_bar() {
+        use crate::app::AppSettings;
+        use crate::app::services::shortcut_registry::ShortcutRegistry;
+        use crate::ui::menu::{build_menu, menu_bar_label_widths, menu_bar_width};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let rect = ScreenRect::new(0, 0, 1200, 800);
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        build_menu(
+            &mut w.menu,
+            &sender,
+            &AppSettings::default(),
+            false,
+            true,
+            &ShortcutRegistry::from_settings(&Default::default()),
+        );
+        let mut editor = w.editor_container.editor().clone();
+        let lay_out = |w: &mut MainWidgets| {
+            w.wind.resize(0, 0, 1201, 800);
+            w.wind.resize(0, 0, 1200, 800);
+        };
+        lay_out(&mut w);
+        let menu_w = menu_bar_width(&menu_bar_label_widths(&w.menu));
+        let screen = fltk::app::screen_num(0, 0);
+        let (_, _, work_w, _) = fltk::app::screen_work_area(screen);
+        assert!(
+            menu_w <= work_w,
+            "the menu bar needs {menu_w} px, more than this {work_w} px screen"
+        );
+        let mut failures = Vec::new();
+
+        // The editor, squeezed far below its minimum, then grown back.
+        let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), 14, menu_w);
+        w.wind.resize(0, 0, 120, 100);
+        let mut applied = None;
+        apply_min_size(&mut w.wind, &mut applied, min);
+        if w.wind.w() < menu_w {
+            failures.push(format!(
+                "editor: the window is {} px wide at its minimum; the menu bar, to Help, needs {menu_w} px",
+                w.wind.w()
+            ));
+        }
+
+        // The start page, shown the way `sync_start_page` shows it.
+        lay_out(&mut w);
+        editor.hide();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.hide();
+        }
+        w.start_page.show(sender, (43, 48, 59), "default", &[]);
+        let parent = w
+            .editor_col
+            .clone()
+            .unwrap_or_else(|| w.content_row.clone());
+        parent.layout();
+        w.wind.size_range(1, 1, 0, 0);
+        w.wind.resize(0, 0, 120, 100);
+        w.wind.resize(0, 0, 200, 400);
+        w.start_page.enforce_min_window_size(menu_w);
+        if w.wind.w() < menu_w {
+            failures.push(format!(
+                "start page: the window is {} px wide at its minimum; the menu bar, to Help, needs {menu_w} px",
+                w.wind.w()
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// T0142: the start page switches between one and two columns while the
