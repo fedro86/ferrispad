@@ -5,6 +5,7 @@ pub mod find;
 pub mod font_picker;
 pub mod goto_line;
 pub mod large_file;
+pub mod licenses;
 pub mod plugin_config;
 pub mod plugin_manager;
 pub mod plugin_permissions;

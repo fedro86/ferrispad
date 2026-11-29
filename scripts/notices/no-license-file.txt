@@ -1,0 +1,13 @@
+# Crates that ship no license file of their own (checked in their crates.io
+# sources). cargo-about quotes the standard text of the license they declare,
+# placeholders included; gen-notices.sh says so in each of their entries, and
+# tests/third_party_notices.rs allows a placeholder only in a text that just
+# these crates use. One "name version" per line.
+mlua-sys 0.6.8
+objc2 0.6.5
+objc2-encode 4.1.0
+r-efi 5.3.0
+wasip2 1.0.2+wasi-0.2.9
+wasip3 0.4.0+wasi-0.3.0-rc-2026-01-06
+winapi-i686-pc-windows-gnu 0.4.0
+winapi-x86_64-pc-windows-gnu 0.4.0

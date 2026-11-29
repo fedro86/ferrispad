@@ -1,4 +1,17 @@
+use std::io::Write;
+
+// CRLF → LF before deflating the notices (T0133); also unit-tested in the lib.
+#[path = "src/app/services/line_endings.rs"]
+mod line_endings;
+
 fn main() {
+    // An explicit list: without one, any file change reruns this script.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=ferrispad.ico");
+    println!("cargo:rerun-if-changed=THIRD-PARTY-NOTICES.md");
+
+    embed_notices();
+
     #[cfg(target_os = "windows")]
     {
         let mut res = winres::WindowsResource::new();
@@ -23,4 +36,23 @@ fn main() {
 
         res.compile().expect("Failed to compile Windows resources");
     }
+}
+
+/// Deflate THIRD-PARTY-NOTICES.md, with LF line endings even from a CRLF
+/// checkout, into `OUT_DIR` for `include_bytes!`
+/// (T0133): its license texts repeat, so the binary carries ~40 KB instead
+/// of ~260 KB. `app::services::notices` inflates it on demand.
+fn embed_notices() {
+    let text = line_endings::to_lf(
+        &std::fs::read("THIRD-PARTY-NOTICES.md").expect("THIRD-PARTY-NOTICES.md is readable"),
+    );
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(&text).expect("deflate into memory");
+    let deflated = encoder.finish().expect("deflate into memory");
+    let out_dir = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    std::fs::write(
+        std::path::Path::new(&out_dir).join("THIRD-PARTY-NOTICES.md.deflate"),
+        deflated,
+    )
+    .expect("OUT_DIR is writable");
 }

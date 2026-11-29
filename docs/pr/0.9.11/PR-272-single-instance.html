@@ -95,7 +95,7 @@
   <p>Until T0136 lands, Windows keeps one window per launch.</p>
   <div class="meta">
     <span class="chip"><strong>T0134</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>11</strong> files · +1398 / −3</span>
+    <span class="chip"><strong>12</strong> files · +1429 / −9</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/272">PR #272 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/268">issue #268</a></span>
@@ -115,8 +115,12 @@
       <td>Review (ferrispad-90), items 2 to 5: a total deadline per connection, the accept back-off, the peer's uid and the socket's owner, <code>--session default</code>, the <code>-l</code>/<code>-n</code> order, <code>--help</code>, the stale-socket race in the ticket.</td></tr>
     <tr><td><code class="sha">fd772dc</code></td>
       <td>Review item 1, the user's choice: a launch from a terminal keeps its own window.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">4932558</code></td>
       <td>Docs only: this page, updated for the review.</td></tr>
+    <tr><td><code class="sha">394b03c</code></td>
+      <td>Merge of <code>master</code> (T0133, T0138, T0137): the only conflict was the scenario table in <code>docs/pr/scenarios/README.md</code>, all rows kept.</td></tr>
+    <tr><td>this commit</td>
+      <td>T0137's follow-up: a file opened from Finder brings a minimized window back (<code>Message::ShowMainWindow</code>). Notes on T0138 in the ticket, and the Mac step on this page.</td></tr>
   </table>
   </div>
 </section>
@@ -162,7 +166,8 @@
     <li><strong>Accept errors back off:</strong> 100 ms, doubling, then the listener stops after five in a row. A lasting error, such as running out of file descriptors, never becomes a busy loop.</li>
   </ul>
 
-  <div class="followup"><strong>Decision (mine, the reviewer may overturn it): an instance with tabs off does not listen.</strong> Without tabs, opening a file replaces the open document and marks it saved (<code>open_file_content</code>). A forwarded file would then silently drop unsaved work. So a later launch opens its own window, as before.</div>
+  <div class="followup"><strong>Decision (mine, kept by the orchestrator): an instance with tabs off does not listen.</strong> Without tabs, opening a file replaces the open document. When this PR was written, that silently dropped unsaved work. Since T0138 (on master), New and Open ask first. A forwarded file would still raise that prompt in a window the user may not be looking at, which is worse than a second window. So a later launch opens its own window, as before. Revisiting the rule is a possible follow-up.</div>
+  <div class="followup"><strong>T0137's follow-up (the orchestrator's request).</strong> A file opened from the macOS Finder now also brings a minimized window back: <code>open_document_event</code> queues <code>Message::ShowMainWindow</code> after the open, inside its existing <code>catch_unwind</code>. The two ways in do not clash. Forwarding runs before FLTK starts, and a process that forwards exits there. A Finder launch has no file in <code>argv</code>, so it never forwards, and registers its open-document handler once the channel exists.</div>
   <div class="followup"><strong>Decision (mine): a launch with no file and no <code>--new</code> opens its own window,</strong> as today. Only launches that bring something to open are forwarded. <code>--help</code>, <code>--version</code>, <code>--list-sessions</code> and <code>--mcp-server</code> exit before the question arises.</div>
 
   <h3>The review (ferrispad-90)</h3>
@@ -196,7 +201,7 @@ test result: FAILED. 0 passed; 1 failed (2.16 s)</pre>
   <p><strong>Pending the user:</strong></p>
   <ul>
     <li><strong>On a desktop:</strong> restoring a minimized window. Xvfb runs no window manager, so a window cannot be minimized there. <code>wind.show()</code> maps an iconified window again on X11; GNOME on Wayland may only highlight it.</li>
-    <li><strong>On macOS:</strong> a second launch from a terminal.</li>
+    <li><strong>On macOS:</strong> a second launch from outside a terminal (<code>FerrisPad file &lt;/dev/null</code>), and a Finder double-click with FerrisPad minimized to the Dock. The file must open as a tab and the window come back.</li>
   </ul>
 
   <h3>How to test T0134</h3>
@@ -245,6 +250,8 @@ test result: FAILED. 0 passed; 1 failed (2.16 s)</pre>
       <span class="expect">the first instance stays at 0.0 %CPU.</span></li>
     <li>In terminal 1, press Ctrl+Z, then <code>kill -9 %1</code>. In terminal 2, repeat step 1 of the scenario.
       <span class="expect">the command does not return: a new window opens with <code>b.txt</code>, so the stale socket was replaced. A third launch from another terminal would now forward to it.</span></li>
+    <li>On a Mac, separately: start FerrisPad, minimize it to the Dock, then double-click a text file associated with FerrisPad in Finder.
+      <span class="expect">the file opens as a tab, and the window comes back from the Dock.</span></li>
     <li>Close every window, then <code>rm -rf "$T"</code>
       <span class="expect">the throwaway directories are gone; <code>$XDG_RUNTIME_DIR/ferrispad/</code> holds no socket.</span></li>
   </ol>

@@ -279,7 +279,14 @@ fn tool_open_file(state: &mut AppState, args: &Value) -> Result<String, String> 
         crate::app::controllers::file::FileController::without_recent(actions),
     );
 
-    Ok(json!({"opened": true, "path": path, "already_open": false}).to_string())
+    // With tabs off the user may have kept their unsaved text (T0138), and
+    // a large-file dialog can be cancelled: report what is shown now.
+    let opened = state
+        .tab_manager
+        .active_doc()
+        .and_then(|d| d.file_path.as_deref())
+        == Some(path);
+    Ok(json!({"opened": opened, "path": path, "already_open": false}).to_string())
 }
 
 fn tool_goto_line(state: &mut AppState, args: &Value) -> Result<String, String> {

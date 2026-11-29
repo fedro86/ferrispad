@@ -92,6 +92,14 @@ fn parse_cli_args() -> CliArgs {
                     println!("FerrisPad {}", env!("CARGO_PKG_VERSION"));
                     std::process::exit(0);
                 }
+                "--licenses" => {
+                    // write_all, not println!: a closed pipe (`| head`) is
+                    // not a panic (T0133).
+                    use std::io::Write;
+                    let notices = ferris_pad::app::services::notices::third_party_notices();
+                    let _ = std::io::stdout().lock().write_all(notices.as_bytes());
+                    std::process::exit(0);
+                }
                 "--line" | "-l" => {
                     i += 1;
                     if let Some(n) = raw.get(i).and_then(|s| s.parse::<usize>().ok()) {
@@ -146,6 +154,7 @@ fn print_help() {
              always get a window of their own\n    \
              --list-sessions      List available sessions and exit\n    \
              -v, --version        Print version and exit\n    \
+             --licenses           Print the third-party license notices and exit\n    \
              -h, --help           Print this help and exit\n    \
              --mcp-server         Run as MCP bridge (internal)\n\n\
          EXAMPLES:\n    \
@@ -284,6 +293,13 @@ fn main() {
     fltk_app::set_frame_border_radius_max(5);
 
     let (sender, receiver) = fltk_app::channel::<Message>();
+
+    // macOS: files opened from Finder (double-click, Open With, a drop on the
+    // Dock icon) arrive as open-document events, at launch too, never in
+    // argv. Registered before the event loop first runs, or FLTK drops the
+    // launch event's files (T0137).
+    #[cfg(target_os = "macos")]
+    ferris_pad::app::services::open_document::register_open_document_handler();
 
     // Load settings
     let settings = AppSettings::load();
