@@ -463,13 +463,28 @@ pub struct AppSettings {
     /// for an older settings.json without the field.
     pub highlight_current_line: bool,
 
-    /// This run could not read `settings.json` as it is (T0144): a read
-    /// error other than "not found", or bytes that are not UTF-8. Automatic
-    /// saves ([`AppSettings::save_automatic`]) then leave the file alone, so
-    /// it is never replaced by this run's defaults behind the user's back.
-    /// Never written to the file.
+    /// How this run read `settings.json` (T0144), which decides what may
+    /// write it back. Never written to the file.
     #[serde(skip)]
-    pub file_unreadable: bool,
+    pub file_state: FileState,
+}
+
+/// How this run read `settings.json` (T0144).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileState {
+    /// Read as it is, or created: every save writes.
+    #[default]
+    Ok,
+    /// Read with bytes that are not UTF-8 replaced by U+FFFD: the settings
+    /// in memory are the user's own, so a save from a user action writes
+    /// them (only the damaged value changes, to U+FFFD). Automatic saves do
+    /// not.
+    Lossy,
+    /// Not read at all (no permission, a directory, an I/O error): the
+    /// settings in memory are the defaults. Only the Settings dialog's Save,
+    /// which shows the whole state and sets it back to `Ok`, writes; every
+    /// other save keeps its change for this session only.
+    Unreadable,
 }
 
 /// Anything but a well-formed `window` object (wrong types, out-of-range
@@ -632,7 +647,7 @@ impl Default for AppSettings {
             max_editable_size_mb: default_max_editable_size_mb(),
             window: None,
             highlight_current_line: true,
-            file_unreadable: false,
+            file_state: FileState::Ok,
         }
     }
 }
@@ -675,8 +690,8 @@ impl AppSettings {
     /// - any other read error (no permission, a directory, an I/O error)
     ///   yields the defaults for this run only.
     ///
-    /// In the last two cases the result is marked `file_unreadable`, and
-    /// automatic saves leave the file alone.
+    /// The last two cases are marked in `file_state` (`Lossy`,
+    /// `Unreadable`), which limits the saves that may write the file.
     pub fn load_from(path: &Path) -> Self {
         match fs::read(path) {
             Ok(bytes) => match String::from_utf8(bytes) {
@@ -689,7 +704,7 @@ impl AppSettings {
                     );
                     let contents = String::from_utf8_lossy(e.as_bytes());
                     Self {
-                        file_unreadable: true,
+                        file_state: FileState::Lossy,
                         ..Self::from_json_or_default(&contents)
                     }
                 }
@@ -707,7 +722,7 @@ impl AppSettings {
                     path.display()
                 );
                 Self {
-                    file_unreadable: true,
+                    file_state: FileState::Unreadable,
                     ..Self::default()
                 }
             }
@@ -747,23 +762,35 @@ impl AppSettings {
         serde_json::from_value(Value::Object(merged)).unwrap_or_default()
     }
 
-    /// Save settings to disk: a save the user asked for, through a change
-    /// in the Settings dialog, a menu, a plugin or a shortcut. It writes even
-    /// when this run could not read the file (`file_unreadable`).
+    /// Save settings to disk after a user action: the Settings dialog, a
+    /// menu, a plugin or a shortcut change. When this run could not read
+    /// the file at all (`FileState::Unreadable`), the settings in memory are
+    /// the defaults plus that one change: nothing is written, and the change
+    /// holds for this session only. The Settings dialog's Save still writes,
+    /// since it sets the state back to `Ok`.
     pub fn save(&self) -> Result<(), AppError> {
-        self.save_to(&Self::get_config_path())
+        self.save_user_to(&Self::get_config_path())
+    }
+
+    /// [`AppSettings::save`] to `path`.
+    pub fn save_user_to(&self, path: &Path) -> Result<(), AppError> {
+        if self.file_state == FileState::Unreadable {
+            eprintln!("[settings] settings.json could not be read: change kept for this session");
+            return Ok(());
+        }
+        self.save_to(path)
     }
 
     /// A save nobody asked for, such as the time of a background update
-    /// check (T0144). Skipped when this run could not read `settings.json`
-    /// as it is, so the file is never replaced by this run's defaults.
+    /// check (T0144). Written only when this run read `settings.json` as it
+    /// is (`FileState::Ok`).
     pub fn save_automatic(&self) -> Result<(), AppError> {
         self.save_automatic_to(&Self::get_config_path())
     }
 
     /// [`AppSettings::save_automatic`] to `path`.
     pub fn save_automatic_to(&self, path: &Path) -> Result<(), AppError> {
-        if self.file_unreadable {
+        if self.file_state != FileState::Ok {
             return Ok(());
         }
         self.save_to(path)

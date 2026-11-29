@@ -9,7 +9,7 @@ use fltk::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::app::domain::settings::default_syntax_theme;
+use crate::app::domain::settings::{FileState, default_syntax_theme};
 use crate::app::{AppSettings, SessionRestore, SyntaxTheme, ThemeMode, ThemeRef, UpdateChannel};
 
 use super::DialogTheme;
@@ -801,9 +801,9 @@ pub fn build_settings_dialog(
             // Window geometry is not edited here; it is saved on close
             window: current.window,
             highlight_current_line: check_current_line.value(),
-            // Saved from the dialog, these are now the user's settings:
-            // automatic saves may write them again (T0144).
-            file_unreadable: false,
+            // The dialog shows the whole state and the user saved it: these
+            // are now the user's settings, written as they are (T0144).
+            file_state: FileState::Ok,
         };
 
         *result_save.borrow_mut() = Some(new_settings);
