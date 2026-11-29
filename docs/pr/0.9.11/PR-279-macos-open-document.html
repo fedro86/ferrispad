@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macOS open-document</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #279 · ticket/T0137 → master · macos</div>
+  <h1>On macOS, files opened from Finder open in FerrisPad</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · double-clicking a file associated with FerrisPad, "Open With → FerrisPad" or a drop on its Dock icon did not open the file: not in a running FerrisPad, and not at launch either.</div>
+    <div><strong>After</strong> · the file opens as a tab: at launch after the restored session, and in the running window while FerrisPad is open.</div>
+  </div>
+  <p>On macOS, Finder never starts a second FerrisPad. LaunchServices sends an open-document event to the app, at launch
+  too, with no file in <code>argv</code>. FerrisPad registered no handler for it, so FLTK dropped the files.
+  ferrispad-39 wrote the ticket as part of #268 (single instance). ferrispad-03 decided that it does not need T0134's
+  socket, because the event arrives inside the running app.</p>
+  <ul>
+    <li>FLTK's open-document callback is registered before the event loop runs, so a launch event is not lost;</li>
+    <li>each path is checked (absolute, UTF-8) and opened the command line's way, with the same checks;</li>
+    <li>a file already open switches to its tab, so the same file never gets a second tab.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0137</strong> in <code>3-done/</code> · verified by the user</span>
+    <span class="chip"><strong>4</strong> files · +334 / −0</span>
+    <span class="chip green">macOS recipe: verified by the user on a Mac</span>
+    <span class="chip warn">released Info.plist: no doc types</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/279">PR #279 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/278">issue #278</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">d1631c2</code></td>
+      <td>The open-document handler in <code>src/app/services/open_document.rs</code>, its registration in <code>main.rs</code>,
+      three tests, and the ticket in <code>2-review/</code> with the macOS recipe.</td></tr>
+    <tr><td><code class="sha">ad92c76</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">3536fdf</code></td>
+      <td>Review fixes (ferrispad-90 on ad92c76): the callback is an <code>extern "C" fn</code> registered directly, its body inside
+      <code>catch_unwind</code>; the Info.plist facts corrected (the local build declares text types, the released <code>.app</code> none);
+      the recipe names its build; duplicates, T0138 and the minimized-window follow-up worded exactly.</td></tr>
+    <tr><td><code class="sha">9e0d5d5</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">(this)</code></td>
+      <td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval and the user's Mac check ("ok 279"); this page updated.</td></tr>
+  </table>
+  </div>
+  <p>The branch starts at master 5d4d16d. Master later gained #277 (T0138); GitHub merges it in before the squash.</p>
+</section>
+
+<section class="card">
+  <h2>What ran where</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Check</th><th>Where</th><th>Result</th></tr>
+    <tr><td><code>open_document_path</code> tests, and the callback with input it must refuse</td><td>Linux, this session (<code>cargo test open_document</code>)</td><td>3 ok</td></tr>
+    <tr><td>fmt, clippy <code>-D warnings</code>, all tests</td><td>Linux, this session (<code>scripts/gates.sh</code>)</td><td>green; lib 745 passed (1 ignored)</td></tr>
+    <tr><td>The macOS-only code: <code>register_open_document_handler</code> and its call in <code>main.rs</code>, built and linted</td><td>CI, job "build + clippy + test (macos)"</td><td>success on d1631c2; for 3536fdf, see the PR's checks</td></tr>
+    <tr><td>Linux arm64 and Windows builds and tests</td><td>CI</td><td>success on d1631c2 (also Linux x86_64 "fmt + clippy + test")</td></tr>
+    <tr><td>Finder at launch and while running, Open With, Dock, the same file twice</td><td>the user's Mac (recipe below)</td><td>ok ("ok 279")</td></tr>
+  </table>
+  </div>
+  <p>The callback itself, <code>on_open_document</code>, is built for macOS and for the tests, so its code compiles on Linux
+  too, and its refusal paths run here. Only CI and a Mac build the registration, and only a Mac can send the event.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0137: open-document events open files</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · no <code>raw_open_callback</code> anywhere. FLTK 1.4.5's <code>application:openFile:</code> returns <code>NO</code> without a handler, and the files of a launch event are queued, then dropped by <code>drain_dropped_files_list</code>. That is read from the sources (<code>Fl_cocoa.mm</code>); the user's macOS check confirms it.</div>
+    <div><strong>After</strong> · <code>on_open_document</code> receives each path and queues <code>Message::DeferredOpenCliFile(path)</code>, the command line's way in.</div>
+  </div>
+  <ul>
+    <li><strong>The check:</strong> <code>open_document_path</code> keeps a path only if it is UTF-8, absolute, non-empty and free of NUL bytes. Then <code>resolve_cli_open_target</code> canonicalizes its folder and refuses a folder or a missing parent, as for <code>FerrisPad &lt;file&gt;</code>.</li>
+    <li><strong>The order:</strong> the open is queued 0.01 s after the event. At launch, the session restore and the <code>argv</code> files are queued from 0 to about 0.01 s after the window is built. An event comes later, so its file opens after them, in the order the events came.</li>
+    <li><strong>No duplicates, without a filter:</strong> nothing drops a path. <code>open_file</code> switches to a file's tab when it is already open, so a file from both <code>argv</code> and an event, or double-clicked twice, gets one tab. With tabs off, the unsaved-changes prompt applies once T0138 (#277) lands.</li>
+    <li><strong>The C boundary:</strong> <code>on_open_document</code> is an <code>extern "C" fn</code> with FLTK's signature, registered directly with <code>fltk_sys::fl::Fl_open_callback</code>, as <code>contrast.rs</code> and <code>layout_shortcut.rs</code> do. <code>fltk::app::raw_open_callback</code> would transmute a Rust-ABI pointer. Its body runs inside <code>catch_unwind</code>, so no panic reaches FLTK, and a test checks, off macOS too, that its type is exactly the one <code>Fl_open_callback</code> takes.</li>
+    <li><strong>Registered early:</strong> <code>main.rs</code> registers the handler right after the message channel is created. FLTK drops a launch event's files if no handler is set when they arrive.</li>
+  </ul>
+  <p>No visible change on Linux: the handler exists only on macOS, and Xvfb cannot send a Finder event, so there are no
+  screenshots. Pending user on macOS: the recipe below.</p>
+  <div class="bad"><strong class="tag">No red test.</strong> The defect is a missing macOS event handler, and no test
+  on Linux can drive LaunchServices. The tests cover the part that can be tested anywhere: the path check and the
+  callback's refusals. The user's macOS recipe is the evidence for the rest.</div>
+  <div class="followup"><strong class="tag">The two builds' Info.plist differ.</strong> The released <code>.app</code>, the one
+  in the <code>.dmg</code>, is built by <code>release.yml</code>, whose inline plist declares no <code>CFBundleDocumentTypes</code>: Finder
+  offers it for no file type except through "Open With → Other…" with "All Applications", and its Dock icon probably refuses drops.
+  The local <code>scripts/build-releases.sh</code> build does declare one text type (txt, md, rs, toml, yml, yaml,
+  <code>public.text</code>, <code>public.plain-text</code>). T0139 (#280) puts both on one template. This page first said
+  neither declared types; ferrispad-90 caught it.</div>
+  <div class="followup"><strong class="tag">Follow-up: a minimized window.</strong> An open-document event opens the file but
+  does not bring back a minimized window. T0134 (#272) adds <code>ShowMainWindow</code>; once it is on master, the event
+  should send it. If #272 lands before this PR merges, it is done here; otherwise it stays a follow-up.</div>
+  <h3>How to test T0137</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test open_document</code>
+      <span class="expect">3 ok: <code>open_document_absolute_utf8_path_is_kept</code>, <code>open_document_relative_empty_or_non_utf8_is_dropped</code>, <code>open_document_callback_ignores_what_it_must_not_open</code>.</span></li>
+    <li>The macOS recipe below, on a Mac.
+      <span class="expect">the outcomes listed with each step.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under Fixed, "<strong>Opening Files From Finder (macOS)</strong>: a file opened from Finder with FerrisPad (double-click, Open With) opens in a tab, at launch and in the running window. Before, it did not open."</li>
+    <li>None of a user's existing files is affected: no setting, session, plugin or theme changes. Linux and Windows are unchanged.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification (macOS)</h2>
+  <p><strong>Which build:</strong> CI builds no <code>.app</code> for a branch (<code>release.yml</code> runs on tags only), so
+  this uses the local build from this branch: <code>./scripts/build-releases.sh</code> on the Mac, option 3 (macOS). That
+  build's <code>Info.plist</code> declares text types; the released <code>.app</code> declares none until T0139. Steps 1–3 and 5
+  test this PR's handler whatever the plist; step 4 (Dock) and whether FerrisPad is listed in "Open With" describe <strong>this
+  local build only</strong>. An app started by Finder ignores <code>XDG_CONFIG_HOME</code>, so it uses
+  <code>~/Library/Application Support/ferrispad</code>: back it up first, or accept that its session and settings are used.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>Quit FerrisPad. Make two text files, <code>a.txt</code> and <code>b.txt</code>, and one <code>notes.md</code>.
+      <span class="expect">FerrisPad is not running (no dot under its Dock icon).</span></li>
+    <li>Select <code>a.txt</code>, File → Get Info → "Open with:" → FerrisPad (listed with this build; otherwise through Other…). Do the same for <code>b.txt</code>.
+      <span class="expect">both show FerrisPad under "Open with".</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Double-click <code>a.txt</code>.
+      <span class="expect">FerrisPad starts with <code>a.txt</code> in a tab, after the restored session's tabs if any. Before this branch: it starts without it.</span></li>
+    <li>Minimize FerrisPad, then double-click <code>b.txt</code>.
+      <span class="expect"><code>b.txt</code> opens as a new tab in the same window. The window stays minimized (the follow-up above): restore it to see the tab.</span></li>
+    <li>With FerrisPad's window shown, right-click <code>notes.md</code> → Open With → FerrisPad (listed with this build).
+      <span class="expect"><code>notes.md</code> opens as a new tab, and FerrisPad comes to the front.</span></li>
+    <li>Drag <code>a.txt</code> onto FerrisPad's Dock icon (this local build).
+      <span class="expect">the icon accepts it, and FerrisPad switches to <code>a.txt</code>'s tab. The released <code>.app</code> probably refuses it until T0139.</span></li>
+    <li>Double-click <code>b.txt</code> again.
+      <span class="expect">FerrisPad switches to its tab; no second tab.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code> (Linux, fmt, clippy <code>-D warnings</code>, the tests on a private display)
+      <span class="expect">all green, zero warnings. On d1631c2: lib 745 passed (1 ignored), every integration binary ok. CI runs the same on macOS.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #279 · branch <code>ticket/T0137</code> · commits <code>d1631c2</code> → <code>9e0d5d5</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0137-macos-open-document.md</code> · issue #278.
+</footer>
+</div>
+</body>
+</html>

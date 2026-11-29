@@ -220,6 +220,13 @@ fn main() {
 
     let (sender, receiver) = fltk_app::channel::<Message>();
 
+    // macOS: files opened from Finder (double-click, Open With, a drop on the
+    // Dock icon) arrive as open-document events, at launch too, never in
+    // argv. Registered before the event loop first runs, or FLTK drops the
+    // launch event's files (T0137).
+    #[cfg(target_os = "macos")]
+    ferris_pad::app::services::open_document::register_open_document_handler();
+
     // Load settings
     let settings = AppSettings::load();
 

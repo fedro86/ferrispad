@@ -15,6 +15,7 @@ pub mod font_catalog;
 pub mod http;
 pub mod line_endings;
 pub mod notices;
+pub mod open_document;
 pub mod plugin_registry;
 pub mod plugin_update_checker;
 pub mod plugin_verify;
