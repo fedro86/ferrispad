@@ -24,8 +24,17 @@ if [[ ! $version =~ ^[A-Za-z0-9.+-]+$ ]]; then
   exit 1
 fi
 
-sed -e "s/@EXECUTABLE@/$executable/g" -e "s/@VERSION@/$version/g" \
-  "$here/Info.plist.in" > "$out"
+# CFBundleVersion takes up to three dot-separated integers: the version
+# without its pre-release or build suffix (0.9.11-rc.1 -> 0.9.11). The full
+# version stays in CFBundleShortVersionString.
+bundle_version=${version%%[-+]*}
+if [[ ! $bundle_version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+  echo "$0: no CFBundleVersion (up to three integers) in version: $version" >&2
+  exit 1
+fi
+
+sed -e "s/@EXECUTABLE@/$executable/g" -e "s/@BUNDLE_VERSION@/$bundle_version/g" \
+  -e "s/@VERSION@/$version/g" "$here/Info.plist.in" > "$out"
 
 if grep -q '@[A-Z_]*@' "$out"; then
   echo "$0: a placeholder is left in $out" >&2

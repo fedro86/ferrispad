@@ -66,8 +66,9 @@ nix develop -c cargo test info_plist
 
 ### Manual check (pending the user, on a Mac)
 
-1. Install the `.app` from the CI artifact of the PR's branch (or
-   `./scripts/build-releases.sh` on a Mac).
+1. Build the `.app` on a Mac with `./scripts/build-releases.sh`, option 3.
+   CI builds no `.app` for a branch: `release.yml` runs only on a tag.
+   Both paths fill the same template.
 2. Right-click a `.md` file → Open With: FerrisPad is listed without "All
    Applications". Before: it is not.
 3. Drag a `.txt` onto the FerrisPad Dock icon: the icon accepts it and the
@@ -124,15 +125,17 @@ up to T0137's review fixes. Master is merged in once #279 lands.
 
 ### The document types
 
-One `CFBundleDocumentTypes` entry:
-- name "Text Document", role `Editor`, `LSHandlerRank` `Alternate`, so
-  FerrisPad is offered and never made the default;
-- `LSItemContentTypes`: `public.text`, `public.plain-text`,
-  `public.source-code`, `public.script`, `public.shell-script`,
-  `public.json`, `public.xml`, `public.yaml`,
-  `net.daringfireball.markdown`;
-- `CFBundleTypeExtensions`: txt, text, log, md, markdown, rs, toml, tml,
-  yml, yaml, json, ini, cfg, conf, lua, ps1, psm1, psd1.
+Two `CFBundleDocumentTypes` entries, both role `Editor` and
+`LSHandlerRank` `Alternate`, so FerrisPad is offered, and never takes a
+type's default from another app. (There was one entry at first; see
+"Review fixes".)
+- "Text Document", by content type (`LSItemContentTypes` only):
+  `public.text`, `public.plain-text`, `public.source-code`,
+  `public.script`, `public.shell-script`, `public.json`, `public.xml`,
+  `public.yaml`, `net.daringfireball.markdown`;
+- "Text Document (by extension)", by extension
+  (`CFBundleTypeExtensions` only): txt, text, log, md, markdown, rs, toml,
+  tml, yml, yaml, json, ini, cfg, conf, lua, ps1, psm1, psd1.
 
 This replaces the local build's narrower list (txt, md, rs, toml, yml,
 yaml; `public.text`, `public.plain-text`; no rank). The released `.app`
@@ -188,7 +191,40 @@ T0137's open-document handler. As with any app started by Finder, it uses
 3. **Defaults stay.** Double-click a `.txt` file that opened in TextEdit
    before.
    Expected: it still opens in TextEdit. FerrisPad is an alternate,
-   never the default.
+   it never takes a type's default from another app.
 4. **A highlighted type.** Right-click a `.ps1` or `.toml` file → Open
    With.
    Expected: FerrisPad is listed.
+5. **By extension.** Select a `.toml` file → File → Get Info → "Open
+   with:", then the same for a `.ps1`.
+   Expected: FerrisPad is in each pop-up list, without "Other…". These
+   types come only from the by-extension entry.
+
+## Review fixes (ferrispad-90 on acce0a9)
+
+1. **Two entries.** LaunchServices ignores `CFBundleTypeExtensions` in an
+   entry that also has `LSItemContentTypes`. With one entry, only the nine
+   UTIs counted, and toml, rs, ps1, lua, ini, cfg, conf and log were never
+   offered.
+   - The template now has "Text Document", with the UTIs only, and "Text
+     Document (by extension)", with the extensions only. Both are Editor,
+     rank `Alternate`.
+   - `entry_with` in the test reads each list from its own entry, and
+     asserts that no entry has both keys.
+   - Mutation (`red-mixed.txt`): adding `CFBundleTypeExtensions` to the
+     UTI entry fails both document-type tests with "an entry has both
+     LSItemContentTypes and CFBundleTypeExtensions".
+2. **Wording:** "never takes a type's default from another app", in the
+   template, here and in the test. How to test step 1 now builds locally,
+   since CI builds no `.app` for a branch.
+3. **The UTIs' reach** (on the page): `public.text` also covers RTF and
+   HTML, which FerrisPad opens as raw markup. UTF-16 text is refused by
+   the UTF-8 open, as it already is today.
+4. **`CFBundleVersion`** is up to three dot-separated integers.
+   `render-info-plist.sh` derives it by dropping any pre-release or build
+   suffix (`0.9.11-rc.1` → `0.9.11`, `1.2.3+build.5` → `1.2.3`), fails if
+   what is left isn't 1–3 integers, and fills it as `@BUNDLE_VERSION@`.
+   `CFBundleShortVersionString` keeps the full version.
+   - Test: `info_plist_bundle_version_drops_the_build_suffix`.
+5. **Mac recipe:** a new step, Get Info → "Open with" on a `.toml` and on a
+   `.ps1`: FerrisPad is listed (the by-extension entry).

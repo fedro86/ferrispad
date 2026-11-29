@@ -14,7 +14,7 @@
     <key>CFBundleName</key>
     <string>@EXECUTABLE@</string>
     <key>CFBundleVersion</key>
-    <string>@VERSION@</string>
+    <string>@BUNDLE_VERSION@</string>
     <key>CFBundleShortVersionString</key>
     <string>@VERSION@</string>
     <key>CFBundlePackageType</key>
@@ -26,7 +26,9 @@
     <!--
       FerrisPad opens text files: it is offered in Finder's "Open With" and
       accepts drops on its Dock icon, as an alternate editor. The Alternate
-      rank never makes it the default app for a type.
+      rank never takes a type's default from another app. Two entries, because
+      LaunchServices ignores CFBundleTypeExtensions in an entry that also has
+      LSItemContentTypes: one by content type, one by extension only.
     -->
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -49,7 +51,16 @@
                 <string>public.yaml</string>
                 <string>net.daringfireball.markdown</string>
             </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Text Document (by extension)</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
             <!--
+              No LSItemContentTypes here, or LaunchServices ignores this list.
               Extensions macOS may know no text type for. Every extension of
               the syntaxes in assets/syntaxes/ must be here (tested).
             -->
