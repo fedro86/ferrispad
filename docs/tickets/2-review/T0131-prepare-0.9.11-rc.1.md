@@ -99,10 +99,7 @@ The same channels as T0084. Re-check each one before tagging:
     - Dialog Labels (T0110);
     - Tab Group Names (T0130).
 - Left out: process, CI, docs and test-only tickets (T0073, T0106, T0111,
-  T0115, T0117, T0118, T0120–T0123, T0125, T0129). The section has no
-  Security heading. A word scan for "security", "finding", "private",
-  "integration", "sandbox", "hardening", "untrusted" and "crafted" finds
-  nothing.
+  T0115, T0117, T0118, T0120–T0123, T0125, T0129).
 - The T0130 line was written from its ticket's goal, before T0130's PR
   existed. It is re-checked against the PR once that lands, and master is
   merged in then.
