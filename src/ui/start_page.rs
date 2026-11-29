@@ -234,10 +234,8 @@ impl StartPage {
         }
         self.flex.hide();
         self.flex.clear();
-        // The editor has no minimum window size (T0108).
-        if let Some(mut win) = self.flex.top_window() {
-            win.size_range(1, 1, 0, 0);
-        }
+        // The editor's own minimum takes over: `sync_min_window_size`, in the
+        // same loop iteration (T0143).
     }
 
     /// While the page is shown, keep the window at least one column wide and

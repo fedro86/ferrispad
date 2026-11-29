@@ -614,6 +614,7 @@ fn main() {
         tree_position: w.tree_position,
         start_page: w.start_page,
         editor_col: w.editor_col,
+        editor_min_size: None,
     };
 
     // Apply the initial theme to every panel (and the menu text colour, with
@@ -906,6 +907,8 @@ fn main() {
             if tabs_enabled {
                 dispatch::sync_start_page(&mut state, &mut lw);
             }
+            // The editor's minimum window size, when it shows (T0143).
+            dispatch::sync_min_window_size(&mut state, &mut lw);
         }
 
         // Current-line highlight: also per iteration (cursor moves by mouse or
