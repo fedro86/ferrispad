@@ -766,11 +766,21 @@ pub mod main_thread_checks {
         w.wind.size_range(1, 1, 0, 0);
         w.wind.resize(0, 0, 120, 100);
         w.wind.resize(0, 0, 200, 400);
+        let before = (
+            w.wind.w(),
+            w.start_page.widget().w(),
+            w.start_page.visible(),
+        );
         w.start_page.enforce_min_window_size(menu_w);
         if w.wind.w() < menu_w {
             failures.push(format!(
-                "start page: the window is {} px wide at its minimum; the menu bar, to Help, needs {menu_w} px",
-                w.wind.w()
+                "start page: the window is {} px wide at its minimum; the menu bar, to Help, needs {menu_w} px \
+                 (before: window {} px, page {} px, page visible {}; columns {:?})",
+                w.wind.w(),
+                before.0,
+                before.1,
+                before.2,
+                w.start_page.columns()
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
