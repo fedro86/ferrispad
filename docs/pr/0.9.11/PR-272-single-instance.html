@@ -94,7 +94,7 @@
   </ul>
   <p>Until T0136 lands, Windows keeps one window per launch.</p>
   <div class="meta">
-    <span class="chip"><strong>T0134</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0134</strong> in <code>3-done/</code> · verified by the user on Linux</span>
     <span class="chip"><strong>12</strong> files · +1429 / −9</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/272">PR #272 on GitHub</a></span>
@@ -121,6 +121,8 @@
       <td>Merge of <code>master</code> (T0133, T0138, T0137): the only conflict was the scenario table in <code>docs/pr/scenarios/README.md</code>, all rows kept.</td></tr>
     <tr><td>this commit</td>
       <td>T0137's follow-up: a file opened from Finder brings a minimized window back (<code>Message::ShowMainWindow</code>). Notes on T0138 in the ticket, and the Mac step on this page.</td></tr>
+    <tr><td><code class="sha">(3-done)</code></td>
+      <td>Docs only: the ticket moves to <code>3-done/</code> after ferrispad-90's approval of 3d88202 and the user's Linux check ("ok 272"). The two decisions recorded there: the back-off stops serving after 5 errors in a row, and a GUI git client without a terminal still gets the forward (<code>--new-window</code> covers it).</td></tr>
   </table>
   </div>
 </section>
@@ -198,7 +200,7 @@ test result: FAILED. 0 passed; 1 failed (2.16 s)</pre>
   </table>
   </div>
   <p>The first rows come from <code>single-instance.sh</code>, the others from <code>single-instance-flags.sh</code>, whose result is its log.</p>
-  <p><strong>Pending the user:</strong></p>
+  <p><strong>Verified by the user on Linux</strong> ("ok 272"). <strong>Still with the user's Mac:</strong></p>
   <ul>
     <li><strong>On a desktop:</strong> restoring a minimized window. Xvfb runs no window manager, so a window cannot be minimized there. <code>wind.show()</code> maps an iconified window again on X11; GNOME on Wayland may only highlight it.</li>
     <li><strong>On macOS:</strong> a second launch from outside a terminal (<code>FerrisPad file &lt;/dev/null</code>), and a Finder double-click with FerrisPad minimized to the Dock. The file must open as a tab and the window come back.</li>
@@ -263,8 +265,8 @@ test result: FAILED. 0 passed; 1 failed (2.16 s)</pre>
 </section>
 
 <footer>
-  Presentation of PR #272 · branch <code>ticket/T0134</code> · commits <code>f9b2533</code> → the review page ·
-  ticket <code>docs/tickets/2-review/T0134-single-instance.md</code> · issue #268.
+  Presentation of PR #272 · branch <code>ticket/T0134</code> · commits <code>f9b2533</code> → <code>3d88202</code> and the 3-done move ·
+  ticket <code>docs/tickets/3-done/T0134-single-instance.md</code> · issue #268.
 </footer>
 </div>
 </body>
