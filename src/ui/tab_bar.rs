@@ -69,6 +69,9 @@ pub struct TabBarMetrics {
     /// The square that takes the close click, centred on the mark.
     pub close_box: i32,
     pub close_box_top: i32,
+    /// How far the box reaches past the tab's right padding, so that it is
+    /// centred on the mark at every size.
+    pub close_box_overhang: i32,
     /// The hover square drawn behind the mark, clear of the label.
     pub close_hover_pad: i32,
     pub close_hover_top: i32,
@@ -131,6 +134,7 @@ pub const fn metrics(size: i32) -> TabBarMetrics {
         close_baseline: bar_top_gap + scaled(18, size),
         close_box: scaled(14, size),
         close_box_top: bar_top_gap + scaled(8, size),
+        close_box_overhang: scaled(4, size),
         close_hover_pad: scaled(2, size),
         close_hover_top: bar_top_gap + scaled(10, size),
         close_hover_height: scaled(9, size),
@@ -161,7 +165,7 @@ thread_local! {
     /// height (the main window, the split view, the file tree's header).
     /// UI-thread state: FLTK widgets live on one thread.
     static CURRENT: std::cell::Cell<TabBarMetrics> =
-        const { std::cell::Cell::new(metrics(DEFAULT_TAB_FONT_SIZE)) };
+        const { std::cell::Cell::new(metrics(DEFAULT_TAB_FONT_SIZE as i32)) };
 }
 
 /// The live metrics (T0147).
@@ -174,11 +178,17 @@ pub fn bar_height() -> i32 {
     current_metrics().bar_height
 }
 
+/// The metrics for the setting's value, clamped to its range (T0147).
+pub fn metrics_for_setting(size: u32) -> TabBarMetrics {
+    let size = size.clamp(*TAB_FONT_SIZE_RANGE.start(), *TAB_FONT_SIZE_RANGE.end());
+    metrics(size as i32)
+}
+
 /// Set the tab bar's text size, clamped to the setting's range, before the
-/// bar is built or when Settings is saved (T0147). The bar itself takes it
-/// through [`TabBar::set_text_size`].
-pub fn set_text_size(size: i32) -> TabBarMetrics {
-    let m = metrics(size.clamp(*TAB_FONT_SIZE_RANGE.start(), *TAB_FONT_SIZE_RANGE.end()));
+/// bar is built or when Settings is saved (T0147). A bar already built takes
+/// it through [`TabBar::apply_text_size`].
+pub fn set_text_size(size: u32) -> TabBarMetrics {
+    let m = metrics_for_setting(size);
     CURRENT.with(|c| c.set(m));
     m
 }
@@ -567,6 +577,32 @@ impl TabBar {
     pub fn handle_resize(&mut self) {
         let w = self.widget.w();
         follow_width(&self.state, &mut self.widget, w);
+    }
+
+    /// Take the live metrics after the text size changed (T0147): the
+    /// layout, the drawing and the hit test use them, and the bar's height
+    /// in its Flex column follows at once.
+    pub fn apply_text_size(&mut self) {
+        let m = current_metrics();
+        if let Ok(mut st) = self.state.try_borrow_mut() {
+            st.metrics = m;
+            relayout(&mut st);
+        }
+        match self
+            .widget
+            .parent()
+            .and_then(|p| fltk::group::Flex::from_dyn_widget(&p))
+        {
+            Some(mut flex) => {
+                flex.fixed(&self.widget, m.bar_height);
+                flex.recalc();
+            }
+            None => {
+                let (w, x, y) = (self.widget.w(), self.widget.x(), self.widget.y());
+                self.widget.resize(x, y, w, m.bar_height);
+            }
+        }
+        self.widget.redraw();
     }
 
     /// Set or update the diff tab in the tab bar
@@ -1064,7 +1100,7 @@ pub fn bar_min_width(m: &TabBarMetrics, diff_tab_width: i32) -> i32 {
 /// sits where the mark is drawn: its centre is the mark's centre for a
 /// 6 px mark, and it covers a wider or narrower one too.
 fn close_box_x(m: &TabBarMetrics, x: i32, width: i32) -> i32 {
-    x + width - m.tab_h_padding + 4 - m.close_box
+    x + width - m.tab_h_padding + m.close_box_overhang - m.close_box
 }
 
 fn in_close_box(m: &TabBarMetrics, x: i32, width: i32, wy: i32, mx: i32, my: i32) -> bool {
@@ -2367,6 +2403,7 @@ mod tests {
             (m.close_baseline, 22),
             (m.close_box, 14),
             (m.close_box_top, 12),
+            (m.close_box_overhang, 4),
             (m.close_hover_pad, 2),
             (m.close_hover_top, 14),
             (m.close_hover_height, 9),
@@ -2399,9 +2436,9 @@ mod tests {
     /// its tallest item.
     #[test]
     fn tab_bar_metrics_grow_with_the_text() {
-        let mut last = metrics(*TAB_FONT_SIZE_RANGE.start());
+        let mut last = metrics_for_setting(*TAB_FONT_SIZE_RANGE.start());
         for size in TAB_FONT_SIZE_RANGE.clone().skip(1) {
-            let m = metrics(size);
+            let m = metrics_for_setting(size);
             assert!(m.items_height >= last.items_height, "{size}");
             assert!(m.plus_size >= last.plus_size, "{size}");
             assert!(
@@ -2650,12 +2687,12 @@ mod tests {
                 LayoutItem::GroupLabel { x, width, .. } => ("group label".into(), *x, *width),
                 LayoutItem::CollapsedChip { x, width, .. } => ("chip".into(), *x, *width),
                 LayoutItem::DiffTab { x, width } => ("diff tab".into(), *x, *width),
-                LayoutItem::PlusButton { x } => ("+".into(), *x, M11.plus_size),
+                LayoutItem::PlusButton { x } => ("+".into(), *x, st.metrics.plus_size),
                 LayoutItem::ScrollLeft { x, .. } => {
-                    ("left arrow".into(), *x, M11.scroll_arrow_width)
+                    ("left arrow".into(), *x, st.metrics.scroll_arrow_width)
                 }
                 LayoutItem::ScrollRight { x, .. } => {
-                    ("right arrow".into(), *x, M11.scroll_arrow_width)
+                    ("right arrow".into(), *x, st.metrics.scroll_arrow_width)
                 }
             })
             .collect()
@@ -2680,6 +2717,115 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Like `fake_measure`, but the text grows with its size, as a real font
+    /// does: 6 px a character at 11 pt (7 bold), scaled and rounded.
+    fn sized_measure(text: &str, font: Font, size: i32) -> i32 {
+        (fake_measure(text, font, size) * size + 5) / 11
+    }
+
+    /// The text sizes the layout tests run at (T0147): both ends of the
+    /// setting's range and its default.
+    const SIZES: [u32; 3] = [
+        *TAB_FONT_SIZE_RANGE.start(),
+        DEFAULT_TAB_FONT_SIZE,
+        *TAB_FONT_SIZE_RANGE.end(),
+    ];
+
+    /// A bar at text size `size` with every kind of item: an expanded group
+    /// (its pill), a collapsed one (its chip), ungrouped tabs, a diff tab.
+    fn every_item_at(size: u32) -> TabBarState {
+        let mut st = state_with_tabs(8);
+        st.metrics = metrics_for_setting(size);
+        st.measure = sized_measure;
+        add_group(&mut st, 1, "ui", false, &[0, 1]);
+        add_group(&mut st, 2, "core", true, &[2, 3]);
+        st.diff_tab = Some(DiffTabInfo {
+            session_id: 1,
+            title: "Review: tab sizes".into(),
+            is_active: false,
+        });
+        compute_layout(&mut st);
+        st
+    }
+
+    /// T0147: at every text size and every width, the bar's parts never
+    /// overlap and never leave the bar.
+    #[test]
+    fn every_text_size_lays_out_without_overlap() {
+        let mut failures = Vec::new();
+        for size in SIZES {
+            let mut st = every_item_at(size);
+            for w in (0..=1600).step_by(3) {
+                st.widget_w = w;
+                compute_layout(&mut st);
+                failures.extend(
+                    overlaps(&st, w)
+                        .into_iter()
+                        .map(|f| format!("{size} pt, {f}")),
+                );
+            }
+        }
+        failures.truncate(12);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0147: at every text size, the close click lands where the `×` is
+    /// drawn: its box is centred on the mark, covers it, stays inside the
+    /// tab, and a click on the label still selects the tab.
+    #[test]
+    fn every_text_size_puts_the_close_box_on_the_mark() {
+        let mut failures = Vec::new();
+        for size in SIZES {
+            let st = every_item_at(size);
+            let m = st.metrics;
+            let close_w = (st.measure)(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
+            for (index, x, width) in tab_boxes(&st) {
+                let mark = (
+                    x + width - m.tab_h_padding - close_w,
+                    x + width - m.tab_h_padding,
+                );
+                let bx = close_box_x(&m, x, width);
+                let (by, bh) = (m.close_box_top, m.close_box);
+                let what = format!("{size} pt, tab {index} [{x}, {})", x + width);
+                if bx > mark.0 || bx + bh < mark.1 {
+                    failures.push(format!(
+                        "{what}: box [{bx}, {}) misses mark {mark:?}",
+                        bx + bh
+                    ));
+                }
+                if (2 * bx + bh - mark.0 - mark.1).abs() > 2 {
+                    failures.push(format!(
+                        "{what}: box [{bx}, {}) off the mark {mark:?}",
+                        bx + bh
+                    ));
+                }
+                if bx + bh > x + width || by < m.tab_top || by + bh > m.bar_height {
+                    failures.push(format!("{what}: box leaves the tab"));
+                }
+                let centre = hit_test_layout(&m, &st.layout, 0, bx + bh / 2, by + bh / 2);
+                if centre
+                    != (HitResult::Tab {
+                        index,
+                        is_close: true,
+                    })
+                {
+                    failures.push(format!("{what}: box centre hits {centre:?}"));
+                }
+                let label = (x + m.tab_h_padding + 1, m.tab_baseline - 2);
+                let hit = hit_test_layout(&m, &st.layout, 0, label.0, label.1);
+                if hit
+                    != (HitResult::Tab {
+                        index,
+                        is_close: false,
+                    })
+                {
+                    failures.push(format!("{what}: label hits {hit:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// T0143: at any width, the arrows, the tabs and the buttons never

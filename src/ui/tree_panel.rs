@@ -55,6 +55,8 @@ pub struct TreePanel {
     pub container: Flex,
     /// Header frame showing title
     header: Frame,
+    /// The header's row, as tall as the tab bar beside it (T0147)
+    header_row: Flex,
     /// Search row containing the search input
     search_row: Flex,
     /// Search input below header
@@ -111,6 +113,12 @@ pub struct TreePanel {
 }
 
 impl TreePanel {
+    /// Follow the tab bar's height after its text size changed (T0147).
+    pub fn follow_bar_height(&mut self) {
+        self.container.fixed(&self.header_row, header_height());
+        self.container.recalc();
+    }
+
     /// Create a new tree panel
     pub fn new(sender: Sender<Message>) -> Self {
         let mut container = Flex::default().column();
@@ -229,6 +237,7 @@ impl TreePanel {
         Self {
             container,
             header,
+            header_row: header_row.clone(),
             search_row,
             search_input,
             tree,

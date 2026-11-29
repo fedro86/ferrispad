@@ -330,6 +330,25 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
 /// theme change (dark-mode toggle, Settings, startup) calls this after
 /// `AppState` has re-themed the widgets it owns, so no panel can be left with
 /// the previous theme's colors.
+/// The tab bar's text size from the saved settings, applied at once
+/// (T0147): the bar, the file tree's header beside it, and a split view in
+/// tab mode (it follows its column's recalc) take the new height. The
+/// minimum window size follows on the next loop turn (T0143).
+pub fn apply_tab_text_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    let size = state.settings.borrow().tab_font_size;
+    if crate::ui::tab_bar::metrics_for_setting(size) == crate::ui::tab_bar::current_metrics() {
+        return;
+    }
+    crate::ui::tab_bar::set_text_size(size);
+    if let Some(tb) = state.tab_bar.as_mut() {
+        tb.apply_text_size();
+    }
+    lw.tree_panel.follow_bar_height();
+    let parent = split_parent!(lw);
+    parent.recalc();
+    lw.wind.redraw();
+}
+
 pub fn retheme_panels(state: &AppState, lw: &mut LayoutWidgets) {
     let theme = state.panel_theme();
     for panel in lw.themeable_panels() {
@@ -369,6 +388,8 @@ pub fn handle_settings(msg: Message, state: &mut AppState, lw: &mut LayoutWidget
             retheme_panels(state, lw);
             // Settings dialog may have changed the editor font/size — propagate.
             propagate_font_to_panels(state, lw);
+            // And the tab bar's text size (T0147).
+            apply_tab_text_size(state, lw);
         }
         Message::CheckForUpdates => {
             let theme_bg = state.highlight.highlighter().theme_background();
