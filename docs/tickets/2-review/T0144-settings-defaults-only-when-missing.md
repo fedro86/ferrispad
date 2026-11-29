@@ -1,0 +1,173 @@
+---
+id: T0144
+title: settings.json is replaced by the defaults only when it is missing, never after another read error
+status: review
+created: 2026-11-29
+severity: moderate
+area: robustness
+release: 0.9.11
+depends-on: []
+issue: 288
+---
+
+## Goal
+
+`AppSettings::load_from` (`src/app/domain/settings.rs` ~663) handles every
+read error the same way. Its comment says "File doesn't exist, use
+defaults", but the code matches `Err(_)`: it builds the defaults **and
+writes them over `settings.json`**. So any read failure other than "not
+found" destroys the user's settings: invalid UTF-8 in the file
+(`read_to_string` returns `InvalidData`), a permission error, an I/O error,
+or the path being a directory. A file that *parses* badly is already
+handled carefully: it is salvaged key by key (T0100) and never written.
+
+Since T0135, launches that hand files to a running window (T0134) read
+`settings.json` too, so this path runs more often. Found by ferrispad-90
+while reviewing T0135 (#285).
+
+## In scope
+
+- `load_from` writes the defaults only on `io::ErrorKind::NotFound`. Any
+  other read error returns the defaults **for this run only**, logs the
+  error with the path, and leaves the file untouched.
+- Invalid UTF-8: read the bytes and decode lossily (or return the
+  defaults without writing). Either way the original file is never
+  overwritten on load. Say in the ticket which one, and why.
+- The later saves (the Settings dialog's Save, and session or geometry
+  writes that save settings) keep working as today. Check whether one of
+  them would then overwrite the unreadable file with the run's defaults
+  on exit. If so, it must not: an unreadable file stays unreadable until
+  the user saves settings explicitly. Document what happens.
+
+## Out of scope
+
+- The salvage of a file that does not parse (T0100), which is unchanged.
+- Settings migration or versioning.
+
+## What was done
+
+- **`AppSettings::load_from`** (`src/app/domain/settings.rs`) reads the
+  file's bytes:
+  - **missing** (`NotFound`): the defaults, written there, as before;
+  - **valid UTF-8:** parsed as before, with the T0100 salvage for a file
+    that does not parse;
+  - **not UTF-8:** decoded lossily, each invalid sequence replaced by
+    U+FFFD, then parsed, and logged;
+  - **any other read error** (no permission, a directory, an I/O error):
+    the defaults for this run only, logged with the path and the error.
+  In the last two cases nothing is written, and the result is marked
+  `file_unreadable`.
+- **Why lossy decoding.** One bad byte, usually in a single string, must
+  not cost every other setting. The lossy read keeps all of them, and the
+  file stays untouched. The run uses U+FFFD where the byte was; returning
+  the defaults instead would lose the user's whole configuration for the
+  run, with nothing gained.
+- **`file_unreadable`** is a new field, `#[serde(skip)]`, so it is never
+  written. It records that this run could not read the file as it is.
+- **Saves after such a load.** All the settings saves were checked:
+  - **The close-time geometry save** (`save_window_geometry_to`) already
+    re-reads the file and writes nothing when the read fails: no change,
+    now covered by a test.
+  - **Saves nobody asked for** now go through `save_automatic`, which
+    skips the write when `file_unreadable` is set. These are the time of
+    the startup update check (`dispatch.rs`, twice), the time of a manual
+    update check (`update.rs`), and the time of the plugin update check
+    (`plugin.rs`). Without this, the startup update check, on by default,
+    wrote the run's defaults over a file it could not read, for example a
+    `0000` file in a writable folder: `write_atomic` renames over it.
+  - **Saves from a user action** keep writing: the Settings dialog's
+    Save, the theme manager, a font or size change, a menu toggle, a
+    plugin or shortcut change, "Skip this version". The user changed a
+    setting, so the run's settings, including the change, become the
+    file. That is the "explicit save" of the goal. The Settings dialog
+    also clears `file_unreadable`: what it saves is the user's.
+- **Tests** (`tests/settings_persistence.rs`):
+  - `settings_load_keeps_a_file_with_invalid_utf8`: the file's bytes
+    are unchanged and its settings are read (`font_size` 21, word wrap
+    off, `Mono\u{FFFD}`).
+  - `settings_load_keeps_a_file_it_may_not_read` (Unix, skipped as
+    root): a `0000` file is unchanged after a load and an automatic save.
+  - `settings_load_keeps_an_unreadable_path`: a directory at the path.
+  - `settings_load_writes_defaults_when_missing`: unchanged behaviour.
+  - `settings_load_unreadable_file_is_not_saved_over_automatically`:
+    neither an automatic save nor the geometry save writes; an explicit
+    save does, and the file is then readable.
+- **In the real app:** the scenario `docs/pr/scenarios/settings-invalid-utf8.sh`
+  puts one `0xFF` byte into the run's `settings.json`.
+  - On master the run shows the defaults (light, a small window), and
+    the log says "rewritten (the 0xFF byte is gone)".
+  - On the branch the run keeps its settings (dark, its window size),
+    and the log says "the 0xFF byte is still there".
+
+### Red run (before the fix)
+
+`cargo test --test settings_persistence settings_load` on master
+(a088771), saved in `~/Code/personal/ferrispad-wt/T0144.saved/red-run.txt`:
+
+```
+test settings_load_keeps_an_unreadable_path ... ok
+test settings_load_writes_defaults_when_missing ... ok
+test settings_load_keeps_a_file_it_may_not_read ... FAILED
+test settings_load_keeps_a_file_with_invalid_utf8 ... FAILED
+assertion `left == right` failed: the file was replaced
+assertion `left == right` failed: the file was rewritten
+  (left: the pretty-printed defaults; right: the original bytes)
+test result: FAILED. 2 passed; 2 failed
+```
+
+The directory case passed on master too: the atomic rename onto a
+directory fails, so nothing was destroyed there.
+
+## How to test
+
+### Regression test
+
+```bash
+nix develop -c cargo test settings_load
+```
+
+- `settings_load_keeps_a_file_with_invalid_utf8`: write a `settings.json`
+  with a valid JSON object and one invalid UTF-8 byte in a string, then
+  call `load_from`. Before the fix the file's bytes have been replaced by
+  the defaults (red). After it they are unchanged.
+- `settings_load_keeps_an_unreadable_path`: the path is a directory. Load
+  returns the defaults, and the directory is still there, with nothing
+  written.
+- `settings_load_writes_defaults_when_missing`: the old behaviour for a
+  missing file is kept.
+- On Unix, a `0000` file is skipped when the tests run as root, since
+  root can read it.
+
+### Manual check
+
+1. With a throwaway config, put an invalid byte in `settings.json`
+   (`printf '\xff' >> settings.json` inside a string value), and note its
+   checksum.
+2. `cargo run`, then quit. Expected: FerrisPad starts with defaults, logs
+   the read error, and the file's checksum is unchanged. Before: the file
+   is rewritten with the defaults.
+
+## Acceptance criteria
+
+- [x] No read error other than NotFound ever writes `settings.json`
+      during load.
+- [x] No automatic save writes it after such a load.
+- [x] Regression tests added and green; the invalid-UTF-8 one failed
+      before the fix.
+- [x] `cargo test`, `cargo clippy --all-targets --all-features`, and
+      `cargo fmt --check` all pass with zero warnings.
+
+## Affected files
+
+- `src/app/domain/settings.rs`: `load_from`, `file_unreadable`,
+  `save_automatic`/`save_automatic_to`.
+- `src/dispatch.rs`, `src/app/controllers/plugin.rs`,
+  `src/ui/dialogs/update.rs`: the check times saved with
+  `save_automatic`.
+- `src/ui/dialogs/settings_dialog.rs`: the dialog's save clears the flag.
+- `tests/settings_persistence.rs`: the tests.
+- `docs/pr/scenarios/settings-invalid-utf8.sh` and the scenario README.
+
+## Notes
+
+- Origin: ferrispad-90's review of T0135 (#285), 2026-11-29.

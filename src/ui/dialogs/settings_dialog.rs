@@ -801,6 +801,9 @@ pub fn build_settings_dialog(
             // Window geometry is not edited here; it is saved on close
             window: current.window,
             highlight_current_line: check_current_line.value(),
+            // Saved from the dialog, these are now the user's settings:
+            // automatic saves may write them again (T0144).
+            file_unreadable: false,
         };
 
         *result_save.borrow_mut() = Some(new_settings);

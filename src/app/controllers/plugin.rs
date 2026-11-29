@@ -452,7 +452,7 @@ impl PluginController {
             let mut s = settings.borrow_mut();
             s.last_plugin_update_check =
                 crate::app::services::plugin_update_checker::current_timestamp();
-            let _ = s.save();
+            let _ = s.save_automatic();
         }
 
         if updates.is_empty() {

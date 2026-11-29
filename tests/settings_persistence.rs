@@ -52,6 +52,8 @@ fn test_settings_roundtrip_all_fields() {
             maximized: true,
         }),
         highlight_current_line: false,
+        // Never written: it describes this run's read, not a setting.
+        file_unreadable: false,
     };
 
     let json = serde_json::to_string_pretty(&settings).unwrap();
@@ -467,4 +469,132 @@ fn test_window_geometry_save_keeps_theme_refs_and_current_line() {
         raw.contains(r#""syntax_theme_dark": "custom:t-night""#),
         "{raw}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// A settings.json that exists but cannot be read (T0144)
+// ---------------------------------------------------------------------------
+
+/// A valid settings object whose `font` string holds one byte that is not
+/// UTF-8 (0xFF).
+fn settings_with_invalid_utf8() -> Vec<u8> {
+    let mut bytes = br#"{ "font_size": 21, "word_wrap_enabled": false, "font": "Mono"#.to_vec();
+    bytes.push(0xFF);
+    bytes.extend_from_slice(br#"" }"#);
+    bytes
+}
+
+#[test]
+fn settings_load_keeps_a_file_with_invalid_utf8() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = settings_with_invalid_utf8();
+    fs::write(&path, &original).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was rewritten");
+    assert_eq!(loaded.font_size, 21, "the user's settings were not read");
+    assert!(!loaded.word_wrap_enabled);
+    assert_eq!(loaded.font, "Mono\u{FFFD}", "the invalid byte is replaced");
+    assert!(loaded.file_unreadable);
+}
+
+/// After such a load, an automatic save (a background check's time) and the
+/// close-time geometry save leave the file alone; a save the user asks for
+/// writes it, with the invalid byte replaced.
+#[test]
+fn settings_load_unreadable_file_is_not_saved_over_automatically() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = settings_with_invalid_utf8();
+    fs::write(&path, &original).unwrap();
+    let mut loaded = AppSettings::load_from(&path);
+
+    loaded.last_update_check = 1_700_000_000;
+    loaded.save_automatic_to(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original, "automatic save wrote");
+
+    let geometry = WindowGeometry {
+        x: 10,
+        y: 20,
+        width: 800,
+        height: 600,
+        maximized: false,
+    };
+    assert!(loaded.save_window_geometry_to(&path, geometry).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original, "geometry save wrote");
+
+    loaded.save_to(&path).unwrap();
+    let saved = AppSettings::load_from(&path);
+    assert_eq!(saved.font_size, 21, "an explicit save keeps the settings");
+    assert!(!saved.file_unreadable, "the file is readable again");
+}
+
+#[test]
+fn settings_load_keeps_an_unreadable_path() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::create_dir(&path).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert!(loaded.file_unreadable);
+    let plain = AppSettings {
+        file_unreadable: false,
+        ..loaded.clone()
+    };
+    assert_eq!(plain, AppSettings::default());
+    assert!(loaded.save_automatic_to(&path).is_ok());
+    assert!(path.is_dir(), "the directory is still there");
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 0, "nothing written");
+}
+
+#[test]
+fn settings_load_writes_defaults_when_missing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+
+    let loaded = AppSettings::load_from(&path);
+
+    assert_eq!(loaded, AppSettings::default());
+    assert!(!loaded.file_unreadable);
+    let written: AppSettings = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        AppSettings::default(),
+        "a missing file gets the defaults"
+    );
+}
+
+/// A file only its owner could read, with that right taken away. Root
+/// reads it anyway, so the test is skipped there.
+#[cfg(unix)]
+#[test]
+fn settings_load_keeps_a_file_it_may_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix_is_root() {
+        eprintln!("skipped: running as root, which may read a 0000 file");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = br#"{ "font_size": 21 }"#.to_vec();
+    fs::write(&path, &original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let loaded = AppSettings::load_from(&path);
+    loaded.save_automatic_to(&path).unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(loaded.file_unreadable);
+    assert_eq!(loaded.font_size, AppSettings::default().font_size);
+    assert_eq!(fs::read(&path).unwrap(), original, "the file was replaced");
+}
+
+#[cfg(unix)]
+fn nix_is_root() -> bool {
+    std::fs::metadata("/proc/self")
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0)
+        .unwrap_or(false)
 }
