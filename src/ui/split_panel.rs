@@ -1213,7 +1213,7 @@ impl SplitPanel {
             if busy.get() || !(tab_mode.get() && container.visible()) {
                 return;
             }
-            let want = (h - crate::ui::tab_bar::TAB_BAR_HEIGHT).max(0);
+            let want = (h - crate::ui::tab_bar::bar_height()).max(0);
             if container.h() == want {
                 return;
             }

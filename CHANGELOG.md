@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Tab Bar Text Size**: The tab bar's text is larger by default, 13 pt instead of 11, and File → Settings → Tab Bar Text Size sets it from 10 to 20. The tabs, group labels, close marks, the new-tab button and the bar's height all scale with it, and a change applies as soon as you save the settings. To get the previous size back, set it to 11.
+
 ### Fixed
 - **Windows Without the Visual C++ Runtime**: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that `VCRUNTIME140.dll` was not found. The runtime is now built into `FerrisPad.exe`.
 

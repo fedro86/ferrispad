@@ -989,11 +989,12 @@ fn shortcut_label_text(label: &str) -> String {
     out
 }
 
-/// The label widths of `menu`'s visible top-level items, measured the way
-/// `Fl_Menu_Item::measure` does: in the item's own label font and size when
-/// it has one, else in the menu's text font and size.
-pub fn menu_bar_label_widths(menu: &MenuBar) -> Vec<i32> {
-    let mut widths = Vec::new();
+/// `menu`'s visible top-level items as `Fl_Menu_Item::measure` sees them:
+/// the label as drawn, in the item's own label font and size when it has
+/// one, else in the menu's text font and size. Reads the items only, so it
+/// is cheap enough for every loop iteration (T0147).
+fn top_level_labels(menu: &MenuBar) -> Vec<(String, fltk::enums::Font, i32)> {
+    let mut labels = Vec::new();
     // `next(0)` skips an invisible first item; `next(1)` steps over a
     // submenu to the next top-level item, and is None at the end.
     let mut item = menu.menu().and_then(|first| first.next(0));
@@ -1009,17 +1010,72 @@ pub fn menu_bar_label_widths(menu: &MenuBar) -> Vec<i32> {
         } else {
             menu.text_size()
         };
-        fltk::draw::set_font(font, size);
-        let text = shortcut_label_text(&it.label().unwrap_or_default());
-        widths.push(fltk::draw::measure(&text, true).0);
+        labels.push((
+            shortcut_label_text(&it.label().unwrap_or_default()),
+            font,
+            size,
+        ));
         item = it.next(1);
     }
+    labels
+}
+
+/// The widths of `labels`, measured with FLTK. FLTK's current font is
+/// restored afterwards: this runs outside `draw()`, where whatever sets a
+/// font next must not inherit ours (T0147).
+fn measure_labels(labels: &[(String, fltk::enums::Font, i32)]) -> Vec<i32> {
+    let (font, size) = (fltk::draw::font(), fltk::draw::size());
+    let widths = labels
+        .iter()
+        .map(|(text, font, size)| {
+            fltk::draw::set_font(*font, *size);
+            fltk::draw::measure(text, true).0
+        })
+        .collect();
+    fltk::draw::set_font(font, size);
     widths
+}
+
+/// The label widths of `menu`'s visible top-level items, measured the way
+/// `Fl_Menu_Item::measure` does (T0146).
+pub fn menu_bar_label_widths(menu: &MenuBar) -> Vec<i32> {
+    measure_labels(&top_level_labels(menu))
 }
 
 /// The width `menu` needs to show every top-level menu whole (T0146).
 pub fn menu_bar_min_width(menu: &MenuBar) -> i32 {
     menu_bar_width(&menu_bar_label_widths(menu))
+}
+
+/// The menu bar's natural width, measured again only when its top-level
+/// labels, their fonts or sizes change (T0147). The minimum window size
+/// reads it on every loop iteration, mouse moves included: comparing the
+/// labels is cheap, measuring them is not.
+#[derive(Debug, Default)]
+pub struct MenuWidthCache {
+    labels: Option<Vec<(String, fltk::enums::Font, i32)>>,
+    width: i32,
+}
+
+impl MenuWidthCache {
+    /// Bring the width up to date with `menu`; true when it changed (or on
+    /// the first call), so a caller can apply it only then.
+    pub fn refresh(&mut self, menu: &MenuBar) -> bool {
+        let labels = top_level_labels(menu);
+        if self.labels.as_ref() == Some(&labels) {
+            return false;
+        }
+        let width = menu_bar_width(&measure_labels(&labels));
+        let changed = self.labels.is_none() || width != self.width;
+        self.labels = Some(labels);
+        self.width = width;
+        changed
+    }
+
+    /// The width as of the last `refresh`.
+    pub fn width(&self) -> i32 {
+        self.width
+    }
 }
 
 /// FLTK menu checks that must run on the process main thread (see
@@ -1098,6 +1154,47 @@ pub mod main_thread_checks {
 
     /// T0116: File → Open Recent sits right under File → Open…, and a
     /// rebuild replaces its items instead of adding a second submenu.
+    /// T0147: the menu-bar width is cached. It is measured again only when
+    /// a top-level label, its font or size changes, equals the uncached
+    /// measure, and measuring leaves FLTK's current font as it found it.
+    pub fn menu_width_cache_measures_only_on_change() {
+        // Measuring text needs the display, open in the app by then; FLTK's
+        // screen queries open it (the safe way, unlike `open_display`).
+        let _ = fltk::app::screen_work_area(0);
+        let mut menu = built_menu(&[]);
+        let mut cache = MenuWidthCache::default();
+        assert!(cache.refresh(&menu), "the first refresh measures");
+        assert_eq!(cache.width(), menu_bar_min_width(&menu));
+        assert!(!cache.refresh(&menu), "nothing changed: no new width");
+
+        // A plugin adds a top-level menu: wider.
+        let before = cache.width();
+        menu.add(
+            "Extra/Item",
+            fltk::enums::Shortcut::None,
+            fltk::menu::MenuFlag::Normal,
+            |_| {},
+        );
+        assert!(cache.refresh(&menu), "a new top-level menu is measured");
+        assert!(cache.width() > before, "{} <= {before}", cache.width());
+        assert_eq!(cache.width(), menu_bar_min_width(&menu));
+
+        // A larger menu font: wider again.
+        let before = cache.width();
+        menu.set_text_size(menu.text_size() + 6);
+        assert!(cache.refresh(&menu), "a new text size is measured");
+        assert!(cache.width() > before, "{} <= {before}", cache.width());
+
+        // Measuring outside draw() restores the font it found.
+        fltk::draw::set_font(fltk::enums::Font::Courier, 31);
+        menu.set_text_size(menu.text_size() + 1);
+        assert!(cache.refresh(&menu));
+        assert_eq!(
+            (fltk::draw::font(), fltk::draw::size()),
+            (fltk::enums::Font::Courier, 31)
+        );
+    }
+
     pub fn recent_files_open_recent_sits_under_open() {
         let list = vec!["/work/notes.txt".to_string(), "/work/todo.md".to_string()];
         let mut menu = built_menu(&list);

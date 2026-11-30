@@ -472,6 +472,12 @@ pub struct AppSettings {
     /// no instance listens for others (T0135). On by default, also for an
     /// older settings.json without the field.
     pub open_in_running_window: bool,
+
+    /// The tab bar's text size in points (T0147): titles, the close mark,
+    /// the "+" and the group pills, with the whole bar scaled from it.
+    /// Clamped to `TAB_FONT_SIZE_RANGE` where it is used.
+    pub tab_font_size: u32,
+
     /// How this run read `settings.json` (T0144), which decides what may
     /// write it back. Never written to the file.
     #[serde(skip)]
@@ -494,6 +500,13 @@ pub enum FileState {
     /// change for this session only; the Settings dialog's Save asks first.
     Unreadable(String),
 }
+
+/// The tab bar's text size when the setting is absent (T0147; the user,
+/// 2026-11-30: default 13, range 10–20).
+pub const DEFAULT_TAB_FONT_SIZE: u32 = 13;
+/// The text sizes the tab bar accepts (T0147): below 10 the titles are too
+/// small to read.
+pub const TAB_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=20;
 
 /// Anything but a well-formed `window` object (wrong types, out-of-range
 /// numbers, missing fields, `null`, an array) yields `None`; the rest of the
@@ -672,6 +685,7 @@ impl Default for AppSettings {
             window: None,
             highlight_current_line: true,
             open_in_running_window: true,
+            tab_font_size: DEFAULT_TAB_FONT_SIZE,
             file_state: FileState::Ok,
         }
     }
