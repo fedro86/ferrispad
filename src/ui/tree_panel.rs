@@ -31,8 +31,11 @@ use crate::app::plugins::widgets::{
     ContextMenuItem, ContextMenuTarget, TreeClickMode, TreeNode, TreeViewRequest,
 };
 
-/// Height of the tree panel header: the tab bar's, so the two line up
-const HEADER_HEIGHT: i32 = super::tab_bar::TAB_BAR_HEIGHT;
+/// Height of the tree panel header: the tab bar's live height, so the two
+/// line up at every text size (T0147).
+fn header_height() -> i32 {
+    super::tab_bar::bar_height()
+}
 
 /// Height of the search bar row
 const SEARCH_HEIGHT: i32 = 24;
@@ -52,6 +55,8 @@ pub struct TreePanel {
     pub container: Flex,
     /// Header frame showing title
     header: Frame,
+    /// The header's row, as tall as the tab bar beside it (T0147)
+    header_row: Flex,
     /// Search row containing the search input
     search_row: Flex,
     /// Search input below header
@@ -108,6 +113,12 @@ pub struct TreePanel {
 }
 
 impl TreePanel {
+    /// Follow the tab bar's height after its text size changed (T0147).
+    pub fn follow_bar_height(&mut self) {
+        self.container.fixed(&self.header_row, header_height());
+        self.container.recalc();
+    }
+
     /// Create a new tree panel
     pub fn new(sender: Sender<Message>) -> Self {
         let mut container = Flex::default().column();
@@ -148,7 +159,7 @@ impl TreePanel {
         header_row.fixed(&refresh_btn, 24);
         header_row.fixed(&close_btn, 24);
         header_row.end();
-        container.fixed(&header_row, HEADER_HEIGHT);
+        container.fixed(&header_row, header_height());
 
         // Search row (separate from header, below it)
         let mut search_row = Flex::default().row();
@@ -226,6 +237,7 @@ impl TreePanel {
         Self {
             container,
             header,
+            header_row: header_row.clone(),
             search_row,
             search_input,
             tree,
@@ -797,7 +809,7 @@ impl TreePanel {
     /// Get the current panel height for flex layout (bottom position)
     pub fn current_height(&self) -> i32 {
         if self.visible {
-            HEADER_HEIGHT + SEARCH_HEIGHT + DEFAULT_HEIGHT
+            header_height() + SEARCH_HEIGHT + DEFAULT_HEIGHT
         } else {
             0
         }

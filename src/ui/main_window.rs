@@ -16,7 +16,7 @@ use super::editor_container::EditorContainer;
 use super::split_panel::SplitPanel;
 use super::start_page::StartPage;
 use super::status_bar::{STATUS_BAR_HEIGHT, STATUS_BAR_MIN_WIDTH, StatusBar};
-use super::tab_bar::{TAB_BAR_HEIGHT, TabBar};
+use super::tab_bar::{TabBar, bar_height};
 use super::terminal_panel::TerminalPanel;
 use super::theme::Themeable;
 use super::toast::Toast;
@@ -48,6 +48,9 @@ pub struct LayoutWidgets {
     /// The editor's minimum window size last applied (T0143); `None` while
     /// the start page sets its own.
     pub editor_min_size: Option<(i32, i32)>,
+    /// The menu bar's natural width, the floor of both minimum sizes
+    /// (T0146), measured again only when the menus change (T0147).
+    pub menu_width: crate::ui::menu::MenuWidthCache,
 }
 
 impl LayoutWidgets {
@@ -72,6 +75,7 @@ impl LayoutWidgets {
             start_page: _,
             editor_col: _,
             editor_min_size: _,
+            menu_width: _,
         } = self;
         [
             tree_panel,
@@ -82,6 +86,24 @@ impl LayoutWidgets {
             toast,
         ]
     }
+}
+
+/// The size of what fills the editor's place in its column (T0150): the
+/// editor, plus a diff tab (a split view in tab mode) shown over it. The
+/// split then takes the column and leaves the editor at 0 px, which is not
+/// a collapsed editor: the split is the content, not chrome around it. A
+/// docked split stays chrome, as the terminal and the tree are (T0143).
+/// The width is the editor's: the split spans the same column. "Shown" is
+/// the container's own visibility, not `SplitPanel::is_visible`: a diff
+/// tab parked behind a normal tab (`TabSwitch`) has its container hidden
+/// directly, and a hidden Flex child keeps its last height.
+pub fn editor_slot(editor: &impl WidgetExt, split: &SplitPanel) -> (i32, i32) {
+    let over = if split.is_tab_mode() && split.widget().visible() {
+        split.widget().h()
+    } else {
+        0
+    };
+    (editor.w(), editor.h() + over)
 }
 
 /// The fewest text lines the editor keeps in view at the minimum window
@@ -96,10 +118,12 @@ const MIN_TEXT_LINES: i32 = 3;
 /// T0146): the menu bar spans the whole window. Tall enough for
 /// `MIN_TEXT_LINES` lines at `text_size` plus whatever it holds above and
 /// below (menu, tab bar, docked panels, status bar). Measured from the
-/// current layout, so it follows the side panels as they open and close.
+/// current layout, so it follows the side panels as they open and close:
+/// `slot` is the size of what fills the editor's place (`editor_slot`), and
+/// the rest of the window is the chrome around it (T0150).
 pub fn editor_min_size(
     wind: &Window,
-    editor: &impl WidgetExt,
+    slot: (i32, i32),
     tab_bar: Option<&TabBar>,
     text_size: i32,
     menu_w: i32,
@@ -107,8 +131,8 @@ pub fn editor_min_size(
     let content_w = tab_bar
         .map_or(0, TabBar::min_width)
         .max(STATUS_BAR_MIN_WIDTH);
-    let chrome_w = (wind.w() - editor.w()).max(0);
-    let chrome_h = (wind.h() - editor.h()).max(0);
+    let chrome_w = (wind.w() - slot.0).max(0);
+    let chrome_h = (wind.h() - slot.1).max(0);
     let line_h = text_size.max(6) + 6;
     (
         (content_w + chrome_w).max(menu_w),
@@ -122,14 +146,20 @@ pub fn clamp_to_work_area(min: (i32, i32), work: (i32, i32)) -> (i32, i32) {
     (min.0.min(work.0.max(1)), min.1.min(work.1.max(1)))
 }
 
+/// The work area (width, height) of the screen the window `w` is on, by
+/// its centre (T0143; the start page uses it too, T0147).
+pub fn work_area_of(w: &(impl WidgetExt + ?Sized)) -> (i32, i32) {
+    let screen = fltk::app::screen_num(w.x() + w.w() / 2, w.y() + w.h() / 2);
+    let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+    (work_w, work_h)
+}
+
 /// Make `min` the window's minimum size, clamped to the work area of the
 /// screen the window is on, and grow the window if it is smaller. Does
 /// nothing when that is what `applied` says is already set, so it can run on
 /// every loop iteration (T0143).
 pub fn apply_min_size(wind: &mut Window, applied: &mut Option<(i32, i32)>, min: (i32, i32)) {
-    let screen = fltk::app::screen_num(wind.x() + wind.w() / 2, wind.y() + wind.h() / 2);
-    let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
-    let min = clamp_to_work_area(min, (work_w, work_h));
+    let min = clamp_to_work_area(min, work_area_of(wind));
     if *applied == Some(min) {
         return;
     }
@@ -519,7 +549,7 @@ pub fn build_main_window(
             editor_col.set_pad(0);
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                editor_col.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                editor_col.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -564,7 +594,7 @@ pub fn build_main_window(
             editor_col.set_pad(0);
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                editor_col.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                editor_col.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -610,7 +640,7 @@ pub fn build_main_window(
             // No tree panel in the row — just tab bar + start page + editor
             tab_bar = if tabs_enabled {
                 let tb = TabBar::new(0, 0, 640, *sender);
-                content_row.fixed(&tb.widget, TAB_BAR_HEIGHT);
+                content_row.fixed(&tb.widget, bar_height());
                 Some(tb)
             } else {
                 None
@@ -666,6 +696,11 @@ pub fn build_main_window(
 
     flex.end();
     wind.resizable(&flex);
+    // Lay the window out at its rect now (T0150). Flex sizes its children
+    // only on a resize, and until then the editor and the start page are
+    // 0 px: the first minimum-size reading took the whole window for the
+    // chrome around them, and grew the window past its saved size.
+    flex.layout();
 
     MainWidgets {
         wind,
@@ -726,7 +761,7 @@ pub mod main_thread_checks {
         w.split_panel.set_tab_mode(true);
         w.split_panel.show_existing();
         let mut parent = w.right_col.clone().unwrap_or_else(|| w.flex.clone());
-        parent.fixed(w.split_panel.widget(), parent.h() - TAB_BAR_HEIGHT);
+        parent.fixed(w.split_panel.widget(), parent.h() - bar_height());
         parent.recalc();
 
         let grid_before = w.terminal_panel.grid_size();
@@ -752,7 +787,7 @@ pub mod main_thread_checks {
                 "terminal grid still {grid_before:?} after the window lost 200 px of height"
             ));
         }
-        let want = parent.h() - TAB_BAR_HEIGHT;
+        let want = parent.h() - bar_height();
         if w.split_panel.widget().h() != want {
             failures.push(format!(
                 "tab-mode split is {} px tall, its parent leaves {want}",
@@ -772,20 +807,25 @@ pub mod main_thread_checks {
         let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
         let editor = w.editor_container.editor().clone();
         let text_size = 14;
-        // Lay the window out: until a real resize, Flex has not sized the
-        // editor, and the window minus the editor means nothing.
+        // Back to 1200x800, laid out, after a squeeze. The window comes out
+        // of its build laid out already (T0150).
         let lay_out = |w: &mut MainWidgets| {
             w.wind.resize(0, 0, 1201, 800);
             w.wind.resize(0, 0, 1200, 800);
         };
-        lay_out(&mut w);
         let screen = fltk::app::screen_num(0, 0);
         let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
 
         // The editor alone: squeezed far below its minimum, the window is
         // grown back, and there the tab bar, the status bar and three lines
         // fit.
-        let alone = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
+        let alone = editor_min_size(
+            &w.wind,
+            editor_slot(&editor, &w.split_panel),
+            w.tab_bar.as_ref(),
+            text_size,
+            0,
+        );
         assert!(
             alone.0 <= work_w && alone.1 <= work_h,
             "the editor's minimum {alone:?} does not fit this {work_w}x{work_h} screen"
@@ -832,7 +872,13 @@ pub mod main_thread_checks {
             w.content_row.fixed(w.terminal_panel.widget(), width);
             w.content_row.recalc();
             lay_out(&mut w);
-            let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
+            let min = editor_min_size(
+                &w.wind,
+                editor_slot(&editor, &w.split_panel),
+                w.tab_bar.as_ref(),
+                text_size,
+                0,
+            );
             assert!(
                 min.0 >= alone.0 + width,
                 "the minimum {min:?} did not grow by the terminal ({alone:?} without it)"
@@ -847,7 +893,13 @@ pub mod main_thread_checks {
                 "the editor did not collapse: {} px",
                 editor.w()
             );
-            let squeezed = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), text_size, 0);
+            let squeezed = editor_min_size(
+                &w.wind,
+                editor_slot(&editor, &w.split_panel),
+                w.tab_bar.as_ref(),
+                text_size,
+                0,
+            );
             assert_eq!(squeezed, min, "the minimum read from a collapsed editor");
             let want = clamp_to_work_area(min, (work_w, work_h));
             let mut applied = None;
@@ -868,6 +920,215 @@ pub mod main_thread_checks {
             "the window grew to {}x{}, past the {work_w}x{work_h} work area",
             w.wind.w(),
             w.wind.h()
+        );
+    }
+
+    /// One launch as `main` runs it, up to the first loop turn's minimum
+    /// sizes (T0150): build the window at `rect`, show it, then what
+    /// `sync_start_page` does with no tab open yet, then what
+    /// `sync_min_window_size` does once a tab shows the editor. Returns the
+    /// window's size afterwards, the one the close would save.
+    fn launch_at(rect: ScreenRect) -> (i32, i32) {
+        use crate::app::AppSettings;
+        use crate::app::services::shortcut_registry::ShortcutRegistry;
+        use crate::ui::menu::{build_menu, menu_bar_min_width};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        drop(top_level);
+        build_menu(
+            &mut w.menu,
+            &sender,
+            &AppSettings::default(),
+            false,
+            true,
+            &ShortcutRegistry::from_settings(&Default::default()),
+        );
+        w.wind.end();
+        w.wind.show();
+        let menu_w = menu_bar_min_width(&w.menu);
+        let mut editor = w.editor_container.editor().clone();
+        let p = w
+            .editor_col
+            .clone()
+            .unwrap_or_else(|| w.content_row.clone());
+
+        // No tab yet: the start page, as `sync_start_page` shows it.
+        editor.hide();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.hide();
+        }
+        w.start_page.show(sender, (43, 48, 59), "default", &[]);
+        p.layout();
+        w.start_page.enforce_min_window_size(menu_w);
+
+        // A tab opens: the editor, then the loop turn's minimum.
+        w.start_page.hide();
+        editor.show();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.show();
+        }
+        p.layout();
+        let min = editor_min_size(
+            &w.wind,
+            editor_slot(&editor, &w.split_panel),
+            w.tab_bar.as_ref(),
+            16,
+            menu_w,
+        );
+        let mut applied = None;
+        apply_min_size(&mut w.wind, &mut applied, min);
+        let size = (w.wind.w(), w.wind.h());
+        w.wind.hide();
+        size
+    }
+
+    /// T0150: the window opens at its saved size. The saved size is below
+    /// the screen (the gates' Xvfb is 640x480) and above every minimum, so
+    /// nothing has a reason to grow it. Width and height are checked apart.
+    pub fn startup_keeps_the_saved_size() {
+        let screen = fltk::app::screen_num(0, 0);
+        let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+        let saved = ScreenRect::new(0, 0, 600.min(work_w - 20), 460.min(work_h - 10));
+        let (w, h) = launch_at(saved);
+        let mut failures = Vec::new();
+        if w != saved.w {
+            failures.push(format!(
+                "width: saved {} px on a {work_w} px screen, opened at {w} px",
+                saved.w
+            ));
+        }
+        if h != saved.h {
+            failures.push(format!(
+                "height: saved {} px on a {work_h} px screen, opened at {h} px",
+                saved.h
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0150: launch after launch, the window keeps the size the last one
+    /// saved. From a saved size below the minimums it grows once, to them,
+    /// and then stays: it never creeps wider at every launch.
+    pub fn startup_does_not_creep_launch_after_launch() {
+        let first = launch_at(ScreenRect::new(0, 0, 300, 300));
+        let second = launch_at(ScreenRect::new(0, 0, first.0, first.1));
+        let third = launch_at(ScreenRect::new(0, 0, second.0, second.1));
+        assert!(
+            first == second && second == third,
+            "saved 300x300, then each launch from the last one's size: {}x{}, {}x{}, {}x{}",
+            first.0,
+            first.1,
+            second.0,
+            second.1,
+            third.0,
+            third.1
+        );
+    }
+
+    /// T0150: a diff tab (a split view in tab mode) shown over the editor
+    /// leaves the window's height alone, loop turn after loop turn. The
+    /// split takes the column and leaves the editor at 0 px; that is not a
+    /// collapsed editor needing room, so nothing may grow the window.
+    pub fn diff_tab_keeps_the_window_height() {
+        use crate::app::AppSettings;
+        use crate::app::services::shortcut_registry::ShortcutRegistry;
+        use crate::ui::menu::{build_menu, menu_bar_min_width};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let screen = fltk::app::screen_num(0, 0);
+        let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+        let saved = ScreenRect::new(0, 0, 600.min(work_w - 20), 400.min(work_h - 40));
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, saved);
+        drop(top_level);
+        build_menu(
+            &mut w.menu,
+            &sender,
+            &AppSettings::default(),
+            false,
+            true,
+            &ShortcutRegistry::from_settings(&Default::default()),
+        );
+        w.wind.end();
+        w.wind.show();
+        let menu_w = menu_bar_min_width(&w.menu);
+        let editor = w.editor_container.editor().clone();
+
+        // The diff tab, as `SplitViewShow` in tab mode lays it out.
+        w.split_panel.set_tab_mode(true);
+        w.split_panel.show_existing();
+        {
+            let parent = w.right_col.as_mut().unwrap_or(&mut w.flex);
+            let full = parent.h() - crate::ui::tab_bar::bar_height();
+            parent.fixed(w.split_panel.widget(), full);
+            parent.recalc();
+        }
+
+        // Loop turns, each with a Message: the minimum, then applied.
+        let mut applied = None;
+        let mut heights = Vec::new();
+        for _ in 0..5 {
+            let min = editor_min_size(
+                &w.wind,
+                editor_slot(&editor, &w.split_panel),
+                w.tab_bar.as_ref(),
+                16,
+                menu_w,
+            );
+            apply_min_size(&mut w.wind, &mut applied, min);
+            heights.push(w.wind.h());
+        }
+        w.wind.hide();
+        assert!(
+            heights.iter().all(|h| *h == saved.h),
+            "a diff tab over the editor, {} px high on a {work_h} px screen: after each loop turn {heights:?}",
+            saved.h
+        );
+    }
+
+    /// T0150: a diff tab parked behind a normal tab, as `TabSwitch` parks
+    /// it (its container hidden directly, its height fixed at 0), is no
+    /// longer in the editor's slot: the minimum is the editor's alone, with
+    /// room for the menu, the tab bar and the status bar.
+    pub fn parked_diff_tab_leaves_the_editor_minimum() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let saved = ScreenRect::new(0, 0, 600, 400);
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, saved);
+        drop(top_level);
+        w.wind.end();
+        w.wind.show();
+        let editor = w.editor_container.editor().clone();
+        let alone = editor_min_size(&w.wind, (editor.w(), editor.h()), w.tab_bar.as_ref(), 16, 0);
+
+        // The diff tab, active, then parked as `TabSwitch` parks it.
+        w.split_panel.set_tab_mode(true);
+        w.split_panel.show_existing();
+        {
+            let parent = w.right_col.as_mut().unwrap_or(&mut w.flex);
+            let full = parent.h() - crate::ui::tab_bar::bar_height();
+            parent.fixed(w.split_panel.widget(), full);
+            parent.recalc();
+        }
+        w.split_panel.container.hide();
+        {
+            let parent = w.right_col.as_mut().unwrap_or(&mut w.flex);
+            parent.fixed(w.split_panel.widget(), 0);
+            parent.recalc();
+        }
+        let parked = editor_min_size(
+            &w.wind,
+            editor_slot(&editor, &w.split_panel),
+            w.tab_bar.as_ref(),
+            16,
+            0,
+        );
+        w.wind.hide();
+        assert_eq!(
+            parked, alone,
+            "a parked diff tab: minimum {parked:?}, the editor's alone is {alone:?}"
         );
     }
 
@@ -900,7 +1161,6 @@ pub mod main_thread_checks {
             w.wind.resize(0, 0, 1201, 800);
             w.wind.resize(0, 0, 1200, 800);
         };
-        lay_out(&mut w);
         let menu_w = menu_bar_width(&menu_bar_label_widths(&w.menu));
         let screen = fltk::app::screen_num(0, 0);
         let (_, _, work_w, _) = fltk::app::screen_work_area(screen);
@@ -911,7 +1171,13 @@ pub mod main_thread_checks {
         let mut failures = Vec::new();
 
         // The editor, squeezed far below its minimum, then grown back.
-        let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), 14, menu_w);
+        let min = editor_min_size(
+            &w.wind,
+            editor_slot(&editor, &w.split_panel),
+            w.tab_bar.as_ref(),
+            14,
+            menu_w,
+        );
         w.wind.resize(0, 0, 120, 100);
         let mut applied = None;
         apply_min_size(&mut w.wind, &mut applied, min);
@@ -955,6 +1221,42 @@ pub mod main_thread_checks {
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0147: the start page's minimum, like the editor's, never exceeds the
+    /// screen's work area, even when the menu bar asks for more.
+    pub fn start_page_minimum_fits_the_work_area() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let rect = ScreenRect::new(0, 0, 1200, 800);
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        drop(top_level);
+        w.wind.resize(0, 0, 1201, 800);
+        w.wind.resize(0, 0, 1200, 800);
+        let mut editor = w.editor_container.editor().clone();
+        editor.hide();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.hide();
+        }
+        w.start_page.show(sender, (43, 48, 59), "default", &[]);
+        let parent = w
+            .editor_col
+            .clone()
+            .unwrap_or_else(|| w.content_row.clone());
+        parent.layout();
+        // Squeezed, as a user would, then the page enforces its minimum
+        // with a menu bar three screens wide.
+        w.wind.size_range(1, 1, 0, 0);
+        w.wind.resize(0, 0, 120, 100);
+        w.wind.resize(0, 0, 200, 300);
+        let (work_w, work_h) = work_area_of(&w.wind);
+        w.start_page.enforce_min_window_size(work_w * 3);
+        assert!(
+            w.wind.w() <= work_w && w.wind.h() <= work_h,
+            "the start page grew the window to {}x{}, past the {work_w}x{work_h} work area",
+            w.wind.w(),
+            w.wind.h()
+        );
     }
 
     /// T0142: the start page switches between one and two columns while the
