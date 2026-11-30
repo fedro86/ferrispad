@@ -5,13 +5,26 @@ All notable changes to FerrisPad will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.11-rc.2] - 2026-11-30
+
+Release candidate: it is published as a GitHub pre-release only. The website, FlatPark and the in-app updater on the stable channel stay on 0.9.10.
+
+### Added
+- **Files Open in the Running Window** (Linux and macOS): A file opened while FerrisPad is already running, from a file manager or another program, opens as a new tab in the running window, which comes to the front, instead of in a second FerrisPad. A launch typed in a terminal, or one that a program waits for as its editor (such as `git commit`), still opens its own window. `--new-window` always opens a separate window, `--new` adds an empty tab, and `--line N` jumps to a line. File → Settings → Opening Files → "Open files in the running window" turns it off, at once.
+- **Finder on macOS**: Files opened from Finder (a double-click, Open With, a drop on the Dock icon) open in FerrisPad, as tabs in the running window, and FerrisPad is offered in Finder's Open With for text files.
+- **PowerShell Highlighting**: PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) open with syntax highlighting.
+- **Third-Party Licenses**: Help → About FerrisPad → Third-party licenses shows the licenses of the components FerrisPad is built from, and `FerrisPad --licenses` prints them. The release archives carry them as `THIRD-PARTY-NOTICES.md`.
 
 ### Changed
 - **Tab Bar Text Size**: The tab bar's text is larger by default, 13 pt instead of 11, and File → Settings → Tab Bar Text Size sets it from 10 to 20. The tabs, group labels, close marks, the new-tab button and the bar's height all scale with it, and a change applies as soon as you save the settings. To get the previous size back, set it to 11.
 
 ### Fixed
 - **Windows Without the Visual C++ Runtime**: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that `VCRUNTIME140.dll` was not found. The runtime is now built into `FerrisPad.exe`.
+- **Window Minimum Size**: The window can no longer be made so small that the tab bar's buttons overlap or the menus are cut off. It stops at the size where the menu bar up to Help, the tab bar, the status bar and a few lines of text fit.
+- **Live Resize**: While the window is being resized, the tab bar, the terminal, the split view and the start page follow at once. Before, on macOS, they kept their old place until the mouse was released.
+- **Unsaved Text With Tabs Off**: With tabs turned off, File → New and File → Open ask before discarding unsaved changes. Before, the text was replaced without a prompt.
+- **Unreadable Settings**: When `settings.json` cannot be read (for example, it is not valid UTF-8, or not readable), FerrisPad no longer replaces it with the defaults. It starts from the defaults, Settings says so, and saving asks before replacing the file.
+- **Typing a Font Size**: In Settings and in the font picker, a font size can be typed digit by digit: typing 18 gives 18. Before, the first digit was corrected at once, so sizes from 10 to 59 could not be typed in order.
 
 ## [0.9.11-rc.1] - 2026-11-29
 
