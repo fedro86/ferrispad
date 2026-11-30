@@ -60,6 +60,7 @@ Run them on a private display (T0122), e.g. with `scripts/gates.sh`, or:
 ```bash
 nix develop -c cargo test --lib tab_bar     # 31 tests, all pass
 nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
+nix develop -c cargo test --test fltk_main_thread -- menu_width_cache start_page_minimum min_window
 ```
 
 - `tab_bar_metrics_at_11_are_the_old_constants`: `metrics(11)` equals
@@ -78,6 +79,16 @@ nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
   the range's ends.
 - `test_tab_font_size_default_13`: a `settings.json` without the key reads
   13; 17 round-trips.
+- `menu_width_cache_measures_only_on_change` (main thread): the cached
+  menu-bar width is measured again only when a top-level menu is added or
+  the menu's text size changes, equals the uncached measure, and leaves
+  FLTK's current font as it found it.
+- `start_page_minimum_fits_the_work_area` (main thread): with a menu bar
+  three screens wide, the start page no longer grows the window past the
+  work area. **Red before the clamp:** `the start page grew the window to
+  1920x300, past the 640x480 work area`.
+- T0146's `min_window_fits_the_menu_bar` and T0143's
+  `min_window_editor_size_fits_the_bars` still pass.
 
 ### Manual check
 
@@ -123,6 +134,17 @@ nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
   window size follows on the next loop turn (T0143).
 - Users of the old const: `main_window.rs`, `split_panel.rs`,
   `tree_panel.rs` read `bar_height()`.
+- The minimum window size with T0146's menu floor (merged from master):
+  the editor's minimum reads the tab bar's live metrics through
+  `TabBar::min_width`, so it grows with the text at once. From
+  ferrispad-90's review of #294, done here:
+  - `MenuWidthCache` (`menu.rs`, held in `LayoutWidgets`): the menu bar's
+    width was measured on every loop iteration, mouse moves included. It
+    is now measured only when a top-level label, its font or size
+    changes, and the measure restores FLTK's current font.
+  - The start page's minimum is clamped to the screen's work area
+    (`main_window::work_area_of`, shared with `apply_min_size`), and is
+    applied again when a top-level menu appears while the page shows.
 - Screenshot scenarios: `tab-bar-sizes.sh` (every part of the bar at
   `TAB_SIZE`, with the fixture plugin `diff-demo` for the diff tab),
   `tab-bar-live.sh` (13 → Settings → 20 → Save, then the split view) and
@@ -145,6 +167,12 @@ nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
 - `src/ui/tab_bar.rs` (metrics), `src/app/domain/settings.rs`,
   `src/ui/dialogs/settings_dialog.rs`, `src/ui/main_window.rs` and every
   user of `TAB_BAR_HEIGHT`.
+- `src/dispatch.rs`, `src/ui/tree_panel.rs`, `src/ui/split_panel.rs`,
+  `src/main.rs`.
+- `src/ui/menu.rs` (`MenuWidthCache`), `src/ui/start_page.rs` (the
+  clamp), `tests/fltk_main_thread.rs`, `tests/settings_persistence.rs`.
+- `docs/pr/scenarios/tab-bar-sizes.sh`, `tab-bar-live.sh`,
+  `tab-bar-live-tree.sh`, `plugins/diff-demo/`, `fixtures/diff-me.txt`.
 
 ## Notes
 
