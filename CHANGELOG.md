@@ -17,6 +17,7 @@ Release candidate: it is published as a GitHub pre-release only. The website, Fl
 
 ### Changed
 - **Tab Bar Text Size**: The tab bar's text is larger by default, 13 pt instead of 11, and File → Settings → Tab Bar Text Size sets it from 10 to 20. The tabs, group labels, close marks, the new-tab button and the bar's height all scale with it, and a change applies as soon as you save the settings. To get the previous size back, set it to 11.
+- **Unsaved-Changes Dot**: A tab with unsaved changes shows its dot where the close mark (×) is, instead of before its name. With the pointer on the dot, the close mark comes back, and a click closes the tab, asking about the unsaved changes as before. A tab keeps the same width while you edit, so the tabs next to it no longer shift.
 
 ### Fixed
 - **Windows Without the Visual C++ Runtime**: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that `VCRUNTIME140.dll` was not found. The runtime is now built into `FerrisPad.exe`.
@@ -25,6 +26,8 @@ Release candidate: it is published as a GitHub pre-release only. The website, Fl
 - **Unsaved Text With Tabs Off**: With tabs turned off, File → New and File → Open ask before discarding unsaved changes. Before, the text was replaced without a prompt.
 - **Unreadable Settings**: When `settings.json` cannot be read (for example, it is not valid UTF-8, or not readable), FerrisPad no longer replaces it with the defaults. It starts from the defaults, Settings says so, and saving asks before replacing the file.
 - **Typing a Font Size**: In Settings and in the font picker, a font size can be typed digit by digit: typing 18 gives 18. Before, the first digit was corrected at once, so sizes from 10 to 59 could not be typed in order.
+- **Ctrl+Tab While Typing**: Ctrl+Tab and Ctrl+Shift+Tab (File → Next Tab and Previous Tab) switch tabs while the cursor is in the text. Before, they typed a tab character into the document instead.
+- **Tab Bar Corners on Windows**: The rounded corners of the tab bar's tabs and group labels no longer show pale dots where they meet the straight edges.
 
 ## [0.9.11-rc.1] - 2026-11-29
 

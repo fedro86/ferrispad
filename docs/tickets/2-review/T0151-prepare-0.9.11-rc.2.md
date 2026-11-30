@@ -6,7 +6,7 @@ created: 2026-11-30
 severity: ~
 area: process
 release: 0.9.11
-depends-on: [T0136, T0149, T0153, T0154]
+depends-on: [T0136, T0149, T0153, T0154, T0156]
 issue: 304
 ---
 
@@ -99,6 +99,7 @@ The same channels as T0131. Re-check each one before tagging:
     Finder on macOS (T0137, T0139); PowerShell Highlighting (T0132);
     Third-Party Licenses (T0133);
   - **Changed:** Tab Bar Text Size (T0147, moved from `[Unreleased]`);
+    Unsaved-Changes Dot (T0154);
   - **Fixed:**
     - Windows Without the Visual C++ Runtime (T0148, moved from
       `[Unreleased]`);
@@ -106,16 +107,23 @@ The same channels as T0131. Re-check each one before tagging:
     - Live Resize (T0142);
     - Unsaved Text With Tabs Off (T0138);
     - Unreadable Settings (T0144);
-    - Typing a Font Size (T0145).
+    - Typing a Font Size (T0145);
+    - Ctrl+Tab While Typing (T0156);
+    - Tab Bar Corners on Windows (T0153).
   `[Unreleased]` is gone.
 - Left out:
   - T0150: its bug came with T0143, after rc.1, and never shipped;
-  - process and test-only tickets: T0140, T0141 and T0152 (winvm).
+  - process, CI and test-only tickets: T0140, T0141, T0152 and T0155
+    (winvm), T0149 (the Windows CI job's clippy).
 - T0136 (#276) landed as f48b8e5. Master was merged here (cabe89c), and
   the Added entry now says "Linux, macOS and Windows", with the
   "where the desktop allows it" and Wayland caveat kept. Checked against
   `git log 0.9.11-rc.1..origin/master` at f48b8e5: every user-facing
   ticket has its entry.
+- The rest of rc.2 (2026-12-01): master 37a0076 merged here, with T0149
+  (#311), T0153 (#309), T0156 (#316) and T0154 (#313). T0153 and T0156
+  go under Fixed and T0154 under Changed. The start page's six lines stay:
+  the count is unchanged.
 - Start page: the six changelog lines are now
   - "Files open in one window"
   - "Tab bar text size setting"
@@ -147,4 +155,5 @@ The same channels as T0131. Re-check each one before tagging:
 
 - The user, 2026-11-29: "aspettiamo anche T0135 e T0143 per la rc.2" (both
   landed), and #268's comment needs T0136 in rc.2.
-- The user, 2026-11-30: rc.2 waits for T0153 and T0154 too.
+- The user, 2026-11-30: rc.2 waits for T0149, T0153 and T0154 too, and
+  then for T0156 (both relayed by ferrispad-03).
