@@ -1,9 +1,10 @@
 # Scenario: Ctrl+Tab and Ctrl+Shift+Tab with the editor focused (T0156).
 #
-# Two files open on the command line; a click puts the keyboard in the
-# editor, at the start of hello.rs. Before T0156 Ctrl+Tab typed a tab there
-# and the first tab stayed active. After, Ctrl+Tab activates notes.txt and
-# Ctrl+Shift+Tab goes back to hello.rs, its text unchanged.
+# Two files open on the command line, notes.txt (the last) active; a click
+# puts the keyboard in the editor, at the start of notes.txt. Before T0156
+# Ctrl+Tab typed a tab there and notes.txt stayed active. After, Ctrl+Tab
+# wraps to hello.rs and Ctrl+Shift+Tab goes back to notes.txt, its text
+# unchanged.
 
 SETTINGS_EXTRA='"session_restore": "Off"'
 OPEN_FILES=(hello.rs notes.txt)
