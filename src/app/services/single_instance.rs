@@ -165,7 +165,8 @@ pub struct Launch {
     /// Standard input is a terminal: typed in a shell, or run as `$EDITOR`
     /// by `git commit`, `crontab -e`, `sudoedit` (the user's choice for
     /// the T0134 review). Such a caller waits for the editor to close, so
-    /// the launch keeps a window of its own, as before.
+    /// the launch keeps a window of its own, as before. On Windows also a
+    /// launch from a console (`launched_from_console`, T0136).
     pub from_terminal: bool,
     /// The setting "Open files in the running window" is off (T0135).
     pub setting_off: bool,
@@ -244,6 +245,12 @@ pub use windows_pipe::*;
 
 #[cfg(windows)]
 mod windows_pipe;
+
+/// Unix has no console to ask: standard input tells (T0134).
+#[cfg(unix)]
+pub fn launched_from_console() -> bool {
+    false
+}
 
 #[cfg(unix)]
 mod unix {

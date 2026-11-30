@@ -183,7 +183,7 @@ fn single_instance_forward(
     let launch = single_instance::Launch {
         new_tab: cli.new_tab,
         new_window: cli.new_window,
-        from_terminal: std::io::stdin().is_terminal(),
+        from_terminal: std::io::stdin().is_terminal() || single_instance::launched_from_console(),
         setting_off: !settings.open_in_running_window,
     };
     if let Some(files) = single_instance::forwarded_files(&cli.files, launch)

@@ -186,6 +186,49 @@ fn open_pipe(endpoint: &Endpoint) -> io::Result<File> {
     }
 }
 
+/// Whether this launch comes from a console (T0136): cmd, PowerShell, Git
+/// Bash, or a console program that started it, such as git running its
+/// `core.editor`. Such a launch opens its own window and never forwards,
+/// as on Linux (the user's decision, 2026-11-30), so a caller that waits
+/// for the editor waits. A GUI-subsystem release build has no terminal on
+/// its standard handles, so `IsTerminal` cannot tell (found in the winvm
+/// VM: git's commit was forwarded and aborted on an empty message). This
+/// asks for the parent's console instead: `AttachConsole` succeeds when
+/// the parent has one, and is undone at once (`FreeConsole`, the standard
+/// handles put back), so no console stays attached and nothing shows.
+///
+/// Fails toward not forwarding: only "the parent has no console"
+/// (`ERROR_INVALID_HANDLE`: Explorer, a shortcut) lets the launch
+/// forward. "Already attached" (`ERROR_ACCESS_DENIED`), a parent that is
+/// gone, or any other error keep a window of its own.
+pub fn launched_from_console() -> bool {
+    use windows::Win32::Foundation::{ERROR_INVALID_HANDLE, HANDLE};
+    use windows::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole, GetStdHandle, STD_ERROR_HANDLE,
+        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
+    use windows::core::HRESULT;
+
+    let std = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE];
+    // SAFETY: reads this process's standard handles; none is `None`.
+    let saved: [HANDLE; 3] = std.map(|s| unsafe { GetStdHandle(s) }.unwrap_or_default());
+    // SAFETY: no memory preconditions; the result is checked below.
+    match unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } {
+        Ok(()) => {
+            // SAFETY: detaches the console attached just above, and puts
+            // back the standard handles saved before it.
+            unsafe {
+                let _ = FreeConsole();
+                for (s, h) in std.iter().zip(saved) {
+                    let _ = SetStdHandle(*s, h);
+                }
+            }
+            true
+        }
+        Err(e) => e.code() != HRESULT::from_win32(ERROR_INVALID_HANDLE.0),
+    }
+}
+
 /// Send a message to the instance listening on `endpoint`.
 pub fn forward(endpoint: &Endpoint, message: &[u8]) -> Forward {
     let Ok(pipe) = open_pipe(endpoint) else {

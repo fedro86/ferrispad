@@ -121,15 +121,31 @@ current user can reach.
   doubling, then the listener stops after five in a row. Before, it
   stopped after three, with no pause.
 - **`listen`'s liveness probe** (open, then close) is not logged.
-- **From a terminal** (the user's choice for #272): a launch forwards
-  only when stdin is not a terminal (`std::io::IsTerminal`). On Windows,
-  Rust's `is_terminal` sees a console handle and also the MSYS/Cygwin
-  pseudo-terminals of Git Bash (mintty). So git with FerrisPad as
-  `core.editor`, from cmd, PowerShell or Git Bash, keeps a blocking
-  window. A release build is a GUI-subsystem program: what its stdin is
-  when typed in cmd or PowerShell is part of the user's recipe (steps 3
-  and 9). A GUI git client that starts the editor with no console would
-  forward; `--new-window` in its editor setting avoids that.
+- **From a terminal or a console** (the user's choices for #272 and,
+  on Windows, of 2026-11-30): a launch forwards only when it comes from
+  neither. On Linux and macOS, standard input tells
+  (`std::io::IsTerminal`). On Windows it does not, and the first
+  version wrongly assumed it would: a release build is a GUI-subsystem
+  program, so its standard input is no console even when typed in cmd.
+  Found in the winvm VM (ferrispad-3b, 2026-11-30, recipe step 9 on
+  9eac516): with an instance running, `git -c core.editor=… commit` was
+  forwarded from cmd in Windows Terminal, from cmd in conhost and from
+  Git Bash; `COMMIT_EDITMSG` opened as a tab, git returned at once and
+  aborted on an empty message.
+  **The user decided:** Windows follows the Linux rule. A launch from a
+  console (cmd, PowerShell, Git Bash, or any console program that starts
+  FerrisPad, such as git) opens its own window, and its caller can wait.
+  Explorer, shortcuts and the Run dialog, with no console, forward. So
+  `FerrisPad file` typed in cmd opens a new window, as on Linux.
+  **How:** `windows_pipe::launched_from_console` asks for the parent
+  process's console: `AttachConsole(ATTACH_PARENT_PROCESS)` succeeds when
+  the parent has one, and is undone at once (`FreeConsole`, the standard
+  handles put back), so no console stays attached and nothing flashes.
+  It fails toward not forwarding: only `ERROR_INVALID_HANDLE` ("the
+  parent has no console") lets a launch forward; "already attached", a
+  parent that has exited, or any other error keep a window of its own.
+  `is_terminal` is kept as well. Git Bash (mintty) depends on whether the
+  shell or git has a hidden console: the recipe checks it (step 9).
 
 ### ferrispad-90's notes (approved at a2b7909)
 
@@ -244,12 +260,13 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
 2. Double-click `b.txt`. Expected: `b.txt` opens as a second tab in the
    same window, which is restored and comes to the front. Before: a
    second window.
-3. In `cmd`, in that folder: `FerrisPad.exe c.txt`. Record what
-   happens: a third tab in the running window (stdin is not a console
-   for a GUI program started from cmd), or a window of its own (it is).
-   Either is safe; it tells which rule applies to a typed launch.
-4. `FerrisPad.exe --line 2 a.txt`. Expected: the `a.txt` tab is active,
-   the cursor on line 2.
+3. In `cmd`, in that folder: `FerrisPad.exe c.txt`. Expected: a window
+   of its own with `c.txt`, as on Linux (a launch from a console never
+   forwards: the user's decision, 2026-11-30). Close it. The same from
+   PowerShell and from Git Bash.
+4. Win+R (the Run dialog, which has no console):
+   `C:\path\to\FerrisPad.exe --line 2 C:\path\to\a.txt`. Expected:
+   the `a.txt` tab in the running window is active, the cursor on line 2.
 5. `FerrisPad.exe --new-window b.txt`. Expected: a second window. Close
    it.
 6. `FerrisPad.exe --session work c.txt`. Expected: a separate window for
@@ -263,9 +280,10 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
    `git -c core.editor="'C:/path/to/FerrisPad.exe'"` followed by
    `commit --allow-empty`. Expected: a window of its own with
    `COMMIT_EDITMSG`, and git waits until it is closed. Write a message,
-   save, close: the commit is made. If git returns at once with
-   "Aborting commit due to empty commit message", the launch was
-   forwarded: report it.
+   save, close: the commit is made. Before the console check (9eac516)
+   git returned at once with "Aborting commit due to empty commit
+   message": the launch was forwarded. Run it from cmd in Windows
+   Terminal, from cmd in conhost, from PowerShell and from Git Bash.
 10. With FerrisPad running: File → Settings… → Opening Files → untick
     "Open files in the running window" → Save. Double-click `c.txt`.
     Expected: a window of its own. Close it, tick the option again →
