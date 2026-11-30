@@ -16,16 +16,26 @@
 # it, every open is a window of its own.
 
 scenario() {
-  # Three files, and FerrisPad as the .txt handler for this user. A
-  # UserChoice key (the "default app" the user picked) would override the
-  # HKCU class, so it is removed first.
+  # Three files, and FerrisPad offered as a handler of .txt files for this
+  # user. Windows 11 protects the default app (UserChoice, with a hash,
+  # guarded by the UCPD driver): only the user's own choice in the "Select
+  # an app" dialog sets it, so the scenario makes that choice the way the
+  # user does, on the first open.
   run 'mkdir C:\t 2>nul & (echo alpha& echo second line)> C:\t\a.txt & (echo beta& echo second line)> C:\t\b.txt & (echo gamma& echo second line)> C:\t\c.txt'
-  run 'reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.txt\UserChoice" /f >nul 2>&1 & ver >nul'
-  run "reg add HKCU\\Software\\Classes\\.txt /ve /d FerrisPad.txt /f >nul"
   run "reg add HKCU\\Software\\Classes\\FerrisPad.txt\\shell\\open\\command /ve /d \"\\\"$APP\\\" \\\"%1\\\"\" /f >nul"
+  run 'reg add HKCU\Software\Classes\.txt\OpenWithProgids /v FerrisPad.txt /t REG_NONE /f >nul'
 
-  echo "== a.txt from Explorer"
+  echo "== a.txt from Explorer: choose FerrisPad, Always"
   explorer_open 'C:\t\a.txt'
+  # The dialog draws its frame first and its content seconds later; a
+  # click on the frame alone would fall through to the default (Notepad).
+  sleep 15
+  shot 0-select-an-app
+  # FerrisPad is the dialog's one "New" suggested app (first row under
+  # "Suggested apps"), then "Always". At 1280x800, the guest's screen.
+  click 560 365
+  sleep 1
+  click 539 630
   wait_window 'a\.txt.*FerrisPad' 60
   sleep 2
   shot 1-a-from-explorer
@@ -44,7 +54,9 @@ scenario() {
 
   echo "== c.txt typed into cmd"
   launch 'C:\Windows\System32\cmd.exe' /k 'cd /d C:\t'
-  wait_window 'cmd\.exe|Command Prompt' 30
+  # A launched program does not get the keyboard by itself: click its
+  # title bar first.
+  focus 'cmd\.exe|Command Prompt' 30
   sleep 1
   type_text "$APP c.txt"
   key Return

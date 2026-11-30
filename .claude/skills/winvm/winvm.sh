@@ -15,6 +15,7 @@
 #   GUI, in the logged-on desktop session (T0141):
 #   winvm.sh launch <exe> [args…] | explorer-open <path>
 #   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
+#   winvm.sh focus <regex> [seconds]   # click its title bar: keys go there
 #   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
 #   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
 #   winvm.sh montage <before> <after> <outdir> [labels] | fetch-build <ref> <outdir>
@@ -520,12 +521,14 @@ cmd_click() { [[ $# -eq 2 ]] || die "click X Y"; click_at "$1" "$2" left 1; }
 cmd_dclick() { [[ $# -eq 2 ]] || die "dclick X Y"; click_at "$1" "$2" left 2; }
 cmd_rclick() { [[ $# -eq 2 ]] || die "rclick X Y"; click_at "$1" "$2" right 1; }
 
-# run_ps SCRIPT: a PowerShell script in the guest, over SSH, encoded so no
-# quoting of the host's or of cmd.exe can touch it.
+# run_ps SCRIPT: a PowerShell script in the guest, over SSH. The script
+# goes in on stdin (UTF-8), so no quoting of the host's or of cmd.exe can
+# touch it and its length is not bound by cmd's 8191-character command
+# line (an -EncodedCommand of the window-listing script went past it).
+# Progress records are off: over SSH they come out as CLIXML.
 run_ps() {
-  local enc
-  enc=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
-  cmd_run "powershell -NoProfile -NonInteractive -EncodedCommand $enc"
+  printf '$ProgressPreference = %s\r\n%s\r\n' "'SilentlyContinue'" "$1" \
+    | cmd_run 'powershell -NoProfile -NonInteractive -Command "[Console]::InputEncoding = [Text.Encoding]::UTF8; Invoke-Expression ([Console]::In.ReadToEnd())"'
 }
 
 # A PowerShell single-quoted string.
@@ -545,14 +548,16 @@ win_arg() {
 
 # in_session EXE ARGS [WAIT]: start EXE in the desktop session, the way the
 # user starting it there would (unelevated), through a scheduled task with
-# an Interactive principal. With WAIT=1, wait for it to end.
+# an Interactive principal. With WAIT=1, wait for it to end. The user is
+# named with its computer: the base's computer is WINVM and its user
+# winvm, so a bare "winvm" does not resolve.
 in_session() {
   local exe=$1 args=$2 wait=${3:-0} name dir=""
   name="winvm-$(date +%s%N)"
   [[ $exe == *\\* ]] && dir=${exe%\\*}
   run_ps "\$ErrorActionPreference = 'Stop'
 \$a = New-ScheduledTaskAction -Execute $(ps_quote "$exe")$([[ -n $args ]] && printf ' -Argument %s' "$(ps_quote "$args")")$([[ -n $dir ]] && printf ' -WorkingDirectory %s' "$(ps_quote "$dir")")
-\$p = New-ScheduledTaskPrincipal -UserId '$GUEST_USER' -LogonType Interactive -RunLevel Limited
+\$p = New-ScheduledTaskPrincipal -UserId \"\$env:COMPUTERNAME\\$GUEST_USER\" -LogonType Interactive -RunLevel Limited
 \$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName '$name' -Action \$a -Principal \$p -Settings \$s -Force | Out-Null
 Start-ScheduledTask -TaskName '$name'
@@ -580,10 +585,11 @@ cmd_explorer_open() {
 }
 
 # windows: the desktop's visible top-level windows, one per line, as
-# "win<TAB>title" or "min<TAB>title" (minimized). Read in the session by a
+# "win<TAB>title<TAB>left,top,right,bottom" (screen pixels), or "min…"
+# for a minimized one. Read in the session by a
 # task with no window of its own (conhost --headless), so it takes no focus.
 cmd_windows() {
-  local list='C:\Users\Public\winvm-windows.txt' script enc
+  local list='C:\Users\Public\winvm-windows.txt' lister='C:\Users\Public\winvm-windows.ps1' script
   script="Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class WinvmWindows {
@@ -592,12 +598,16 @@ public static class WinvmWindows {
   [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport(\"user32.dll\")] static extern bool IsIconic(IntPtr h);
   [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+  [DllImport(\"user32.dll\")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   public static List<string> All() {
     var r = new List<string>();
     EnumWindows((h, l) => {
       if (IsWindowVisible(h)) {
         var s = new StringBuilder(512);
-        if (GetWindowText(h, s, 512) > 0) r.Add((IsIconic(h) ? \"min\" : \"win\") + \"\\t\" + s.ToString());
+        Rect b;
+        if (GetWindowText(h, s, 512) > 0 && GetWindowRect(h, out b))
+          r.Add((IsIconic(h) ? \"min\" : \"win\") + \"\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B);
       }
       return true;
     }, IntPtr.Zero);
@@ -606,9 +616,11 @@ public static class WinvmWindows {
 }
 '@
 [WinvmWindows]::All() | Set-Content -Encoding UTF8 $(ps_quote "$list")"
-  enc=$(printf '%s' "$script" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
-  cmd_run "del /f /q $list 2>nul" >/dev/null || true
-  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -EncodedCommand $enc" 1 >/dev/null
+  # The lister goes to a file (through run_ps's stdin), and the task runs
+  # that file: no script on any command line.
+  run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$lister") -Value $(ps_quote "$script")
+Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$list")" >/dev/null
+  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $lister" 1 >/dev/null
   cmd_run "type $list" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
 }
 
@@ -616,10 +628,11 @@ public static class WinvmWindows {
 # REGEX (extended, as bash's =~), and print that line.
 cmd_wait_window() {
   [[ $# -ge 1 && $# -le 2 ]] || die "wait-window <title regex> [seconds]"
-  local re=$1 limit=${2:-30} start=$SECONDS line
+  local re=$1 limit=${2:-30} start=$SECONDS line title
   while (( SECONDS - start < limit )); do
     while IFS= read -r line; do
-      if [[ ${line#*$'\t'} =~ $re ]]; then
+      title=${line#*$'\t'}; title=${title%$'\t'*}
+      if [[ $title =~ $re ]]; then
         echo "$line"
         return 0
       fi
@@ -631,9 +644,38 @@ cmd_wait_window() {
   return 1
 }
 
+# focus REGEX [SECONDS]: give the keyboard to the first visible window
+# whose title matches, by clicking its title bar (QMP input is real
+# input, so Windows lets it take the foreground; a program started by
+# `launch` does not get it by itself, and keys typed before would go
+# elsewhere).
+cmd_focus() {
+  [[ $# -ge 1 && $# -le 2 ]] || die "focus <title regex> [seconds]"
+  local line state rect l t r b
+  line=$(cmd_wait_window "$@") || return 1
+  state=${line%%$'\t'*}
+  [[ $state == win ]] || die "focus: the window is minimized: $line"
+  rect=${line##*$'\t'}
+  IFS=, read -r l t r b <<< "$rect"
+  [[ $l =~ ^-?[0-9]+$ && $t =~ ^-?[0-9]+$ && $r =~ ^-?[0-9]+$ ]] || die "focus: no rectangle in: $line"
+  # The middle of the title bar; a maximized window starts at -8.
+  click_at $(( (l + r) / 2 )) $(( (t < 0 ? 0 : t) + 15 )) left 1
+}
+
 # scenario SCRIPT OUTDIR [--app LOCAL.exe]: up, run SCRIPT's scenario()
 # with the helpers below, down. With --app, the program is put into the
 # guest first, as $APP.
+# scenario_traps: a scenario ends with `down`, also when it fails or is
+# stopped by TERM/INT/HUP, and a second signal does not cut the `down`
+# short. (The signals go through `exit` as in build_traps, so the EXIT
+# trap sees their status, not the last command's.)
+scenario_traps() {
+  trap 'trap "" TERM INT HUP; cmd_down' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
 cmd_scenario() {
   [[ $# -eq 2 || $# -eq 4 ]] || die "scenario <scenario.sh> <outdir> [--app <local exe>]"
   local scen=$1 out=$2 app=""
@@ -644,7 +686,7 @@ cmd_scenario() {
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
   cmd_up
-  trap 'cmd_down' EXIT
+  scenario_traps
   APP=""
   if [[ -n $app ]]; then
     APP='C:\app\'"$(basename "$app")"
@@ -663,6 +705,7 @@ cmd_scenario() {
     launch() { cmd_launch "$@"; }
     explorer_open() { cmd_explorer_open "$@"; }
     wait_window() { cmd_wait_window "$@"; }
+    focus() { cmd_focus "$@"; }
     windows() { cmd_windows; }
     run() { cmd_run "$@"; }
     put() { cmd_put "$@"; }
@@ -702,7 +745,9 @@ cmd_fetch_build() {
   command -v gh >/dev/null || die "fetch-build needs gh"
   local ref=$1 out=$2 wf=${WINVM_FETCH_WORKFLOW:-ci.yml} pat=${WINVM_FETCH_ARTIFACT:-*windows*} sel run
   if [[ $ref == pr/* ]]; then
-    sel=(--branch "$(gh pr view "${ref#pr/}" --json headRefName --jq .headRefName)")
+    # The PR's head commit, not its branch's latest run: the build is the
+    # one under review.
+    sel=(--commit "$(gh pr view "${ref#pr/}" --json headRefOid --jq .headRefOid)")
   elif [[ $ref =~ ^[0-9a-f]{7,40}$ ]]; then
     sel=(--commit "$(git rev-parse "$ref" 2>/dev/null || echo "$ref")")
   else
@@ -1219,6 +1264,12 @@ cmd_selftest() {
       sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
     [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo upsignal
     [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
+    # A scenario stopped by TERM: the same, through scenario_traps.
+    mkdir -p "$RUN"; rm -f "$t/upg"
+    ( scenario_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
+      sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo scensignal
+    [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
     true
   )
   chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
@@ -1229,6 +1280,7 @@ cmd_selftest() {
   [[ $out == *symlink* ]] && ok "clean: a symlink is refused" || bad "clean: follows a symlink"
   [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
   [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
+  [[ $out == *scensignal* ]] && ok "clean: a scenario stopped by TERM ends with down" || bad "clean: a TERM on a scenario leaves the run"
 
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"
@@ -1238,7 +1290,7 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
@@ -1262,6 +1314,7 @@ main() {
     explorer-open) ensure_tools "$cmd" "$@"; cmd_explorer_open "$@" ;;
     windows) ensure_tools "$cmd" "$@"; cmd_windows ;;
     wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
+    focus) ensure_tools "$cmd" "$@"; cmd_focus "$@" ;;
     scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;
     montage) cmd_montage "$@" ;;
     fetch-build) cmd_fetch_build "$@" ;;

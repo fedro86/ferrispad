@@ -112,7 +112,7 @@ Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 
 | Scenario | Shows | Model for |
 |---|---|---|
-| `windows/single-instance.sh` | FerrisPad as the `.txt` handler: a.txt from Explorer, minimized, b.txt from Explorer, c.txt typed into cmd, with the window list after each step (T0136, #276) | a Windows scenario: a file association set by the scenario, Explorer opens, a cmd window driven by keys |
+| `windows/single-instance.sh` | FerrisPad chosen as the `.txt` handler in the "Select an app" dialog, a.txt from Explorer, minimized, b.txt from Explorer, c.txt typed into cmd, with the window list after each step (T0136, #276) | a Windows scenario: the default-app choice made through the system dialog, Explorer opens, a cmd window given the keyboard with `focus` and driven by keys |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

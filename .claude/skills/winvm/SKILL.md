@@ -57,8 +57,9 @@ hand while a run is up:
 ```bash
 $W launch 'C:\Windows\System32\notepad.exe'      # start a program in the desktop session
 $W explorer-open 'C:\t\a.txt'                     # what a double-click in Explorer does
-$W windows                                         # visible windows: "win<TAB>title" or "min<TAB>title"
+$W windows                                         # visible windows: "win<TAB>title<TAB>L,T,R,B" ("min…" if minimized)
 $W wait-window 'Notepad' 30                        # until a title matches (bash ERE), or fail
+$W focus 'Notepad' 30                              # click its title bar: keys go there
 $W key ctrl+s   |   $W key super+m Return          # key combos, xdotool names
 $W type 'hello world'                              # ASCII text, US layout
 $W click 640 400 | dclick X Y | rclick X Y | move X Y   # screen pixels
@@ -68,9 +69,22 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
 - **`launch`** registers a scheduled task with an *Interactive* principal
   for the test user, unelevated, and starts it: the program runs in the
   desktop session the way a user's start would. Its working folder is the
-  program's own. Arguments with spaces are quoted for Windows.
+  program's own. Arguments with spaces are quoted for Windows. The task's
+  user is `WINVM\winvm`: the base's computer is named WINVM, so a bare
+  `winvm` does not resolve.
+- **A launched program does not get the keyboard.** Windows keeps the
+  foreground from a program started by a task, so keys typed right after
+  `launch` go elsewhere. **`focus REGEX`** waits for the window and clicks
+  the middle of its title bar: QMP input is real input, so the click
+  brings it forward and keys reach it. Use it before `type`/`key`.
 - **`windows`** reads the window list inside the session through a task
   run by `conhost --headless`, so it opens no window and takes no focus.
+  Each line ends with the window's rectangle in screen pixels, the same
+  coordinates `click` takes. Windows without a title (some system popups,
+  the "Select an app" dialog) are not listed: take a `shot`.
+- PowerShell scripts go to the guest on stdin (`run_ps`), not as
+  `-EncodedCommand`: the window lister's encoded form went past cmd's
+  8191-character command line.
 - **`shot`, `key`, `type`, `click`** and the other pointer commands talk
   only to the run's QMP socket (`$WINVM_HOME/run/qmp.sock`); the pointer
   is the absolute `usb-tablet`, so coordinates are screen pixels of the
@@ -79,16 +93,28 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   copies the app in as `$APP` (`C:\app\<name>`), runs the file's
   `scenario()` with the helpers `shot NAME`, `key`, `type_text`, `click`,
   `dclick`, `rclick`, `move`, `launch`, `explorer_open`, `wait_window`,
-  `windows`, `run`, `put` and `get`, writes `scenario.log`, and shuts the
-  run down, even on failure. (`type_text`, not `type`, so bash's own
+  `focus`, `windows`, `run`, `put` and `get`, writes `scenario.log`, and
+  shuts the run down, even on failure or a TERM/INT/HUP. (`type_text`, not `type`, so bash's own
   `type` keeps working.)
 - **`montage <before> <after> <outdir> [labels]`** makes one labelled
   before|after PNG per shot found in both folders.
 - **`fetch-build <branch | sha | pr/N> <outdir>`** downloads the Windows
   build a successful CI run made, with `gh run download`
   (`WINVM_FETCH_WORKFLOW`, default `ci.yml`; `WINVM_FETCH_ARTIFACT`,
-  default `*windows*`). A run has no network, so builds are fetched on the
-  host and `put` in, never downloaded by the guest.
+  default `*windows*`). `pr/N` takes the run of the PR's head commit. A
+  run has no network, so builds are fetched on the host and `put` in,
+  never downloaded by the guest.
+- **File associations.** Windows 11 protects the default app of a type
+  (`UserChoice`, with a hash, guarded by the UCPD driver): a script cannot
+  delete or write it. A scenario registers the app as a possible handler
+  (`HKCU\Software\Classes\.txt\OpenWithProgids`) and makes the user's
+  choice in the "Select an app" dialog that the first `explorer_open`
+  shows: the new app is the first "Suggested apps" row, then "Always".
+  The dialog draws its frame seconds before its content, so wait (15 s)
+  and `shot` it before clicking.
+- **The base is a clean Windows.** It has no Visual C++ runtime
+  (`VCRUNTIME140.dll`): a build that needs one fails to start there, as it
+  would on a user's fresh install (found with this VM, T0148).
 
 Autologon keeps the test user's password in the guest, as an LSA secret.
 The account exists only in throwaway VMs, and the password is random per
