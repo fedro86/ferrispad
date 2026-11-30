@@ -1,7 +1,7 @@
 ---
 id: T0156
 title: Ctrl+Tab switches tabs while the editor has the keyboard, instead of typing a tab
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: major
 area: ui
@@ -110,3 +110,14 @@ Ctrl+Tab / Ctrl+Shift+Tab items never fire.
 - With tabs off, Next/Previous Tab are disabled (`TAB_ONLY_COMMANDS` in
   `src/ui/menu.rs`); Ctrl+Tab then simply does nothing, and must still not
   type a tab.
+
+## Review
+
+ferrispad-90 approved 6933dae: FLTK's source confirms that with Ctrl, Alt or
+Meta held the editor and `Fl_Group` pass Tab on, so the menu shortcut gets
+it; the test passes and a no-Meta mutant fails it; the montages (tabs on and
+off) match the page. Its nit (the scenario's header comment) is 3edc187.
+
+## User verification
+
+The user verified it on 2026-12-01 ("ok 316").
