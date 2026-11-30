@@ -88,7 +88,7 @@
   <p>johtoGit reported #268 on Windows. T0134 (#272) gave Linux and macOS a Unix socket. This PR gives Windows the same behaviour, with the same message format, the same rules and the same <code>main.rs</code> code. The orchestrator, ferrispad-03, ordered it before the setting (T0135) and the macOS Finder events (T0137).</p>
   <div class="followup"><strong>Built on #272.</strong> The branch was cut from <code>ticket/T0134</code>. #272 is on master since <code class="sha">50a9fed</code>, merged in here (no rebase), so the diff is T0136's alone.</div>
   <div class="meta">
-    <span class="chip"><strong>T0136</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0136</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>11</strong> files · +1843 / −71</span>
     <span class="chip green">checked on Windows 11 in the VM</span>
     <span class="chip green">gates green</span>
@@ -142,8 +142,10 @@
       <td>Docs only: the console check, measured in the winvm VM. Its CI build is the evidence below.</td></tr>
     <tr><td><code class="sha">a7c37dd</code></td>
       <td>Comments and the ticket only: the console check's thread and Ctrl+C notes.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">a02ebc1</code></td>
       <td>Docs only: this page, with the Windows evidence from the VM.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket to <code>3-done/</code> after the user's verification; this page.</td></tr>
   </table>
   </div>
 </section>
@@ -218,7 +220,7 @@
         <li>the shared format and forwarding rules, the terminal rule among them.</li>
       </ul></td><td>13 of 13 ok</td></tr>
     <tr><td>Windows 11 25H2, the winvm VM (T0140, T0141)</td><td>the recipe on this PR's CI release build (<code class="sha">f7a26c9</code>): Explorer opens, a minimized window restored, the foreground and the keyboard, console launches from five shells, Win+R, git's editor from five shells, idle CPU, memory (one run per build), the Settings toggle with no restart; <code>--new-window</code> and <code>--session</code> on <code class="sha">9eac516</code></td><td>passes; the card below</td></tr>
-    <tr><td>Pending the user, Windows</td><td>native hardware, and a real Explorer double-click (the VM opens files through <code>explorer.exe</code> started by a task)</td><td>the recipe below</td></tr>
+    <tr><td>The user, Windows 11 in the winvm VM, by hand</td><td>the recipe below through <code>winvm.sh view</code> (T0152): real Explorer double-clicks with the mouse; native hardware not part of this check</td><td>verified</td></tr>
   </table>
   </div>
   <div class="bad"><strong class="tag">Tried and dropped: Wine.</strong> One run of the check crate's tests under Wine found two things:
@@ -363,7 +365,7 @@
 
 <footer>
   Presentation of PR #276 · branch <code>ticket/T0136</code> (from <code>ticket/T0134</code>) · commits <code>cf00512</code> → <code>a7c37dd</code> → this page ·
-  ticket <code>docs/tickets/2-review/T0136-windows-single-instance-pipe.md</code> · issue #274, part of #268.
+  ticket <code>docs/tickets/3-done/T0136-windows-single-instance-pipe.md</code> · issue #274, part of #268.
 </footer>
 </div>
 </body>

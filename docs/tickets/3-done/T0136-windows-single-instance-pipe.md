@@ -1,7 +1,7 @@
 ---
 id: T0136
 title: On Windows, files open in the running window through a per-user named pipe
-status: review
+status: done
 created: 2026-11-29
 severity: ~
 area: ui
@@ -370,3 +370,15 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
   guard (`Attached`). Accepted limit: a forward that arrives after the
   user has switched to another app takes the keyboard from it; forwards
   are near-instant, so the window is short.
+
+## Review
+
+ferrispad-90 approved the code and the page at a02ebc1 (the raise fix, the
+console rule, the std-handle restore, and the VM evidence on f7a26c9).
+
+## User verification
+
+The user verified the recipe on 2026-11-30 ("ok 276"), by hand in the
+winvm VM through `winvm.sh view` (T0152): Explorer double-clicks with the
+mouse forwarded as tabs to the running window. Native Windows hardware was
+not part of this check.
