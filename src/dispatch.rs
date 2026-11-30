@@ -1361,6 +1361,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         &state.editor,
         state.tab_bar.as_ref(),
         state.editor.text_size(),
+        crate::ui::menu::menu_bar_min_width(&state.menu),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
 }
@@ -1396,7 +1397,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
                 .show(state.sender, theme_bg, &session_name, &state.recent_files);
             let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
             parent.layout();
-            lw.start_page.enforce_min_window_size();
+            lw.start_page
+                .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
             lw.wind.redraw();
         }
     } else if !has_tabs && !start_visible {
@@ -1413,7 +1415,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
             .show(state.sender, theme_bg, &session_name, &state.recent_files);
         let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
         parent.layout();
-        lw.start_page.enforce_min_window_size();
+        lw.start_page
+            .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
         state.update_window_title();
         fltk::app::flush();
         lw.wind.redraw();

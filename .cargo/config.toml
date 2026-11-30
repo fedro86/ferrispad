@@ -1,0 +1,8 @@
+# The C runtime is linked into the Windows executable (T0148), so it starts
+# on a clean Windows with no Visual C++ redistributable installed: a dynamic
+# CRT imports VCRUNTIME140.dll, which Windows 11 does not ship. The C and C++
+# parts follow: cc (mlua's Lua) reads this target feature, and fltk-sys gets
+# its static-msvcrt feature in Cargo.toml. CI guards the imports with
+# scripts/check-windows-imports.ps1.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

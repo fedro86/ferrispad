@@ -117,3 +117,29 @@ jobs:
       # The same build release.yml runs; --locked also fails on Cargo.lock drift.
       - name: cargo build --release
         run: cargo build --release --locked
+
+      # The release binary of this run, so a pull request can be tried on
+      # Windows with no Rust or MSVC toolchain there (T0136). Named after
+      # the head commit (github.sha is the merge commit on pull_request);
+      # kept 3 days.
+      - name: Short SHA of the head commit
+        id: head
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "short=${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload FerrisPad.exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: FerrisPad-windows-x64-${{ steps.head.outputs.short }}
+          path: target/release/FerrisPad.exe
+          retention-days: 3
+          if-no-files-found: error
+
+      # A clean Windows has no Visual C++ runtime (T0148): the executable
+      # must not import it. After the upload, so a failing build can still
+      # be looked at.
+      - name: No Visual C++ runtime import
+        shell: pwsh
+        run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe
