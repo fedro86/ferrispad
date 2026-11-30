@@ -85,7 +85,7 @@
     <div><strong>Before</strong> · What landed after 0.9.11-rc.1 had no release notes, and the version still read 0.9.11-rc.1.</div>
     <div><strong>After</strong> · <code>CHANGELOG.md</code> has a 0.9.11-rc.2 section, the build says 0.9.11-rc.2, and the start page lists the new highlights. After landing, the orchestrator tags it as a pre-release, with the user's consent.</div>
   </div>
-  <p>The second release candidate is for testers only, as rc.1 was: a GitHub pre-release and the updater's beta channel. Stable users, ferrispad.com and FlatPark stay on 0.9.10. The user asked to wait for T0135 and T0143 (2026-11-29); both have landed. #268's reporter needs T0136, the Windows half of "files open in the running window": #276 has landed, and its line is in.</p>
+  <p>The second release candidate is for testers only, as rc.1 was: a GitHub pre-release and the updater's beta channel. Stable users, ferrispad.com and FlatPark stay on 0.9.10. The user asked to wait for T0135 and T0143 (2026-11-29); both have landed. #268's reporter needs T0136, the Windows half of "files open in the running window": #276 has landed, and its line is in. On 2026-11-30 the user asked rc.2 to wait for T0149, T0153 and T0154 too, so this PR stays a draft until they land.</p>
   <ul>
     <li>a <code>## [0.9.11-rc.2]</code> section, built from <code>git log 0.9.11-rc.1..origin/master</code>; the <code>[Unreleased]</code> entries move into it;</li>
     <li>version 0.9.11-rc.2 in <code>Cargo.toml</code>, <code>Cargo.lock</code> and <code>scripts/build-releases.sh</code>;</li>
@@ -93,8 +93,8 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0151</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +168 / −7</span>
-    <span class="chip warn">draft until the user verifies</span>
+    <span class="chip"><strong>6</strong> files · +170 / −7</span>
+    <span class="chip warn">draft until T0153, T0154 land</span>
     <span class="chip green">gates green</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/305">PR #305 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/304">issue #304</a></span>
@@ -120,8 +120,10 @@
       <td>Review fix (ferrispad-90), text only: the running window comes to the front where the desktop allows it (Wayland may only highlight it); the notices' places per package; the gates step runs <code>scripts/gates.sh</code> only.</td></tr>
     <tr><td><code class="sha">cabe89c</code></td>
       <td>Master merged in, with #276 (T0136) and #301 (T0141).</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">3452eae</code></td>
       <td>The Added entry says "Linux, macOS and Windows", caveats kept; the ticket and this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket depends on T0149, T0153 and T0154, the user's decision; this page says so.</td></tr>
   </table>
   </div>
   <p>The branch started at master 716d227 and has master f48b8e5 merged in.</p>
@@ -174,6 +176,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
+    <li><strong>T0149, T0153 and T0154</strong> (the user, 2026-11-30): when they land, master is merged here, T0153 (the seams of the tab bar's rounded shapes) gets a Fixed entry and T0154 (the unsaved-changes dot in the close mark's place) a Changed entry, and the start page's card is checked again. T0149 is CI only and stays out.</li>
     <li><strong>The tag</strong> <code>0.9.11-rc.2</code>: the orchestrator, after landing, with the user's consent. Then, as the ticket lists: the release is a pre-release with every asset and <code>.sig</code>, the Windows exe starts on a clean Windows (T0148), the <code>flatpark</code> job is skipped, <code>/releases/latest</code> still says 0.9.10, and #268 and #269 hear about it.</li>
   </ul>
 </section>

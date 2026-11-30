@@ -6,7 +6,7 @@ created: 2026-11-30
 severity: ~
 area: process
 release: 0.9.11
-depends-on: [T0136]
+depends-on: [T0136, T0149, T0153, T0154]
 issue: 304
 ---
 
@@ -95,8 +95,9 @@ The same channels as T0131. Re-check each one before tagging:
 - `CHANGELOG.md` `## [0.9.11-rc.2] - 2026-11-30` (e0ef74c). It opens with
   rc.1's one-line pre-release note. It has these sections:
   - **Added:** Files Open in the Running Window, Linux, macOS and
-    Windows (T0134, T0136, with T0135's setting in the same entry); Finder on macOS (T0137,
-    T0139); PowerShell Highlighting (T0132); Third-Party Licenses (T0133);
+    Windows (T0134, T0136, with T0135's setting in the same entry);
+    Finder on macOS (T0137, T0139); PowerShell Highlighting (T0132);
+    Third-Party Licenses (T0133);
   - **Changed:** Tab Bar Text Size (T0147, moved from `[Unreleased]`);
   - **Fixed:**
     - Windows Without the Visual C++ Runtime (T0148, moved from
@@ -146,3 +147,4 @@ The same channels as T0131. Re-check each one before tagging:
 
 - The user, 2026-11-29: "aspettiamo anche T0135 e T0143 per la rc.2" (both
   landed), and #268's comment needs T0136 in rc.2.
+- The user, 2026-11-30: rc.2 waits for T0153 and T0154 too.
