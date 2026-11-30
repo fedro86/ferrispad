@@ -119,6 +119,8 @@
       <td>The password scan reads every file it names, with a canary; the password is in no host argv.</td></tr>
     <tr><td><code class="sha">9545900</code></td>
       <td>The verification checks the Winlogon key for a plaintext password; the scan reports what it could not list.</td></tr>
+    <tr><td><code class="sha">a31b8fb</code></td>
+      <td>build13's base and its red/green runs, recorded in the ticket and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -158,7 +160,7 @@
       <li>Setup logs every <code>specialize</code> command line in <code>Panther\UnattendGC\setupact.log</code>, and writes that log again at shutdown, after the setup script had deleted it: an inline <code>net user … &lt;password&gt;</code> left the password in the base. The account script now reads it from a file;</li>
       <li>with an outbound network, OOBE's update step installed "2026-11 Critical Update (KB5135000)" and restarted the machine. The first-logon setup never ran, and the build hit its 2 h bound. The build has no network now, and OpenSSH comes from the MSI on the CD;</li>
       <li>an account script that made the account and set its password stopped halfway: the account had no group and the setup never ran. The account and its group are made inline again, without a password, and the script only sets it;</li>
-      <li>a <code>kill -TERM</code> of <code>build-base</code> skipped its cleanup and left QEMU running. Signals now go through the cleanup;</li>
+      <li>a <code>kill -TERM</code> of <code>build-base</code> left QEMU running: the EXIT trap ran, but saw the last command's status (0) and took it for a success. Signals now exit with their own status, so the cleanup runs;</li>
       <li><code>findstr</code>, given several folders, found nothing and exited as on a clean disk, and it skips UTF-16 files: a planted password went unseen. <code>winvm-scan.ps1</code> reads every file as bytes, and a canary must be its only hit.</li>
     </ul>
   </div>
@@ -246,7 +248,7 @@
 </section>
 
 <footer>
-  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>9545900</code> ·
+  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>a31b8fb</code> ·
   ticket <code>docs/tickets/2-review/T0140-winvm-base-and-cli.md</code> · issue #295.
 </footer>
 </div>
