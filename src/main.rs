@@ -437,6 +437,7 @@ fn main() {
         state.editor.handle(move |editor, event| {
             if event == fltk::enums::Event::KeyDown
                 && fltk::app::event_key() == fltk::enums::Key::Tab
+                && ui::editor_container::tab_key_inserts_indent(fltk::app::event_state())
             {
                 let s = settings_ref.borrow();
                 if let Some(mut buf) = editor.buffer() {
