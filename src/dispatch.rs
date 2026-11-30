@@ -1386,7 +1386,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
     }
     let min = crate::ui::main_window::editor_min_size(
         &lw.wind,
-        &state.editor,
+        crate::ui::main_window::editor_slot(&state.editor, &lw.split_panel),
         state.tab_bar.as_ref(),
         state.editor.text_size(),
         lw.menu_width.width(),

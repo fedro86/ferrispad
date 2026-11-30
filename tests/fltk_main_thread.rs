@@ -57,6 +57,10 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::startup_does_not_creep_launch_after_launch,
     ),
     (
+        "diff_tab_keeps_the_window_height",
+        main_window::diff_tab_keeps_the_window_height,
+    ),
+    (
         "min_window_fits_the_menu_bar",
         main_window::min_window_fits_the_menu_bar,
     ),
