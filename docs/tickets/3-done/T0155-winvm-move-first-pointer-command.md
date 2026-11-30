@@ -1,7 +1,7 @@
 ---
 id: T0155
 title: winvm move works as a run's first pointer command
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: minor
 area: process
@@ -85,3 +85,14 @@ so it is not affected.
 ## Notes
 
 - Process only: not in the CHANGELOG, and it does not hold 0.9.11-rc.2.
+
+## Review
+
+ferrispad-90 approved 1495b05 with no findings: its selftest gives 44 ok;
+with only the old `cmd_move` put back the new line fails ("QEMU wrote no
+…/size.png (0 moves sent)"); `move` now goes through the same
+compute-first path as `click`.
+
+## User verification
+
+The user verified it on 2026-12-01 ("ok 317").
