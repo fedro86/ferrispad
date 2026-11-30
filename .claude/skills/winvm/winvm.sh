@@ -15,7 +15,7 @@
 #   GUI, in the logged-on desktop session (T0141):
 #   winvm.sh launch <exe> [args…] | explorer-open <path>
 #   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
-#   winvm.sh focus <regex> [seconds]   # click its title bar: keys go there
+#   winvm.sh focus <regex> [seconds] | foreground   # give / show the keyboard
 #   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
 #   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
 #   winvm.sh montage <before> <after> <outdir> [labels] | fetch-build <ref> <outdir>
@@ -590,8 +590,24 @@ cmd_explorer_open() {
 # "win<TAB>title<TAB>left,top,right,bottom" (screen pixels), or "min…"
 # for a minimized one. Read in the session by a
 # task with no window of its own (conhost --headless), so it takes no focus.
+WINDOWS_LIST='C:\Users\Public\winvm-windows.txt'
+WINDOWS_FG='C:\Users\Public\winvm-foreground.txt'
 cmd_windows() {
-  local list='C:\Users\Public\winvm-windows.txt' lister='C:\Users\Public\winvm-windows.ps1' script
+  list_windows
+  cmd_run "type $WINDOWS_LIST" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+}
+
+# foreground: the window that has the keyboard, as "fg<TAB>title<TAB>rect"
+# ("fg<TAB>(none)" when there is none). Read the same way as `windows`.
+cmd_foreground() {
+  list_windows
+  cmd_run "type $WINDOWS_FG" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+}
+
+# list_windows: run the lister in the session; it writes WINDOWS_LIST and
+# WINDOWS_FG.
+list_windows() {
+  local list=$WINDOWS_LIST fg=$WINDOWS_FG lister='C:\Users\Public\winvm-windows.ps1' script
   script="Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class WinvmWindows {
@@ -602,6 +618,15 @@ public static class WinvmWindows {
   [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
   [DllImport(\"user32.dll\")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();
+  public static string Foreground() {
+    var h = GetForegroundWindow();
+    var s = new StringBuilder(512);
+    Rect b;
+    if (h == IntPtr.Zero || !GetWindowRect(h, out b)) return \"fg\\t(none)\\t\";
+    GetWindowText(h, s, 512);
+    return \"fg\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B;
+  }
   public static List<string> All() {
     var r = new List<string>();
     EnumWindows((h, l) => {
@@ -617,13 +642,13 @@ public static class WinvmWindows {
   }
 }
 '@
-[WinvmWindows]::All() | Set-Content -Encoding UTF8 $(ps_quote "$list")"
+[WinvmWindows]::All() | Set-Content -Encoding UTF8 $(ps_quote "$list")
+[WinvmWindows]::Foreground() | Set-Content -Encoding UTF8 $(ps_quote "$fg")"
   # The lister goes to a file (through run_ps's stdin), and the task runs
   # that file: no script on any command line.
   run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$lister") -Value $(ps_quote "$script")
-Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$list")" >/dev/null
+Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$list"), $(ps_quote "$fg")" >/dev/null
   in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $lister" 1 >/dev/null
-  cmd_run "type $list" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
 }
 
 # wait-window REGEX [SECONDS]: wait until a visible window's title matches
@@ -708,6 +733,7 @@ cmd_scenario() {
     explorer_open() { cmd_explorer_open "$@"; }
     wait_window() { cmd_wait_window "$@"; }
     focus() { cmd_focus "$@"; }
+    foreground() { cmd_foreground; }
     windows() { cmd_windows; }
     run() { cmd_run "$@"; }
     put() { cmd_put "$@"; }
@@ -1317,6 +1343,7 @@ main() {
     windows) ensure_tools "$cmd" "$@"; cmd_windows ;;
     wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
     focus) ensure_tools "$cmd" "$@"; cmd_focus "$@" ;;
+    foreground) ensure_tools "$cmd" "$@"; cmd_foreground ;;
     scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;
     montage) cmd_montage "$@" ;;
     fetch-build) cmd_fetch_build "$@" ;;

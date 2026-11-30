@@ -11,7 +11,8 @@
 # The steps follow #276's recipe: FerrisPad becomes the handler of .txt
 # files for the test user; a.txt is opened from Explorer, the window is
 # minimized; b.txt is opened from Explorer, then c.txt is typed into cmd.
-# One shot after each step, and the list of windows in scenario.log.
+# One shot after each step, and the list of windows and the foreground
+# window (the one with the keyboard) in scenario.log.
 # With T0136, b.txt is a second tab in the restored first window. Before
 # it, every open is a window of its own.
 
@@ -38,6 +39,7 @@ scenario() {
   click 539 630
   wait_window 'a\.txt.*FerrisPad' 60
   sleep 2
+  foreground
   shot 1-a-from-explorer
 
   echo "== minimized"
@@ -50,6 +52,7 @@ scenario() {
   explorer_open 'C:\t\b.txt'
   sleep 5
   windows
+  foreground
   shot 3-b-from-explorer
 
   echo "== c.txt typed into cmd"
@@ -62,5 +65,15 @@ scenario() {
   key Return
   sleep 5
   windows
+  # Which window has the keyboard: FerrisPad's (it was brought forward)
+  # or still cmd's?
+  foreground
   shot 4-c-from-cmd
+
+  echo "== keys typed now: where do they go?"
+  # No click and no focus: the keys go to whichever window has the
+  # keyboard, FerrisPad's c.txt or the cmd prompt.
+  type_text 'typed after c.txt'
+  sleep 1
+  shot 5-keys-after-c
 }
