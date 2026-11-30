@@ -321,3 +321,9 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
   Windows' foreground rules: the red evidence is the probe above, the
   green is the same probe on this fix, in both console hosts (Windows
   Terminal, and conhost via `HKCU\Console\%%Startup`).
+- Review (ferrispad-90, 8da19c9): the last-resort `AttachThreadInput` is
+  skipped when the foreground window is hung (`IsHungAppWindow`), so a
+  hung terminal cannot freeze FerrisPad's UI thread; the detach is an RAII
+  guard (`Attached`). Accepted limit: a forward that arrives after the
+  user has switched to another app takes the keyboard from it; forwards
+  are near-instant, so the window is short.

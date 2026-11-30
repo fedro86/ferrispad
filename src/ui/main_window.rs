@@ -278,7 +278,8 @@ mod windows_raise {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
-        GetWindowThreadProcessId, IsChild, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        GetWindowThreadProcessId, IsChild, IsHungAppWindow, IsIconic, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
     };
 
     /// Activate `hwnd`, the main window, as a click on it would.
@@ -296,21 +297,27 @@ mod windows_raise {
         //    and focus windows (AttachThreadInput's documentation). Meant for
         //    a file typed into cmd in Windows Terminal; Raymond Chen warns
         //    against keeping threads attached, so it lasts one call.
-        // SAFETY: plain queries and calls on window handles and thread ids;
-        // failures are reported in the return values, checked below.
-        unsafe {
-            let ours = GetCurrentThreadId();
-            let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
-            if fg_thread != 0 && fg_thread != ours {
-                let attached = AttachThreadInput(ours, fg_thread, BOOL::from(true)).as_bool();
-                let raised = attached && try_foreground(hwnd);
-                if attached {
-                    let _ = AttachThreadInput(ours, fg_thread, BOOL::from(false));
-                }
-                if raised {
-                    return Raised::Activated;
-                }
-            }
+        //    Never with a hung foreground window: while attached,
+        //    SetActiveWindow and SetFocus send WM_ACTIVATE and WM_KILLFOCUS
+        //    to its thread synchronously, and a hung thread would freeze ours.
+        // SAFETY: plain queries on window handles and thread ids.
+        let (ours, fg_thread, fg_hung) = unsafe {
+            let fg = GetForegroundWindow();
+            (
+                GetCurrentThreadId(),
+                GetWindowThreadProcessId(fg, None),
+                !fg.is_invalid() && IsHungAppWindow(fg).as_bool(),
+            )
+        };
+        // `_attached` lives to the end of the `if`: try_foreground runs
+        // attached, and the guard detaches on the way out.
+        if fg_thread != 0
+            && fg_thread != ours
+            && !fg_hung
+            && let Some(_attached) = Attached::new(ours, fg_thread)
+            && try_foreground(hwnd)
+        {
+            return Raised::Activated;
         }
         // 3. Refused: flash the taskbar button until the user picks the
         //    window; a minimized window stays minimized, a shown one stays
@@ -326,6 +333,30 @@ mod windows_raise {
         let _ = unsafe { FlashWindowEx(&info) };
         eprintln!("[single-instance] Windows refused the foreground: the taskbar button flashes");
         Raised::Flashed
+    }
+
+    /// Two threads' input attached (`AttachThreadInput`), detached when
+    /// dropped, on every path out of the scope that holds it.
+    struct Attached {
+        ours: u32,
+        other: u32,
+    }
+
+    impl Attached {
+        fn new(ours: u32, other: u32) -> Option<Self> {
+            // SAFETY: thread ids only; failure is the return value.
+            let ok = unsafe { AttachThreadInput(ours, other, BOOL::from(true)) }.as_bool();
+            // Not `then_some`: it would build (and drop, so detach) a guard
+            // for a failed attach.
+            if ok { Some(Self { ours, other }) } else { None }
+        }
+    }
+
+    impl Drop for Attached {
+        fn drop(&mut self) {
+            // SAFETY: thread ids only; a failed detach leaves nothing to do.
+            let _ = unsafe { AttachThreadInput(self.ours, self.other, BOOL::from(false)) };
+        }
     }
 
     /// Bring `hwnd` to the foreground, restore it if minimized, and give it
