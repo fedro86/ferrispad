@@ -93,7 +93,7 @@
     <li>from ferrispad-90's review of #294: the menu bar's width is cached, and the start page's minimum fits the screen.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0147</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0147</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>20</strong> files · +1334 / −288</span>
     <span class="chip warn">tab bar default: 11 → 13 pt</span>
     <span class="chip green">gates green at every commit</span>
@@ -131,8 +131,10 @@
       <td>Docs only: the CHANGELOG entry, under <code>[Unreleased]</code>, Changed.</td></tr>
     <tr><td><code class="sha">321494c</code></td>
       <td>Docs only: this page, first version.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">7ef222e</code></td>
       <td>Review fix (ferrispad-90, two doc nits): <code>apply_tab_text_size</code> no longer sits between <code>retheme_panels</code> and its doc comment, and the tree header's doc keeps one line.</td></tr>
+    <tr><td>this commit</td>
+      <td>The ticket moves to <code>3-done/</code> after the user's verification; this page records it.</td></tr>
   </table>
   </div>
   <p>Master was merged three times, never with a conflict. The code at 656b62c is the code at 965d533, where most shots were taken.</p>
@@ -199,7 +201,7 @@
     <figcaption>The same, dark.</figcaption>
   </figure>
   <p>At 11 pt the bar is pixel-identical to master, light and dark: <code>compare -metric AE</code> gives 0 differing pixels in light and 0 in dark on the whole window (656b62c against 2bb8073, scenario <code>tab-bar-sizes.sh</code> at 11).</p>
-  <p>Pending the user on native Wayland, Windows and macOS: the bar at 13 and 20 pt with the system's own fonts. Look for any title, "×" or "+" touching its shape's edge.</p>
+  <p>Verified by the user on 2026-11-30 on the native desktop: the bar at 13 pt by default, and the setting applied on Save at 20 and at 10 pt. Windows and macOS with their own fonts follow with the next release candidate.</p>
   <div class="bad"><strong class="tag">Found by the layout tests.</strong> The close box reached a fixed 4 px past the tab's right padding. At 20 pt that put the click box 3 px left of the drawn "×". <code>every_text_size_puts_the_close_box_on_the_mark</code>, red before the fix:
     <pre>20 pt, tab 0 [142, 251): box [215, 240) off the mark (226, 236)</pre>
     The offset now scales (<code>close_box_overhang</code>, still 4 at 11 pt).</div>
@@ -274,7 +276,7 @@
 
 <footer>
   Presentation of PR #300 · branch <code>ticket/T0147</code> · commits <code>e3a5dc7</code> → this page's commit ·
-  ticket <code>docs/tickets/2-review/T0147-tab-bar-text-size.md</code> · issue #293.
+  ticket <code>docs/tickets/3-done/T0147-tab-bar-text-size.md</code> · issue #293.
 </footer>
 </div>
 </body>

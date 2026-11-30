@@ -1,7 +1,7 @@
 ---
 id: T0147
 title: The tab bar's text size is a setting, with a larger default, and the whole bar scales with it
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: ~
 area: ui
@@ -183,3 +183,22 @@ nix develop -c cargo test --test fltk_main_thread -- menu_width_cache start_page
   by ferrispad-03). The ticket planned 9–20; the 9 pt montage was too
   small to read, so ferrispad-39 and ferrispad-03 proposed 10–20, and the
   default from 11, 13 and 15.
+
+## Review
+
+ferrispad-90 approved at 321494c:
+- the full gates;
+- five mutants, each caught by its test (the range clamp, the
+  close-box offset, the cache key, the font restore, the start-page
+  clamp);
+- every montage read edge by edge, with no clipping at 10 or 20 pt.
+
+Two doc nits were fixed forward in 7ef222e. The startup window size that
+39 saw while shooting is pre-existing (T0143). It is T0150, not this
+ticket.
+
+## User verification
+
+The user verified on 2026-11-30 ("ok 300"): the larger tab text by
+default (13 pt), the setting applied on Save at 20 and at 10, and the
+menus kept whole at the minimum width.
