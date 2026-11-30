@@ -191,6 +191,17 @@
 </section>
 
 <section class="card">
+  <h2>Review fixes (ferrispad-90 on <code class="sha">8e3c280</code>)</h2>
+  <ol>
+    <li><strong><code>fetch-build</code> is pinned to one commit.</strong> A PR's head, a SHA, or a branch's head now, resolved through the API; that commit's successful run, or a failure ("no successful ci.yml run for pr/276 at f7a26c9… (yet)", seen live). It prints <code>run &lt;id&gt; for &lt;sha&gt;</code> and the artifact's digest, and wants an empty outdir.</li>
+    <li><strong><code>ps_quote</code> doubles U+2018–U+201B too</strong>, which PowerShell also reads as single quotes: "John’s notes.txt" stays one string. Selftest line, red without the fix.</li>
+    <li><strong>A TERM during a scenario acts at once:</strong> the scenario runs in the background, <code>wait</code> is interrupted, and its process tree is killed before <code>down</code>. Live: exit 1 s after the TERM, nothing left.</li>
+    <li><strong><code>win_arg</code> follows <code>CommandLineToArgvW</code></strong>' backslash rules. Selftest line, red with the old quoting.</li>
+    <li>A comment on <code>focus</code>'s untitled windows, and SKILL.md on the tasks that stay registered until <code>down</code>.</li>
+  </ol>
+</section>
+
+<section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG:</strong> none: process only.</li>
