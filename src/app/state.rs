@@ -114,7 +114,7 @@ pub struct AppState {
     pub recent_files: Vec<String>,
     /// The listener for later launches (T0134), switched when Settings is
     /// saved (T0135). `None` until `main.rs` sets it up.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub single_instance: Option<crate::app::controllers::single_instance::SingleInstanceController>,
 }
 
@@ -239,7 +239,7 @@ impl AppState {
             pending_diff_reviews: HashMap::new(),
             window_geometry: Rc::new(RefCell::new(WindowGeometryTracker::default())),
             recent_files,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             single_instance: None,
         }
     }
@@ -1181,7 +1181,7 @@ impl AppState {
     /// "Open files in the running window" is on; stop otherwise (T0134,
     /// T0135).
     pub fn sync_single_instance(&mut self) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let wanted = self.tabs_enabled && self.settings.borrow().open_in_running_window;
             if let Some(controller) = self.single_instance.as_mut() {

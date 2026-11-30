@@ -143,3 +143,13 @@ jobs:
       - name: No Visual C++ runtime import
         shell: pwsh
         run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe
+
+      # The single-instance pipe (T0136) on a real Windows: its current-user
+      # DACL, FILE_FLAG_FIRST_PIPE_INSTANCE and the server-user check, which
+      # Linux cannot run. `--lib` leaves out tests/ and the doctests; the
+      # filter keeps only the single_instance unit tests, none of which
+      # builds an FLTK widget or opens a window.
+      # A hung pipe test must not hold the runner for the 6-hour default.
+      - name: cargo test single_instance
+        timeout-minutes: 10
+        run: cargo test --locked --lib single_instance
