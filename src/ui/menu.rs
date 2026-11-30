@@ -949,6 +949,79 @@ pub fn update_preview_menu(menu: &mut MenuBar, file_path: Option<&str>) {
     );
 }
 
+/// Where `Fl_Menu_Bar::draw` starts its first item, in px from the bar's
+/// left edge (T0146).
+const MENU_BAR_LEFT: i32 = 6;
+/// What `Fl_Menu_Bar::draw` adds to each top-level label's width.
+const MENU_ITEM_PAD: i32 = 16;
+/// Room kept after the last item, so it does not touch the window's edge:
+/// the same as the bar's left margin.
+const MENU_BAR_RIGHT: i32 = 6;
+
+/// The width a menu bar needs to show every top-level item whole, from the
+/// items' label widths, laid out as `Fl_Menu_Bar::draw` lays them out: a
+/// left margin, then each label plus its padding, then a right margin
+/// (T0146).
+pub fn menu_bar_width(label_widths: &[i32]) -> i32 {
+    MENU_BAR_LEFT
+        + label_widths
+            .iter()
+            .map(|w| (*w).max(0) + MENU_ITEM_PAD)
+            .sum::<i32>()
+        + MENU_BAR_RIGHT
+}
+
+/// A menu label as FLTK draws it: `&&` is a literal `&`, and a single `&`
+/// only underlines the next letter.
+fn shortcut_label_text(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            if chars.peek() == Some(&'&') {
+                chars.next();
+                out.push('&');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The label widths of `menu`'s visible top-level items, measured the way
+/// `Fl_Menu_Item::measure` does: in the item's own label font and size when
+/// it has one, else in the menu's text font and size.
+pub fn menu_bar_label_widths(menu: &MenuBar) -> Vec<i32> {
+    let mut widths = Vec::new();
+    // `next(0)` skips an invisible first item; `next(1)` steps over a
+    // submenu to the next top-level item, and is None at the end.
+    let mut item = menu.menu().and_then(|first| first.next(0));
+    while let Some(it) = item {
+        let custom = it.label_size() != 0 || it.label_font() != fltk::enums::Font::Helvetica;
+        let font = if custom {
+            it.label_font()
+        } else {
+            menu.text_font()
+        };
+        let size = if it.label_size() != 0 {
+            it.label_size()
+        } else {
+            menu.text_size()
+        };
+        fltk::draw::set_font(font, size);
+        let text = shortcut_label_text(&it.label().unwrap_or_default());
+        widths.push(fltk::draw::measure(&text, true).0);
+        item = it.next(1);
+    }
+    widths
+}
+
+/// The width `menu` needs to show every top-level menu whole (T0146).
+pub fn menu_bar_min_width(menu: &MenuBar) -> i32 {
+    menu_bar_width(&menu_bar_label_widths(menu))
+}
+
 /// FLTK menu checks that must run on the process main thread (see
 /// `ui::dialogs::main_thread_checks`); called by `tests/fltk_main_thread.rs`
 /// (T0089). Not part of the public API.
@@ -1050,6 +1123,34 @@ pub mod main_thread_checks {
 
 #[cfg(test)]
 mod tests {
+    use super::{menu_bar_width, shortcut_label_text};
+
+    /// T0146: the menu bar's natural width, laid out as `Fl_Menu_Bar::draw`
+    /// does: 6 px in, each label plus 16, 6 px after the last.
+    #[test]
+    fn min_window_menu_bar_width_from_label_widths() {
+        assert_eq!(menu_bar_width(&[]), 12);
+        assert_eq!(menu_bar_width(&[30]), 6 + 46 + 6);
+        assert_eq!(
+            menu_bar_width(&[26, 28, 34, 50, 52, 32]),
+            6 + 42 + 44 + 50 + 66 + 68 + 48 + 6
+        );
+        assert_eq!(
+            menu_bar_width(&[-5]),
+            6 + 16 + 6,
+            "a negative width counts as 0"
+        );
+    }
+
+    /// A single `&` marks the underlined letter, `&&` is a literal `&`.
+    #[test]
+    fn min_window_menu_label_drops_shortcut_marks() {
+        assert_eq!(shortcut_label_text("&File"), "File");
+        assert_eq!(shortcut_label_text("R&&D"), "R&D");
+        assert_eq!(shortcut_label_text("Help"), "Help");
+        assert_eq!(shortcut_label_text("a&"), "a");
+    }
+
     /// T0116 (a3's review): FLTK specials in a file name show as the name.
     #[test]
     fn recent_files_label_text_escapes_symbols_and_shortcuts() {

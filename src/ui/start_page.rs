@@ -241,9 +241,10 @@ impl StartPage {
     /// While the page is shown, keep the window at least one column wide and
     /// tall enough for the title and the first buttons (T0108): the page's
     /// minimum plus whatever else the window holds around it (menu, status
-    /// bar, side panels). Grows the window if it is smaller. Call after the
-    /// page has been laid out.
-    pub fn enforce_min_window_size(&self) {
+    /// bar, side panels), and never narrower than `menu_w`, the menu bar's
+    /// natural width (T0146). Grows the window if it is smaller. Call after
+    /// the page has been laid out.
+    pub fn enforce_min_window_size(&self, menu_w: i32) {
         let Ok(st) = self.page.try_borrow() else {
             return;
         };
@@ -257,7 +258,7 @@ impl StartPage {
         };
         let chrome_w = (win.w() - self.flex.w()).max(0);
         let chrome_h = (win.h() - self.flex.h()).max(0);
-        let (min_w, min_h) = (min_page.0 + chrome_w, min_page.1 + chrome_h);
+        let (min_w, min_h) = ((min_page.0 + chrome_w).max(menu_w), min_page.1 + chrome_h);
         win.size_range(min_w, min_h, 0, 0);
         if win.w() < min_w || win.h() < min_h {
             win.resize(win.x(), win.y(), win.w().max(min_w), win.h().max(min_h));
