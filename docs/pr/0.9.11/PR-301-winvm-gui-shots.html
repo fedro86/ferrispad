@@ -124,6 +124,12 @@
       <td>Merge of master (#294, #298, #296).</td></tr>
     <tr><td><code class="sha">3f9af66</code></td>
       <td>Docs only: the ticket to <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">aec46f5</code></td>
+      <td>This page.</td></tr>
+    <tr><td><code class="sha">300de45</code></td>
+      <td>The scenario retries the default-app choice: on a loaded host the dialog took longer than 15 s to appear.</td></tr>
+    <tr><td><code class="sha">f830dd3</code></td>
+      <td><code>focus</code> clicks inside a window whose whole title bar is covered.</td></tr>
   </table>
   </div>
   <p>The branch started on ticket/T0140, so its log also holds T0140's commits; they are on master as #296's squash. The merge of master conflicted in <code>winvm.sh</code>, <code>SKILL.md</code> (master's copies equal the merged T0140 state, so the branch's were kept) and in #296's page (master's taken). T0140's ticket copy in <code>2-review/</code> was removed: it is in <code>3-done/</code>.</p>
@@ -165,7 +171,9 @@
       <li>a launched program does not get the keyboard, so typed text was lost; <code>focus</code> clicks the window's title bar (real input) first;</li>
       <li><code>UserChoice</code> cannot be scripted on Windows 11 ("Access is denied", UCPD running); the scenario makes the choice in the dialog, after a 15 s wait, since clicks on its half-drawn frame fell through to Notepad;</li>
       <li><code>focus</code> once clicked the middle of cmd's title bar where FerrisPad's window covered it, and cmd's keys went into FerrisPad; it now clicks an uncovered part (selftest line);</li>
-      <li>"Let Windows decide" opened cmd in conhost in some runs and in Windows Terminal in others, on the same base; <code>console-host</code> pins it per scenario.</li>
+      <li>"Let Windows decide" opened cmd in conhost in some runs and in Windows Terminal in others, on the same base; <code>console-host</code> pins it per scenario;</li>
+      <li>on a loaded host the "Select an app" dialog took more than 15 s to appear, and the run failed; the scenario now tries the choice up to three times;</li>
+      <li>a Git Bash window lay entirely under cmd, title bar included; <code>focus</code> now clicks an uncovered point inside the window. And by hand, a failed <code>focus</code> did not stop the next <code>key alt+F4</code>, which closed the main FerrisPad window: SKILL.md says to chain hand-typed steps with <code>&amp;&amp;</code> (a scenario already stops at its first failure).</li>
     </ul>
   </div>
   <div class="followup"><strong class="tag">FerrisPad defects it found.</strong> The Windows build did not start on a clean Windows (<code>VCRUNTIME140.dll</code>; 0.9.10 and 0.9.11-rc.1): T0148, #298, checked here before (exit 53, no window) and after (the start page). And #276's forwarded open from cmd in Windows Terminal raised the window without activating it (<code>active=(none) focus=(none)</code>, typed keys lost): fixed on ticket/T0136, checked here with both console hosts. ferrispad-03 routed both; ferrispad-39 fixed them.</div>
@@ -193,7 +201,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>#276's page:</strong> the scenario on ticket/T0136's MSVC CI artifact with both console hosts, plus the rest of its Windows recipe (me, now).</li>
+    <li><strong>#276's page:</strong> the scenario and the rest of #276's Windows recipe ran on ticket/T0136's MSVC CI artifact 9eac516 with both console hosts. All steps passed except git's editor launch with FerrisPad already running (forwarded, so git aborted the commit). The user decided that a launch from a console does not forward on Windows, as on Linux; #276's page gets the shots after that fix (ferrispad-39), from this skill.</li>
   </ul>
 </section>
 
@@ -226,7 +234,7 @@
 </section>
 
 <footer>
-  Presentation of PR #301 · branch <code>ticket/T0141</code> · commits <code>4388732</code> → <code>3f9af66</code> ·
+  Presentation of PR #301 · branch <code>ticket/T0141</code> · commits <code>4388732</code> → <code>f830dd3</code> ·
   ticket <code>docs/tickets/2-review/T0141-winvm-gui-shots.md</code> · issue #299.
 </footer>
 </div>

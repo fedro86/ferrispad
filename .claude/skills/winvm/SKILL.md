@@ -80,7 +80,13 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   the middle of its title bar: QMP input is real input, so the click
   brings it forward and keys reach it. Use it before `type`/`key`. It
   clicks a part of the title bar that no window above covers (a click on
-  a covering window once sent cmd's keys into FerrisPad).
+  a covering window once sent cmd's keys into FerrisPad), or, when the
+  whole bar is covered, an uncovered point inside the window; with none,
+  it fails.
+- **By hand, chain the steps with `&&`.** A scenario stops at its first
+  failing helper; a hand-typed sequence does not. After a failed `focus`,
+  `key alt+F4` closes whatever has the keyboard: once, the main FerrisPad
+  window instead of a second one.
 - **`foreground`** prints the foreground window and, from
   `GetGUIThreadInfo` on its thread, the active window and the one with
   the keyboard focus. A window can be the foreground one yet have no
