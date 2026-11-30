@@ -259,3 +259,24 @@ without the EXIT trap). Mutations: `display` 4 lines, `fwd` 2, `disk` 1,
   line end is stripped.
 - The page's 1a4352a row and its footer.
 
+## ferrispad-90's last notes (on 7bb5f08, approved)
+
+- **`close` and conprobe.** In #276's activation trials, 13 closes of the
+  probe window missed ("no visible window matches /^conprobe /"). A timed
+  rerun (`T0141.saved/close-probe2/run.log`) showed why: under load each
+  of `foreground`, `windows` and `close` takes 10–20 s, so the close came
+  about 50 s after the launch, after the probe's own 30 s timer had shut
+  its window. With a 300 s timer (`close-probe3/run.log`) `close` finds
+  and closes it in both rounds, plus a FerrisPad control.
+- **A bug I added in 7bb5f08**, found while checking that:
+  `[WinvmClose]::First((… ) -replace '[\r\n]+$', '')` split the method's
+  argument at the comma, so the closer failed every time. Fixed with one
+  more pair of parentheses (7ef5df1). The closer's PowerShell now comes
+  from `close_script`, and a selftest line checks that `First` gets one
+  argument (a quote- and paren-aware scan): "close: the closer calls First
+  with one argument"; with 7bb5f08's line it reads "FAIL close: the closer
+  calls First with 2 arguments".
+- `close`'s regex has a 2 s timeout, and an invalid one is reported
+  ("invalid regex: parsing "[" - Unterminated [] set."). SKILL.md says
+  `close` takes a .NET regex, `wait-window` and `focus` bash ERE.
+

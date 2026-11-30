@@ -96,6 +96,10 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   the keyboard focus. A window can be the foreground one yet have no
   active or focus window (raised but not activated): keys typed then are
   lost. That told T0136's raise gap apart from a scenario artifact.
+- **Two regex dialects.** `wait-window` and `focus` match titles in bash
+  (`=~`, POSIX ERE). `close` matches inside the guest, with a .NET regex
+  (2 s timeout; an invalid pattern is reported as such). Plain text and
+  `^`, `$`, `.`, `\.`, `|` read the same in both.
 - **`close REGEX`** posts `WM_CLOSE` (what the close button does) to the
   first visible window whose title matches, from inside the desktop
   session. Over SSH the session's window titles cannot be seen, so

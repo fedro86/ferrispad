@@ -738,16 +738,11 @@ Set-ItemProperty -Path \$k -Name DelegationConsole -Value '$console'
 Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/null
 }
 
-# close REGEX: ask the first visible window whose title matches (a .NET
-# regex, matched with a 2 s timeout; an invalid one is reported) to close
-# (WM_CLOSE, what its close button does), from inside the desktop session:
-# over SSH the session's window titles cannot be seen, so `taskkill /fi
-# "windowtitle eq …"` finds nothing. Prints the title it closed; fails
-# when none matches.
-cmd_close() {
-  [[ $# -eq 1 ]] || die "close <title regex>"
-  local closer='C:\Users\Public\winvm-close.ps1' pattern='C:\Users\Public\winvm-close.txt' result='C:\Users\Public\winvm-closed.txt' script out
-  script="Add-Type -TypeDefinition @'
+# close_script PATTERN-FILE RESULT-FILE: the closer's PowerShell, which
+# reads the pattern and writes what it closed (checked by --selftest).
+close_script() {
+  local pattern=$1 result=$2
+  printf '%s\n' "Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Runtime.InteropServices; using System.Text.RegularExpressions;
 public static class WinvmClose {
   delegate bool Each(IntPtr h, IntPtr l);
@@ -776,6 +771,18 @@ public static class WinvmClose {
 }
 '@
 [WinvmClose]::First(((Get-Content -Raw -Encoding UTF8 $(ps_quote "$pattern")) -replace '[\r\n]+$', '')) | Set-Content -Encoding UTF8 $(ps_quote "$result")"
+}
+
+# close REGEX: ask the first visible window whose title matches (a .NET
+# regex, matched with a 2 s timeout; an invalid one is reported) to close
+# (WM_CLOSE, what its close button does), from inside the desktop session:
+# over SSH the session's window titles cannot be seen, so `taskkill /fi
+# "windowtitle eq …"` finds nothing. Prints the title it closed; fails
+# when none matches.
+cmd_close() {
+  [[ $# -eq 1 ]] || die "close <title regex>"
+  local closer='C:\Users\Public\winvm-close.ps1' pattern='C:\Users\Public\winvm-close.txt' result='C:\Users\Public\winvm-closed.txt' script out
+  script=$(close_script "$pattern" "$result")
   run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$closer") -Value $(ps_quote "$script")
 Set-Content -Encoding UTF8 -Path $(ps_quote "$pattern") -Value $(ps_quote "$1")
 Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$result")" >/dev/null
@@ -1514,6 +1521,27 @@ cmd_selftest() {
       && $(win_arg 'a\" b') == '"a\\\" b"' && $(win_arg 'C:\t\x.txt') == 'C:\t\x.txt' && $(win_arg '') == '""' ]]; then
     ok "win_arg: CommandLineToArgvW's backslash and quote rules"
   else bad "win_arg: backslashes before a quote or the end are not doubled"; fi
+
+  # The closer's PowerShell: [WinvmClose]::First must get ONE argument.
+  # A comma at the top level of its parentheses splits it into two (as an
+  # unparenthesized "x -replace a, b" did once), and the closer fails.
+  local first_args
+  first_args=$(close_script 'C:\p.txt' 'C:\r.txt' | awk '
+    /\[WinvmClose\]::First\(/ {
+      line = substr($0, index($0, "[WinvmClose]::First(") + 20)
+      depth = 1; q = 0; commas = 0
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (c == "\047") { q = !q; continue }
+        if (q) continue
+        if (c == "(") depth++
+        else if (c == ")") { depth--; if (depth == 0) break }
+        else if (c == "," && depth == 1) commas++
+      }
+      print (depth == 0 ? commas + 1 : "unclosed")
+    }')
+  [[ $first_args == 1 ]] && ok "close: the closer calls First with one argument" \
+    || bad "close: the closer calls First with ${first_args:-no} arguments"
 
   # focus never clicks a window that covers the target's title bar.
   # (The 2026-11-30 case: cmd's title bar at y=171 under FerrisPad's

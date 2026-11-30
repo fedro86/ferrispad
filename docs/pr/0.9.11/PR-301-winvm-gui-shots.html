@@ -138,8 +138,12 @@
       <td>Docs only: this page's commits table.</td></tr>
     <tr><td><code class="sha">a43179f</code></td>
       <td>The #276 scenario follows the console rule (c.txt typed in cmd gets its own window; d.txt from Explorer is forwarded, activated, with the keys); the default-app dialog's flashing taskbar button is clicked on later tries.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">7bb5f08</code></td>
       <td>ferrispad-90's nits: a selftest line for a TERM to <code>cmd_scenario</code> (up/down stubbed, red without <code>kill_tree</code>); <code>close REGEX</code> (WM_CLOSE from the session); this page.</td></tr>
+    <tr><td><code class="sha">7ef5df1</code></td>
+      <td>Fix of a bug 7bb5f08 added: <code>close</code> split its method argument at a comma, so the closer always failed; the regex gets a 2 s timeout, an invalid one is reported.</td></tr>
+    <tr><td>this commit</td>
+      <td>A selftest line that checks the closer's call has one argument (red with 7bb5f08's line); SKILL.md on the two regex dialects; the ticket: the probe's 30 s timer explained the 13 misses.</td></tr>
   </table>
   </div>
   <p>The branch started on ticket/T0140, so its log also holds T0140's commits; they are on master as #296's squash. The merge of master conflicted in <code>winvm.sh</code>, <code>SKILL.md</code> (master's copies equal the merged T0140 state, so the branch's were kept) and in #296's page (master's taken). T0140's ticket copy in <code>2-review/</code> was removed: it is in <code>3-done/</code>.</p>
