@@ -10,7 +10,9 @@ use fltk::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::app::domain::settings::{FONT_SIZE_RANGE, FileState, default_syntax_theme};
+use crate::app::domain::settings::{
+    FONT_SIZE_RANGE, FileState, TAB_FONT_SIZE_RANGE, default_syntax_theme,
+};
 use crate::app::{AppSettings, SessionRestore, SyntaxTheme, ThemeMode, ThemeRef, UpdateChannel};
 
 use super::DialogTheme;
@@ -159,6 +161,7 @@ impl SettingsMetrics {
                     "Syntax Theme (Dark):",
                     "Font:",
                     "Font Size:",
+                    "Tab Bar Text Size:",
                     "Tab Size:",
                 ]),
                 check(&[
@@ -435,6 +438,32 @@ pub fn build_settings_dialog(
         .with_label("(6\u{2013}96)")
         .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
     size_hint.set_label_color(theme.text_dim);
+    y += ITEM_HEIGHT + SECTION_GAP;
+
+    // The tab bar's text size (T0147): the whole bar scales with it.
+    let mut tab_size_label = Frame::default()
+        .with_pos(LEFT_COL, y)
+        .with_size(m.left_w, LABEL_HEIGHT)
+        .with_label("Tab Bar Text Size:")
+        .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+    tab_size_label.set_label_color(theme.text);
+    y += LABEL_HEIGHT + 5;
+
+    let mut tab_size_input = theme
+        .ranged_int_input(TAB_FONT_SIZE_RANGE, current_settings.tab_font_size)
+        .with_pos(LEFT_COL + 10, y)
+        .with_size(70, ITEM_HEIGHT);
+
+    let mut tab_size_hint = Frame::default()
+        .with_pos(LEFT_COL + 90, y)
+        .with_size(150, ITEM_HEIGHT)
+        .with_label(&format!(
+            "({}\u{2013}{})",
+            TAB_FONT_SIZE_RANGE.start(),
+            TAB_FONT_SIZE_RANGE.end()
+        ))
+        .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+    tab_size_hint.set_label_color(theme.text_dim);
     y += ITEM_HEIGHT + SECTION_GAP;
 
     // [Change...] opens the font picker; on OK, mirror the result into both inputs.
@@ -834,6 +863,7 @@ pub fn build_settings_dialog(
             window: current.window,
             highlight_current_line: check_current_line.value(),
             open_in_running_window: check_running_window.value(),
+            tab_font_size: tab_size_input.commit(),
             // How this run read settings.json: the Save decides from it
             // whether to ask before writing (T0144).
             file_state: current.file_state.clone(),

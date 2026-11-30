@@ -3,8 +3,8 @@ use std::fs;
 use tempfile::tempdir;
 
 use ferris_pad::app::domain::settings::{
-    AppSettings, FileState, PluginApprovals, ShortcutOverride, SyntaxTheme, ThemeMode, ThemeRef,
-    WindowGeometry,
+    AppSettings, DEFAULT_TAB_FONT_SIZE, FileState, PluginApprovals, ShortcutOverride, SyntaxTheme,
+    ThemeMode, ThemeRef, WindowGeometry,
 };
 use ferris_pad::app::services::session::SessionRestore;
 use ferris_pad::app::services::updater::UpdateChannel;
@@ -53,6 +53,7 @@ fn test_settings_roundtrip_all_fields() {
         }),
         highlight_current_line: false,
         open_in_running_window: false,
+        tab_font_size: 15,
         // Never written: it describes this run's read, not a setting.
         file_state: FileState::Ok,
     };
@@ -266,6 +267,24 @@ fn test_open_in_running_window_default_on() {
     let json = serde_json::to_string(&off).unwrap();
     let loaded: AppSettings = serde_json::from_str(&json).unwrap();
     assert!(!loaded.open_in_running_window);
+}
+
+#[test]
+fn test_tab_font_size_default_13() {
+    // An old settings.json without the field: the new default, 13 (T0147).
+    let old: AppSettings = serde_json::from_str(r#"{ "font_size": 14 }"#).unwrap();
+    assert_eq!(DEFAULT_TAB_FONT_SIZE, 13);
+    assert_eq!(old.tab_font_size, DEFAULT_TAB_FONT_SIZE);
+    assert_eq!(AppSettings::default().tab_font_size, DEFAULT_TAB_FONT_SIZE);
+
+    // A chosen size roundtrips.
+    let big = AppSettings {
+        tab_font_size: 17,
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&big).unwrap();
+    let loaded: AppSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded.tab_font_size, 17);
 }
 
 // ---------------------------------------------------------------------------
