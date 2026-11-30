@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows: no runtime needed</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #298 · ticket/T0148 → master · build</div>
+  <h1>FerrisPad.exe starts on a clean Windows, with no Visual C++ runtime installed</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · On a Windows PC without the Visual C++ runtime, such as a fresh Windows 11, FerrisPad closed at once, or Windows said <code>VCRUNTIME140.dll</code> was not found.</div>
+    <div><strong>After</strong> · The runtime is built into <code>FerrisPad.exe</code>, so it starts on such a PC. CI fails any Windows build, and any release, that needs the runtime again.</div>
+  </div>
+  <p>ferrispad-3b found it on 2026-11-30 in the winvm test VM (T0140), on a clean Windows 11 25H2: <code>FerrisPad.exe --version</code> exited 53, the low byte of <code>0xC0000135</code> (STATUS_DLL_NOT_FOUND). The import is in 0.9.10, 0.9.11-rc.1 and every CI build. Many PCs already have the runtime from other programs, which is why it went unnoticed. It goes against "a single self-contained binary, zero runtime dependencies" (PHILOSOPHY.md).</p>
+  <ul>
+    <li>the Windows build links the C runtime statically (<code>+crt-static</code>), and the C and C++ parts (FLTK, Lua, Oniguruma) are built to match;</li>
+    <li>a CI guard lists the executable's imports and fails on any Visual C++ runtime DLL, in pull requests and in the release workflow;</li>
+    <li>the executable grows by 368,128 bytes (+3.1%).</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0148</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>7</strong> files · +266 / −0</span>
+    <span class="chip warn">Windows exe +3.1%</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/298">PR #298 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/297">issue #297</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">df00a05</code></td>
+      <td>Red test: the CI guard alone, on master's code. Its Windows job fails and lists <code>VCRUNTIME140.dll</code> and 12 <code>api-ms-win-crt-*</code> DLLs. The job also uploads the exe.</td></tr>
+    <tr><td><code class="sha">7f5f9c8</code></td>
+      <td>The fix: <code>.cargo/config.toml</code> with <code>+crt-static</code>, and fltk's <code>static-msvcrt</code> feature on MSVC. Plus the CHANGELOG entry. The guard passes.</td></tr>
+    <tr><td><code class="sha">ed1ac60</code></td>
+      <td>Docs only: the ticket to <code>2-review/</code>, with both runs and the sizes.</td></tr>
+  </table>
+  </div>
+  <p>No merge of master: the branch starts at master's 24d7136.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0148: the Windows build needs no Visual C++ runtime</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>FerrisPad.exe</code> imported <code>VCRUNTIME140.dll</code> and the <code>api-ms-win-crt-*</code> DLLs: on a clean Windows 11 it did not start.</div>
+    <div><strong>After</strong> · It imports only Windows system DLLs, and CI checks this on every pull request and every release.</div>
+  </div>
+  <p>ferrispad-03 opened the ticket and set its order on 2026-11-30, from ferrispad-3b's run in winvm: the guard first, red, then the fix. The ticket is planned for 0.9.11-rc.2.</p>
+  <ul>
+    <li><strong>The fix:</strong> <code>.cargo/config.toml</code> sets <code>rustflags = ["-C", "target-feature=+crt-static"]</code> for <code>x86_64-pc-windows-msvc</code>. That covers <code>ci.yml</code>, <code>release.yml</code> and local builds. Linux and macOS builds do not read it.</li>
+    <li><strong>The C and C++ parts:</strong> they must use the same runtime (<code>/MT</code>).
+      <ul>
+        <li>Lua (<code>lua-src</code>) and Oniguruma (<code>onig_sys</code>) are built by <code>cc</code>, which reads the target feature itself.</li>
+        <li>fltk-sys builds cfltk and FLTK with <code>CFLTK_MSVC_CRT_STATIC</code> when its build script sees <code>crt-static</code>. Cargo passes the flags to build scripts only when no <code>--target</code> is given, so <code>Cargo.toml</code> also turns on fltk's <code>static-msvcrt</code> feature, on MSVC only.</li>
+        <li><code>Cargo.lock</code> does not change.</li>
+      </ul></li>
+    <li><strong>The guard:</strong> <code>scripts/check-windows-imports.ps1</code> finds <code>dumpbin</code> through <code>vswhere</code> and lists the executable's imports. It fails on <code>VCRUNTIME140*</code>, <code>MSVCP140*</code> and <code>api-ms-win-crt-*</code>. It runs after the build in <code>ci.yml</code>'s <code>build (windows x64)</code> and in <code>release.yml</code>'s <code>build-windows</code>, so a tag cannot ship the dependency again.</li>
+    <li><strong>The exe as an artifact:</strong> the CI job uploads <code>FerrisPad-windows-x64-&lt;short sha&gt;</code> (kept 3 days), with the same steps as T0136 (#276), so the build can be tried on winvm.</li>
+  </ul>
+  <p><strong>No visible change:</strong> the executable's imports and its build settings only. The program looks and behaves the same wherever it already started.</p>
+  <p>Pending on a clean Windows (winvm, ferrispad-03): <code>FerrisPad.exe --version</code> on the CI artifact <code>FerrisPad-windows-x64-7f5f9c8</code> prints the version and exits 0, and the GUI opens on the start page.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> The guard alone, on master's code (df00a05), <a href="https://github.com/fedro86/ferrispad/actions/runs/46369732852/job/141683535420">run 46369732852</a>:
+    <pre>##[error]target/release/FerrisPad.exe needs the Visual C++ runtime, absent on a clean Windows: VCRUNTIME140.dll, api-ms-win-crt-math-l1-1-0.dll, api-ms-win-crt-string-l1-1-0.dll, api-ms-win-crt-heap-l1-1-0.dll, api-ms-win-crt-runtime-l1-1-0.dll, api-ms-win-crt-stdio-l1-1-0.dll, …</pre>
+    With the fix (7f5f9c8), <a href="https://github.com/fedro86/ferrispad/actions/runs/46370116176/job/141684759293">run 46370116176</a> lists 17 imports, all Windows system DLLs (<code>kernel32</code>, <code>user32</code>, <code>gdi32</code>, <code>gdiplus</code>, <code>comctl32</code>, <code>ws2_32</code>, <code>bcrypt</code>, <code>ntdll</code>, …), then "No Visual C++ runtime import."</div>
+  <div class="why"><strong>Why a static runtime.</strong> The other ways keep a dependency: shipping the redistributable means an installer, and FerrisPad is one file. Copying the DLLs next to the exe means a folder. The cost is 368 KB.</div>
+  <div class="why"><strong>Why the import list is the proof against a runtime mismatch.</strong> The log shows no LNK2038 or LNK4098, but rustc does not print the linker's output when the link succeeds. An object built with <code>/MD</code> reaches the runtime through <code>__imp_</code> symbols. That would bring back the imports the guard rejects, or fail the link with LNK2038.</div>
+  <div class="followup"><strong class="tag">For #276 (T0136).</strong> Its branch adds the same artifact-upload steps to <code>ci.yml</code>. When it merges master after this lands, keep one copy. Its Windows verification then runs on a build with this fix (decided by ferrispad-03).</div>
+  <h3>How to test T0148</h3>
+  <ol class="steps">
+    <li>On PR #298, open the <code>build (windows x64)</code> job, step "No Visual C++ runtime import"
+      <span class="expect">it lists 17 system DLLs and ends with "No Visual C++ runtime import."; on df00a05 the same step failed, listing <code>VCRUNTIME140.dll</code>.</span></li>
+    <li>On winvm's clean base: <code>W=.claude/skills/winvm/winvm.sh; $W up; $W put &lt;FerrisPad.exe from the artifact&gt; 'C:\app\FerrisPad.exe'; $W run 'C:\app\FerrisPad.exe --version'; echo "exit=$?"; $W down</code>
+      <span class="expect">it prints the version, exit 0; master's artifact (FerrisPad-windows-x64-df00a05) exits 53 and prints nothing.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Executable size</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Case</th><th>Build</th><th class="n">before</th><th class="n">after</th></tr>
+    <tr><td><code>FerrisPad.exe</code>, bytes</td><td>CI release, df00a05 → 7f5f9c8</td><td class="n">11,714,048</td><td class="n">12,082,176</td></tr>
+  </table>
+  </div>
+  <p>GitHub's <code>windows-latest</code> runner, <code>cargo build --release --locked</code>, the exes from the job's artifacts. The difference is +368,128 bytes (+3.1%).</p>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under a new <code>[Unreleased]</code> section, Fixed: "Windows Without the Visual C++ Runtime: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that <code>VCRUNTIME140.dll</code> was not found. The runtime is now built into <code>FerrisPad.exe</code>." The release prep moves it into 0.9.11's section.</li>
+    <li>Settings, sessions, plugins and themes: none. Builds for Linux and macOS: unchanged. The guard is also in <code>release.yml</code>, so a tag whose Windows exe needs the runtime fails before it is signed or published.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>The clean-Windows run:</strong> ferrispad-03, in winvm, with this PR's artifact.</li>
+    <li><strong>#276 (T0136):</strong> merges master after this lands, keeping one copy of the upload steps.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A Windows PC without the Visual C++ runtime starts FerrisPad from this PR's build. There is no throwaway config to set up: this run is on a Windows machine, not in the branch's worktree.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>A Windows 10 or 11 PC (or winvm's clean base) where <code>C:\Windows\System32\vcruntime140.dll</code> does not exist
+      <span class="expect"><code>dir C:\Windows\System32\vcruntime140*.dll</code> finds at most <code>vcruntime140_clr0400.dll</code>.</span></li>
+    <li>The artifact <code>FerrisPad-windows-x64-7f5f9c8</code> from the PR's <code>build (windows x64)</code> job, unzipped to <code>C:\app\FerrisPad.exe</code>
+      <span class="expect">one file, about 12 MB.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>C:\app\FerrisPad.exe --version</code>, then <code>echo %ERRORLEVEL%</code>
+      <span class="expect">it prints FerrisPad's version, and the exit code is 0. Master's exe exits with 53, or Windows says <code>VCRUNTIME140.dll</code> was not found.</span></li>
+    <li>Double-click <code>FerrisPad.exe</code>
+      <span class="expect">the window opens on the start page.</span></li>
+    <li>File → New, type a line, File → Save As… to the desktop
+      <span class="expect">the file is saved, and the tab shows its name.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test</code>, <code>nix develop -c cargo clippy --all-targets --all-features -- -D warnings</code>, <code>nix develop -c cargo fmt --check</code> (through <code>scripts/gates.sh</code>, on a private display)
+      <span class="expect">all green, zero warnings. In CI, every check on PR #298 is green at 7f5f9c8.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #298 · branch <code>ticket/T0148</code> · commits <code>df00a05</code> → <code>ed1ac60</code> ·
+  ticket <code>docs/tickets/2-review/T0148-windows-static-crt.md</code> · issue #297.
+</footer>
+</div>
+</body>
+</html>
