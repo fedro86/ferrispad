@@ -129,6 +129,14 @@ const CHECKS: &[(&str, fn())] = &[
         session::save_keeps_the_active_document,
     ),
     (
+        "menu_width_cache_measures_only_on_change",
+        menu::menu_width_cache_measures_only_on_change,
+    ),
+    (
+        "start_page_minimum_fits_the_work_area",
+        main_window::start_page_minimum_fits_the_work_area,
+    ),
+    (
         "recent_files_open_recent_sits_under_open",
         menu::recent_files_open_recent_sits_under_open,
     ),

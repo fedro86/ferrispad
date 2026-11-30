@@ -1,0 +1,1 @@
+Opening this fixture makes plugins/diff-demo show a diff tab.

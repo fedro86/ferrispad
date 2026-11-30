@@ -27,7 +27,7 @@ use crate::ui::dialogs::session_picker::{
 use crate::ui::dialogs::update::check_for_updates_ui;
 use crate::ui::divider::{DockEdge, dragged_size};
 use crate::ui::main_window::LayoutWidgets;
-use crate::ui::tab_bar::TAB_BAR_HEIGHT;
+use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
 
 /// Result from a dispatch handler that may request quit.
@@ -326,6 +326,25 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
     }
 }
 
+/// The tab bar's text size from the saved settings, applied at once
+/// (T0147): the bar, the file tree's header beside it, and a split view in
+/// tab mode (it follows its column's recalc) take the new height. The
+/// minimum window size follows on the next loop turn (T0143).
+pub fn apply_tab_text_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    let size = state.settings.borrow().tab_font_size;
+    if crate::ui::tab_bar::metrics_for_setting(size) == crate::ui::tab_bar::current_metrics() {
+        return;
+    }
+    crate::ui::tab_bar::set_text_size(size);
+    if let Some(tb) = state.tab_bar.as_mut() {
+        tb.apply_text_size();
+    }
+    lw.tree_panel.follow_bar_height();
+    let parent = split_parent!(lw);
+    parent.recalc();
+    lw.wind.redraw();
+}
+
 /// The single re-theme entry point for the panels in `LayoutWidgets`: every
 /// theme change (dark-mode toggle, Settings, startup) calls this after
 /// `AppState` has re-themed the widgets it owns, so no panel can be left with
@@ -369,6 +388,8 @@ pub fn handle_settings(msg: Message, state: &mut AppState, lw: &mut LayoutWidget
             retheme_panels(state, lw);
             // Settings dialog may have changed the editor font/size — propagate.
             propagate_font_to_panels(state, lw);
+            // And the tab bar's text size (T0147).
+            apply_tab_text_size(state, lw);
         }
         Message::CheckForUpdates => {
             let theme_bg = state.highlight.highlighter().theme_background();
@@ -820,7 +841,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
 
             let parent = split_parent!(lw);
             if is_tab_mode {
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
@@ -925,7 +946,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             if lw.split_panel.session_id() == Some(session_id) {
                 lw.split_panel.show_existing();
                 let parent = split_parent!(lw);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
@@ -955,7 +976,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 }
             } else {
                 lw.split_panel.set_tab_mode(true);
-                let full_height = parent.h() - TAB_BAR_HEIGHT;
+                let full_height = parent.h() - bar_height();
                 parent.fixed(lw.split_panel.widget(), full_height);
                 if let Some(ref mut div) = lw.split_panel.divider {
                     div.hide();
@@ -1346,8 +1367,15 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
 /// shows. Cheap: recomputes from the layout, and calls `size_range` only when
 /// the minimum changed.
 pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    // The menus can change while either page shows (a plugin adds one):
+    // the cache re-measures only then (T0147). Not before the window is
+    // shown: measuring needs the display open.
+    let menu_changed = lw.wind.shown() && lw.menu_width.refresh(&state.menu);
     if lw.start_page.visible() {
         lw.editor_min_size = None;
+        if menu_changed {
+            lw.start_page.enforce_min_window_size(lw.menu_width.width());
+        }
         return;
     }
     // Not before the window exists. A collapsed editor (width <= 0) is
@@ -1361,7 +1389,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         &state.editor,
         state.tab_bar.as_ref(),
         state.editor.text_size(),
-        crate::ui::menu::menu_bar_min_width(&state.menu),
+        lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
 }
@@ -1397,8 +1425,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
                 .show(state.sender, theme_bg, &session_name, &state.recent_files);
             let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
             parent.layout();
-            lw.start_page
-                .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
+            lw.menu_width.refresh(&state.menu);
+            lw.start_page.enforce_min_window_size(lw.menu_width.width());
             lw.wind.redraw();
         }
     } else if !has_tabs && !start_visible {
@@ -1415,8 +1443,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
             .show(state.sender, theme_bg, &session_name, &state.recent_files);
         let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
         parent.layout();
-        lw.start_page
-            .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
+        lw.menu_width.refresh(&state.menu);
+        lw.start_page.enforce_min_window_size(lw.menu_width.width());
         state.update_window_title();
         fltk::app::flush();
         lw.wind.redraw();
