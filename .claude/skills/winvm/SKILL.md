@@ -115,7 +115,8 @@ and QEMU command line a start would use, without starting anything.
 - the base counts as ready only after a **verification boot**: a throwaway
   overlay on the new base must answer `ssh … ver` within 15 min, with C:
   fully decrypted and `PreventDeviceEncryption` set, no copy of the
-  password in Setup's folders (`findstr`), the test account logging on
+  password in Setup's folders, the temp folder or the profile
+  (`password_scan`), the test account logging on
   with its password and not with an empty one (`LogonUser`, the script
   on stdin), and its console session active. Otherwise
   `build-base` fails, and nothing is marked ready. The install itself is
@@ -143,8 +144,15 @@ logs them in `Panther\UnattendGC\setupact.log`, and writes that log again
 at shutdown, after any script could delete it). Setup's copies of the
 unattend file in `C:\Windows\Panther` hold the autologon password, and
 `winvm-setup.ps1` deletes them (and a registry `DefaultPassword`, if any). Autologon reads the password from an LSA
-secret. The verification boot checks with `findstr` that the password is
-in no file under Panther, Sysprep, Setup or debug.
+secret. The verification boot's `password_scan` (`winvm-scan.ps1`, sent
+on stdin with the password and a fresh canary) reads every file under
+Panther, Sysprep, Setup, debug, `C:\Windows\Temp` and the test user's
+profile as bytes, shared-read so open logs are read too, and looks for
+the password in ASCII/UTF-8 and UTF-16LE. The canary, which it writes
+into the temp folder, must be the only hit: a scan that reads nothing
+fails. It lists the files it could not read (loaded registry hives,
+lock files). `findstr` was dropped: given several folders it stopped
+early without an error, and it skips UTF-16 files.
 
 **The host key is pinned.** The verification boot records the guest's
 SSH host key in `$WINVM_HOME/base/known_hosts`, under the alias `winvm`.

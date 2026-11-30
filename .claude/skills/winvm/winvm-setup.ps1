@@ -75,7 +75,7 @@ if ($bde -notmatch 'Fully Decrypted') {
 # file (Panther\unattend.xml, unattend-original.xml), and its UnattendGC log
 # records the specialize commands, password included. Autologon reads the
 # password from an LSA secret, so a registry DefaultPassword is not needed
-# either; build-base checks with findstr that the password is gone.
+# either; build-base's verification scans for the password (winvm-scan.ps1).
 Remove-Item -Force -ErrorAction SilentlyContinue 'C:\Windows\Panther\unattend*.xml'
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'C:\Windows\Panther\UnattendGC'
 Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' `

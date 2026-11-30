@@ -431,5 +431,46 @@ Selftest: all lines ok; each mutation fails only its own barrier
 (`display` 4 lines, `fwd` 2, `disk` 1, `env` 1, `net` 2, `setsid` 1), and
 nothing is left running afterwards.
 
-- **build11** (from the commit with all of the above): {{build11 result}}
+- **build11**, from b90e0c1: "base ready" in 15 min (no network, so no
+  updates to fetch), "password check: password=True empty=False/1326",
+  base sha256 `d0591a72…5945e95`, 14 GB. ferrispad-90 approved the code at
+  b90e0c1 and accepted C4.
+
+### After build11: the password scan was blind (2026-11-30)
+
+ferrispad-90's later notes asked for the selftest's cleanup test to run
+in a subshell (its `trap '' TERM INT HUP` leaked into the signal tests),
+a `-KILL` fallback, and the password on stdin rather than in the host's
+`ssh` argv. While checking the stdin form on a throwaway run of build11's
+base, a positive control (the password planted in `C:\Windows\Temp`)
+was **not** found. Step by step on that run: `findstr /g:/` reads stdin
+fine, and finds a canary with `C:\Windows\Temp\*` alone, but given the
+whole list of folders it found nothing and exited 1, as on a clean disk.
+It also skips UTF-16 files ("is in Unicode format"). So build11's
+"clean" scan proved nothing (the base is still fine: see below).
+
+Fix: `password_scan` sends `winvm-scan.ps1` on stdin, after two lines
+that set the password and a fresh random canary. The script writes the
+canary into `C:\Windows\Temp`, reads every file under Panther, Sysprep,
+Setup, debug, `C:\Windows\Temp` and the test user's profile as bytes
+(shared read, so logs held open for writing are read too), and looks for
+both strings in ASCII/UTF-8 and UTF-16LE. The canary's file must be the
+only hit; files it cannot read are listed. Replayed on build11's base
+(harness `T0140.saved/scan-check*.sh`, output `scan-check*.out`):
+
+- clean: green, `hit C:\Windows\Temp\winvm-canary.txt`, `scan
+  files=597 skipped=36`; the skipped files are loaded registry hives
+  (`NTUSER.DAT`, `UsrClass.dat`, app `settings.dat`), `LOCK` files, the
+  WebCache database, cookies and app aliases: files open exclusively,
+  where the setup password never goes (autologon keeps it as an LSA
+  secret, in the SECURITY hive);
+- the password planted as UTF-16 in `Documents\planted.txt`: red, with
+  that file among the hits;
+- the canary's write blocked (a folder in its place): red, no hit.
+
+The verification also logs the guest setup's account and MSI lines.
+`winvm.sh` runs `main` only when executed, so a harness can source it.
+The base must come from the code that verified it, so it is rebuilt.
+
+- **build12** (from the commit with the scan): {{build12 result}}
 

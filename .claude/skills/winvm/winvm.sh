@@ -346,6 +346,25 @@ cmd_get() {
 # build-base
 # ---------------------------------------------------------------------------
 
+# password_scan PORT PASSWORD: run winvm-scan.ps1 in the guest, with the
+# password and a fresh canary (random, not a secret) on stdin before it,
+# so neither is in an argv on the host (other local users could read it
+# with ps). The canary's file must be the only hit: a scan that finds
+# nothing at all proves nothing. Like password_check, it runs only in the
+# verification boot (script block logging may record the script).
+# Prints the hits, the skipped files and the counts.
+password_scan() {
+  local port=$1 password=$2 canary out hits
+  canary="winvm-canary-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  out=$( { printf "\$password = '%s'\r\n\$canary = '%s'\r\n" "$password" "$canary"; cat "$HERE/winvm-scan.ps1"; } \
+      | env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+        'powershell -NoProfile -NonInteractive -Command "Invoke-Expression ([Console]::In.ReadToEnd())"' 2>&1 \
+      | tr -d '\r' | grep -E '^(hit|skip|scan) ' || true)
+  echo "$out"
+  hits=$(grep '^hit ' <<< "$out" || true)
+  [[ $out == *$'\n'"scan files="* || $out == "scan files="* ]] && [[ $hits == 'hit C:\Windows\Temp\winvm-canary.txt' ]]
+}
+
 # password_check PORT PASSWORD: the test account must log on with its
 # password, and not with an empty one. LogonUser answers 1326 (wrong
 # password) for an account that has a password, and 1327 (blank password
@@ -510,19 +529,16 @@ cmd_build_base() {
     die "the installed base encrypts its disk (${bde:-no BitLocker status}; ${prevent:-PreventDeviceEncryption unset}; not marked ready)"
   fi
   # No plaintext secret in the base: Setup's copies of the unattend file
-  # and its logs held the password; winvm-setup.ps1 removes them. The scan
-  # covers Setup's folders, Windows' temp folder and the test user's
-  # profile (the setup and MSI logs). It runs before password_check, so it
-  # does not look at what that check leaves. findstr exits 1 when it finds
-  # nothing.
-  local found=0 hits
-  hits=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" "$GUEST_USER@127.0.0.1" -- \
-      "findstr /s /m /c:$password C:\\Windows\\Panther\\* C:\\Windows\\System32\\Sysprep\\* C:\\Windows\\Setup\\* C:\\Windows\\debug\\* C:\\Windows\\Temp\\* C:\\Users\\$GUEST_USER\\* 2>nul" \
-      2>&1) || found=$?
-  if (( found != 1 )); then
+  # and its logs held the password; winvm-setup.ps1 removes them.
+  # password_scan reads Setup's folders, Windows' temp folder and the test
+  # user's profile. It runs before password_check, so it does not look at
+  # what that check leaves.
+  local scan
+  if ! scan=$(password_scan "$vport" "$password"); then
     stop_group "$vdir"
-    die "the installed base still holds the password (findstr: $found; not marked ready): $(tr -d '\r' <<< "$hits" | tr '\n' ' ')"
+    die "the password scan did not come out clean (only the canary may hit; not marked ready): ${scan//$'\n'/; }"
   fi
+  log "password scan: ${scan//$'\n'/; }"
   # The account's password is set: never an administrator without one.
   local pw
   if ! pw=$(password_check "$vport" "$password"); then
@@ -530,6 +546,13 @@ cmd_build_base() {
     die "the test account's password is not what build-base set (${pw:-no answer}; not marked ready)"
   fi
   log "password check: $pw"
+  # For the record: what the guest's setup said (the account script's log
+  # is copied into it) and how the OpenSSH MSI ended.
+  local line
+  while IFS= read -r line; do log "guest: $line"; done < <(
+    env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" "$GUEST_USER@127.0.0.1" -- \
+      "type C:\\Users\\$GUEST_USER\\winvm-setup.log & type C:\\Users\\$GUEST_USER\\winvm-openssh-msi.log" 2>/dev/null \
+      | tr -d '\r' | grep -E 'account|password set|groups:|winvm-setup:|sshd:|BitLocker|Installation success or error status' || true)
   # The desktop session: autologon (from an LSA secret, not the registry)
   # must bring the test user's console session up, for GUI tests.
   local session="" _
@@ -745,7 +768,9 @@ cmd_selftest() {
     [[ ! -e $RUN ]] && echo down
     : > "$BASE/base.qcow2"; : > "$WINVM_HOME/build/unattend.iso"
     : > "$WINVM_HOME/build/verify/overlay.qcow2"; : > "$WINVM_HOME/build/verify-stuck.ppm"
-    build_cleanup 1 >/dev/null 2>&1
+    # In a subshell: its trap '' TERM INT HUP must not reach the signal
+    # tests below.
+    ( build_cleanup 1 ) >/dev/null 2>&1
     [[ ! -e $BASE && ! -e $WINVM_HOME/build && -f $WINVM_HOME/failed-build.ppm ]] && echo failed
     mkdir -p "$BASE/tpm"; : > "$BASE/base.qcow2"; chmod 444 "$BASE/base.qcow2"; chmod a-w "$BASE/tpm"
     remove_tree "$BASE" >/dev/null 2>&1
@@ -763,7 +788,7 @@ cmd_selftest() {
     ( up_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
       sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
     [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo upsignal
-    [[ -s $t/upg ]] && { kill -- "-$(cat "$t/upg")" || kill "$(cat "$t/upg")"; } 2>/dev/null
+    [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
     true
   )
   chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
@@ -800,4 +825,5 @@ main() {
   esac
 }
 
-main "$@"
+# Run only when executed; sourcing it (a test harness) defines the functions.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"
