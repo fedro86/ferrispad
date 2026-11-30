@@ -281,3 +281,38 @@ built: `pkgsCross.mingwW64.buildPackages.{rustc,cargo}` and
 `pkgsCross.mingwW64.stdenv.cc`, with `-L native=<pkgsCross.mingwW64.windows.pthreads>/lib`
 for `libpthread.a`. A small test crate (`winvm-hello`, outside the repo)
 cross-builds this way.
+
+## Review fixes (ferrispad-90 on 428f703)
+
+1. **Network.** A run (`up`, and the verification boot) gets
+   `-netdev user,…,restrict=on`: the guest reaches nothing outward, not
+   the internet, the LAN or the host's services through 10.0.2.2. The SSH
+   forward still comes in. The build keeps outbound access, for the
+   OpenSSH download. Selftest: "up: restrict=on", "build: outbound
+   network", seam `WINVM_SELFTEST_MUTATE=net`. SKILL.md says what each mode
+   reaches; run inputs are downloaded on the host and `put` in.
+2. **setsid, tested by behaviour.** The old check grepped text that also
+   appeared in `cmd_print` and in the check itself. Now one `launcher`
+   builds `LAUNCH=(env -i … setsid)`, `start_vm` uses it, and the selftest
+   starts `sleep 30` through it and requires its pgid to equal its pid.
+   With `WINVM_SELFTEST_MUTATE=setsid`: "FAIL start: the launcher's child
+   is in group 1552598, not its own (1552799)".
+3. **Host key pinned.** The verification boot `ssh-keyscan`s the guest's
+   ed25519 key into `$BASE/known_hosts` under the alias `winvm`. Runs use
+   `HostKeyAlias=winvm`, `UserKnownHostsFile=$BASE/known_hosts` and
+   `StrictHostKeyChecking=yes`; `up` refuses a base without it. Selftest
+   line "ssh: the host key is pinned".
+4. **Hygiene.**
+   - The previous base had no registry `DefaultPassword`: autologon reads
+     an LSA secret. The password was in plaintext in
+     `Panther\unattend.xml`, `Panther\unattend-original.xml` and
+     `Panther\UnattendGC\setupact.log` (found with `findstr`).
+     `winvm-setup.ps1` deletes them, and `DefaultPassword` if present.
+   - The verification boot runs `findstr` for the password over Panther,
+     Sysprep, Setup and debug (it must find nothing), and requires an
+     active `winvm` console session (GUI tests need it, T0141).
+   - `WINVM_EDITION` must match `^[A-Za-z0-9 ._-]+$`.
+   - `remove_tree` refuses a symlink (selftest line).
+
+Every mutation (`display`, `fwd`, `disk`, `env`, `net`, `setsid`) fails
+exactly its own barrier. The base is rebuilt with these changes.

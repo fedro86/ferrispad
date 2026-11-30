@@ -59,19 +59,27 @@ QEMU start goes through one function, which `--selftest` checks:
 2. **No desktop in the environment.** QEMU and swtpm start under `env -i`,
    with no `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or session bus,
    and a private, empty `XDG_RUNTIME_DIR`.
-3. **One process group.** swtpm and QEMU start under `setsid`. `down`
-   kills the group and fails if anything of it is left.
-4. **One way in.** User-mode networking with a single forward,
-   `127.0.0.1:<port>` to the guest's SSH. There are no shared folders. The
-   guest can reach the internet outward (NAT); nothing outside the host
-   can reach it.
+3. **One process group.** swtpm and QEMU start through one launcher,
+   the cleared environment then `setsid`. `down` kills the group and fails
+   if anything of it is left. The self-test starts a `sleep` through the
+   same launcher and checks that it leads a group of its own.
+4. **One way in, nothing out.** User-mode networking with a single
+   forward, `127.0.0.1:<port>` to the guest's SSH, and no shared folders.
+   What the guest can reach depends on the mode:
+   - **a run** (`up`, and build-base's verification boot) has
+     `restrict=on`: the guest reaches nothing, not the internet, the LAN,
+     or the host's own services through 10.0.2.2. Only the SSH forward
+     comes in. Anything a run needs from outside (Git for Windows, a CI
+     artifact) is downloaded on the host and `put` in;
+   - **the build** reaches out through NAT, for the OpenSSH download from
+     Windows Update. Nothing outside the host can reach it.
 5. **A clean machine every time.** A run boots a qcow2 overlay on the
    base, and `down` deletes it. The base is read-only once built.
    `verify-base` checks it against its sha256.
 
 `--selftest` exits 0 with every barrier "ok". Its test seam
-`WINVM_SELFTEST_MUTATE=display|fwd|disk|env` removes one barrier, and the
-self-test must then fail. `print-cmd build|up` prints the exact environment
+`WINVM_SELFTEST_MUTATE=display|fwd|disk|env|net|setsid` removes one barrier,
+and the self-test must then fail. `print-cmd build|up` prints the exact environment
 and QEMU command line a start would use, without starting anything.
 
 ## The base image
@@ -82,7 +90,8 @@ and QEMU command line a start would use, without starting anything.
 - the firmware is OVMF with Secure Boot and Microsoft's keys
   (`OVMF_VARS.ms.fd`), with a TPM 2.0 from swtpm;
 - the edition is picked by name (`WINVM_EDITION`, default "Windows 11
-  Pro"). **No product key**: Windows stays unactivated;
+  Pro"; letters, digits, spaces and `. _ -` only, since it goes into the
+  unattend file). **No product key**: Windows stays unactivated;
 - there is one local administrator, `winvm`, with a random password in
   `$WINVM_HOME/base/password` (mode 0600). It is created in the
   `specialize` pass as SYSTEM, with `net user` and `net localgroup`: on
@@ -115,7 +124,23 @@ and QEMU command line a start would use, without starting anything.
   not even Microsoft's generic installation keys.
 
 The unattend CD holds the password, so it is deleted after the build.
-The account exists only in this throwaway VM.
+The account exists only in this throwaway VM. **No plaintext secret stays
+in the base**: Setup keeps copies of the unattend file in
+`C:\Windows\Panther` and logs the `specialize` commands in
+`Panther\UnattendGC`, and `winvm-setup.ps1` deletes them (and a registry
+`DefaultPassword`, if any). Autologon reads the password from an LSA
+secret. The verification boot checks with `findstr` that the password is
+in no file under Panther, Sysprep, Setup or debug.
+
+**The host key is pinned.** The verification boot records the guest's
+SSH host key in `$WINVM_HOME/base/known_hosts`, under the alias `winvm`.
+Every later connection checks it (`StrictHostKeyChecking=yes`), so another
+process listening on the forwarded port, after a crash say, is refused. A
+rebuild replaces it.
+
+**The desktop session.** Autologon logs `winvm` on at the console at every
+boot; the verification boot checks that the session is active. GUI tests
+need it.
 
 **Nothing is left behind.** `down` deletes the run's overlay, and
 `build-base --force` deletes the old base before it starts. A build that

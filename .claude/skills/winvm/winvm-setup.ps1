@@ -55,6 +55,17 @@ if ($bde -notmatch 'Fully Decrypted') {
     throw "BitLocker is encrypting C: ($bde): device encryption was not prevented"
 }
 
+# No plaintext secret stays in the base. Setup keeps copies of the unattend
+# file (Panther\unattend.xml, unattend-original.xml), and its UnattendGC log
+# records the specialize commands, password included. Autologon reads the
+# password from an LSA secret, so a registry DefaultPassword is not needed
+# either; build-base checks with findstr that the password is gone.
+Remove-Item -Force -ErrorAction SilentlyContinue 'C:\Windows\Panther\unattend*.xml'
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'C:\Windows\Panther\UnattendGC'
+Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' `
+    -Name DefaultPassword -ErrorAction SilentlyContinue
+Write-Output 'winvm-setup: removed the unattend copies and their log'
+
 Write-Output 'winvm-setup: done, shutting down'
 Stop-Transcript
 shutdown.exe /s /t 5 /f
