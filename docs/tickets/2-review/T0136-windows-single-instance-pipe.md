@@ -157,6 +157,20 @@ current user can reach.
   and from git's editor launch the same as from Explorer. No console
   window flashed in the shots, and nothing stays attached. The Run dialog
   (Win+R) was not in the probe: the recipe's step 4 checks it.
+  **Two cases that follow from the rule** (ferrispad-90's review of
+  f7a26c9):
+  - a file association that goes through a console launcher (a `.bat` or
+    `.cmd` wrapper, a package manager's console shim) makes even an
+    Explorer double-click open a window of its own: the launcher's
+    console is the parent's;
+  - FerrisPad's own terminal panel (ConPTY) is a console, so
+    `FerrisPad x.txt` typed there opens a new window, as it does on
+    Linux from a pty.
+  The check swaps the process-global standard handles for a moment, so it
+  runs before any thread starts. A Ctrl+C in the parent's console during
+  those few calls would reach FerrisPad too; `SetConsoleCtrlHandler(NULL,
+  TRUE)` is not used against it, because child processes (the terminal
+  panel's shells) would inherit it and lose their Ctrl+C.
 
 ### ferrispad-90's notes (approved at a2b7909)
 

@@ -201,6 +201,16 @@ fn open_pipe(endpoint: &Endpoint) -> io::Result<File> {
 /// (`ERROR_INVALID_HANDLE`: Explorer, a shortcut) lets the launch
 /// forward. "Already attached" (`ERROR_ACCESS_DENIED`), a parent that is
 /// gone, or any other error keep a window of its own.
+///
+/// It swaps the process-global standard handles for a moment, so it must
+/// run before any thread starts: it does, from `single_instance_forward`
+/// at the top of `main` (`--mcp-server` exits before that).
+///
+/// While attached, a Ctrl+C in the parent's console would reach this
+/// process too. That window is a few calls long, and it is left so:
+/// `SetConsoleCtrlHandler(NULL, TRUE)` would be inherited by child
+/// processes, the terminal panel's shells among them, and break their
+/// Ctrl+C.
 pub fn launched_from_console() -> bool {
     use windows::Win32::Foundation::{ERROR_INVALID_HANDLE, HANDLE};
     use windows::Win32::System::Console::{
