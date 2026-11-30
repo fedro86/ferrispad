@@ -38,12 +38,13 @@ edges come from the same rasterizer on every platform.
 
 ## In scope
 
-- `draw_rounded_rect` → FLTK's `draw::draw_rounded_rectf` (already used by
-  the start page, `src/ui/start_page.rs`), or one complex polygon with arc
-  vertices if `draw_rounded_rectf` turns out not to be exact.
-- `draw_rounded_top_rect` (tab bodies, collapsed group chips) the same way,
-  for example a rounded rect clipped to its top part. Every caller keeps its
-  current size, radius and colours.
+- `draw_rounded_rect` and `draw_rounded_top_rect` (tab bodies, collapsed
+  group chips, group pills, the close mark's hover square, the scroll
+  arrows): no part of a shape outside its own box, every caller with its
+  current size, radius and colours. As first written, by one FLTK primitive
+  per shape (`draw::draw_rounded_rectf`, or one polygon with arc vertices);
+  as built, by a clip on the shape's box (see *As built*: both one-primitive
+  routes change the look).
 - The tab bar's other `draw_pie` calls (the dots, around lines 1511, 1574,
   1639, 1648): check each one in the shots. A lone full circle is one
   primitive already and stays, unless it shows the same defect.
@@ -102,7 +103,13 @@ from the VSCode Flatpak terminal, wrap each in
 - [x] The red pixel check is saved and named in this ticket.
 - [x] `scripts/gates.sh` green.
 
-## What was done
+## As built
+
+**The decision.** A clip, not one primitive per shape: the orchestrator
+accepted the change of means on 2026-11-30. The ticket's goal is no stray
+pixels with the look unchanged, and one primitive changes the look (soft
+straight edges on Linux, a radius of 5 drawn as 4); see below.
+
 
 **The cause, from FLTK's source** (fltk-sys 1.5.24):
 
@@ -136,7 +143,8 @@ routes were checked and dropped:
   turn soft and the shapes look one pixel narrower, a visible change. It
   also turns a radius of 5 into 4 and 7 into 8 (`_rbox`), and the chip's
   radius at size 13 is 5. Saved as `T0153.saved/exp-rectf-light-compare.png`
-  and `exp-rectf-zoom.png`.
+  and `exp-rectf-zoom.png` (master on top, `draw_rounded_rectf` below; the
+  page carries it), with the experiment's diff as `exp-rectf.diff`.
 - One complex polygon with arc vertices meets the same wall on Windows:
   the GDI+ driver keeps polygon vertices as integer `POINT`s, so an edge
   can only fall on a pixel centre, never between two pixels, and a
@@ -197,5 +205,8 @@ their box, as Cairo's do, so the clip should change nothing there.
 
 - Origin: the user's screenshots in winvm's viewer while checking #276,
   2026-11-30.
-- macOS (Quartz) also anti-aliases pies; not checked on a Mac (see
-  Verification).
+- macOS: not checked on a Mac. Quartz anti-aliases pies too, but its
+  `Fl_Quartz_Graphics_Driver::pie` centres the arc on `x + w/2 - 0.5` with
+  radius `w/2`, the same pixels as its `rectf` (`x - 0.5`, width `w`), and it
+  does not go through `Fl_Scalable_Graphics_Driver::pie`. So nothing should
+  stick out there, and the clip should change nothing.

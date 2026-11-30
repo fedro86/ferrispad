@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0153</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +527 / −17</span>
+    <span class="chip"><strong>5</strong> files · +538 / −17</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/309">PR #309 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/308">issue #308</a></span>
@@ -111,8 +111,10 @@
       <td>The Linux scenario for <code>compare.sh</code>; the pixel check skips the lone circles.</td></tr>
     <tr><td><code class="sha">5e957fd</code></td>
       <td>Docs only: the ticket in <code>2-review/</code>, with the Windows and Linux results.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">f3a2fc5</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket's <em>As built</em> section, with the orchestrator's decision on the clip; this page updated.</td></tr>
   </table>
   </div>
 </section>
@@ -123,7 +125,7 @@
     <div><strong>Before</strong> · on Windows, 59 pixels of the bar (71 at text size 20) lay just outside the straight edges of its pill, chip and tabs, in a pale blend of the shape's colour and the bar's.</div>
     <div><strong>After</strong> · 0, in light and dark, at text size 13 and 20. On Linux the bar is pixel for pixel what it was.</div>
   </div>
-  <p>The orchestrator asked for one drawing primitive per shape (FLTK's <code>draw_rounded_rectf</code>, or one polygon with arcs). Both were checked and both change the look, so the shapes keep their rectangles and quarter pies, now inside a clip on the shape's own box. Whether that is acceptable is the reviewer's and the user's call (see the box below).</p>
+  <p>The orchestrator asked for one drawing primitive per shape (FLTK's <code>draw_rounded_rectf</code>, or one polygon with arcs). Both were checked and both change the look, so the shapes keep their rectangles and quarter pies, now inside a clip on the shape's own box. The orchestrator accepted that change of means: the ticket's goal is no stray pixels with the look unchanged.</p>
   <ul>
     <li><strong>The cause:</strong> on Windows a pie goes through <code>Fl_Scalable_Graphics_Driver::pie</code>, which draws it on <code>x - 1, y - 1, w + 1, h + 1</code>; GDI+ fills that anti-aliased, with pixel centres on whole coordinates. Each quarter circle reached half a pixel past the edge.</li>
     <li><strong>Linux and macOS:</strong> Cairo and Quartz draw a pie on exactly the pixels a rectangle of the same box fills, so there was nothing to clip. Linux is checked below; macOS is not (no Mac at hand).</li>
@@ -145,7 +147,7 @@
     <figcaption>Linux (Xvfb, Cairo), light, size 13, 6x: master (top) and a throwaway build with <code>draw_rounded_rectf</code> (bottom). Look at the pill's and the tabs' straight edges: soft below. Not on the branch.</figcaption>
   </figure>
   <div class="why"><strong>Why a clip.</strong> Whatever convention a platform's pie follows, nothing of a shape can reach past its own box, and inside the box every pixel is drawn as before. On Linux the result is pixel-identical; on Windows only the stray pixels change: in the bar, the pixels that differ between the master and branch shots are exactly master's stray ones, and none lies inside a shape.</div>
-  <div class="followup"><strong class="tag">For the reviewer and the user.</strong> This is not the "one primitive per shape" the ticket first proposed: the orchestrator's choice, overturned here on the evidence above. If one primitive is still wanted, the look on Linux changes (soft edges), and that needs the user's OK. Also found on the way: winvm's <code>move</code>, as a run's first pointer command, blocks on QMP (its pipeline holds the one QMP connection while it reads the screen size). The scenario clicks in the editor instead; reported to the orchestrator, not fixed here.</div>
+  <div class="followup"><strong class="tag">Decided by the orchestrator.</strong> This is not the "one primitive per shape" the ticket first proposed. The orchestrator accepted the clip on the evidence above, since one primitive would change the look (soft edges on Linux, a radius of 5 drawn as 4); the ticket's <em>As built</em> section records it. Also found on the way: winvm's <code>move</code>, as a run's first pointer command, blocks on QMP (its pipeline holds the one QMP connection while it reads the screen size). The scenario clicks in the editor instead; the orchestrator opened T0155 for it.</div>
   <h3>How to test T0153</h3>
   <p>The Windows steps run on the host, where <code>/dev/kvm</code> is; from the VSCode Flatpak terminal, wrap each in <code>flatpak-spawn --host bash -lc '…'</code>. <code>W=.claude/skills/winvm/winvm.sh</code>.</p>
   <ol class="steps">
@@ -187,7 +189,7 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>macOS:</strong> not checked; from FLTK's source the pies already fit, so the clip should change nothing there.</li>
-    <li><strong>winvm's <code>move</code>:</strong> the QMP block above, for a later ticket if the orchestrator wants one.</li>
+    <li><strong>winvm's <code>move</code>:</strong> the QMP block above, ticket T0155.</li>
   </ul>
 </section>
 
