@@ -49,6 +49,14 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::min_window_editor_size_fits_the_bars,
     ),
     (
+        "startup_keeps_the_saved_size",
+        main_window::startup_keeps_the_saved_size,
+    ),
+    (
+        "startup_does_not_creep_launch_after_launch",
+        main_window::startup_does_not_creep_launch_after_launch,
+    ),
+    (
         "min_window_fits_the_menu_bar",
         main_window::min_window_fits_the_menu_bar,
     ),

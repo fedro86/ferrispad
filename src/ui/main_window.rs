@@ -500,6 +500,11 @@ pub fn build_main_window(
 
     flex.end();
     wind.resizable(&flex);
+    // Lay the window out at its rect now (T0150). Flex sizes its children
+    // only on a resize, and until then the editor and the start page are
+    // 0 px: the first minimum-size reading took the whole window for the
+    // chrome around them, and grew the window past its saved size.
+    flex.layout();
 
     MainWidgets {
         wind,
@@ -702,6 +707,104 @@ pub mod main_thread_checks {
             "the window grew to {}x{}, past the {work_w}x{work_h} work area",
             w.wind.w(),
             w.wind.h()
+        );
+    }
+
+    /// One launch as `main` runs it, up to the first loop turn's minimum
+    /// sizes (T0150): build the window at `rect`, show it, then what
+    /// `sync_start_page` does with no tab open yet, then what
+    /// `sync_min_window_size` does once a tab shows the editor. Returns the
+    /// window's size afterwards, the one the close would save.
+    fn launch_at(rect: ScreenRect) -> (i32, i32) {
+        use crate::app::AppSettings;
+        use crate::app::services::shortcut_registry::ShortcutRegistry;
+        use crate::ui::menu::{build_menu, menu_bar_min_width};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        drop(top_level);
+        build_menu(
+            &mut w.menu,
+            &sender,
+            &AppSettings::default(),
+            false,
+            true,
+            &ShortcutRegistry::from_settings(&Default::default()),
+        );
+        w.wind.end();
+        w.wind.show();
+        let menu_w = menu_bar_min_width(&w.menu);
+        let mut editor = w.editor_container.editor().clone();
+        let p = w
+            .editor_col
+            .clone()
+            .unwrap_or_else(|| w.content_row.clone());
+
+        // No tab yet: the start page, as `sync_start_page` shows it.
+        editor.hide();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.hide();
+        }
+        w.start_page.show(sender, (43, 48, 59), "default", &[]);
+        p.layout();
+        w.start_page.enforce_min_window_size(menu_w);
+
+        // A tab opens: the editor, then the loop turn's minimum.
+        w.start_page.hide();
+        editor.show();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.show();
+        }
+        p.layout();
+        let min = editor_min_size(&w.wind, &editor, w.tab_bar.as_ref(), 16, menu_w);
+        let mut applied = None;
+        apply_min_size(&mut w.wind, &mut applied, min);
+        let size = (w.wind.w(), w.wind.h());
+        w.wind.hide();
+        size
+    }
+
+    /// T0150: the window opens at its saved size. The saved size is below
+    /// the screen (the gates' Xvfb is 640x480) and above every minimum, so
+    /// nothing has a reason to grow it. Width and height are checked apart.
+    pub fn startup_keeps_the_saved_size() {
+        let screen = fltk::app::screen_num(0, 0);
+        let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+        let saved = ScreenRect::new(0, 0, 600.min(work_w - 20), 460.min(work_h - 10));
+        let (w, h) = launch_at(saved);
+        let mut failures = Vec::new();
+        if w != saved.w {
+            failures.push(format!(
+                "width: saved {} px on a {work_w} px screen, opened at {w} px",
+                saved.w
+            ));
+        }
+        if h != saved.h {
+            failures.push(format!(
+                "height: saved {} px on a {work_h} px screen, opened at {h} px",
+                saved.h
+            ));
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0150: launch after launch, the window keeps the size the last one
+    /// saved. From a saved size below the minimums it grows once, to them,
+    /// and then stays: it never creeps wider at every launch.
+    pub fn startup_does_not_creep_launch_after_launch() {
+        let first = launch_at(ScreenRect::new(0, 0, 300, 300));
+        let second = launch_at(ScreenRect::new(0, 0, first.0, first.1));
+        let third = launch_at(ScreenRect::new(0, 0, second.0, second.1));
+        assert!(
+            first == second && second == third,
+            "saved 300x300, then each launch from the last one's size: {}x{}, {}x{}, {}x{}",
+            first.0,
+            first.1,
+            second.0,
+            second.1,
+            third.0,
+            third.1
         );
     }
 
