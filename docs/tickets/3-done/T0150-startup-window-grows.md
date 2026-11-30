@@ -1,7 +1,7 @@
 ---
 id: T0150
 title: The window opens at its saved size, and does not grow wider at every launch
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: major
 area: ui
@@ -208,3 +208,24 @@ master (ef7d17c) | this fix (ddfc69a), light and dark alike:
 - The diff-tab cause: ferrispad-90's review of #303; the orchestrator,
   ferrispad-03, chose to fix it in this ticket (option a), as one rule
   with the startup cause.
+
+## Review
+
+ferrispad-90:
+- found the second cause, the tab-mode diff tab over a 0 px editor
+  (changes requested at 38f2089);
+- found the parked-diff regression with a main-thread probe (changes
+  requested at 43ae477);
+- approved at 5753123, after confirming with the same probe that a
+  parked diff tab leaves the editor's minimum, and that an active one
+  still counts the split.
+
+## User verification
+
+The user verified on 2026-11-30 ("ok 303"):
+- repeated launches keep the window's size;
+- clicking the diff tab several times leaves the height alone, and the
+  status bar stays on screen;
+- with the diff tab parked, the window can't be squeezed into
+  overlapping bars;
+- the menus stay readable at the minimum width.
