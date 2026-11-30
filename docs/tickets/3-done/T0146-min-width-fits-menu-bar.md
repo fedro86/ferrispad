@@ -1,7 +1,7 @@
 ---
 id: T0146
 title: The window's minimum width keeps every top-level menu readable
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: minor
 area: ui
@@ -154,3 +154,16 @@ it. In the app the main window is built once, at startup, as a top-level
 window. The check now builds its window inside `TopLevelScope` (T0058's
 guard for dialogs), and passes on both screens. Its failure message also
 reports the window and page width before the minimum is applied.
+
+## Review
+
+ferrispad-90 approved at 83a3bf9: the menu bar measurement, the floor in
+both minimums (editor and start page), the work-area clamp applied last,
+and the CI fix in the check (`TopLevelScope`). Its notes on caching the
+menu width and on the start page's clamp are carried by T0147.
+
+## User verification
+
+The user verified on 2026-11-30 ("ok 294"): with the window dragged as
+narrow as it goes, every top-level menu up to Help stays whole, on the
+editor and on the start page.
