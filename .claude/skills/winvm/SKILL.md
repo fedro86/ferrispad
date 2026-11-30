@@ -10,6 +10,13 @@ it can boot, use and throw away, headless, on a Linux host with KVM. It
 knows nothing about the project that uses it: copy this folder into any
 project or Claude setup as is.
 
+**`view` is for a person only. Agents never call it**, nor
+`up --view` to open one: it puts a window on the person's desktop.
+It refuses with no TTY on stdin, or with an agent marker set
+(`WINVM_AGENT`, which `scenario` exports, or Claude Code's
+`CLAUDECODE`). An agent that needs the screen uses `shot`. See *view*
+below.
+
 ## When to use it
 
 - A change touches Windows-only code (`#[cfg(windows)]`, a named pipe, a
@@ -30,6 +37,7 @@ $W put ./t.exe 'C:\t\t.exe'                # copy in (the folder is created)
 $W get 'C:\t\out.txt' ./out.txt            # copy out
 $W down                                    # stop it; the copy is deleted
 $W status | verify-base | print-cmd up
+$W view                                    # a person only: see and use the VM (below)
 ```
 
 From a sandbox without `/dev/kvm` (for example a Flatpak terminal), run them
@@ -157,6 +165,56 @@ Autologon keeps the test user's password in the guest, as an LSA secret.
 The account exists only in throwaway VMs, and the password is random per
 base image, so that is acceptable here.
 
+## view: a person sees and uses the VM
+
+`view` shows a run's screen in a window on the person's desktop, with
+mouse and keyboard, for trying a build by hand. For a person at a
+terminal only. Agents and scenarios never use it, and it refuses them:
+
+- **No TTY on stdin, refused.** This guard catches the agents: a Claude
+  Code command has no TTY, and `flatpak-spawn --host` passes none
+  through either.
+- **An agent marker, refused.** `WINVM_AGENT` is exported by `scenario`
+  for everything its scenario starts, and any automation may set it.
+  `CLAUDECODE` is set by Claude Code in the commands it runs.
+  `flatpak-spawn --host` drops both, so the TTY test stays the main guard.
+- **No desktop in the shell, refused.** Without `DISPLAY` or
+  `WAYLAND_DISPLAY` there is nowhere to show the window.
+
+```bash
+$W view          # with no run up: boots one with a display (up --view), then opens the viewer
+$W up --view     # boot with the display, but open nothing yet
+$W down          # also closes the viewer
+```
+
+- **The display.** QEMU can't add a display to a running VM:
+  `display-update` answers "Can not find vnc display" (QEMU 11.1). So
+  the run must start with one: `view` boots it with `up --view`. A run
+  started with plain `up` has none. `view` then says so: `down`, then
+  `view`.
+- **The VNC server.** `up --view` adds one, `-vnc
+  unix:$RUN/vnc.sock`, and nothing else. It listens on a Unix socket
+  (mode 0600) in the run's 0700 folder, **never on TCP**, not even
+  127.0.0.1. `-display none` stays.
+- **Who can connect.** Only the person's own user can reach the
+  socket, and that user can already drive the screen through
+  `qmp.sock`.
+- **The viewer** is TigerVNC's `vncviewer`, from `nix shell
+  nixpkgs#tigervnc` (`WINVM_NIX_FLAGS` applies). It takes a Unix socket
+  path as its server. `remote-viewer` and `gvncviewer` take only
+  `host:port` for VNC.
+- **The viewer's options.** `-RemoteResize=0` keeps the guest's
+  resolution, which shots and scenarios rely on.
+  `-ReconnectOnError=0 -AlertOnFatalError=0` let it end quietly when the
+  VM goes down.
+- **In the viewer.** F8 opens TigerVNC's menu, for example to send
+  Ctrl+Alt+Del. TigerVNC keeps its connection history in
+  `~/.config/tigervnc/`.
+- **Without nix,** `view` prints the `vncviewer` command to run.
+- **Closing.** Closing the viewer leaves the VM running. `down` closes
+  the viewer, the process whose command line names this run's socket,
+  then stops the run as always.
+
 ## The barriers: nothing reaches the host's desktop
 
 A Wine run once opened a dialog on a user's real desktop through Wine's
@@ -165,7 +223,11 @@ QEMU start goes through one function, which `--selftest` checks:
 
 1. **No display.** `-nodefaults -display none -monitor none -serial none`;
    no VNC, SPICE, GTK or SDL. The guest's screen exists only inside QEMU,
-   reachable through QMP on a Unix socket in the run's own folder.
+   reachable through QMP on a Unix socket in the run's own folder. The
+   one exception is `up --view`, for `view`. It adds a VNC server on a
+   Unix socket in that folder, never on TCP. The self-test checks that
+   `build` and `up` name no display, that `view` adds exactly that one,
+   and that a scenario boots plain `up`.
 2. **No desktop in the environment.** QEMU and swtpm start under `env -i`,
    with no `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or session bus,
    and a private, empty `XDG_RUNTIME_DIR`.
@@ -191,7 +253,9 @@ QEMU start goes through one function, which `--selftest` checks:
 
 `--selftest` exits 0 with every barrier "ok". Its test seam
 `WINVM_SELFTEST_MUTATE=display|fwd|disk|env|net|setsid` removes one barrier,
-and the self-test must then fail. `print-cmd build|up` prints the exact environment
+and the self-test must then fail. The `view` guards have no seam, since a
+seam would be a way around them. Ticket T0152 lists the edits to a copy
+of `winvm.sh` that turn each of their lines red. `print-cmd build|up|view` prints the exact environment
 and QEMU command line a start would use, without starting anything.
 
 ## The base image
