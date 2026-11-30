@@ -22,9 +22,9 @@ setting to choose the size (2026-11-30).
 ## In scope
 
 - **A setting** "Tab Bar Text Size" in File → Settings… (near the editor
-  font size), stored as `tab_font_size`. Range 10–20 for now (proposed,
-  see Notes), using T0145's ranged number field. An older `settings.json` without it reads as the new
-  default. It applies when Settings is saved, with no restart.
+  font size), stored as `tab_font_size`. Range 10–20 (the user's
+  decision, see Notes), using T0145's ranged number field. An older
+  `settings.json` without it reads as the new default. It applies when Settings is saved, with no restart.
 - **A larger default.** 13 pt for the titles (+2), with the other parts
   scaled from it. The PR's montages show 11 (today), 13 and 15 side by
   side, light and dark, so the user picks the default before review. The
@@ -151,9 +151,7 @@ nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
 - Origin: the user, 2026-11-30.
 - Depends on T0146 (the menu floor in the minimum width), because both
   change `editor_min_size`.
-- **Range 10–20, proposed, pending the user's choice.** The ticket
-  planned 9–20; the 9 pt montage was too small to read. Proposed to the
-  user by ferrispad-39 and ferrispad-03 (2026-11-30); the code uses it
-  until the user answers. {{the user's range, relayed by ferrispad-03}}
-- **Default 13, proposed, pending the user's choice** between 11, 13 and
-  15 from the montages. {{the user's default, relayed by ferrispad-03}}
+- **Decided by the user, 2026-11-30: default 13, range 10–20** (relayed
+  by ferrispad-03). The ticket planned 9–20; the 9 pt montage was too
+  small to read, so ferrispad-39 and ferrispad-03 proposed 10–20, and the
+  default from 11, 13 and 15.

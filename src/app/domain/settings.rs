@@ -501,9 +501,11 @@ pub enum FileState {
     Unreadable(String),
 }
 
-/// The tab bar's text size when the setting is absent (T0147).
+/// The tab bar's text size when the setting is absent (T0147; the user,
+/// 2026-11-30: default 13, range 10–20).
 pub const DEFAULT_TAB_FONT_SIZE: u32 = 13;
-/// The text sizes the tab bar accepts (T0147).
+/// The text sizes the tab bar accepts (T0147): below 10 the titles are too
+/// small to read.
 pub const TAB_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=20;
 
 /// Anything but a well-formed `window` object (wrong types, out-of-range
