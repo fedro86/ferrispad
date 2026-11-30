@@ -43,7 +43,7 @@ on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/win
   a nested `cmd /c` gets the quoting wrong and fails.
 - One run at a time. `up` refuses while one is up.
 - Missing tools (`qemu-system-x86_64`, `qemu-img`, `swtpm`, `xorriso`,
-  `socat`, OpenSSH) come from nixpkgs through `nix shell`, and OVMF from
+  `socat`, OpenSSH, `curl`) come from nixpkgs through `nix shell`, and OVMF from
   `nixpkgs#OVMFFull.fd`. `WINVM_NIX_FLAGS="--inputs-from ."` takes them from
   the current flake's pinned nixpkgs instead of the registry's.
 
@@ -61,18 +61,20 @@ QEMU start goes through one function, which `--selftest` checks:
    and a private, empty `XDG_RUNTIME_DIR`.
 3. **One process group.** swtpm and QEMU start through one launcher,
    the cleared environment then `setsid`. `down` kills the group and fails
-   if anything of it is left. The self-test starts a `sleep` through the
+   if anything of it is left. A failed or killed (TERM, INT, HUP) `up` or
+   `build-base` stops its group and removes its folder too. The self-test starts a `sleep` through the
    same launcher and checks that it leads a group of its own.
 4. **One way in, nothing out.** User-mode networking with a single
    forward, `127.0.0.1:<port>` to the guest's SSH, and no shared folders.
-   What the guest can reach depends on the mode:
-   - **a run** (`up`, and build-base's verification boot) has
-     `restrict=on`: the guest reaches nothing, not the internet, the LAN,
-     or the host's own services through 10.0.2.2. Only the SSH forward
-     comes in. Anything a run needs from outside (Git for Windows, a CI
-     artifact) is downloaded on the host and `put` in;
-   - **the build** reaches out through NAT, for the OpenSSH download from
-     Windows Update. Nothing outside the host can reach it.
+   Every mode (the build, its verification boot, `up`) has `restrict=on`:
+   the guest reaches nothing, not the internet, the LAN, or the host's own
+   services through 10.0.2.2. Only the SSH forward comes in. What the
+   guest needs from outside is downloaded on the host: the build puts
+   OpenSSH on the unattend CD, and a run gets the rest (Git for Windows, a
+   CI artifact) by `put`. A build with a way out met Windows Update during
+   setup: it installed an update and restarted, and the first-logon setup
+   never ran. Without a network, the build is the same every time and
+   Windows sends nothing.
 5. **A clean machine every time.** A run boots a qcow2 overlay on the
    base, and `down` deletes it. The base is read-only once built.
    `verify-base` checks it against its sha256.
@@ -96,15 +98,26 @@ and QEMU command line a start would use, without starting anything.
   `$WINVM_HOME/base/password` (mode 0600). It is created in the
   `specialize` pass as SYSTEM, with `net user` and `net localgroup`: on
   Windows 11 25H2 an oobeSystem `LocalAccount` in the Administrators group
-  came out a standard user. At first logon, `winvm-setup.ps1` installs the
-  OpenSSH server (downloaded from Windows Update through the NAT) with key
-  login only, using an ed25519 key made for this base
+  came out a standard user. Setup logs every `specialize` command line, so
+  the account starts without a password, and `winvm-account.ps1` from the
+  unattend CD sets it (ADSI `SetPassword`), reading it from a file beside
+  it. That script logs its steps, never the password, to
+  `C:\Windows\Temp\winvm-account.log`, which `winvm-setup.ps1` copies
+  into its own log. At first logon,
+  `winvm-setup.ps1` installs the OpenSSH server with key login only. The
+  server is PowerShell's Win32-OpenSSH MSI, at a version and sha256 pinned
+  in `winvm.sh` (`OPENSSH_URL`, `OPENSSH_SHA256`): `build-base` downloads
+  it on the host into `$WINVM_HOME/cache`, checks it, and puts it on the
+  CD. The key is an ed25519 key made for this base
   (`$WINVM_HOME/base/id_ed25519`). It also turns sleep off and shuts down.
   It logs to `%USERPROFILE%\winvm-setup.log`, and fails loudly when it is
   not elevated;
 - the base counts as ready only after a **verification boot**: a throwaway
   overlay on the new base must answer `ssh … ver` within 15 min, with C:
-  fully decrypted and `PreventDeviceEncryption` set. Otherwise
+  fully decrypted and `PreventDeviceEncryption` set, no copy of the
+  password in Setup's folders (`findstr`), the test account logging on
+  with its password and not with an empty one (`LogonUser`, the script
+  on stdin), and its console session active. Otherwise
   `build-base` fails, and nothing is marked ready. The install itself is
   bounded by `WINVM_BUILD_HOURS` (2 h);
 - **no BitLocker**: Windows 11 24H2 and later turn on device encryption by
@@ -125,10 +138,11 @@ and QEMU command line a start would use, without starting anything.
 
 The unattend CD holds the password, so it is deleted after the build.
 The account exists only in this throwaway VM. **No plaintext secret stays
-in the base**: Setup keeps copies of the unattend file in
-`C:\Windows\Panther` and logs the `specialize` commands in
-`Panther\UnattendGC`, and `winvm-setup.ps1` deletes them (and a registry
-`DefaultPassword`, if any). Autologon reads the password from an LSA
+in the base**: no `specialize` command line holds the password (Setup
+logs them in `Panther\UnattendGC\setupact.log`, and writes that log again
+at shutdown, after any script could delete it). Setup's copies of the
+unattend file in `C:\Windows\Panther` hold the autologon password, and
+`winvm-setup.ps1` deletes them (and a registry `DefaultPassword`, if any). Autologon reads the password from an LSA
 secret. The verification boot checks with `findstr` that the password is
 in no file under Panther, Sysprep, Setup or debug.
 
@@ -157,7 +171,7 @@ dummy files, and checks that nothing outside `$WINVM_HOME` is ever removed.
   to `WINVM_DISK` (64G). A run's overlay starts empty and holds only that
   run's writes: about 50 MB for a short run of tests;
 - `build-base`: 58 min, the unattended install (about 55 min, including
-  the OpenSSH download) plus the verification boot;
+  then with a network) plus the verification boot;
 - `up`: 27 s to SSH; `down`: under 1 s;
 - while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and `WINVM_MEM`
   (6G) of RAM. Nothing runs while it is down.

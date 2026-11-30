@@ -7,16 +7,32 @@ $ErrorActionPreference = 'Stop'
 # rest fails (C:\ is not writable without elevation).
 Start-Transcript -Path (Join-Path $env:USERPROFILE 'winvm-setup.log')
 $src = Split-Path -Parent $MyInvocation.MyCommand.Path
-
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     throw 'winvm-setup.ps1 runs unelevated: the test account is not an administrator'
 }
 
-Write-Output 'winvm-setup: elevated; installing the OpenSSH server'
+# What the specialize pass did with the account (winvm-account.ps1).
+# Setup ignores the exit code of a specialize command, and Windows may
+# sign in a sole local account that has no password: so without
+# "password set" the setup stops here, before sshd, and the build never
+# sees a ready base. (Only an elevated process reads SYSTEM's files in
+# C:\Windows\Temp: hence the elevation check first.)
+$accountLog = Get-Content -ErrorAction SilentlyContinue 'C:\Windows\Temp\winvm-account.log'
+$accountLog
+if (-not ($accountLog -match ' password set$')) {
+    throw 'winvm-account.ps1 did not set the password (C:\Windows\Temp\winvm-account.log)'
+}
+
+# OpenSSH comes from the MSI on the unattend CD: the guest has no network
+# way out (build-base downloads the MSI on the host, at a pinned checksum).
+Write-Output 'winvm-setup: elevated; installing the OpenSSH server from the CD'
 if (-not (Get-Service -Name sshd -ErrorAction SilentlyContinue)) {
-    Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+    $msi = Join-Path $src 'openssh.msi'
+    $p = Start-Process -FilePath msiexec.exe -Wait -PassThru `
+        -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', (Join-Path $env:USERPROFILE 'winvm-openssh-msi.log'))
+    if ($p.ExitCode -ne 0) { throw "msiexec openssh.msi failed: $($p.ExitCode)" }
 }
 Set-Service -Name sshd -StartupType Automatic
 Start-Service -Name sshd   # writes the host keys and sshd_config

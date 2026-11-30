@@ -36,7 +36,9 @@
 # Secure Boot; default: nixpkgs#OVMFFull.fd), WINVM_NIX_FLAGS (extra flags
 # for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs).
 # Tools missing from PATH are taken from nixpkgs with `nix shell`.
-set -euo pipefail
+# -E: the ERR trap of build-base (a diagnostic line) fires inside the
+# functions it calls too.
+set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WINVM_HOME=${WINVM_HOME:-$HOME/.local/share/winvm}
@@ -60,7 +62,7 @@ log() { echo "winvm: $*" >&2; }
 # Tools
 # ---------------------------------------------------------------------------
 
-TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan)
+TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum)
 
 # Re-run inside `nix shell` when a tool is missing (once).
 ensure_tools() {
@@ -71,7 +73,7 @@ ensure_tools() {
   command -v nix >/dev/null || die "missing tools (${missing[*]}) and no nix"
   log "taking ${missing[*]} from nixpkgs"
   exec nix shell "${NIX_FLAGS[@]}" nixpkgs#qemu_kvm nixpkgs#swtpm nixpkgs#xorriso \
-    nixpkgs#socat nixpkgs#jq nixpkgs#openssh --command env WINVM_IN_NIX=1 bash "$0" "$@"
+    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils --command env WINVM_IN_NIX=1 bash "$0" "$@"
 }
 
 # OVMF with Secure Boot and Microsoft's keys enrolled (OVMF_VARS.ms.fd).
@@ -86,6 +88,31 @@ ovmf_dir() {
   fi
 }
 
+# OpenSSH for the guest: PowerShell's Win32-OpenSSH MSI, at a pinned
+# version and checksum, downloaded on the host (the guest has no way out)
+# and kept in $WINVM_HOME/cache.
+OPENSSH_URL=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi
+OPENSSH_SHA256=788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9
+
+# openssh_msi -> the verified MSI's path on stdout
+openssh_msi() {
+  local cache=$WINVM_HOME/cache msi part
+  msi=$cache/${OPENSSH_URL##*/}
+  mkdir -p "$cache"
+  if [[ ! -f $msi ]]; then
+    log "downloading ${OPENSSH_URL##*/} (the guest's OpenSSH)"
+    part=$msi.part
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$part" "$OPENSSH_URL" \
+      || { rm -f "$part"; die "cannot download $OPENSSH_URL"; }
+    mv "$part" "$msi"
+  fi
+  if ! echo "$OPENSSH_SHA256  $msi" | sha256sum -c --status; then
+    rm -f "$msi"
+    die "${msi##*/} does not match its pinned sha256; removed it"
+  fi
+  echo "$msi"
+}
+
 # ---------------------------------------------------------------------------
 # The QEMU command line and environment (checked by --selftest)
 # ---------------------------------------------------------------------------
@@ -94,12 +121,13 @@ ovmf_dir() {
 # MODE is "build" (installs from the ISOs onto DISK) or "up".
 qemu_args() {
   local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
-  # A run's guest reaches nothing: restrict=on cuts every outbound
-  # connection (LAN, internet, the host's own services through 10.0.2.2),
-  # and the SSH forward still comes in. Only the build reaches out, for the
-  # OpenSSH download from Windows Update.
-  local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22"
-  [[ $mode == build ]] || net+=",restrict=on"
+  # The guest reaches nothing, in a build as in a run: restrict=on cuts
+  # every outbound connection (LAN, internet, the host's own services
+  # through 10.0.2.2), and the SSH forward still comes in. What the guest
+  # needs comes from the host: OpenSSH on the unattend CD, files by `put`.
+  # (A build with a way out met Windows Update in OOBE: it installed an
+  # update and restarted, and the first-logon setup never ran.)
+  local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on"
   # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
   QEMU_ARGS=(
     -name winvm
@@ -218,9 +246,23 @@ remove_tree() {
 # the build directory (the unattend CD holds the password; the verification
 # overlay can grow to tens of GB) and the base, which is not ready. With
 # WINVM_KEEP_FAILED=1 the base stays, for diagnosis.
+# From build_traps on, a failure of any kind removes what the build made,
+# and one that is not a `die` still says where it happened. A signal goes
+# through the EXIT trap too: bash skips it when killed by TERM/INT/HUP
+# (a TERM once left the build's QEMU running).
+build_traps() {
+  trap 'build_cleanup $?' EXIT
+  trap 'log "build-base stopped at line $LINENO: $BASH_COMMAND"' ERR
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
 build_cleanup() {
   local status=$1 build=$WINVM_HOME/build shot
   (( status == 0 )) && return 0
+  # A second signal must not cut the cleanup short.
+  trap '' TERM INT HUP
   ( stop_group "$build/verify" ) || true
   ( stop_group "$build" ) || true
   for shot in verify-stuck stuck progress; do
@@ -304,6 +346,31 @@ cmd_get() {
 # build-base
 # ---------------------------------------------------------------------------
 
+# password_check PORT PASSWORD: the test account must log on with its
+# password, and not with an empty one. LogonUser answers 1326 (wrong
+# password) for an account that has a password, and 1327 (blank password
+# restriction) for one that has none. The script goes in on stdin, so the
+# password is on no command line; PowerShell's script block logging may
+# still record it in the guest's event log. So it runs only in the
+# verification boot, whose overlay is thrown away, never in a run. Prints the verdict; fails unless it is
+# "password=True empty=False/1326".
+password_check() {
+  local port=$1 password=$2 out
+  out=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      powershell -NoProfile -NonInteractive -Command - 2>&1 <<EOF | tr -d '\r' | grep '^password=' || true
+\$sig = '[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool LogonUser(string u, string d, string p, int t, int v, out System.IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(System.IntPtr h);'
+\$w = Add-Type -MemberDefinition \$sig -Name Logon -Namespace Winvm -PassThru
+\$h = [IntPtr]::Zero
+\$good = \$w::LogonUser('$GUEST_USER', '.', '$password', 2, 0, [ref]\$h); if (\$good) { [void]\$w::CloseHandle(\$h) }
+\$empty = \$w::LogonUser('$GUEST_USER', '.', '', 2, 0, [ref]\$h); \$err = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); if (\$empty) { [void]\$w::CloseHandle(\$h) }
+"password=\$good empty=\$empty/\$err"
+exit
+EOF
+)
+  echo "$out"
+  [[ $out == "password=True empty=False/1326" ]]
+}
+
 cmd_build_base() {
   local iso="" force=0
   while [[ $# -gt 0 ]]; do
@@ -318,6 +385,9 @@ cmd_build_base() {
   if [[ -e $BASE/base.qcow2 ]]; then
     [[ $force == 1 ]] || die "a base exists in $BASE (--force rebuilds it)"
   fi
+  # Before the old base goes: a failed download leaves it as it was.
+  local msi
+  msi=$(openssh_msi)
   remove_tree "$BASE"
   OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
   [[ -f $OVMF/OVMF_VARS.ms.fd ]] || die "no OVMF_VARS.ms.fd in $OVMF"
@@ -328,8 +398,7 @@ cmd_build_base() {
   remove_tree "$build"
   rm -f "$WINVM_HOME/failed-build.ppm"
   mkdir -p "$build/cd"
-  # From here on, a failure of any kind removes what this build made.
-  trap 'build_cleanup $?' EXIT
+  build_traps
 
   ssh-keygen -q -t ed25519 -N '' -C winvm -f "$BASE/id_ed25519"
   local password
@@ -338,7 +407,13 @@ cmd_build_base() {
   sed -e "s/@USER@/$GUEST_USER/g" -e "s/@PASSWORD@/$password/g" \
     -e "s/@EDITION@/$EDITION/g" "$HERE/autounattend.xml.in" > "$build/cd/autounattend.xml"
   cp "$HERE/winvm-setup.ps1" "$build/cd/winvm-setup.ps1"
+  cp "$HERE/winvm-account.ps1" "$build/cd/winvm-account.ps1"
+  printf '%s' "$GUEST_USER" > "$build/cd/winvm-user.txt"
+  printf '%s' "$password" > "$build/cd/winvm-password.txt"
   cp "$BASE/id_ed25519.pub" "$build/cd/winvm.pub"
+  cp "$msi" "$build/cd/openssh.msi"
+  echo "$OPENSSH_SHA256  $build/cd/openssh.msi" | sha256sum -c --status \
+    || die "the OpenSSH MSI on the unattend CD does not match its pinned sha256"
   xorriso -as mkisofs -quiet -J -R -V WINVM -o "$build/unattend.iso" "$build/cd"
 
   qemu-img create -q -f qcow2 "$BASE/base.qcow2" "$DISK_SIZE"
@@ -402,7 +477,8 @@ cmd_build_base() {
   # wrong and fails).
   local scanned
   while (( SECONDS - vstart < ${WINVM_BOOT_TIMEOUT:-900} )); do
-    scanned=$(ssh-keyscan -T 5 -t ed25519 -p "$vport" 127.0.0.1 2>/dev/null | awk '$2 == "ssh-ed25519" {print "winvm", $2, $3; exit}')
+    # Until sshd answers, ssh-keyscan fails: that is not an error here.
+    scanned=$(ssh-keyscan -T 5 -t ed25519 -p "$vport" 127.0.0.1 2>/dev/null | awk '$2 == "ssh-ed25519" {print "winvm", $2, $3; exit}') || scanned=""
     if [[ -n $scanned ]]; then
       printf '%s\n' "$scanned" > "$BASE/known_hosts"
       if env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" \
@@ -434,16 +510,26 @@ cmd_build_base() {
     die "the installed base encrypts its disk (${bde:-no BitLocker status}; ${prevent:-PreventDeviceEncryption unset}; not marked ready)"
   fi
   # No plaintext secret in the base: Setup's copies of the unattend file
-  # and its logs held the password; winvm-setup.ps1 removes them. findstr
-  # exits 1 when it finds nothing.
-  local found=0
-  env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" "$GUEST_USER@127.0.0.1" -- \
-      "findstr /s /m /c:$password C:\\Windows\\Panther\\* C:\\Windows\\System32\\Sysprep\\* C:\\Windows\\Setup\\* C:\\Windows\\debug\\* 2>nul" \
-      >/dev/null 2>&1 || found=$?
+  # and its logs held the password; winvm-setup.ps1 removes them. The scan
+  # covers Setup's folders, Windows' temp folder and the test user's
+  # profile (the setup and MSI logs). It runs before password_check, so it
+  # does not look at what that check leaves. findstr exits 1 when it finds
+  # nothing.
+  local found=0 hits
+  hits=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" "$GUEST_USER@127.0.0.1" -- \
+      "findstr /s /m /c:$password C:\\Windows\\Panther\\* C:\\Windows\\System32\\Sysprep\\* C:\\Windows\\Setup\\* C:\\Windows\\debug\\* C:\\Windows\\Temp\\* C:\\Users\\$GUEST_USER\\* 2>nul" \
+      2>&1) || found=$?
   if (( found != 1 )); then
     stop_group "$vdir"
-    die "the installed base still holds the password in a file (findstr: $found; not marked ready)"
+    die "the installed base still holds the password (findstr: $found; not marked ready): $(tr -d '\r' <<< "$hits" | tr '\n' ' ')"
   fi
+  # The account's password is set: never an administrator without one.
+  local pw
+  if ! pw=$(password_check "$vport" "$password"); then
+    stop_group "$vdir"
+    die "the test account's password is not what build-base set (${pw:-no answer}; not marked ready)"
+  fi
+  log "password check: $pw"
   # The desktop session: autologon (from an LSA secret, not the registry)
   # must bring the test user's console session up, for GUI tests.
   local session="" _
@@ -464,7 +550,7 @@ cmd_build_base() {
   sha256sum "$BASE/base.qcow2" | cut -d' ' -f1 > "$BASE/base.sha256"
   chmod 444 "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$BASE/base.sha256" "$BASE/known_hosts"
   chmod -R a-w "$BASE/tpm"
-  trap - EXIT
+  trap - EXIT ERR TERM INT HUP
   log "base ready: $BASE ($(( (SECONDS - start) / 60 )) min)"
 }
 
@@ -498,10 +584,29 @@ cmd_verify_base() {
 # up / down / status
 # ---------------------------------------------------------------------------
 
+# up_traps: until `up` is done, a failure or a TERM/INT/HUP stops the run
+# and removes it, so a killed `up` never leaves QEMU or swtpm behind.
+up_traps() {
+  trap 'up_cleanup $?' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
+up_cleanup() {
+  local status=$1
+  (( status == 0 )) && return 0
+  trap '' TERM INT HUP
+  ( stop_group "$RUN" ) || true
+  remove_tree "$RUN"
+  log "up did not finish: the run is stopped and removed"
+}
+
 cmd_up() {
   [[ -f $BASE/base.sha256 ]] || die "no base (winvm.sh build-base --iso …)"
   [[ -s $BASE/known_hosts ]] || die "the base has no pinned host key: rebuild it (build-base --force)"
   mkdir "$RUN" 2>/dev/null || die "a run is already up ($RUN); winvm.sh down"
+  up_traps
   chmod 700 "$RUN"
   OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
   qemu-img create -q -f qcow2 -F qcow2 -b "$BASE/base.qcow2" "$RUN/overlay.qcow2"
@@ -516,10 +621,11 @@ cmd_up() {
       "$GUEST_USER@127.0.0.1" -- exit 0 2>/dev/null; do
     if (( SECONDS - start > ${WINVM_BOOT_TIMEOUT:-600} )); then
       qmp "$RUN" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$WINVM_HOME/boot-stuck.ppm\"}}" >/dev/null 2>&1 || true
-      die "no SSH after ${WINVM_BOOT_TIMEOUT:-600} s; screen: $WINVM_HOME/boot-stuck.ppm (winvm.sh down)"
+      die "no SSH after ${WINVM_BOOT_TIMEOUT:-600} s; screen: $WINVM_HOME/boot-stuck.ppm"
     fi
     sleep 3
   done
+  trap - EXIT TERM INT HUP
   log "up: ssh on 127.0.0.1:$port ($(( SECONDS - start )) s)"
 }
 
@@ -590,18 +696,34 @@ cmd_selftest() {
   "${LAUNCH[@]}" sleep 30 &
   lpid=$!
   sleep 0.3
-  lpgid=$(ps -o pgid= -p "$lpid" | tr -d ' ')
+  lpgid=$(ps -o pgid= -p "$lpid" | tr -d ' ') || lpgid=""
   kill -- "-$lpid" 2>/dev/null || kill "$lpid" 2>/dev/null || true
   wait "$lpid" 2>/dev/null || true
   rmdir "$lx"
   [[ $lpgid == "$lpid" ]] && ok "start: own process group (a sleep through the launcher leads its group)" \
     || bad "start: the launcher's child is in group $lpgid, not its own ($lpid)"
 
-  # The network: a run reaches nothing outward.
+  # The network: the guest reaches nothing outward, in a run or a build.
   qemu_args up "$RUN/overlay.qcow2" /selftest/vars.fd /selftest/run 22222
   [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "up: restrict=on (no outbound network)" || bad "up: the guest can reach out"
   qemu_args build "$BASE/base.qcow2" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
-  [[ " ${QEMU_ARGS[*]} " != *"restrict=on"* ]] && ok "build: outbound network, for the OpenSSH download" || bad "build: restricted, OpenSSH cannot download"
+  [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "build: restrict=on (OpenSSH comes on the CD)" || bad "build: the guest can reach out"
+  [[ $OPENSSH_URL == https://github.com/PowerShell/Win32-OpenSSH/releases/download/* && $OPENSSH_SHA256 =~ ^[0-9a-f]{64}$ ]] \
+    && ok "OpenSSH MSI: pinned release URL and sha256" || bad "OpenSSH MSI: not pinned"
+  # The pin, tried: a cached MSI with the wrong content is refused and
+  # removed. The file is there, so nothing is downloaded.
+  local mt mres
+  mt=$(mktemp -d)
+  mres=$(
+    WINVM_HOME=$mt
+    mkdir -p "$mt/cache"; echo 'not the MSI' > "$mt/cache/${OPENSSH_URL##*/}"
+    ( openssh_msi ) >/dev/null 2>&1 && echo accepted
+    [[ -e $mt/cache/${OPENSSH_URL##*/} ]] && echo kept
+    true
+  )
+  find "$mt" -mindepth 1 -delete; rmdir "$mt"
+  [[ -z $mres ]] && ok "OpenSSH MSI: a wrong cached file is refused and removed" \
+    || bad "OpenSSH MSI: a wrong cached file is ${mres//$'\n'/, }"
 
   # The host key: pinned, never trusted on sight.
   ssh_opts
@@ -631,6 +753,18 @@ cmd_selftest() {
     ( remove_tree "$t/outside" ) >/dev/null 2>&1 || echo refuse
     mkdir -p "$WINVM_HOME"; ln -s "$t/outside" "$WINVM_HOME/link"
     ( remove_tree "$WINVM_HOME/link" ) >/dev/null 2>&1 || { [[ -d $t/outside ]] && echo symlink; }
+    rm -f "$WINVM_HOME/link" "$WINVM_HOME/failed-build.ppm"
+    mkdir -p "$BASE" "$WINVM_HOME/build"; : > "$BASE/base.qcow2"; : > "$WINVM_HOME/build/progress.ppm"
+    ( build_traps; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $BASE && ! -e $WINVM_HOME/build && -f $WINVM_HOME/failed-build.ppm ]] && echo signal
+    # `up` killed while it waits: a sleep stands in for QEMU, started
+    # through the launcher as the run's group.
+    mkdir -p "$RUN" "$t/lx"
+    ( up_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
+      sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo upsignal
+    [[ -s $t/upg ]] && { kill -- "-$(cat "$t/upg")" || kill "$(cat "$t/upg")"; } 2>/dev/null
+    true
   )
   chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
   [[ $out == *down* ]] && ok "clean: down removes the run and its overlay" || bad "clean: down leaves the run"
@@ -638,6 +772,8 @@ cmd_selftest() {
   [[ $out == *force* ]] && ok "clean: --force removes a read-only base" || bad "clean: --force leaves the base"
   [[ $out == *refuse* ]] && ok "clean: nothing outside WINVM_HOME is removed" || bad "clean: removes outside WINVM_HOME"
   [[ $out == *symlink* ]] && ok "clean: a symlink is refused" || bad "clean: follows a symlink"
+  [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
+  [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
 
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"

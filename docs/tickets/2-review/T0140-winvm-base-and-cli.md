@@ -284,13 +284,22 @@ cross-builds this way.
 
 ## Review fixes (ferrispad-90 on 428f703)
 
-1. **Network.** A run (`up`, and the verification boot) gets
+1. **Network.** Every mode (the build, its verification boot, `up`) gets
    `-netdev user,…,restrict=on`: the guest reaches nothing outward, not
    the internet, the LAN or the host's services through 10.0.2.2. The SSH
-   forward still comes in. The build keeps outbound access, for the
-   OpenSSH download. Selftest: "up: restrict=on", "build: outbound
-   network", seam `WINVM_SELFTEST_MUTATE=net`. SKILL.md says what each mode
-   reaches; run inputs are downloaded on the host and `put` in.
+   forward still comes in. The review allowed the build an outbound path
+   for the OpenSSH download from Windows Update; build7 showed why it
+   should not have one (below). OpenSSH is now PowerShell's Win32-OpenSSH
+   MSI, at a pinned URL and sha256 (`OPENSSH_URL`, `OPENSSH_SHA256`,
+   10.4.0.0p1). `build-base` downloads it on the host into
+   `$WINVM_HOME/cache` before the old base is touched, checks the sha256
+   (a mismatch deletes the file and stops), and puts it on the unattend
+   CD; `winvm-setup.ps1` installs it with `msiexec /qn`. autounattend sets
+   `BypassNRO`, so OOBE does not wait for a network. Selftest lines "up:
+   restrict=on", "build: restrict=on", "OpenSSH MSI: pinned"; with
+   `WINVM_SELFTEST_MUTATE=net` both network lines fail. SKILL.md says the
+   guest reaches nothing, and that run inputs are downloaded on the host
+   and `put` in.
 2. **setsid, tested by behaviour.** The old check grepped text that also
    appeared in `cmd_print` and in the check itself. Now one `launcher`
    builds `LAUNCH=(env -i … setsid)`, `start_vm` uses it, and the selftest
@@ -316,3 +325,111 @@ cross-builds this way.
 
 Every mutation (`display`, `fwd`, `disk`, `env`, `net`, `setsid`) fails
 exactly its own barrier. The base is rebuilt with these changes.
+
+### Rebuilding the base: builds 4 to 8 (2026-11-30)
+
+- **build4** stopped right after "verifying the base". `ssh-keyscan`
+  returns non-zero while sshd is not up yet, and under `set -o pipefail`
+  the failing `$(… | awk …)` assignment ended the script. Fix: `||
+  scanned=""`, and an `ERR` trap that logs the line and the command of
+  any unexpected stop.
+- **build5 and build6** passed the install but failed the new `findstr`
+  check: the password was still in `Panther\UnattendGC\setupact.log`.
+  Setup logs every `specialize` command line there (the account was made
+  by an inline `net user … <password>`), and writes the log again at
+  shutdown, after `winvm-setup.ps1` had deleted it. Fix:
+  `winvm-account.ps1` makes the account, reading the name and the
+  password from `winvm-user.txt` and `winvm-password.txt` beside it on
+  the CD, so no logged command line holds the password.
+- **build7** timed out at 2 h on a black screen. Read-only diagnosis of
+  the kept disk with `guestfish --ro` (no boot): the account and its
+  profile existed, but there was no `winvm-setup.log` and no `sshd.exe`.
+  `C:\Windows.old` existed. The System log had "2026-11 Critical Update
+  (KB5135000)" and a winlogon restart "Operating System: Upgrade
+  (Planned)". The UnattendGC log showed OOBE's zero-day-patch step
+  finding, downloading and installing an update ("Detected Reboot
+  Required after ZDP install"). The restart swallowed the first logon, so
+  the setup script never ran. Builds 1 to 6 had not met this update
+  because it is new. Fix: no outbound network in the build either (point
+  1 above).
+- **build8**, with no network, reached the desktop but never shut down.
+  Screenshots through the build's QMP socket showed `winvm` logged on,
+  with no `winvm-setup.log`, and `net user winvm` listed no group at all
+  (not even Users) and a password that expires: `winvm-account.ps1` had
+  run for 6 s (UnattendGC log) but had not completed. Fix: the account
+  and its group are made inline again, as in the builds that worked
+  (`net user winvm /add`, `net localgroup Administrators`,
+  `Set-LocalUser -PasswordNeverExpires`); none of these lines holds a
+  secret, because the account starts without a password. The script now
+  only sets the password (ADSI `SetPassword`, no child process) and logs
+  each step, never the password, to `C:\Windows\Temp\winvm-account.log`;
+  `winvm-setup.ps1` copies that log into its transcript.
+- **Stopping build8 found a cleanup gap.** A `kill -TERM` of
+  `build-base` exited 143 without running the EXIT trap, and left the
+  build's QEMU and swtpm running (stopped by hand through the run's
+  `group.pid`). Fix: `build_traps` also traps TERM, INT and HUP into
+  `exit`, so the EXIT cleanup runs. Selftest line "clean: a build stopped
+  by TERM cleans up too"; without the TERM trap it reads "FAIL clean: a
+  TERM skips the build's cleanup".
+- **ferrispad-03's follow-ups (during build9):**
+  - *No administrator without a password.* The verification boot runs
+    `password_check`: through SSH, with the script on stdin (the password
+    is on no command line), `LogonUser` (interactive) must succeed with
+    the password `build-base` set, and fail with an empty one with error
+    1326 (wrong password). An account that has no password answers 1327
+    (blank password restriction) instead, so the check tells a missing
+    password from any other refusal. Anything else stops the build, not
+    marked ready.
+  - *A killed `up`.* `up_traps`: from the moment `up` made its run folder
+    until SSH answers, a failure or TERM/INT/HUP stops the run's group
+    and removes the run (a boot timeout keeps only its screenshot, outside
+    the run). Selftest line "clean: an up stopped by TERM stops its group
+    and removes the run", with a real `sleep` started through the
+    launcher as the run's group; without the traps it reads "FAIL clean:
+    a TERM on up leaves the run". `run`, `put` and `get` start no VM
+    process; their `ssh`/`scp` is bounded by `WINVM_TIMEOUT`.
+- **build9** was stopped at 3 min (its code predated `password_check`),
+  with a TERM: the run's VM stopped and the build folder went, as the new
+  traps say.
+- **build10** was stopped too, at ferrispad-03's request: ferrispad-90's
+  notes below change `winvm-setup.ps1`, which goes on the CD at build
+  start, and the base must come from the reviewed commit.
+
+### ferrispad-90's preliminary notes (on the uncommitted tree)
+
+- **B1** `password_check` is called in the verification boot (it was
+  defined before it was wired in); a wrong verdict stops the build.
+- **B2** `winvm-setup.ps1` throws before installing sshd unless
+  `winvm-account.log` has "password set": Setup ignores a specialize
+  command's exit code, and Windows may sign in a sole local account that
+  has no password. The elevation check runs first, because only an
+  elevated process reads SYSTEM's files in `C:\Windows\Temp`.
+- **B3** `password_check`'s comment says it runs only in the verification
+  boot, whose overlay is thrown away: script block logging may record the
+  script, password included, in the guest's event log.
+- **B4** `findstr` also scans `C:\Windows\Temp` and the test user's
+  profile.
+- **B5** The account log no longer gives the password's length.
+- **A1** The MSI copied onto the unattend CD is checked against the pinned
+  sha256 too. **A2** `curl --proto-redir '=https'`. **A3** Selftest line
+  "OpenSSH MSI: a wrong cached file is refused and removed", behavioural
+  (a wrong file at the cache name, no network); with the sha256 check
+  removed it reads "FAIL OpenSSH MSI: a wrong cached file is accepted,
+  kept".
+- **C1** `build_cleanup` and `up_cleanup` start with `trap '' TERM INT
+  HUP`: a second signal cannot cut the cleanup short. **C2** `set -E`:
+  the ERR diagnostic now fires inside the functions build-base calls;
+  checked that guarded substitutions (`x=$(…) || x=""`, `if ! y=$(f)`)
+  give no false line. **C3** `up`'s own boot-timeout `die` runs after
+  `up_traps`, so it stops the group and removes the run.
+- **C4 (optional), not done:** `cmd_run`, `cmd_put` and `cmd_get` are
+  called in-process (by `put`, and in T0141 by the GUI helpers and the
+  scenarios), where `exec` would end the caller. Their `ssh`/`scp` holds
+  no VM process and is bounded by `WINVM_TIMEOUT`.
+
+Selftest: all lines ok; each mutation fails only its own barrier
+(`display` 4 lines, `fwd` 2, `disk` 1, `env` 1, `net` 2, `setsid` 1), and
+nothing is left running afterwards.
+
+- **build11** (from the commit with all of the above): {{build11 result}}
+

@@ -118,8 +118,9 @@
   <div class="flow">
     <div><strong>One start function</strong> · every QEMU start goes through <code>qemu_args</code> and <code>start_vm</code>: <code>-nodefaults -display none</code>, no monitor or serial on stdio, no VNC, SPICE, GTK or SDL. The guest's screen exists only inside QEMU, reachable through QMP on a Unix socket in the run's folder.</div>
     <div><strong>A cleared environment</strong> · QEMU and swtpm start under <code>env -i</code>: no <code>DISPLAY</code>, <code>WAYLAND_*</code> or session bus, and a private, empty <code>XDG_RUNTIME_DIR</code>.</div>
-    <div><strong>One process group</strong> · <code>setsid</code>. <code>down</code> kills the group and fails if anything of it is left.</div>
-    <div><strong>One way in</strong> · user-mode networking with a single forward, <code>127.0.0.1:&lt;port&gt;</code> to the guest's SSH. No shared folders.</div>
+    <div><strong>One process group</strong> · swtpm and QEMU start through one launcher, the cleared environment then <code>setsid</code>. <code>down</code> kills the group and fails if anything of it is left. The self-test starts a <code>sleep</code> through the same launcher and requires it to lead its own group.</div>
+    <div><strong>One way in, nothing out</strong> · user-mode networking with a single forward, <code>127.0.0.1:&lt;port&gt;</code> to the guest's SSH, and <code>restrict=on</code> in every mode, the build included: the guest reaches neither the internet, nor the LAN, nor the host's services. No shared folders. What the guest needs is downloaded on the host and brought in: OpenSSH on the unattend CD, the rest by <code>put</code>.</div>
+    <div><strong>A pinned host key</strong> · the verification boot records the guest's ed25519 host key in <code>$BASE/known_hosts</code>. Every <code>ssh</code> and <code>scp</code> uses it with <code>StrictHostKeyChecking=yes</code>.</div>
     <div><strong>A clean machine every time</strong> · a run writes to an overlay that <code>down</code> deletes. The base is read-only once built, and <code>verify-base</code> checks its sha256.</div>
   </div>
 </section>
@@ -130,9 +131,9 @@
     <div><strong>Before</strong> · no way to run a Windows test binary on real Windows from this machine.</div>
     <div><strong>After</strong> · <code>put</code> a cross-built test, <code>run</code> it, read libtest's output and exit code, <code>down</code>.</div>
   </div>
-  <p>Three builds were needed. Each failure taught the skill a check that now runs on every build.</p>
+  <p>Eight builds were needed. Each failure taught the skill a check that now runs on every build.</p>
   <ul>
-    <li><strong>The base:</strong> OVMF with Secure Boot and Microsoft's keys, a TPM 2.0 from swtpm, the edition picked by name with an empty product key, so no key is used. One administrator, <code>winvm</code>, with a random password, made in the <code>specialize</code> pass. At first logon, <code>winvm-setup.ps1</code> installs the OpenSSH server with key login only and shuts down.</li>
+    <li><strong>The base:</strong> OVMF with Secure Boot and Microsoft's keys, a TPM 2.0 from swtpm, the edition picked by name with an empty product key, so no key is used. One administrator, <code>winvm</code>, with a random password, made in the <code>specialize</code> pass by <code>winvm-account.ps1</code>, which reads the password from a file on the CD. At first logon, <code>winvm-setup.ps1</code> installs the OpenSSH server from PowerShell's Win32-OpenSSH MSI (pinned URL and sha256, downloaded and checked on the host), allows key login only, deletes Setup's copies of the unattend file and their log, and shuts down. The base holds no plaintext password, and the verification checks that with <code>findstr</code>.</li>
     <li><strong>The verification boot:</strong> the base counts as ready only after a throwaway copy answers <code>ssh … ver</code> within 15 min, with C: "Fully Decrypted" and <code>PreventDeviceEncryption</code> set. The install is bounded by <code>WINVM_BUILD_HOURS</code> (2 h).</li>
     <li><strong>Nothing left behind:</strong> a failed build deletes its build folder (the unattend CD holds the password) and the unready base, and keeps only the last screen. <code>WINVM_KEEP_FAILED=1</code> keeps the base for diagnosis.</li>
   </ul>
@@ -143,7 +144,9 @@
       <li>on 25H2, an oobeSystem <code>LocalAccount</code> in the Administrators group came out a standard user, so sshd never started. The account is now made as SYSTEM in <code>specialize</code>;</li>
       <li>the verification ran <code>cmd /c ver</code> in a shell that is already <code>cmd.exe</code>, and the nested quoting failed on a healthy guest. It now runs <code>ver</code>;</li>
       <li>Windows turned on BitLocker by itself, and every run re-encrypted the disk into its overlay: 24 GB in 15 min. <code>PreventDeviceEncryption</code> is now set first, and checked twice;</li>
-      <li><code>put</code> made its folder with PowerShell syntax in a <code>cmd.exe</code> shell. It now uses <code>mkdir</code>, and a failure stops it.</li>
+      <li><code>put</code> made its folder with PowerShell syntax in a <code>cmd.exe</code> shell. It now uses <code>mkdir</code>, and a failure stops it;</li>
+      <li>Setup logs every <code>specialize</code> command line in <code>Panther\UnattendGC\setupact.log</code>, and writes that log again at shutdown, after the setup script had deleted it: an inline <code>net user … &lt;password&gt;</code> left the password in the base. The account script now reads it from a file;</li>
+      <li>with an outbound network, OOBE's update step installed "2026-11 Critical Update (KB5135000)" and restarted the machine. The first-logon setup never ran, and the build hit its 2 h bound. The build has no network now, and OpenSSH comes from the MSI on the CD.</li>
     </ul>
   </div>
   <div class="why"><strong>Why a full VM, not Wine.</strong> Wine reached the user's desktop through its Wayland driver on 2026-11-29, and does not run the real Windows APIs (named pipes, the shell). QEMU with <code>-display none</code> has no path to the desktop at all, and <code>--selftest</code> proves that on every change.</div>
@@ -151,13 +154,23 @@
   <h3>How to test T0140</h3>
   <ol class="steps">
     <li><code>.claude/skills/winvm/winvm.sh --selftest</code>
-      <span class="expect">every line "ok", ending "selftest: all barriers in place". With <code>WINVM_SELFTEST_MUTATE=display</code> (or <code>fwd</code>, <code>disk</code>, <code>env</code>) it fails.</span></li>
+      <span class="expect">every line "ok", ending "selftest: all barriers in place". With <code>WINVM_SELFTEST_MUTATE=display</code> (or <code>fwd</code>, <code>disk</code>, <code>env</code>, <code>net</code>, <code>setsid</code>) it fails exactly that barrier's lines.</span></li>
     <li><code>winvm.sh build-base --iso &lt;Win11 ISO&gt;</code>, on a host with <code>/dev/kvm</code>
       <span class="expect">"base ready" after about an hour. No window opens at any moment.</span></li>
     <li><code>winvm.sh up</code>, <code>winvm.sh run ver</code>, <code>winvm.sh run exit 3</code>
       <span class="expect">SSH in about 30 s; "Microsoft Windows [Version 10.0.26200…]" with exit 0; then exit 3.</span></li>
     <li><code>winvm.sh down</code>, then <code>pgrep -af "qemu-system|swtpm"</code> and <code>winvm.sh verify-base</code>
       <span class="expect">no process left; "base unchanged".</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Review fixes (ferrispad-90 on <code class="sha">428f703</code>)</h2>
+  <ol>
+    <li><strong>Network.</strong> <code>restrict=on</code> in every mode. The review kept an outbound path for the build's OpenSSH download; build7 showed that path lets Windows Update restart the install, so the build has none either. ferrispad-03 agreed to the change.</li>
+    <li><strong>setsid, tested by behaviour.</strong> The old check grepped text and could not fail. Now a <code>sleep</code> started through the launcher must have its pgid equal to its pid; <code>WINVM_SELFTEST_MUTATE=setsid</code> makes it fail.</li>
+    <li><strong>Host key pinned.</strong> <code>ssh-keyscan</code> in the verification boot, <code>HostKeyAlias=winvm</code>, <code>UserKnownHostsFile=$BASE/known_hosts</code>, <code>StrictHostKeyChecking=yes</code>. <code>up</code> refuses a base without it.</li>
+    <li><strong>Hygiene.</strong> No plaintext password in the base (the unattend copies and their log are deleted; the account script reads the password from a file; <code>findstr</code> checks). <code>WINVM_EDITION</code> allow-list. <code>remove_tree</code> refuses a symlink.</li>
   </ol>
 </section>
 
