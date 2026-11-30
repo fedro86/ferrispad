@@ -76,11 +76,15 @@ window restored.
 
 1. `winvm.sh up`, then `winvm.sh shot /tmp/…/desktop.png`: the guest's
    desktop, logged in, 1280×800. Nothing appears on the host's desktop.
-2. `winvm.sh launch notepad.exe`, `wait-window Notepad`,
-   `type hello`, `shot`: the Notepad window shows "hello".
-3. `winvm.sh scenario docs/pr/scenarios/windows/single-instance.sh <out>`
-   with a FerrisPad Windows build: the shots show b.txt as a second tab in
-   the first window. That needs T0136. On master it shows a second window.
+2. `winvm.sh launch notepad.exe`, `focus Notepad`, `type hello`, `shot`:
+   the Notepad window shows "hello". (Without `focus`, the keys go
+   elsewhere: a launched program does not get the keyboard by itself.)
+3. `winvm.sh scenario docs/pr/scenarios/windows/single-instance.sh <out>
+   --app <FerrisPad.exe>` with a FerrisPad Windows build that starts on a
+   clean Windows (T0148): the first shot is Windows' "Select an app"
+   dialog with FerrisPad as "New"; the later ones show b.txt and c.txt as
+   tabs of the first window. That needs T0136. On master each file opens
+   a window of its own.
 4. `winvm.sh down`: nothing is left running.
 
 ## Acceptance criteria
@@ -105,6 +109,82 @@ window restored.
 ## Notes
 
 - Origin: the user, 2026-11-29, with T0140.
-- Autologon stores the test account's password in the guest's registry.
-  The account exists only in throwaway VMs and its password is random per
-  base image, so that is acceptable here. Say so in `SKILL.md`.
+- Autologon keeps the test account's password in the guest as the LSA
+  secret `DefaultPassword` (encrypted, SYSTEM only; T0140 checks that no
+  plaintext copy is left). The account exists only in throwaway VMs and
+  its password is random per base image, so that is acceptable here.
+
+## What was done
+
+### The commands (`.claude/skills/winvm/winvm.sh`)
+
+`launch`, `explorer-open`, `windows`, `wait-window`, `focus`, `shot`,
+`key`, `type`, `click`, `dclick`, `rclick`, `move`, `scenario`, `montage`
+and `fetch-build`, each usable by hand while a run is up; SKILL.md's
+"GUI" section documents them.
+
+- **The desktop session.** `launch` registers a scheduled task with an
+  Interactive, unelevated principal for `WINVM\winvm` and starts it.
+  `explorer-open` launches `explorer.exe <path>` the same way.
+- **The window list.** `windows` runs a small Win32 lister
+  (`EnumWindows`) inside the session through `conhost --headless`, so it
+  opens no window and takes no focus. It prints
+  `win|min<TAB>title<TAB>left,top,right,bottom`.
+- **Screen and input** go only through the run's QMP socket:
+  `screendump` as PNG, `send-key` for keys and text (US layout),
+  `input-send-event` with the absolute `usb-tablet` for the pointer.
+- **`scenario`** boots a run, puts `--app` in as `$APP`, runs the file's
+  `scenario()` with the helpers, writes `scenario.log`, and ends with
+  `down` on success, failure, or TERM/INT/HUP (`scenario_traps`).
+
+### Found by running it on build13's base
+
+- **cmd's 8191-character command line.** The window lister as
+  `-EncodedCommand` was too long ("The command line is too long"). PowerShell
+  scripts now go to the guest on stdin (`run_ps`), and the lister is
+  written to a file and run with `-File`.
+- **"winvm" did not resolve** for the task principal ("The parameter is
+  incorrect. (10,8):UserId"): the computer is named WINVM too. The
+  principal is `$env:COMPUTERNAME\winvm`.
+- **A launched program does not get the keyboard**: text typed right
+  after `launch` was lost (Windows' foreground lock). `focus REGEX` clicks
+  the middle of the window's title bar (real input through QMP), and keys
+  then reach it. Checked with Notepad and with cmd (`echo … & ver` ran).
+- **The default app is protected.** `reg delete …\.txt\UserChoice` is
+  "Access is denied" (UCPD running). The scenario registers FerrisPad
+  under `HKCU\Software\Classes\.txt\OpenWithProgids` and makes the
+  user's choice in the "Select an app" dialog: FerrisPad (listed as
+  "New") then "Always". The dialog draws its frame seconds before its
+  content: at 5 s the clicks fell through to Notepad, so the scenario
+  waits 15 s and shoots it first. "Always" set `UserChoice` to the new
+  ProgId with a valid hash (checked with a probe handler).
+- **`fetch-build pr/N`** took the branch's latest successful run; it now
+  takes the PR's head commit.
+- **FerrisPad's Windows build did not start on the clean base**: `--version`
+  exited 53 (0xC0000135, STATUS_DLL_NOT_FOUND) because the MSVC build
+  imports `VCRUNTIME140.dll`, which a fresh Windows 11 lacks (0.9.10 and
+  0.9.11-rc.1 alike). Reported; fixed by T0148 (#298), checked on this
+  base: before `--version` exit 53 and no window, after exit 0 and the
+  start page.
+
+### The #276 scenario, end to end
+
+`docs/pr/scenarios/windows/single-instance.sh`, run with local
+`x86_64-pc-windows-gnu` builds with a static CRT (dev aids, not
+committed; the evidence of record for #276 is the MSVC CI artifact after
+T0148): master 24d7136 against ticket/T0136 cea0e5c, both exit 0.
+
+- master: each open is a window of its own; after c.txt the window list
+  holds three FerrisPad windows (a.txt still minimized), one tab each;
+- T0136: one window, restored after the minimize, with tabs a.txt |
+  b.txt | c.txt, in front of cmd.
+
+The montages are labelled "local gnu build".
+
+### Checks
+
+`--selftest`: all lines ok, including the GUI commands' QMP JSON (on a
+fake socket) and "clean: a scenario stopped by TERM ends with down" (red
+without the EXIT trap). Mutations: `display` 4 lines, `fwd` 2, `disk` 1,
+`env` 1, `net` 2, `setsid` 1. Nothing left running after any run.
+
