@@ -49,6 +49,22 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::min_window_editor_size_fits_the_bars,
     ),
     (
+        "startup_keeps_the_saved_size",
+        main_window::startup_keeps_the_saved_size,
+    ),
+    (
+        "startup_does_not_creep_launch_after_launch",
+        main_window::startup_does_not_creep_launch_after_launch,
+    ),
+    (
+        "diff_tab_keeps_the_window_height",
+        main_window::diff_tab_keeps_the_window_height,
+    ),
+    (
+        "parked_diff_tab_leaves_the_editor_minimum",
+        main_window::parked_diff_tab_leaves_the_editor_minimum,
+    ),
+    (
         "min_window_fits_the_menu_bar",
         main_window::min_window_fits_the_menu_bar,
     ),
