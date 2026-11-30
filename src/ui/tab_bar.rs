@@ -77,7 +77,7 @@ pub struct TabBarMetrics {
     pub close_hover_top: i32,
     pub close_hover_height: i32,
     /// The dot of unsaved changes, drawn in the close mark's place (T0154):
-    /// its diameter, about the mark's width.
+    /// its diameter, about the old "●" glyph's (8 px at 13 pt).
     pub dirty_dot_size: i32,
     /// The group colour under a grouped tab, inside it (`border-b-[3px]`).
     pub group_underline: i32,
@@ -141,7 +141,7 @@ pub const fn metrics(size: i32) -> TabBarMetrics {
         close_hover_pad: scaled(2, size),
         close_hover_top: bar_top_gap + scaled(10, size),
         close_hover_height: scaled(9, size),
-        dirty_dot_size: scaled(5, size),
+        dirty_dot_size: scaled(7, size),
         group_underline: scaled(3, size),
         group_font_size: size,
         chip_h_padding: scaled(12, size),
@@ -1379,7 +1379,8 @@ fn dirty_dot_box(m: &TabBarMetrics, tx: i32, tab_width: i32, close_w: i32) -> (i
 }
 
 /// Draw a dirty tab's dot in the close mark's slot: a filled circle, one
-/// primitive, in `color`.
+/// primitive, in `color` (the tab's label colour, as the dot before the
+/// name had: the user's choice, 2026-12-01).
 fn draw_dirty_dot(m: &TabBarMetrics, tx: i32, wy: i32, tab_width: i32, color: Color) {
     let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
     let (x, y, d) = dirty_dot_box(m, tx, tab_width, close_w);
@@ -1533,7 +1534,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 };
                 match close_slot(tab.is_dirty, close_hovered) {
                     CloseSlot::DirtyDot => {
-                        draw_dirty_dot(&st.metrics, tx, wy, tab_width, close_color);
+                        draw_dirty_dot(&st.metrics, tx, wy, tab_width, text_color);
                     }
                     slot => draw_close_button(
                         &st.metrics,
@@ -3060,8 +3061,11 @@ mod tests {
                 let what = format!("{size} pt, tab {index} [{x}, {})", x + width);
                 let (dx, dy, d) = dirty_dot_box(&m, x, width, close_w);
                 let mark = close_mark_x(&m, x, width, close_w);
-                if d < 4 || d > close_w + 1 {
-                    failures.push(format!("{what}: dot {d} px for a {close_w} px mark"));
+                if d < 4 || d > m.close_hover_height {
+                    failures.push(format!(
+                        "{what}: dot {d} px, hover square {} px tall",
+                        m.close_hover_height
+                    ));
                 }
                 if (2 * dx + d - 2 * mark - close_w).abs() > 1 {
                     failures.push(format!(
