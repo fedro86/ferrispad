@@ -94,8 +94,8 @@ The same channels as T0131. Re-check each one before tagging:
 
 - `CHANGELOG.md` `## [0.9.11-rc.2] - 2026-11-30` (e0ef74c). It opens with
   rc.1's one-line pre-release note. It has these sections:
-  - **Added:** Files Open in the Running Window, Linux and macOS (T0134,
-    with T0135's setting in the same entry); Finder on macOS (T0137,
+  - **Added:** Files Open in the Running Window, Linux, macOS and
+    Windows (T0134, T0136, with T0135's setting in the same entry); Finder on macOS (T0137,
     T0139); PowerShell Highlighting (T0132); Third-Party Licenses (T0133);
   - **Changed:** Tab Bar Text Size (T0147, moved from `[Unreleased]`);
   - **Fixed:**
@@ -109,10 +109,12 @@ The same channels as T0131. Re-check each one before tagging:
   `[Unreleased]` is gone.
 - Left out:
   - T0150: its bug came with T0143, after rc.1, and never shipped;
-  - process and test-only tickets: T0140 (winvm), T0141;
-  - **T0136 (#276), on hold:** its Windows line goes in when #276 lands
-    and master is merged here. The Added entry then says "Linux, macOS
-    and Windows".
+  - process and test-only tickets: T0140, T0141 and T0152 (winvm).
+- T0136 (#276) landed as f48b8e5. Master was merged here (cabe89c), and
+  the Added entry now says "Linux, macOS and Windows", with the
+  "where the desktop allows it" and Wayland caveat kept. Checked against
+  `git log 0.9.11-rc.1..origin/master` at f48b8e5: every user-facing
+  ticket has its entry.
 - Start page: the six changelog lines are now
   - "Files open in one window"
   - "Tab bar text size setting"
