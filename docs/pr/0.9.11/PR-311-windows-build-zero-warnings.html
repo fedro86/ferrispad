@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows warnings gate</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #311 · ticket/T0149 → master · build</div>
+  <h1>The Windows job fails on a warning, and the Windows build has none</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · A warning in code that only Windows compiles passed CI unseen: the Windows job built without clippy.</div>
+    <div><strong>After</strong> · The Windows job runs clippy with <code>-D warnings</code>, as Linux and macOS do, and the three warnings it found are gone.</div>
+  </div>
+  <p>The project rule is zero warnings. Only the Linux and macOS jobs enforced it: code behind <code>cfg(unix)</code> or <code>cfg(not(windows))</code> leaves warnings on Windows alone, and the Windows job ran a plain release build. ferrispad-90 saw four of them in the Windows log of #298 (T0148) and opened this ticket. Nothing changes in FerrisPad itself.</p>
+  <ul>
+    <li>a <code>cargo clippy (-D warnings)</code> step in <code>build (windows x64)</code>, before the release build;</li>
+    <li>three items in the main-window checks move under <code>cfg(unix)</code>, the only code that uses them.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0149</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>3</strong> files · +127 / −7</span>
+    <span class="chip green">red, then green on Windows</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/311">PR #311 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/310">issue #310</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">d398135</code></td>
+      <td>Red step: the clippy step alone, and the ticket in <code>1-todo/</code>. The Windows job fails.</td></tr>
+    <tr><td><code class="sha">df80399</code></td>
+      <td>The fix: three items under <code>cfg(unix)</code> in <code>src/ui/main_window.rs</code>. The Windows job is green.</td></tr>
+    <tr><td><code class="sha">ddc2bcb</code></td>
+      <td>Docs only: the ticket to <code>2-review/</code>, with both runs.</td></tr>
+    <tr><td><code class="sha">71af291</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket to <code>3-done/</code> after the user's verification; this page.</td></tr>
+  </table>
+  </div>
+  <p>The branch starts at master f1cfe9f.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0149: the Windows build is warning-free, and CI fails on a Windows-only warning</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>build (windows x64)</code> ran <code>cargo build --release</code> only, so a Windows-only warning never failed it.</div>
+    <div><strong>After</strong> · It first runs <code>cargo clippy --locked --all-targets --all-features -- -D warnings</code>, the same command as the Linux and macOS jobs, on every target: the library, the binary and the tests.</div>
+  </div>
+  <p>The ticket asked for the step to be pushed alone first, so the job would show the warnings before any fix. It did, and the list was not the one the ticket was opened with.</p>
+  <div class="bad"><strong class="tag">The red run.</strong> d398135, CI run <a href="https://github.com/fedro86/ferrispad/actions/runs/46525823756">46525823756</a>: the clippy step failed with three errors, all in the <code>main_thread_checks</code> module of <code>src/ui/main_window.rs</code>:
+    <pre>error: unused import: `crate::app::plugins::widgets::terminal_view::TerminalViewRequest`
+   --&gt; src\ui\main_window.rs:731:9
+error: unused variable: `grid_before`
+   --&gt; src\ui\main_window.rs:767:13
+error: unused variable: `lay_out`
+   --&gt; src\ui\main_window.rs:812:13
+error: could not compile `FerrisPad` (lib) due to 3 previous errors
+error: could not compile `FerrisPad` (lib test) due to 3 previous errors</pre></div>
+  <ul>
+    <li><strong>The list changed:</strong> <code>ACCEPTED</code> and <code>DECLINED</code> in <code>single_instance.rs</code> are used on Windows since T0136 (#276), and <code>lay_out</code> came with T0150 (#303).</li>
+    <li><strong>The fix:</strong> the three items serve only the <code>cfg(unix)</code> terminal parts of two checks, <code>live_resize_relayouts_without_the_main_loop</code> and <code>min_window_editor_size_fits_the_bars</code>. The import and <code>grid_before</code> get <code>#[cfg(unix)]</code>, and the <code>lay_out</code> closure moves into the <code>#[cfg(unix)]</code> block that is its only user. No <code>#[allow]</code>, as the ticket asks.</li>
+    <li><strong>The green run:</strong> df80399, CI run <a href="https://github.com/fedro86/ferrispad/actions/runs/46526462880">46526462880</a>: the clippy step ends in <code>Finished</code> with no warning, and all four checks pass.</li>
+    <li><strong>macOS:</strong> <code>macos-gates.yml</code> already runs the same clippy command. No change.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a CI step and test-only code; FerrisPad's own code is the same.</p>
+  <div class="why"><strong>Why before the release build.</strong> The clippy check is the cheaper step and fails first. The release build, the import check (T0148) and the single-instance tests (T0136) still run on every green clippy.</div>
+  <div class="followup"><strong class="tag">The job's time.</strong> The step adds a check build of every target. On the green run, with the cargo cache, cargo reported 33.7 seconds for it.</div>
+  <h3>How to test T0149</h3>
+  <ol class="steps">
+    <li>Run 46525823756 → <code>build (windows x64)</code> → <code>cargo clippy (-D warnings)</code>
+      <span class="expect">red, with the three errors above.</span></li>
+    <li>Run 46526462880 → the same step
+      <span class="expect">it ends in <code>Finished</code>, no <code>warning:</code> line, and the job is green.</span></li>
+    <li><code>scripts/gates.sh</code> on Linux
+      <span class="expect">green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: CI only.</li>
+    <li>Settings, sessions, plugins and themes: none.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Nothing for this ticket.</strong> The 0.9.11-rc.2 release (#305) waits for it, by the user's decision of 2026-11-30.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>The Windows job now catches a warning that only Windows sees. There is nothing to run in the app; the check is the CI itself, on this PR.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>Open <a href="https://github.com/fedro86/ferrispad/pull/311">PR #311</a> → Checks
+      <span class="expect"><code>build (windows x64)</code> lists a <code>cargo clippy (-D warnings)</code> step before <code>cargo build --release</code>.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Look at the run of the first commit, d398135
+      <span class="expect">the Windows job is red at the clippy step: the warnings stop it.</span></li>
+    <li>Look at the run of the head commit
+      <span class="expect">all checks green, the Windows clippy step with no warning.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (from the VSCode Flatpak terminal: <code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>), which runs fmt, clippy and the tests on a private display
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #311 · branch <code>ticket/T0149</code> · commits <code>d398135</code> → this page's commit ·
+  ticket <code>docs/tickets/3-done/T0149-windows-build-zero-warnings.md</code> · issue #310.
+</footer>
+</div>
+</body>
+</html>
