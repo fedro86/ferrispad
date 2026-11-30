@@ -4,10 +4,10 @@
 Reads a screenshot of FerrisPad (winvm's `shot`, or shoot.sh's) and finds
 the tab bar from its one orange group pill: the bar's rows are the rows
 around the pill where the column just left of the pill keeps the bar's
-background colour. Inside the bar, every shape is a region of one exact
-colour (a pill, a collapsed chip, a tab's body). Its straight edges are
-the bounding box of that colour, since a straight edge is drawn crisp, at
-full colour.
+background colour. Inside the bar, every rounded shape is a region of one
+exact colour, wider than tall (a pill, a collapsed chip, a tab's body).
+Its straight edges are the bounding box of that colour, since a straight
+edge is drawn crisp, at full colour.
 
 A pixel is stray when it lies one pixel outside that box (the row above
 the top edge, the columns left and right of the side edges, and, for a
@@ -151,12 +151,10 @@ def main():
         ys = [p[1] for p in pts]
         bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
         bw, bh = bx1 - bx0 + 1, by1 - by0 + 1
-        if bw < 8 or bh < 8:
-            continue
-        # A rounded rectangle: its top straight edge is at least 40 % of
-        # its width (a lone circle's top row is far shorter).
-        top_run = sum(1 for x in range(bx0, bx1 + 1) if px[by0][x] == col)
-        if top_run < 0.4 * bw:
+        # The bar's rounded rectangles (pill, chip, tab) are all wider than
+        # tall. A lone circle (the "+" button, the pill's dot) is one pie,
+        # square, inside a ring or a pill: not one of the shapes checked.
+        if bh < 8 or bw < 1.25 * bh:
             continue
         stray = []
         if by0 - 1 >= top:
