@@ -181,6 +181,23 @@ Fix it in the ticket before the page goes out. The log next to each shot
 holds the app's stdout/stderr, where fltk-rs debug asserts show up.
 `shoot.sh` fails on a panic, an assert or a crash.
 
+### Windows: shoot it in the VM
+
+A change that shows on Windows only (a Windows code path, a file
+association, the taskbar) is shot in the `winvm` test VM
+(`.claude/skills/winvm/SKILL.md`, *GUI*), not on Xvfb:
+
+- fetch the builds on the host: `winvm.sh fetch-build <ref> <dir>` for
+  the branch, and for the ref to compare against when CI has one;
+- run the scenario from `docs/pr/scenarios/windows/` on each:
+  `winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`;
+- make the pairs with `winvm.sh montage <before> <after> <outdir>`;
+- read every shot as you would an Xvfb one, and say in the caption that
+  it comes from the Windows VM, with the build it ran.
+
+The VM's network is off during a run, and its screen exists only inside
+QEMU, so the isolation rules above still hold.
+
 ### Where they go
 
 The montages go in the ticket's card, one `<figure>` per theme, each with

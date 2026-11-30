@@ -12,6 +12,12 @@
 #   winvm.sh verify-base             # the base still matches its checksum
 #   winvm.sh print-cmd build|up [iso]  # the exact command line, not run
 #   winvm.sh --selftest              # the barriers, without booting Windows
+#   GUI, in the logged-on desktop session (T0141):
+#   winvm.sh launch <exe> [args…] | explorer-open <path>
+#   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
+#   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
+#   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
+#   winvm.sh montage <before> <after> <outdir> [labels] | fetch-build <ref> <outdir>
 #
 # Barriers: the VM must never reach the user's desktop or network. Every
 # QEMU start goes through qemu_args() and start_vm(), which --selftest
@@ -298,6 +304,373 @@ cmd_get() {
   local port; port=$(run_port); ssh_opts
   env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
     scp "${SSH_OPTS[@]}" -P "$port" "$GUEST_USER@127.0.0.1:$(fwd "$1")" "$2"
+}
+
+# ---------------------------------------------------------------------------
+# GUI: the guest's desktop session, its screen and its input (T0141)
+# ---------------------------------------------------------------------------
+#
+# Every screen and input command goes through qmp_session, on the run's own
+# QMP socket ($RUN/qmp.sock): nothing else is ever addressed. Programs are
+# started in the logged-on desktop session by a scheduled task with an
+# Interactive principal, since a program started over SSH runs in a
+# session with no desktop.
+
+# qmp_session: QMP commands from stdin, one JSON object per line, in one
+# session on the run's socket, a little apart so the guest sees each key.
+# Fails on a QMP error.
+qmp_session() {
+  local sock=$RUN/qmp.sock out line
+  [[ -S $sock ]] || die "no QMP socket in $RUN: is a run up? (winvm.sh up)"
+  out=$({
+    printf '%s\n' '{"execute":"qmp_capabilities"}'
+    while IFS= read -r line; do
+      printf '%s\n' "$line"
+      sleep "${QMP_GAP:-0.04}"
+    done
+  } | socat -t 1 - "UNIX-CONNECT:$sock") || die "QMP: cannot talk to $sock"
+  if grep -q '"error"' <<< "$out"; then
+    die "QMP: $(grep -o '"desc": *"[^"]*"' <<< "$out" | head -1)"
+  fi
+}
+
+# The guest's screen size, read from a screendump's PNG header once per
+# run: pointer coordinates are screen pixels.
+screen_size() {
+  if [[ ! -s $RUN/screen ]]; then
+    local png=$RUN/size.png
+    rm -f "$png"
+    printf '{"execute":"screendump","arguments":{"filename":"%s","format":"png"}}\n' "$png" | qmp_session
+    wait_file "$png"
+    # IHDR: width and height are the big-endian 32-bit words at bytes 16-23.
+    od -An -tu1 -j16 -N8 "$png" \
+      | awk '{print $1*16777216+$2*65536+$3*256+$4, $5*16777216+$6*65536+$7*256+$8}' > "$RUN/screen"
+    rm -f "$png"
+  fi
+  read -r SCREEN_W SCREEN_H < "$RUN/screen"
+}
+
+wait_file() {
+  local _
+  for _ in $(seq 100); do [[ -s $1 ]] && return 0; sleep 0.05; done
+  die "QEMU wrote no $1"
+}
+
+# shot OUT.png: the guest's screen.
+cmd_shot() {
+  [[ $# -eq 1 ]] || die "shot <out.png>"
+  local tmp=$RUN/shot.png
+  rm -f "$tmp"
+  printf '{"execute":"screendump","arguments":{"filename":"%s","format":"png"}}\n' "$tmp" | qmp_session
+  wait_file "$tmp"
+  mkdir -p "$(dirname "$1")"
+  mv -f "$tmp" "$1"
+  echo "$1"
+}
+
+# A key name, as xdotool writes it (ctrl, alt, shift, super, Return, Escape,
+# Tab, F5, a, 7…), to QEMU's qcode.
+qcode() {
+  local k=${1,,}
+  case $k in
+    ctrl|control) echo ctrl ;;
+    alt) echo alt ;;
+    shift) echo shift ;;
+    super|win|meta|cmd) echo meta_l ;;
+    return|enter|ret) echo ret ;;
+    escape|esc) echo esc ;;
+    tab) echo tab ;;
+    space|spc) echo spc ;;
+    backspace) echo backspace ;;
+    delete|del) echo delete ;;
+    insert|home|end|up|down|left|right|menu) echo "$k" ;;
+    pageup|page_up|prior|pgup) echo pgup ;;
+    pagedown|page_down|next|pgdn) echo pgdn ;;
+    f[1-9]|f1[0-2]) echo "$k" ;;
+    [a-z0-9]) echo "$k" ;;
+    minus|equal|comma|dot|slash|semicolon|apostrophe|backslash|grave_accent|bracket_left|bracket_right) echo "$k" ;;
+    -) echo minus ;; =) echo equal ;; ,) echo comma ;; .) echo dot ;; /) echo slash ;;
+    \;) echo semicolon ;; \') echo apostrophe ;; \\) echo backslash ;; \`) echo grave_accent ;;
+    \[) echo bracket_left ;; \]) echo bracket_right ;;
+    *) die "unknown key: $1" ;;
+  esac
+}
+
+# send_key QCODE…: one send-key command, the keys pressed together.
+send_key_json() {
+  local keys="" k
+  for k in "$@"; do keys+="${keys:+,}{\"type\":\"qcode\",\"data\":\"$k\"}"; done
+  printf '{"execute":"send-key","arguments":{"keys":[%s]}}\n' "$keys"
+}
+
+# key COMBO…: e.g. `key ctrl+s`, `key super+m Return`.
+cmd_key() {
+  [[ $# -ge 1 ]] || die "key <combo>… (e.g. ctrl+s, alt+F4, Return)"
+  local combo part lines="" codes parts
+  for combo in "$@"; do
+    codes=()
+    IFS=+ read -r -a parts <<< "$combo"
+    for part in "${parts[@]}"; do codes+=("$(qcode "$part")"); done
+    lines+=$(send_key_json "${codes[@]}")$'\n'
+  done
+  QMP_GAP=0.15 qmp_session <<< "${lines%$'\n'}"
+}
+
+# The keys that type one ASCII character on a US keyboard layout.
+char_keys() {
+  local c=$1
+  case $c in
+    [a-z0-9]) echo "$c" ;;
+    [A-Z]) echo "shift ${c,,}" ;;
+    ' ') echo spc ;;
+    $'\n') echo ret ;;
+    $'\t') echo tab ;;
+    -) echo minus ;; =) echo equal ;; ,) echo comma ;; .) echo dot ;; /) echo slash ;;
+    \;) echo semicolon ;; \') echo apostrophe ;; \\) echo backslash ;; \`) echo grave_accent ;;
+    \[) echo bracket_left ;; \]) echo bracket_right ;;
+    '!') echo "shift 1" ;; @) echo "shift 2" ;; '#') echo "shift 3" ;; '$') echo "shift 4" ;;
+    %) echo "shift 5" ;; ^) echo "shift 6" ;; '&') echo "shift 7" ;; '*') echo "shift 8" ;;
+    '(') echo "shift 9" ;; ')') echo "shift 0" ;; _) echo "shift minus" ;; +) echo "shift equal" ;;
+    '{') echo "shift bracket_left" ;; '}') echo "shift bracket_right" ;; '|') echo "shift backslash" ;;
+    :) echo "shift semicolon" ;; '"') echo "shift apostrophe" ;; '<') echo "shift comma" ;;
+    '>') echo "shift dot" ;; '?') echo "shift slash" ;; '~') echo "shift grave_accent" ;;
+    *) return 1 ;;
+  esac
+}
+
+# type TEXT…: ASCII text, as key presses (the guest's layout is US).
+cmd_type() {
+  local text=$* lines="" i c keys
+  for (( i = 0; i < ${#text}; i++ )); do
+    c=${text:i:1}
+    keys=$(char_keys "$c") || die "type: no key for $(printf '%q' "$c") (ASCII only)"
+    # shellcheck disable=SC2086  # the key list splits on purpose
+    lines+=$(send_key_json $keys)$'\n'
+  done
+  [[ -n $lines ]] && qmp_session <<< "${lines%$'\n'}"
+}
+
+# Pointer events on the absolute usb-tablet: screen pixels to 0..32767.
+abs_json() {
+  local x=$1 y=$2
+  [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || die "coordinates must be whole pixels: $x $y"
+  screen_size
+  (( x < SCREEN_W && y < SCREEN_H )) || die "($x, $y) is off the ${SCREEN_W}x$SCREEN_H screen"
+  printf '{"execute":"input-send-event","arguments":{"events":[{"type":"abs","data":{"axis":"x","value":%d}},{"type":"abs","data":{"axis":"y","value":%d}}]}}\n' \
+    $(( x * 32767 / (SCREEN_W - 1) )) $(( y * 32767 / (SCREEN_H - 1) ))
+}
+btn_json() {
+  printf '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":%s,"button":"%s"}}]}}\n' "$2" "$1"
+}
+
+cmd_move() { [[ $# -eq 2 ]] || die "move X Y"; abs_json "$1" "$2" | qmp_session; }
+
+# click X Y [BUTTON [COUNT]]
+click_at() {
+  local x=$1 y=$2 button=${3:-left} count=${4:-1} lines i
+  lines=$(abs_json "$x" "$y")$'\n'
+  for (( i = 0; i < count; i++ )); do
+    lines+=$(btn_json "$button" true)$'\n'$(btn_json "$button" false)$'\n'
+  done
+  QMP_GAP=0.06 qmp_session <<< "${lines%$'\n'}"
+}
+cmd_click() { [[ $# -eq 2 ]] || die "click X Y"; click_at "$1" "$2" left 1; }
+cmd_dclick() { [[ $# -eq 2 ]] || die "dclick X Y"; click_at "$1" "$2" left 2; }
+cmd_rclick() { [[ $# -eq 2 ]] || die "rclick X Y"; click_at "$1" "$2" right 1; }
+
+# run_ps SCRIPT: a PowerShell script in the guest, over SSH, encoded so no
+# quoting of the host's or of cmd.exe can touch it.
+run_ps() {
+  local enc
+  enc=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  cmd_run "powershell -NoProfile -NonInteractive -EncodedCommand $enc"
+}
+
+# A PowerShell single-quoted string.
+ps_quote() { printf "'%s'" "${1//\'/\'\'}"; }
+
+# One argument on a Windows command line: quoted when it holds a space, a
+# tab or a double quote, with the quotes escaped.
+win_arg() {
+  local a=$1
+  if [[ -z $a || $a == *[[:space:]\"]* ]]; then
+    a=${a//\"/\\\"}
+    printf '"%s"' "$a"
+  else
+    printf '%s' "$a"
+  fi
+}
+
+# in_session EXE ARGS [WAIT]: start EXE in the desktop session, the way the
+# user starting it there would (unelevated), through a scheduled task with
+# an Interactive principal. With WAIT=1, wait for it to end.
+in_session() {
+  local exe=$1 args=$2 wait=${3:-0} name dir=""
+  name="winvm-$(date +%s%N)"
+  [[ $exe == *\\* ]] && dir=${exe%\\*}
+  run_ps "\$ErrorActionPreference = 'Stop'
+\$a = New-ScheduledTaskAction -Execute $(ps_quote "$exe")$([[ -n $args ]] && printf ' -Argument %s' "$(ps_quote "$args")")$([[ -n $dir ]] && printf ' -WorkingDirectory %s' "$(ps_quote "$dir")")
+\$p = New-ScheduledTaskPrincipal -UserId '$GUEST_USER' -LogonType Interactive -RunLevel Limited
+\$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName '$name' -Action \$a -Principal \$p -Settings \$s -Force | Out-Null
+Start-ScheduledTask -TaskName '$name'
+if ($wait) {
+  \$t = 0
+  do { Start-Sleep -Milliseconds 200; \$t++ } while ((Get-ScheduledTask -TaskName '$name').State -eq 'Running' -and \$t -lt 150)
+  Unregister-ScheduledTask -TaskName '$name' -Confirm:\$false
+}"
+}
+
+# launch EXE [ARGS…]: start a program in the desktop session.
+cmd_launch() {
+  [[ $# -ge 1 ]] || die "launch <exe> [args…]"
+  local exe=$1 args="" a
+  shift
+  for a in "$@"; do args+="${args:+ }$(win_arg "$a")"; done
+  in_session "$exe" "$args"
+}
+
+# explorer-open PATH: what a double-click in Explorer does: the file opens
+# in the app registered for its type.
+cmd_explorer_open() {
+  [[ $# -eq 1 ]] || die "explorer-open <path>"
+  in_session 'C:\Windows\explorer.exe' "$(win_arg "$1")"
+}
+
+# windows: the desktop's visible top-level windows, one per line, as
+# "win<TAB>title" or "min<TAB>title" (minimized). Read in the session by a
+# task with no window of its own (conhost --headless), so it takes no focus.
+cmd_windows() {
+  local list='C:\Users\Public\winvm-windows.txt' script enc
+  script="Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class WinvmWindows {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport(\"user32.dll\")] static extern bool IsIconic(IntPtr h);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static List<string> All() {
+    var r = new List<string>();
+    EnumWindows((h, l) => {
+      if (IsWindowVisible(h)) {
+        var s = new StringBuilder(512);
+        if (GetWindowText(h, s, 512) > 0) r.Add((IsIconic(h) ? \"min\" : \"win\") + \"\\t\" + s.ToString());
+      }
+      return true;
+    }, IntPtr.Zero);
+    return r;
+  }
+}
+'@
+[WinvmWindows]::All() | Set-Content -Encoding UTF8 $(ps_quote "$list")"
+  enc=$(printf '%s' "$script" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  cmd_run "del /f /q $list 2>nul" >/dev/null || true
+  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -EncodedCommand $enc" 1 >/dev/null
+  cmd_run "type $list" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+}
+
+# wait-window REGEX [SECONDS]: wait until a visible window's title matches
+# REGEX (extended, as bash's =~), and print that line.
+cmd_wait_window() {
+  [[ $# -ge 1 && $# -le 2 ]] || die "wait-window <title regex> [seconds]"
+  local re=$1 limit=${2:-30} start=$SECONDS line
+  while (( SECONDS - start < limit )); do
+    while IFS= read -r line; do
+      if [[ ${line#*$'\t'} =~ $re ]]; then
+        echo "$line"
+        return 0
+      fi
+    done < <(cmd_windows)
+    sleep 1
+  done
+  log "no window matches /$re/ after $limit s; visible:"
+  cmd_windows >&2
+  return 1
+}
+
+# scenario SCRIPT OUTDIR [--app LOCAL.exe]: up, run SCRIPT's scenario()
+# with the helpers below, down. With --app, the program is put into the
+# guest first, as $APP.
+cmd_scenario() {
+  [[ $# -eq 2 || $# -eq 4 ]] || die "scenario <scenario.sh> <outdir> [--app <local exe>]"
+  local scen=$1 out=$2 app=""
+  [[ $# -eq 4 ]] && { [[ $3 == --app ]] || die "scenario: unknown argument $3"; app=$4; }
+  [[ -f $scen ]] || die "no scenario $scen"
+  [[ -z $app || -f $app ]] || die "no app $app"
+  [[ ! -e $RUN ]] || die "a run is up; scenario boots its own (winvm.sh down)"
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd)
+  cmd_up
+  trap 'cmd_down' EXIT
+  APP=""
+  if [[ -n $app ]]; then
+    APP='C:\app\'"$(basename "$app")"
+    cmd_put "$app" "$APP"
+  fi
+  # The scenario's helpers: the commands above, and `shot NAME`.
+  # shellcheck disable=SC2317  # called by the scenario
+  {
+    shot() { cmd_shot "$out/$1.png"; }
+    key() { cmd_key "$@"; }
+    type_text() { cmd_type "$@"; }
+    click() { cmd_click "$@"; }
+    dclick() { cmd_dclick "$@"; }
+    rclick() { cmd_rclick "$@"; }
+    move() { cmd_move "$@"; }
+    launch() { cmd_launch "$@"; }
+    explorer_open() { cmd_explorer_open "$@"; }
+    wait_window() { cmd_wait_window "$@"; }
+    windows() { cmd_windows; }
+    run() { cmd_run "$@"; }
+    put() { cmd_put "$@"; }
+    get() { cmd_get "$@"; }
+  }
+  # shellcheck source=/dev/null
+  source "$scen"
+  declare -F scenario >/dev/null || die "$scen defines no scenario()"
+  scenario 2>&1 | tee "$out/scenario.log"
+  [[ ${PIPESTATUS[0]} -eq 0 ]] || die "the scenario failed (log: $out/scenario.log)"
+}
+
+# montage BEFORE_DIR AFTER_DIR OUTDIR [BEFORE_LABEL AFTER_LABEL]: one
+# labelled before|after image per shot found in both folders.
+cmd_montage() {
+  [[ $# -eq 3 || $# -eq 5 ]] || die "montage <before dir> <after dir> <outdir> [before label] [after label]"
+  local before=$1 after=$2 out=$3 lb=${4:-before} la=${5:-after} b n
+  local -a im=()
+  command -v magick >/dev/null || im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  mkdir -p "$out"
+  for b in "$before"/*.png; do
+    n=$(basename "$b" .png)
+    [[ -f $after/$n.png ]] || { log "no after shot for $n"; continue; }
+    "${im[@]}" montage -pointsize 22 -background '#d8dde3' \
+      -label "$lb" "$b" -label "$la" "$after/$n.png" \
+      -tile 2x1 -geometry '+12+12' "$out/$n-compare.png"
+    "${im[@]}" magick "$out/$n-compare.png" -resize '1600x>' -strip "$out/$n-compare.png"
+    echo "$out/$n-compare.png"
+  done
+}
+
+# fetch-build REF OUTDIR: download the Windows build a CI run made for REF
+# (a branch, a commit SHA or pr/<n>), with gh. WINVM_FETCH_WORKFLOW (ci.yml)
+# and WINVM_FETCH_ARTIFACT (*windows*) choose the run and the artifact.
+cmd_fetch_build() {
+  [[ $# -eq 2 ]] || die "fetch-build <branch | sha | pr/N> <outdir>"
+  command -v gh >/dev/null || die "fetch-build needs gh"
+  local ref=$1 out=$2 wf=${WINVM_FETCH_WORKFLOW:-ci.yml} pat=${WINVM_FETCH_ARTIFACT:-*windows*} sel run
+  if [[ $ref == pr/* ]]; then
+    sel=(--branch "$(gh pr view "${ref#pr/}" --json headRefName --jq .headRefName)")
+  elif [[ $ref =~ ^[0-9a-f]{7,40}$ ]]; then
+    sel=(--commit "$(git rev-parse "$ref" 2>/dev/null || echo "$ref")")
+  else
+    sel=(--branch "$ref")
+  fi
+  run=$(gh run list --workflow "$wf" "${sel[@]}" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  [[ -n $run ]] || die "no successful $wf run for $ref"
+  mkdir -p "$out"
+  gh run download "$run" --pattern "$pat" --dir "$out" || die "no artifact matching $pat in run $run"
+  find "$out" -name '*.exe' -print
 }
 
 # ---------------------------------------------------------------------------
@@ -603,6 +976,31 @@ cmd_selftest() {
   qemu_args build "$BASE/base.qcow2" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
   [[ " ${QEMU_ARGS[*]} " != *"restrict=on"* ]] && ok "build: outbound network, for the OpenSSH download" || bad "build: restricted, OpenSSH cannot download"
 
+  # GUI commands talk only to the run's own QMP socket: a listener there
+  # records what they send.
+  local g glog
+  g=$(mktemp -d)
+  glog=$(
+    RUN=$g/run
+    mkdir -p "$RUN"
+    printf '1280 800\n' > "$RUN/screen"
+    socat -u "UNIX-LISTEN:$RUN/qmp.sock,fork" "OPEN:$g/qmp.log,creat,append" >/dev/null 2>&1 &
+    sp=$!
+    for _ in $(seq 50); do [[ -S $RUN/qmp.sock ]] && break; sleep 0.05; done
+    # Each in a subshell: a command that dies must not skip the kill below.
+    ( cmd_key ctrl+s ) >/dev/null 2>&1 || true
+    ( cmd_type 'Hi' ) >/dev/null 2>&1 || true
+    ( cmd_click 639 399 ) >/dev/null 2>&1 || true
+    kill "$sp" 2>/dev/null
+    wait "$sp" 2>/dev/null
+    cat "$g/qmp.log" 2>/dev/null || true
+  )
+  find "$g" -mindepth 1 -delete; rmdir "$g"
+  if [[ $glog == *'"data":"ctrl"},{"type":"qcode","data":"s"'* && $glog == *'"data":"shift"},{"type":"qcode","data":"h"'* \
+      && $glog == *'"axis":"x","value":16370'* && $glog == *'"axis":"y","value":16362'* && $glog == *'"button":"left"'* ]]; then
+    ok "gui: key, type and click reach the run's own QMP socket, in screen pixels"
+  else bad "gui: the input commands did not reach \$RUN/qmp.sock as expected"; fi
+
   # The host key: pinned, never trusted on sight.
   ssh_opts
   if [[ " ${SSH_OPTS[*]} " == *" StrictHostKeyChecking=yes "* && " ${SSH_OPTS[*]} " == *" HostKeyAlias=winvm "* \
@@ -647,10 +1045,10 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
-    --selftest) cmd_selftest ;;
+    --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
     build-base) ensure_tools "$cmd" "$@"; cmd_build_base "$@" ;;
     up) ensure_tools "$cmd" "$@"; cmd_up ;;
     down) cmd_down ;;
@@ -660,6 +1058,20 @@ main() {
     get) ensure_tools "$cmd" "$@"; cmd_get "$@" ;;
     verify-base) cmd_verify_base ;;
     print-cmd) cmd_print "$@" ;;
+    shot) ensure_tools "$cmd" "$@"; cmd_shot "$@" ;;
+    key) ensure_tools "$cmd" "$@"; cmd_key "$@" ;;
+    type) ensure_tools "$cmd" "$@"; cmd_type "$@" ;;
+    click) ensure_tools "$cmd" "$@"; cmd_click "$@" ;;
+    dclick) ensure_tools "$cmd" "$@"; cmd_dclick "$@" ;;
+    rclick) ensure_tools "$cmd" "$@"; cmd_rclick "$@" ;;
+    move) ensure_tools "$cmd" "$@"; cmd_move "$@" ;;
+    launch) ensure_tools "$cmd" "$@"; cmd_launch "$@" ;;
+    explorer-open) ensure_tools "$cmd" "$@"; cmd_explorer_open "$@" ;;
+    windows) ensure_tools "$cmd" "$@"; cmd_windows ;;
+    wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
+    scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;
+    montage) cmd_montage "$@" ;;
+    fetch-build) cmd_fetch_build "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac
 }

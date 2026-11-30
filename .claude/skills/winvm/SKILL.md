@@ -15,9 +15,8 @@ project or Claude setup as is.
 - A change touches Windows-only code (`#[cfg(windows)]`, a named pipe, a
   registry key, a file association) and CI only **builds** for Windows.
 - A test binary cross-built on the host must run on real Windows.
-- Not for screenshots or GUI input. A command over SSH runs in a
-  non-interactive session, where GUI apps never appear. That is a separate
-  feature, still to come.
+- A GUI change must be seen on Windows: start the app in the guest's
+  desktop, press keys, click and take screenshots (see *GUI* below).
 
 ## Commands
 
@@ -46,6 +45,54 @@ on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/win
   `socat`, OpenSSH) come from nixpkgs through `nix shell`, and OVMF from
   `nixpkgs#OVMFFull.fd`. `WINVM_NIX_FLAGS="--inputs-from ."` takes them from
   the current flake's pinned nixpkgs instead of the registry's.
+
+## GUI: the guest's desktop, still headless on the host
+
+A command over SSH runs in a session with no desktop, so a GUI program
+started there never appears. These commands work on the **logged-on
+desktop session** (autologon brings it up at every boot) and on the
+guest's screen, which exists only inside QEMU. Each is one line, usable by
+hand while a run is up:
+
+```bash
+$W launch 'C:\Windows\System32\notepad.exe'      # start a program in the desktop session
+$W explorer-open 'C:\t\a.txt'                     # what a double-click in Explorer does
+$W windows                                         # visible windows: "win<TAB>title" or "min<TAB>title"
+$W wait-window 'Notepad' 30                        # until a title matches (bash ERE), or fail
+$W key ctrl+s   |   $W key super+m Return          # key combos, xdotool names
+$W type 'hello world'                              # ASCII text, US layout
+$W click 640 400 | dclick X Y | rclick X Y | move X Y   # screen pixels
+$W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x800)
+```
+
+- **`launch`** registers a scheduled task with an *Interactive* principal
+  for the test user, unelevated, and starts it: the program runs in the
+  desktop session the way a user's start would. Its working folder is the
+  program's own. Arguments with spaces are quoted for Windows.
+- **`windows`** reads the window list inside the session through a task
+  run by `conhost --headless`, so it opens no window and takes no focus.
+- **`shot`, `key`, `type`, `click`** and the other pointer commands talk
+  only to the run's QMP socket (`$WINVM_HOME/run/qmp.sock`); the pointer
+  is the absolute `usb-tablet`, so coordinates are screen pixels of the
+  size the guest reports (read once per run from a screendump).
+- **`scenario <scenario.sh> <outdir> [--app <local exe>]`** boots a run,
+  copies the app in as `$APP` (`C:\app\<name>`), runs the file's
+  `scenario()` with the helpers `shot NAME`, `key`, `type_text`, `click`,
+  `dclick`, `rclick`, `move`, `launch`, `explorer_open`, `wait_window`,
+  `windows`, `run`, `put` and `get`, writes `scenario.log`, and shuts the
+  run down, even on failure. (`type_text`, not `type`, so bash's own
+  `type` keeps working.)
+- **`montage <before> <after> <outdir> [labels]`** makes one labelled
+  before|after PNG per shot found in both folders.
+- **`fetch-build <branch | sha | pr/N> <outdir>`** downloads the Windows
+  build a successful CI run made, with `gh run download`
+  (`WINVM_FETCH_WORKFLOW`, default `ci.yml`; `WINVM_FETCH_ARTIFACT`,
+  default `*windows*`). A run has no network, so builds are fetched on the
+  host and `put` in, never downloaded by the guest.
+
+Autologon keeps the test user's password in the guest, as an LSA secret.
+The account exists only in throwaway VMs, and the password is random per
+base image, so that is acceptable here.
 
 ## The barriers: nothing reaches the host's desktop
 
