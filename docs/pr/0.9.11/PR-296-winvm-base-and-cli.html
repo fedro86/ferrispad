@@ -92,7 +92,7 @@
     <li><code>--selftest</code>: the display, network, environment and cleanup barriers, without booting anything.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0140</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0140</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>5</strong> files · +1186 / −0</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/296">PR #296 on GitHub</a></span>
@@ -121,6 +121,10 @@
       <td>The verification checks the Winlogon key for a plaintext password; the scan reports what it could not list.</td></tr>
     <tr><td><code class="sha">a31b8fb</code></td>
       <td>build13's base and its red/green runs, recorded in the ticket and this page.</td></tr>
+    <tr><td><code class="sha">296a5cc</code></td>
+      <td>Comment only: the real reason a TERM skipped the build's cleanup (the EXIT trap ran, but saw status 0).</td></tr>
+    <tr><td>this commit</td>
+      <td>The ticket moves to <code>3-done/</code> after the user's verification; this page records it.</td></tr>
   </table>
   </div>
 </section>
@@ -248,8 +252,8 @@
 </section>
 
 <footer>
-  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>a31b8fb</code> ·
-  ticket <code>docs/tickets/2-review/T0140-winvm-base-and-cli.md</code> · issue #295.
+  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → the 3-done commit ·
+  ticket <code>docs/tickets/3-done/T0140-winvm-base-and-cli.md</code> · issue #295.
 </footer>
 </div>
 </body>

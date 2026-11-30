@@ -1,7 +1,7 @@
 ---
 id: T0140
 title: A headless Windows 11 VM for tests: unattended base image, throwaway runs, commands over SSH
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-29
 severity: ~
 area: process
@@ -523,3 +523,10 @@ The base must come from the code that verified it, so it is rebuilt.
   "DefaultPassword=absent" while failing). Nothing that goes into the
   guest or decides a verdict changed, so build13's base stands.
 
+
+## User verification
+
+The user verified on 2026-11-30 ("ok 296"), on build13's base
+(sha256 8c0be79d…a6ced9) and the page's evidence. ferrispad-90's final
+review approved the code at a31b8fb and confirmed 296a5cc, a change to a
+comment only.
