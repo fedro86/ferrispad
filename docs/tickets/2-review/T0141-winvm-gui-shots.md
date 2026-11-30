@@ -245,3 +245,17 @@ without the EXIT trap). Mutations: `display` 4 lines, `fwd` 2, `disk` 1,
 7. **SKILL.md** says each `launch`/`explorer-open` task stays registered
    until `down` removes the run.
 
+## ferrispad-90's nits (on 13cb4d7, approved)
+
+- **A TERM to `cmd_scenario`**: selftest line "clean: cmd_scenario stopped
+  by TERM runs down and kills the scenario's processes" (up and down
+  stubbed, a scenario sleeping `sleep 61.7`, TERM to its shell); without
+  `kill_tree` in the EXIT trap it reads "FAIL clean: a TERM on
+  cmd_scenario leaves the scenario's processes".
+- **`close REGEX`**, new: WM_CLOSE to the first visible window whose title
+  matches, posted from inside the desktop session (over SSH the session's
+  window titles are invisible, so `taskkill /fi "windowtitle eq …"` found
+  nothing in #276's recipe run). The pattern keeps its spaces; only the
+  line end is stripped.
+- The page's 1a4352a row and its footer.
+

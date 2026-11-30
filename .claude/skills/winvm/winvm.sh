@@ -16,6 +16,7 @@
 #   winvm.sh launch <exe> [args…] | explorer-open <path>
 #   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
 #   winvm.sh focus <regex> [seconds] | foreground   # give / show the keyboard
+#   winvm.sh close <regex>                           # WM_CLOSE, from the session
 #   winvm.sh console-host terminal|conhost           # where cmd windows open
 #   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
 #   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
@@ -737,6 +738,46 @@ Set-ItemProperty -Path \$k -Name DelegationConsole -Value '$console'
 Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/null
 }
 
+# close REGEX: ask the first visible window whose title matches to close
+# (WM_CLOSE, what its close button does), from inside the desktop session:
+# over SSH the session's window titles cannot be seen, so `taskkill /fi
+# "windowtitle eq …"` finds nothing. Prints the title it closed; fails
+# when none matches.
+cmd_close() {
+  [[ $# -eq 1 ]] || die "close <title regex>"
+  local closer='C:\Users\Public\winvm-close.ps1' pattern='C:\Users\Public\winvm-close.txt' result='C:\Users\Public\winvm-closed.txt' script out
+  script="Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices; using System.Text.RegularExpressions;
+public static class WinvmClose {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport(\"user32.dll\")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static string First(string pattern) {
+    var re = new Regex(pattern); string done = null;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var s = new StringBuilder(512);
+      if (GetWindowText(h, s, 512) > 0 && re.IsMatch(s.ToString())) {
+        PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); done = s.ToString(); return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return done ?? \"\";
+  }
+}
+'@
+[WinvmClose]::First((Get-Content -Raw -Encoding UTF8 $(ps_quote "$pattern")) -replace '[\r\n]+$', '') | Set-Content -Encoding UTF8 $(ps_quote "$result")"
+  run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$closer") -Value $(ps_quote "$script")
+Set-Content -Encoding UTF8 -Path $(ps_quote "$pattern") -Value $(ps_quote "$1")
+Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$result")" >/dev/null
+  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $closer" 1 >/dev/null
+  out=$(cmd_run "type $result" 2>/dev/null | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')
+  [[ -n $out ]] || { log "close: no visible window matches /$1/"; return 1; }
+  echo "closed: $out"
+}
+
 # focus REGEX [SECONDS]: give the keyboard to the first visible window
 # whose title matches, by clicking its title bar (QMP input is real
 # input, so Windows lets it take the foreground; a program started by
@@ -850,6 +891,7 @@ cmd_scenario() {
     explorer_open() { cmd_explorer_open "$@"; }
     wait_window() { cmd_wait_window "$@"; }
     focus() { cmd_focus "$@"; }
+    close() { cmd_close "$@"; }
     foreground() { cmd_foreground; }
     console_host() { cmd_console_host "$@"; }
     windows() { cmd_windows; }
@@ -1427,6 +1469,21 @@ cmd_selftest() {
     ( scenario_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
       sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
     [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo scensignal
+    # cmd_scenario itself, stopped by a TERM to its shell while the
+    # scenario sleeps: up and down are stubs; down must run and the sleep
+    # must go with the scenario (kill_tree).
+    [[ -e $RUN ]] && remove_tree "$RUN" >/dev/null 2>&1
+    printf 'scenario() { sleep 61.7; }\n' > "$t/sleeping-scenario.sh"
+    ( cmd_up() { mkdir -p "$RUN"; }
+      cmd_down() { echo down > "$t/down-ran"; remove_tree "$RUN"; }
+      cmd_scenario "$t/sleeping-scenario.sh" "$t/scenario-out" ) >/dev/null 2>&1 &
+    scen_shell=$!
+    for _ in $(seq 50); do pgrep -f '^sleep 61\.7$' >/dev/null && break; sleep 0.1; done
+    kill -TERM "$scen_shell" 2>/dev/null || true
+    wait "$scen_shell" 2>/dev/null || true
+    sleep 0.3
+    [[ -s $t/down-ran ]] && ! pgrep -f '^sleep 61\.7$' >/dev/null && echo scenterm
+    pkill -KILL -f '^sleep 61\.7$' 2>/dev/null || true
     [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
     true
   )
@@ -1439,6 +1496,7 @@ cmd_selftest() {
   [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
   [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
   [[ $out == *scensignal* ]] && ok "clean: a scenario stopped by TERM ends with down" || bad "clean: a TERM on a scenario leaves the run"
+  [[ $out == *scenterm* ]] && ok "clean: cmd_scenario stopped by TERM runs down and kills the scenario's processes" || bad "clean: a TERM on cmd_scenario leaves the scenario's processes"
 
   # PowerShell quoting: a typographic quote does not end the string.
   [[ $(ps_quote "John’s notes.txt") == "'John’’s notes.txt'" && $(ps_quote "it's") == "'it''s'" ]] \
@@ -1464,7 +1522,7 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
@@ -1489,6 +1547,7 @@ main() {
     windows) ensure_tools "$cmd" "$@"; cmd_windows ;;
     wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
     focus) ensure_tools "$cmd" "$@"; cmd_focus "$@" ;;
+    close) ensure_tools "$cmd" "$@"; cmd_close "$@" ;;
     foreground) ensure_tools "$cmd" "$@"; cmd_foreground ;;
     console-host) ensure_tools "$cmd" "$@"; cmd_console_host "$@" ;;
     scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;

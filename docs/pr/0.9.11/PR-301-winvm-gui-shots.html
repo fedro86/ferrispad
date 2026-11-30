@@ -133,7 +133,13 @@
     <tr><td><code class="sha">8e3c280</code></td>
       <td>Docs only: this page and SKILL.md, the latest fixes and #276's MSVC run.</td></tr>
     <tr><td><code class="sha">1a4352a</code></td>
-      <td>Review fixes: pinned <code>fetch-build</code>, <code>ps_quote</code> and <code>win_arg</code> quoting, a TERM during a scenario (selftest lines).</td></tr>
+      <td>Review fixes: pinned <code>fetch-build</code>; <code>ps_quote</code> and <code>win_arg</code> quoting, each with a selftest line; a TERM during a scenario acts at once (checked live).</td></tr>
+    <tr><td><code class="sha">13cb4d7</code></td>
+      <td>Docs only: this page's commits table.</td></tr>
+    <tr><td><code class="sha">a43179f</code></td>
+      <td>The #276 scenario follows the console rule (c.txt typed in cmd gets its own window; d.txt from Explorer is forwarded, activated, with the keys); the default-app dialog's flashing taskbar button is clicked on later tries.</td></tr>
+    <tr><td>this commit</td>
+      <td>ferrispad-90's nits: a selftest line for a TERM to <code>cmd_scenario</code> (up/down stubbed, red without <code>kill_tree</code>); <code>close REGEX</code> (WM_CLOSE from the session); this page.</td></tr>
   </table>
   </div>
   <p>The branch started on ticket/T0140, so its log also holds T0140's commits; they are on master as #296's squash. The merge of master conflicted in <code>winvm.sh</code>, <code>SKILL.md</code> (master's copies equal the merged T0140 state, so the branch's were kept) and in #296's page (master's taken). T0140's ticket copy in <code>2-review/</code> was removed: it is in <code>3-done/</code>.</p>
@@ -249,7 +255,7 @@
 </section>
 
 <footer>
-  Presentation of PR #301 · branch <code>ticket/T0141</code> · commits <code>4388732</code> → <code>1a4352a</code> ·
+  Presentation of PR #301 · branch <code>ticket/T0141</code> · commits <code>4388732</code> → this commit ·
   ticket <code>docs/tickets/2-review/T0141-winvm-gui-shots.md</code> · issue #299.
 </footer>
 </div>

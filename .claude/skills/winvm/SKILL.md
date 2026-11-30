@@ -61,6 +61,7 @@ $W windows                                         # visible windows: "win<TAB>t
 $W wait-window 'Notepad' 30                        # until a title matches (bash ERE), or fail
 $W focus 'Notepad' 30                              # click its title bar: keys go there
 $W foreground                                      # who has the keyboard (active, focus)
+$W close '^c\.txt - FerrisPad$'                    # WM_CLOSE to the first matching window
 $W console-host terminal|conhost                   # where cmd windows open
 $W key ctrl+s   |   $W key super+m Return          # key combos, xdotool names
 $W type 'hello world'                              # ASCII text, US layout
@@ -95,6 +96,11 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   the keyboard focus. A window can be the foreground one yet have no
   active or focus window (raised but not activated): keys typed then are
   lost. That told T0136's raise gap apart from a scenario artifact.
+- **`close REGEX`** posts `WM_CLOSE` (what the close button does) to the
+  first visible window whose title matches, from inside the desktop
+  session. Over SSH the session's window titles cannot be seen, so
+  `taskkill /fi "windowtitle eq …"` finds nothing; and `focus` + `alt+F4`
+  closes whatever has the keyboard if the focus fails.
 - **`console-host terminal|conhost`** pins where a console program opens
   for the test user (`HKCU\Console\%%Startup`): Windows Terminal, Windows
   11's default, or the classic console. "Let Windows decide" changed
