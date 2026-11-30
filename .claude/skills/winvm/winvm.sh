@@ -248,8 +248,10 @@ remove_tree() {
 # WINVM_KEEP_FAILED=1 the base stays, for diagnosis.
 # From build_traps on, a failure of any kind removes what the build made,
 # and one that is not a `die` still says where it happened. A signal goes
-# through the EXIT trap too: bash skips it when killed by TERM/INT/HUP
-# (a TERM once left the build's QEMU running).
+# through `exit` with its own status: killed by TERM/INT/HUP, bash still
+# runs the EXIT trap, but there $? is the last command's status, often 0,
+# which build_cleanup takes for a success (a TERM once left the build's
+# QEMU running that way).
 build_traps() {
   trap 'build_cleanup $?' EXIT
   trap 'log "build-base stopped at line $LINENO: $BASH_COMMAND"' ERR

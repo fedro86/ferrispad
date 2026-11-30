@@ -365,10 +365,15 @@ exactly its own barrier. The base is rebuilt with these changes.
   each step, never the password, to `C:\Windows\Temp\winvm-account.log`;
   `winvm-setup.ps1` copies that log into its transcript.
 - **Stopping build8 found a cleanup gap.** A `kill -TERM` of
-  `build-base` exited 143 without running the EXIT trap, and left the
-  build's QEMU and swtpm running (stopped by hand through the run's
-  `group.pid`). Fix: `build_traps` also traps TERM, INT and HUP into
-  `exit`, so the EXIT cleanup runs. Selftest line "clean: a build stopped
+  `build-base` exited 143 and left the build's QEMU and swtpm running
+  (stopped by hand through the run's `group.pid`). Why (found later, and
+  corrected here): bash does run the EXIT trap when TERM kills it, but
+  inside the trap `$?` is the last completed command's status, not 143.
+  A script `trap 'echo status=$?' EXIT; true; while :; do sleep 30;
+  done`, given an external TERM, exits 143 and prints "status=0".
+  `build_cleanup` begins with `(( status == 0 )) && return 0`, so it took
+  the TERM for a success. Fix: `build_traps` also traps TERM, INT and HUP
+  into `exit 143/130/129`, so the EXIT cleanup sees a failure. Selftest line "clean: a build stopped
   by TERM cleans up too"; without the TERM trap it reads "FAIL clean: a
   TERM skips the build's cleanup".
 - **ferrispad-03's follow-ups (during build9):**
