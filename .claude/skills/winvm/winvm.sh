@@ -719,7 +719,8 @@ Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/nu
 # `launch` does not get it by itself, and keys typed before would go
 # elsewhere). The click lands on a part of the title bar that no window
 # above it covers (`windows` lists them top first), away from the caption
-# buttons; with none uncovered, it fails rather than click another window.
+# buttons; if the whole bar is covered, on an uncovered point inside the
+# window; with none, it fails rather than click another window.
 cmd_focus() {
   [[ $# -ge 1 && $# -le 2 ]] || die "focus <title regex> [seconds]"
   local re=$1 limit=${2:-30} start=$SECONDS line title state rect l t r b x y
@@ -740,7 +741,17 @@ cmd_focus() {
           click_at "$x" "$y" left 1
           return 0
         done
-        die "focus: the title bar of /$re/ is covered by other windows: $line"
+        # The whole title bar is covered: an uncovered point inside the
+        # window activates it too (in an editor it also moves the caret).
+        for (( y = b - 30; y >= t + 60; y -= 40 )); do
+          for (( x = r - 30; x >= l + 30; x -= 40 )); do
+            title_point_free "$x" "$y" "${above[@]}" || continue
+            log "focus: the title bar is covered; clicking inside the window at $x,$y"
+            click_at "$x" "$y" left 1
+            return 0
+          done
+        done
+        die "focus: /$re/ is covered by other windows: $line"
       fi
       [[ $state == win ]] && above+=("$rect")
     done < <(cmd_windows)
