@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0153</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +538 / −17</span>
+    <span class="chip"><strong>5</strong> files · +543 / −17</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/309">PR #309 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/308">issue #308</a></span>
@@ -113,8 +113,10 @@
       <td>Docs only: the ticket in <code>2-review/</code>, with the Windows and Linux results.</td></tr>
     <tr><td><code class="sha">f3a2fc5</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">ed0543b</code></td>
       <td>Docs only: the ticket's <em>As built</em> section, with the orchestrator's decision on the clip; this page updated.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only, a review fix: what else differs between the Windows shots at size 20 is the editor's cursor line, not the window's border.</td></tr>
   </table>
   </div>
 </section>
@@ -174,7 +176,7 @@
     <tr><td>Linux (Xvfb)</td><td>light and dark, 13 and 20</td><td class="n">0</td><td class="n">0</td></tr>
   </table>
   </div>
-  <p>Stray pixels found by <code>shape-edges.py</code>. Windows: winvm, 1280x800 at 100 %, CI's release builds (runs 46497104073 and 46521904557). Linux: <code>compare.sh</code> debug builds, Noto Sans. At size 20, two more pixels differ between the Windows shots, at x 1137–1138, y 127: on the window's right border below the bar, away from every shape.</p>
+  <p>Stray pixels found by <code>shape-edges.py</code>. Windows: winvm, 1280x800 at 100 %, CI's release builds (runs 46497104073 and 46521904557). Linux: <code>compare.sh</code> debug builds, Noto Sans. Outside the bar, at size 20 the editor below it differs too (about 19,000 pixels): the scenario's click put the cursor and its current-line highlight on line 1 in master's shot and on line 2 in the branch's. It has nothing to do with the shapes; at size 13 the editor is identical. Elsewhere only the taskbar clock differs.</p>
 </section>
 
 <section class="card">

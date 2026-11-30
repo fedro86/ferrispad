@@ -181,8 +181,13 @@ per line, then `shape-edges.py`. Saved in
 Only the stray pixels change on Windows: inside the bar, the pixels that
 differ between the master and branch shots are exactly master's stray
 pixels (59 at size 13, 71 at 20), and none lies inside a shape's box.
-Two more pixels differ at size 20, at x 1137–1138, y 127: on the window's
-right border below the bar, away from every shape (`win-diff.py`).
+Outside the bar, the editor below it differs at size 20 (about 19,000
+pixels, y 127–633, `full-diff.py`): the scenario's click left the cursor
+and the current-line highlight on line 1 in master's shot and on line 2 in
+the branch's. It has nothing to do with the shapes; at size 13 the editor
+is identical. The rest of the image differs only in the taskbar clock.
+(Found by the reviewer; `win-diff.py` scans only the bar and one row below
+it, so it had caught two of those pixels, at x 1137–1138, y 127.)
 
 Linux (`compare.sh`, master vs branch, Noto Sans, Xvfb): before and after
 are identical, `magick compare -metric AE` = 0, light and dark, sizes 13
