@@ -31,8 +31,8 @@ use crate::app::plugins::widgets::{
     ContextMenuItem, ContextMenuTarget, TreeClickMode, TreeNode, TreeViewRequest,
 };
 
-/// Height of the tree panel header: the tab bar's, so the two line up
-/// The header row matches the tab bar beside it, at its live height (T0147).
+/// Height of the tree panel header: the tab bar's live height, so the two
+/// line up at every text size (T0147).
 fn header_height() -> i32 {
     super::tab_bar::bar_height()
 }

@@ -326,10 +326,6 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
     }
 }
 
-/// The single re-theme entry point for the panels in `LayoutWidgets`: every
-/// theme change (dark-mode toggle, Settings, startup) calls this after
-/// `AppState` has re-themed the widgets it owns, so no panel can be left with
-/// the previous theme's colors.
 /// The tab bar's text size from the saved settings, applied at once
 /// (T0147): the bar, the file tree's header beside it, and a split view in
 /// tab mode (it follows its column's recalc) take the new height. The
@@ -349,6 +345,10 @@ pub fn apply_tab_text_size(state: &mut AppState, lw: &mut LayoutWidgets) {
     lw.wind.redraw();
 }
 
+/// The single re-theme entry point for the panels in `LayoutWidgets`: every
+/// theme change (dark-mode toggle, Settings, startup) calls this after
+/// `AppState` has re-themed the widgets it owns, so no panel can be left with
+/// the previous theme's colors.
 pub fn retheme_panels(state: &AppState, lw: &mut LayoutWidgets) {
     let theme = state.panel_theme();
     for panel in lw.themeable_panels() {
