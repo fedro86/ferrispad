@@ -1,13 +1,13 @@
 ---
 id: T0147
 title: The tab bar's text size is a setting, with a larger default, and the whole bar scales with it
-status: todo            # todo | review | done
+status: review          # todo | review | done
 created: 2026-11-30
 severity: ~
 area: ui
 release: 0.9.11
 depends-on: [T0146]
-issue: ~
+issue: 293
 ---
 
 ## Goal
@@ -21,8 +21,8 @@ setting to choose the size (2026-11-30).
 
 ## In scope
 
-- **A setting** "Tab Text Size" in File → Settings… (near the editor font
-  size), stored as `tab_font_size`. Range 9–20, using T0145's ranged
+- **A setting** "Tab Bar Text Size" in File → Settings… (near the editor
+  font size), stored as `tab_font_size`. Range 10–20 (see Notes), using T0145's ranged
   number field. An older `settings.json` without it reads as the new
   default. It applies when Settings is saved, with no restart.
 - **A larger default.** 13 pt for the titles (+2), with the other parts
@@ -43,7 +43,7 @@ setting to choose the size (2026-11-30).
 - **Tests.** The metrics at 11 pt equal today's constants (no visual
   change at the old size). Layout at 9, 13 and 20 pt: no overlap, and the
   hit boxes match the drawn parts. The setting round-trips, and an old
-  file reads as the default.
+  file reads as the default. (Planned at 9/13/20; the range starts at 10.)
 
 ## Out of scope
 
@@ -55,19 +55,37 @@ setting to choose the size (2026-11-30).
 
 ### Tests
 
+Run them on a private display (T0122), e.g. with `scripts/gates.sh`, or:
+
 ```bash
-nix develop -c cargo test tab_bar_metrics
+nix develop -c cargo test --lib tab_bar     # 31 tests, all pass
+nix develop -c cargo test tab_font_size     # settings_persistence: 1 test
 ```
 
-- `metrics(11)` equals the old constants. Layouts at 9/13/20 pt have no
-  overlap and correct hit boxes. Settings default and round-trip.
+- `tab_bar_metrics_at_11_are_the_old_constants`: `metrics(11)` equals
+  T0127's constants, field by field.
+- `tab_bar_metrics_grow_with_the_text`: no size shrinks from one point to
+  the next across 10–20.
+- `every_text_size_lays_out_without_overlap`: at 10, 13 and 20 pt, with a
+  pill, a chip, tabs and a diff tab, at every width from 0 to 1600 px, no
+  part overlaps another or leaves the bar.
+- `every_text_size_puts_the_close_box_on_the_mark`: at 10, 13 and 20 pt,
+  the close box covers the drawn "×", is centred on it within 1 px, stays
+  inside the tab, and a click on the label still selects the tab. **Red
+  before the fix** (a fixed 4 px in `close_box_x`):
+  `20 pt, tab 0 [142, 251): box [215, 240) off the mark (226, 236)`.
+- `a_tab_text_size_out_of_range_is_clamped`: 0, 9, 21 and `u32::MAX` give
+  the range's ends.
+- `test_tab_font_size_default_13`: a `settings.json` without the key reads
+  13; 17 round-trips.
 
 ### Manual check
 
 1. `cargo run`, open several files: the titles, the "×" and the "+" are
    visibly larger than in 0.9.11-rc.1 (default 13 pt).
-2. Settings → Tab Text Size 18 → Save: the bar grows at once, titles and
-   buttons stay aligned, and clicking "×" and "+" still hits.
+2. Settings → Tab Bar Text Size 18 → Save: the bar grows at once, titles
+   and buttons stay aligned, and clicking "×" and "+" still hits. With
+   the file tree open, its header row grows with the bar.
 3. Shrink the window: the minimum is larger at 18 than at 11.
 4. Split view in tab mode: its height follows the taller bar.
 
@@ -81,6 +99,47 @@ nix develop -c cargo test tab_bar_metrics
 - [ ] `cargo test`, `cargo clippy --all-targets --all-features`, and
       `cargo fmt --check` all pass with zero warnings.
 
+## What was done
+
+- `tab_bar.rs`: the 38 constants became `TabBarMetrics`, built by the pure
+  `const fn metrics(size)`: each value is T0127's at 11 pt, scaled by
+  `size / 11` and rounded (`scaled`). `bar_top_gap` (4 px under the menu)
+  does not scale. The close box's reach past the right padding became the
+  scaled `close_box_overhang` (4 at 11 pt), found by the close-box test.
+  The bar keeps its metrics in `TabBarState`; layout, drawing and hit test
+  take them as `m`. The live value for other layouts is a UI-thread
+  `CURRENT`, read by `bar_height()` (in place of `TAB_BAR_HEIGHT`) and
+  set by `set_text_size` at startup and on Save.
+- `settings.rs`: `tab_font_size: u32` (default 13), with
+  `DEFAULT_TAB_FONT_SIZE` and `TAB_FONT_SIZE_RANGE = 10..=20`; the value
+  is clamped where it is used (`metrics_for_setting`).
+- Settings dialog: "Tab Bar Text Size:" under Font Size, T0145's
+  `ranged_int_input` with the hint "(10–20)". Named "Tab Bar" so it is
+  not read as the indentation "Tab Size" right below it.
+- Apply on Save (`dispatch::apply_tab_text_size`): the bar relayouts and
+  sets its height in its Flex column (`TabBar::apply_text_size`), the file
+  tree's header row follows (`TreePanel::follow_bar_height`), the split
+  column recalcs (a split view in tab mode follows), and the minimum
+  window size follows on the next loop turn (T0143).
+- Users of the old const: `main_window.rs`, `split_panel.rs`,
+  `tree_panel.rs` read `bar_height()`.
+- Screenshot scenarios: `tab-bar-sizes.sh` (every part of the bar at
+  `TAB_SIZE`, with the fixture plugin `diff-demo` for the diff tab),
+  `tab-bar-live.sh` (13 → Settings → 20 → Save, then the split view) and
+  `tab-bar-live-tree.sh` (the tree's header follows).
+
+### Verified in the real app (shoot.sh, isolated Xvfb)
+
+- 11 pt is pixel-identical to master, light and dark (`compare -metric
+  AE` = 0).
+- 9 pt is too small to read; 10 pt reads. 17 and 20 pt show no clipping;
+  at 20 pt long titles end in an ellipsis and the bar's minimum width
+  grows (about 711 px with a diff tab), clamped to the work area.
+- The Settings dialog at font 16 and 18, light and dark: the new row fits,
+  nothing clipped.
+- Save at 20: the bar, the tree's header and a split view in tab mode take
+  the new height at once.
+
 ## Affected files
 
 - `src/ui/tab_bar.rs` (metrics), `src/app/domain/settings.rs`,
@@ -92,3 +151,8 @@ nix develop -c cargo test tab_bar_metrics
 - Origin: the user, 2026-11-30.
 - Depends on T0146 (the menu floor in the minimum width), because both
   change `editor_min_size`.
+- **Range 10–20** (not 9–20): the 9 pt montage was too small to read.
+  Proposed by ferrispad-39 from the montages, accepted for now by the
+  orchestrator, ferrispad-03 (2026-11-30); the user can overturn it.
+- **Default 13** for now; the user picks between 11, 13 and 15 from the
+  montages. {{the user's choice, relayed by ferrispad-03}}

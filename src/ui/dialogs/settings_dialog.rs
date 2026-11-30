@@ -161,7 +161,7 @@ impl SettingsMetrics {
                     "Syntax Theme (Dark):",
                     "Font:",
                     "Font Size:",
-                    "Tab Text Size:",
+                    "Tab Bar Text Size:",
                     "Tab Size:",
                 ]),
                 check(&[
@@ -444,7 +444,7 @@ pub fn build_settings_dialog(
     let mut tab_size_label = Frame::default()
         .with_pos(LEFT_COL, y)
         .with_size(m.left_w, LABEL_HEIGHT)
-        .with_label("Tab Text Size:")
+        .with_label("Tab Bar Text Size:")
         .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
     tab_size_label.set_label_color(theme.text);
     y += LABEL_HEIGHT + 5;

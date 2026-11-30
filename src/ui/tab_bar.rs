@@ -2750,6 +2750,16 @@ mod tests {
         st
     }
 
+    /// T0147: a hand-edited size outside the range is clamped to its ends.
+    #[test]
+    fn a_tab_text_size_out_of_range_is_clamped() {
+        let (lo, hi) = (*TAB_FONT_SIZE_RANGE.start(), *TAB_FONT_SIZE_RANGE.end());
+        assert_eq!(metrics_for_setting(0), metrics(lo as i32));
+        assert_eq!(metrics_for_setting(lo - 1), metrics(lo as i32));
+        assert_eq!(metrics_for_setting(hi + 1), metrics(hi as i32));
+        assert_eq!(metrics_for_setting(u32::MAX), metrics(hi as i32));
+    }
+
     /// T0147: at every text size and every width, the bar's parts never
     /// overlap and never leave the bar.
     #[test]
