@@ -182,12 +182,12 @@ dummy files, and checks that nothing outside `$WINVM_HOME` is ever removed.
 
 **Cost**, measured with Windows 11 25H2 (build 26200) on a 16-CPU host:
 
-- disk: the base takes 21 GB (22.4 GB apparent), and can grow sparsely up
-  to `WINVM_DISK` (64G). A run's overlay starts empty and holds only that
-  run's writes: about 50 MB for a short run of tests;
-- `build-base`: 58 min, the unattended install (about 55 min, including
-  then with a network) plus the verification boot;
-- `up`: 27 s to SSH; `down`: under 1 s;
+- disk: the base takes 14 GB, and can grow sparsely up to `WINVM_DISK`
+  (64G). A run's overlay starts empty and holds only that run's writes:
+  about 50 MB for a short run of tests;
+- `build-base`: 15 min, the unattended install plus the verification
+  boot (with no network, Windows fetches no updates);
+- `up`: 25–29 s to SSH; `down`: under 1 s;
 - while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and `WINVM_MEM`
   (6G) of RAM. Nothing runs while it is down.
 

@@ -109,6 +109,16 @@
       <td>The skill (<code>SKILL.md</code>, <code>winvm.sh</code>, <code>autounattend.xml.in</code>, <code>winvm-setup.ps1</code>) and the ticket.</td></tr>
     <tr><td><code class="sha">3d7327d</code></td>
       <td>Merge of master: T0135, T0144 and T0145. No conflict; the gates are green on the result.</td></tr>
+    <tr><td><code class="sha">428f703</code></td>
+      <td>This page.</td></tr>
+    <tr><td><code class="sha">488813f</code></td>
+      <td>Review fixes: runs reach no network, the host key is pinned, the base is checked for the password, the launcher is tested by behaviour.</td></tr>
+    <tr><td><code class="sha">b90e0c1</code></td>
+      <td>The build goes offline too (OpenSSH from a pinned MSI); the account starts without a password and a script sets it; logon checks; cleanup on signals.</td></tr>
+    <tr><td><code class="sha">b07493d</code></td>
+      <td>The password scan reads every file it names, with a canary; the password is in no host argv.</td></tr>
+    <tr><td><code class="sha">9545900</code></td>
+      <td>The verification checks the Winlogon key for a plaintext password; the scan reports what it could not list.</td></tr>
   </table>
   </div>
 </section>
@@ -131,7 +141,7 @@
     <div><strong>Before</strong> · no way to run a Windows test binary on real Windows from this machine.</div>
     <div><strong>After</strong> · <code>put</code> a cross-built test, <code>run</code> it, read libtest's output and exit code, <code>down</code>.</div>
   </div>
-  <p>Eight builds were needed. Each failure taught the skill a check that now runs on every build.</p>
+  <p>Thirteen builds were needed. Each failure taught the skill a check that now runs on every build.</p>
   <ul>
     <li><strong>The base:</strong> OVMF with Secure Boot and Microsoft's keys, a TPM 2.0 from swtpm, the edition picked by name with an empty product key, so no key is used. One administrator, <code>winvm</code>, with a random password, made in the <code>specialize</code> pass by <code>winvm-account.ps1</code>, which reads the password from a file on the CD. At first logon, <code>winvm-setup.ps1</code> installs the OpenSSH server from PowerShell's Win32-OpenSSH MSI (pinned URL and sha256, downloaded and checked on the host), allows key login only, deletes Setup's copies of the unattend file and their log, and shuts down. The base holds no plaintext password, and the verification checks that with <code>findstr</code>.</li>
     <li><strong>The verification boot:</strong> the base counts as ready only after a throwaway copy answers <code>ssh … ver</code> within 15 min, with C: "Fully Decrypted" and <code>PreventDeviceEncryption</code> set. The install is bounded by <code>WINVM_BUILD_HOURS</code> (2 h).</li>
@@ -146,7 +156,10 @@
       <li>Windows turned on BitLocker by itself, and every run re-encrypted the disk into its overlay: 24 GB in 15 min. <code>PreventDeviceEncryption</code> is now set first, and checked twice;</li>
       <li><code>put</code> made its folder with PowerShell syntax in a <code>cmd.exe</code> shell. It now uses <code>mkdir</code>, and a failure stops it;</li>
       <li>Setup logs every <code>specialize</code> command line in <code>Panther\UnattendGC\setupact.log</code>, and writes that log again at shutdown, after the setup script had deleted it: an inline <code>net user … &lt;password&gt;</code> left the password in the base. The account script now reads it from a file;</li>
-      <li>with an outbound network, OOBE's update step installed "2026-11 Critical Update (KB5135000)" and restarted the machine. The first-logon setup never ran, and the build hit its 2 h bound. The build has no network now, and OpenSSH comes from the MSI on the CD.</li>
+      <li>with an outbound network, OOBE's update step installed "2026-11 Critical Update (KB5135000)" and restarted the machine. The first-logon setup never ran, and the build hit its 2 h bound. The build has no network now, and OpenSSH comes from the MSI on the CD;</li>
+      <li>an account script that made the account and set its password stopped halfway: the account had no group and the setup never ran. The account and its group are made inline again, without a password, and the script only sets it;</li>
+      <li>a <code>kill -TERM</code> of <code>build-base</code> skipped its cleanup and left QEMU running. Signals now go through the cleanup;</li>
+      <li><code>findstr</code>, given several folders, found nothing and exited as on a clean disk, and it skips UTF-16 files: a planted password went unseen. <code>winvm-scan.ps1</code> reads every file as bytes, and a canary must be its only hit.</li>
     </ul>
   </div>
   <div class="why"><strong>Why a full VM, not Wine.</strong> Wine reached the user's desktop through its Wayland driver on 2026-11-29, and does not run the real Windows APIs (named pipes, the shell). QEMU with <code>-display none</code> has no path to the desktop at all, and <code>--selftest</code> proves that on every change.</div>
@@ -156,7 +169,7 @@
     <li><code>.claude/skills/winvm/winvm.sh --selftest</code>
       <span class="expect">every line "ok", ending "selftest: all barriers in place". With <code>WINVM_SELFTEST_MUTATE=display</code> (or <code>fwd</code>, <code>disk</code>, <code>env</code>, <code>net</code>, <code>setsid</code>) it fails exactly that barrier's lines.</span></li>
     <li><code>winvm.sh build-base --iso &lt;Win11 ISO&gt;</code>, on a host with <code>/dev/kvm</code>
-      <span class="expect">"base ready" after about an hour. No window opens at any moment.</span></li>
+      <span class="expect">"password scan: … hit C:\Windows\Temp\winvm-canary.txt …", "password check: password=True empty=False/1326", "winlogon: … DefaultPassword=absent", the "guest:" lines, then "base ready" after about 15 min. No window opens at any moment.</span></li>
     <li><code>winvm.sh up</code>, <code>winvm.sh run ver</code>, <code>winvm.sh run exit 3</code>
       <span class="expect">SSH in about 30 s; "Microsoft Windows [Version 10.0.26200…]" with exit 0; then exit 3.</span></li>
     <li><code>winvm.sh down</code>, then <code>pgrep -af "qemu-system|swtpm"</code> and <code>winvm.sh verify-base</code>
@@ -170,7 +183,7 @@
     <li><strong>Network.</strong> <code>restrict=on</code> in every mode. The review kept an outbound path for the build's OpenSSH download; build7 showed that path lets Windows Update restart the install, so the build has none either. ferrispad-03 agreed to the change.</li>
     <li><strong>setsid, tested by behaviour.</strong> The old check grepped text and could not fail. Now a <code>sleep</code> started through the launcher must have its pgid equal to its pid; <code>WINVM_SELFTEST_MUTATE=setsid</code> makes it fail.</li>
     <li><strong>Host key pinned.</strong> <code>ssh-keyscan</code> in the verification boot, <code>HostKeyAlias=winvm</code>, <code>UserKnownHostsFile=$BASE/known_hosts</code>, <code>StrictHostKeyChecking=yes</code>. <code>up</code> refuses a base without it.</li>
-    <li><strong>Hygiene.</strong> No plaintext password in the base (the unattend copies and their log are deleted; the account script reads the password from a file; <code>findstr</code> checks). <code>WINVM_EDITION</code> allow-list. <code>remove_tree</code> refuses a symlink.</li>
+    <li><strong>Hygiene.</strong> No plaintext password in the base: the unattend copies and their log are deleted, no logged command line holds it, and the verification scans Setup's folders, the temp folder, the profile and the Winlogon key for it (canary-checked). Autologon keeps it as the LSA secret, encrypted and SYSTEM-only, which it needs at every boot. <code>WINVM_EDITION</code> allow-list. <code>remove_tree</code> refuses a symlink.</li>
   </ol>
 </section>
 
@@ -179,14 +192,14 @@
   <div class="scroll">
   <table>
     <tr><th>What</th><th>Value</th></tr>
-    <tr><td><code>build-base</code> (install + verification boot)</td><td class="n">58 min</td></tr>
-    <tr><td>Base on disk (apparent size)</td><td class="n">21 GB (22.4 GB)</td></tr>
-    <tr><td><code>up</code> to SSH</td><td class="n">27 s</td></tr>
+    <tr><td><code>build-base</code> (install + verification boot, no network)</td><td class="n">15 min</td></tr>
+    <tr><td>Base on disk</td><td class="n">14 GB</td></tr>
+    <tr><td><code>up</code> to SSH</td><td class="n">25–29 s</td></tr>
     <tr><td>Overlay after a short test run</td><td class="n">52 MB</td></tr>
     <tr><td><code>down</code></td><td class="n">under 1 s</td></tr>
   </table>
   </div>
-  <p>Windows 11 25H2 English x64 (build 26200), host with 16 CPUs and 31 GB of RAM, guest with 4 vCPUs and 6 GB. The base's sha256 is <code>fae53479…2b52a72</code>. Measured on 2026-11-30.</p>
+  <p>Windows 11 25H2 English x64 (build 26200), host with 16 CPUs and 31 GB of RAM, guest with 4 vCPUs and 6 GB. The base (build13, from <code class="sha">9545900</code>) has sha256 <code>8c0be79d…7a6ced9</code>. Measured on 2026-11-30.</p>
 </section>
 
 <section class="card">
@@ -217,13 +230,13 @@
   <h3>The scenario</h3>
   <ol class="steps">
     <li><code>$W build-base --iso ~/Downloads/os-windows/Win11_25H2_English_x64_v2.iso</code> (add <code>--force</code> to replace a base)
-      <span class="expect">progress lines every 5 min, then "verifying the base", then "base ready". Nothing appears on your screen.</span></li>
+      <span class="expect">progress lines every 5 min, then "verifying the base", the scan, password and Winlogon lines, then "base ready" (about 15 min). Nothing appears on your screen.</span></li>
     <li><code>$W up &amp;&amp; ss -ltnp | grep qemu</code>
       <span class="expect">"up: ssh on 127.0.0.1:22200"; QEMU listens on 127.0.0.1 only.</span></li>
     <li>Cross-build a test binary as in SKILL.md's example, then <code>$W put &lt;the .exe&gt; 'C:\t\t.exe' &amp;&amp; $W run 'C:\t\t.exe'</code>
       <span class="expect">libtest's output from Windows, and its exit code.</span></li>
     <li><code>$W down; pgrep -af "qemu-system|swtpm"; $W verify-base; du -sh ~/.local/share/winvm</code>
-      <span class="expect">no process; "base unchanged"; about 21 GB.</span></li>
+      <span class="expect">no process; "base unchanged"; about 14 GB.</span></li>
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
@@ -233,7 +246,7 @@
 </section>
 
 <footer>
-  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>3d7327d</code> ·
+  Presentation of PR #296 · branch <code>ticket/T0140</code> · commits <code>62ae97e</code> → <code>9545900</code> ·
   ticket <code>docs/tickets/2-review/T0140-winvm-base-and-cli.md</code> · issue #295.
 </footer>
 </div>

@@ -377,7 +377,11 @@ winlogon_check() {
       "reg query \"$key\"" 2>&1 | tr -d '\r' \
       | awk '$1 ~ /^(AutoAdminLogon|AutoLogonCount|DefaultUserName|DefaultPassword)$/ {print $1 "=" ($3 == "" ? "(empty)" : $3)}' || true)
   # Never print a DefaultPassword's value.
-  echo "$(grep -v '^DefaultPassword=' <<< "$out" | tr '\n' ' ')$(grep -q '^DefaultPassword=' <<< "$out" && echo 'DefaultPassword=PRESENT' || echo 'DefaultPassword=absent')"
+  if [[ -z $out ]]; then
+    echo "no answer from the guest"
+  else
+    echo "$(grep -v '^DefaultPassword=' <<< "$out" | tr '\n' ' ')$(grep -q '^DefaultPassword=' <<< "$out" && echo 'DefaultPassword=PRESENT' || echo 'DefaultPassword=absent')"
+  fi
   # The guest must say "absent" itself: an ssh failure is not an answer.
   local probe
   probe=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \

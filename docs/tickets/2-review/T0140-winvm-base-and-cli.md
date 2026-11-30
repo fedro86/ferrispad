@@ -496,5 +496,25 @@ The base must come from the code that verified it, so it is rebuilt.
   <target>`, and prints `root <path> files=<n>` per root, so a root that
   is empty or denied shows in the log.
 
-- **build13** (from the commit with these): {{build13 result}}
+- **build13**, from 9545900: "base ready" in 15 min, base sha256
+  `8c0be79d7cec7f1c6eda899689388bad6e30b38974b14b97f56c2e1c47a6ced9`,
+  14 GB; log `ferrispad-wt/T0140-build13.log`. Its lines: "password scan:"
+  with six roots counted (Panther 25 files, Sysprep 6, Setup 1, debug 3,
+  Temp 5, the profile 595), the canary as the only hit, 37 files skipped
+  (all open exclusively: registry hives, `LOCK` files, WebCache, cookies,
+  app aliases); "password check: password=True empty=False/1326";
+  "winlogon: DefaultUserName=winvm AutoLogonCount=0x0 AutoAdminLogon=1
+  DefaultPassword=absent"; "guest:" lines with "password set", "groups:
+  Administrators", "sshd: Running", "Fully Decrypted" and the MSI's
+  "Installation success or error status: 0".
+- **Red and green on build13's base** (a throwaway run; harness
+  `T0140.saved/winlogon-check.sh`, output `winlogon-check.out`): clean,
+  both checks green; a plaintext `DefaultPassword` planted in the Winlogon
+  key, `winlogon_check` red ("DefaultPassword=PRESENT") and the scan red
+  (`hit HKLM:\…\Winlogon\DefaultPassword`); no SSH answer (a closed
+  port), `winlogon_check` red. `verify-base` afterwards: base unchanged.
+- **After build13**, one host-side message only: `winlogon_check` prints
+  "no answer from the guest" when it gets none (it said
+  "DefaultPassword=absent" while failing). Nothing that goes into the
+  guest or decides a verdict changed, so build13's base stands.
 
