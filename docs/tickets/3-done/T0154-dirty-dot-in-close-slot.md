@@ -1,7 +1,7 @@
 ---
 id: T0154
 title: A tab's unsaved-changes dot takes the close mark's place
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: ~
 area: ui
@@ -100,10 +100,10 @@ typing and its neighbours don't shift.
 - [x] Closing a dirty tab still asks about unsaved changes (the click path
       is unchanged: the slot's hit box and `HitResult::Tab { is_close }`
       are the same; to confirm by hand, step 4).
-- [ ] Montages approved by the user, light and dark. The user's "ok 313"
-      came with the choice "come consigli" (2026-12-01); the montages of
-      that choice (`s13f`, `win2-*`) go to the user through the
-      orchestrator.
+- [x] Montages approved by the user, light and dark. The user's "ok 313"
+      came with the choice "come consigli" (2026-12-01), and the user
+      confirmed it after seeing the montages of that choice (`s13f`,
+      `win2-*`), the same day.
 - [x] `scripts/gates.sh` green.
 
 ## As built
@@ -181,3 +181,16 @@ the dot by the hover square's height instead of the `×`'s width.
 
 - Depends on T0153 only because both change `src/ui/tab_bar.rs`; master
   (with T0153, f87e4c1) is merged in.
+
+## Review
+
+ferrispad-90 approved 7a02bac (tab_bar tests, 4 mutants each red on the
+intended test, the Linux and Windows shots) and, in a quick check, 6b8746e:
+the dot in the label's colour at `scaled(7)` (8 px at size 13), clear of
+the label at every size, as visible as master's dot on the active tab.
+
+## User verification
+
+The user chose the dot's colour and size ("come consigli": the label's
+colour, about 8 px at size 13) and verified the PR on 2026-12-01
+("ok 313"), confirmed after seeing the new montages.
