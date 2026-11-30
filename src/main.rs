@@ -18,7 +18,7 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::services::editor_context::EditorContextWriter;
 use crate::app::services::session;
 use crate::app::services::shortcut_registry::ShortcutRegistry;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
     UpdateCheckResult, check_for_updates, is_flatpak, should_check_now,
@@ -45,8 +45,8 @@ struct CliArgs {
     session_name: Option<String>,
     list_sessions: bool,
     /// `--new-window`: never hand the files to a running instance (T0134).
-    // Read only where an endpoint exists; Windows gets one in T0136.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    // Read only where an endpoint exists (Unix and Windows).
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     new_window: bool,
 }
 
@@ -170,8 +170,11 @@ fn print_help() {
 /// Forward this launch to the running instance and exit, or return the
 /// endpoint this instance may listen on. `None`: no private endpoint (this
 /// launch then opens its own window and never listens).
-#[cfg(unix)]
-fn single_instance_forward(cli: &CliArgs, settings: &AppSettings) -> Option<std::path::PathBuf> {
+#[cfg(any(unix, windows))]
+fn single_instance_forward(
+    cli: &CliArgs,
+    settings: &AppSettings,
+) -> Option<single_instance::Endpoint> {
     let session = single_instance::named_session(cli.session_name.as_deref());
     let path = single_instance::endpoint(session)?;
     // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
@@ -180,7 +183,7 @@ fn single_instance_forward(cli: &CliArgs, settings: &AppSettings) -> Option<std:
     let launch = single_instance::Launch {
         new_tab: cli.new_tab,
         new_window: cli.new_window,
-        from_terminal: std::io::stdin().is_terminal(),
+        from_terminal: std::io::stdin().is_terminal() || single_instance::launched_from_console(),
         setting_off: !settings.open_in_running_window,
     };
     if let Some(files) = single_instance::forwarded_files(&cli.files, launch)
@@ -198,7 +201,7 @@ fn single_instance_forward(cli: &CliArgs, settings: &AppSettings) -> Option<std:
 /// launch that named a session is taken only while that session is the one
 /// open here. The files then go the way of command-line files, in order,
 /// and the window is shown.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn forwarded_request_handler(
     sender: fltk_app::Sender<Message>,
     session: std::sync::Arc<std::sync::Mutex<String>>,
@@ -284,7 +287,7 @@ fn main() {
 
     // A launch with files hands them to the instance already running for
     // its session, and exits (T0134).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let instance_endpoint = single_instance_forward(&cli_args, &settings);
 
     // Bind at once, before FLTK starts, when this instance will listen:
@@ -292,7 +295,7 @@ fn main() {
     // socket within milliseconds and queues on it, instead of each opening
     // a window while this one starts up. Serving starts once the state
     // exists (T0134, T0135).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let early_listener = instance_endpoint
         .as_ref()
         .filter(|_| settings.tabs_enabled && settings.open_in_running_window)
@@ -406,7 +409,7 @@ fn main() {
     // open document, and a launch must never do that to unsaved work. And
     // only with "Open files in the running window" on, which Settings
     // switches at run time (T0135). A launch then opens its own window.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         let session = state.session.shared_name();
         state.single_instance = Some(
@@ -922,9 +925,12 @@ fn main() {
                 }
 
                 Message::ShowMainWindow => {
-                    // Maps a minimized window again and raises it where the
-                    // platform lets an app do so (not on Wayland).
-                    lw.wind.show();
+                    let raised = ui::main_window::bring_to_front(&mut lw.wind);
+                    // An activated window gives the editor the keyboard, as
+                    // a click in it would (T0136).
+                    if raised == ui::main_window::Raised::Activated && state.editor.visible() {
+                        let _ = state.editor.take_focus();
+                    }
                     dispatch::DispatchResult::Continue
                 }
 
@@ -975,7 +981,7 @@ fn main() {
     }
 
     // Stop listening: the socket goes, if it is still ours.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(controller) = state.single_instance.as_mut() {
         controller.set_listening(false);
     }
