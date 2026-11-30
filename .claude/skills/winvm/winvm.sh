@@ -12,6 +12,15 @@
 #   winvm.sh verify-base             # the base still matches its checksum
 #   winvm.sh print-cmd build|up [iso]  # the exact command line, not run
 #   winvm.sh --selftest              # the barriers, without booting Windows
+#   GUI, in the logged-on desktop session (T0141):
+#   winvm.sh launch <exe> [args…] | explorer-open <path>
+#   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
+#   winvm.sh focus <regex> [seconds] | foreground   # give / show the keyboard
+#   winvm.sh close <regex>                           # WM_CLOSE, from the session
+#   winvm.sh console-host terminal|conhost           # where cmd windows open
+#   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
+#   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
+#   winvm.sh montage <before> <after> <outdir> [labels] | fetch-build <ref> <outdir>
 #
 # Barriers: the VM must never reach the user's desktop or network. Every
 # QEMU start goes through qemu_args() and start_vm(), which --selftest
@@ -342,6 +351,628 @@ cmd_get() {
   local port; port=$(run_port); ssh_opts
   env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
     scp "${SSH_OPTS[@]}" -P "$port" "$GUEST_USER@127.0.0.1:$(fwd "$1")" "$2"
+}
+
+# ---------------------------------------------------------------------------
+# GUI: the guest's desktop session, its screen and its input (T0141)
+# ---------------------------------------------------------------------------
+#
+# Every screen and input command goes through qmp_session, on the run's own
+# QMP socket ($RUN/qmp.sock): nothing else is ever addressed. Programs are
+# started in the logged-on desktop session by a scheduled task with an
+# Interactive principal, since a program started over SSH runs in a
+# session with no desktop.
+
+# qmp_session: QMP commands from stdin, one JSON object per line, in one
+# session on the run's socket, a little apart so the guest sees each key.
+# Fails on a QMP error.
+qmp_session() {
+  local sock=$RUN/qmp.sock out line
+  [[ -S $sock ]] || die "no QMP socket in $RUN: is a run up? (winvm.sh up)"
+  out=$({
+    printf '%s\n' '{"execute":"qmp_capabilities"}'
+    while IFS= read -r line; do
+      printf '%s\n' "$line"
+      sleep "${QMP_GAP:-0.04}"
+    done
+  } | socat -t 1 - "UNIX-CONNECT:$sock") || die "QMP: cannot talk to $sock"
+  if grep -q '"error"' <<< "$out"; then
+    die "QMP: $(grep -o '"desc": *"[^"]*"' <<< "$out" | head -1)"
+  fi
+}
+
+# The guest's screen size, read from a screendump's PNG header once per
+# run: pointer coordinates are screen pixels.
+screen_size() {
+  if [[ ! -s $RUN/screen ]]; then
+    local png=$RUN/size.png
+    rm -f "$png"
+    printf '{"execute":"screendump","arguments":{"filename":"%s","format":"png"}}\n' "$png" | qmp_session
+    wait_file "$png"
+    # IHDR: width and height are the big-endian 32-bit words at bytes 16-23.
+    od -An -tu1 -j16 -N8 "$png" \
+      | awk '{print $1*16777216+$2*65536+$3*256+$4, $5*16777216+$6*65536+$7*256+$8}' > "$RUN/screen"
+    rm -f "$png"
+  fi
+  read -r SCREEN_W SCREEN_H < "$RUN/screen"
+}
+
+wait_file() {
+  local _
+  for _ in $(seq 100); do [[ -s $1 ]] && return 0; sleep 0.05; done
+  die "QEMU wrote no $1"
+}
+
+# shot OUT.png: the guest's screen.
+cmd_shot() {
+  [[ $# -eq 1 ]] || die "shot <out.png>"
+  local tmp=$RUN/shot.png
+  rm -f "$tmp"
+  printf '{"execute":"screendump","arguments":{"filename":"%s","format":"png"}}\n' "$tmp" | qmp_session
+  wait_file "$tmp"
+  mkdir -p "$(dirname "$1")"
+  mv -f "$tmp" "$1"
+  echo "$1"
+}
+
+# A key name, as xdotool writes it (ctrl, alt, shift, super, Return, Escape,
+# Tab, F5, a, 7…), to QEMU's qcode.
+qcode() {
+  local k=${1,,}
+  case $k in
+    ctrl|control) echo ctrl ;;
+    alt) echo alt ;;
+    shift) echo shift ;;
+    super|win|meta|cmd) echo meta_l ;;
+    return|enter|ret) echo ret ;;
+    escape|esc) echo esc ;;
+    tab) echo tab ;;
+    space|spc) echo spc ;;
+    backspace) echo backspace ;;
+    delete|del) echo delete ;;
+    insert|home|end|up|down|left|right|menu) echo "$k" ;;
+    pageup|page_up|prior|pgup) echo pgup ;;
+    pagedown|page_down|next|pgdn) echo pgdn ;;
+    f[1-9]|f1[0-2]) echo "$k" ;;
+    [a-z0-9]) echo "$k" ;;
+    minus|equal|comma|dot|slash|semicolon|apostrophe|backslash|grave_accent|bracket_left|bracket_right) echo "$k" ;;
+    -) echo minus ;; =) echo equal ;; ,) echo comma ;; .) echo dot ;; /) echo slash ;;
+    \;) echo semicolon ;; \') echo apostrophe ;; \\) echo backslash ;; \`) echo grave_accent ;;
+    \[) echo bracket_left ;; \]) echo bracket_right ;;
+    *) die "unknown key: $1" ;;
+  esac
+}
+
+# send_key QCODE…: one send-key command, the keys pressed together.
+send_key_json() {
+  local keys="" k
+  for k in "$@"; do keys+="${keys:+,}{\"type\":\"qcode\",\"data\":\"$k\"}"; done
+  printf '{"execute":"send-key","arguments":{"keys":[%s]}}\n' "$keys"
+}
+
+# key COMBO…: e.g. `key ctrl+s`, `key super+m Return`.
+cmd_key() {
+  [[ $# -ge 1 ]] || die "key <combo>… (e.g. ctrl+s, alt+F4, Return)"
+  local combo part lines="" codes parts
+  for combo in "$@"; do
+    codes=()
+    IFS=+ read -r -a parts <<< "$combo"
+    for part in "${parts[@]}"; do codes+=("$(qcode "$part")"); done
+    lines+=$(send_key_json "${codes[@]}")$'\n'
+  done
+  QMP_GAP=0.15 qmp_session <<< "${lines%$'\n'}"
+}
+
+# The keys that type one ASCII character on a US keyboard layout.
+char_keys() {
+  local c=$1
+  case $c in
+    [a-z0-9]) echo "$c" ;;
+    [A-Z]) echo "shift ${c,,}" ;;
+    ' ') echo spc ;;
+    $'\n') echo ret ;;
+    $'\t') echo tab ;;
+    -) echo minus ;; =) echo equal ;; ,) echo comma ;; .) echo dot ;; /) echo slash ;;
+    \;) echo semicolon ;; \') echo apostrophe ;; \\) echo backslash ;; \`) echo grave_accent ;;
+    \[) echo bracket_left ;; \]) echo bracket_right ;;
+    '!') echo "shift 1" ;; @) echo "shift 2" ;; '#') echo "shift 3" ;; '$') echo "shift 4" ;;
+    %) echo "shift 5" ;; ^) echo "shift 6" ;; '&') echo "shift 7" ;; '*') echo "shift 8" ;;
+    '(') echo "shift 9" ;; ')') echo "shift 0" ;; _) echo "shift minus" ;; +) echo "shift equal" ;;
+    '{') echo "shift bracket_left" ;; '}') echo "shift bracket_right" ;; '|') echo "shift backslash" ;;
+    :) echo "shift semicolon" ;; '"') echo "shift apostrophe" ;; '<') echo "shift comma" ;;
+    '>') echo "shift dot" ;; '?') echo "shift slash" ;; '~') echo "shift grave_accent" ;;
+    *) return 1 ;;
+  esac
+}
+
+# type TEXT…: ASCII text, as key presses (the guest's layout is US).
+cmd_type() {
+  local text=$* lines="" i c keys
+  for (( i = 0; i < ${#text}; i++ )); do
+    c=${text:i:1}
+    keys=$(char_keys "$c") || die "type: no key for $(printf '%q' "$c") (ASCII only)"
+    # shellcheck disable=SC2086  # the key list splits on purpose
+    lines+=$(send_key_json $keys)$'\n'
+  done
+  [[ -n $lines ]] && qmp_session <<< "${lines%$'\n'}"
+}
+
+# Pointer events on the absolute usb-tablet: screen pixels to 0..32767.
+abs_json() {
+  local x=$1 y=$2
+  [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || die "coordinates must be whole pixels: $x $y"
+  screen_size
+  (( x < SCREEN_W && y < SCREEN_H )) || die "($x, $y) is off the ${SCREEN_W}x$SCREEN_H screen"
+  printf '{"execute":"input-send-event","arguments":{"events":[{"type":"abs","data":{"axis":"x","value":%d}},{"type":"abs","data":{"axis":"y","value":%d}}]}}\n' \
+    $(( x * 32767 / (SCREEN_W - 1) )) $(( y * 32767 / (SCREEN_H - 1) ))
+}
+btn_json() {
+  printf '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":%s,"button":"%s"}}]}}\n' "$2" "$1"
+}
+
+cmd_move() { [[ $# -eq 2 ]] || die "move X Y"; abs_json "$1" "$2" | qmp_session; }
+
+# click X Y [BUTTON [COUNT]]
+click_at() {
+  local x=$1 y=$2 button=${3:-left} count=${4:-1} lines i
+  lines=$(abs_json "$x" "$y")$'\n'
+  for (( i = 0; i < count; i++ )); do
+    lines+=$(btn_json "$button" true)$'\n'$(btn_json "$button" false)$'\n'
+  done
+  QMP_GAP=0.06 qmp_session <<< "${lines%$'\n'}"
+}
+cmd_click() { [[ $# -eq 2 ]] || die "click X Y"; click_at "$1" "$2" left 1; }
+cmd_dclick() { [[ $# -eq 2 ]] || die "dclick X Y"; click_at "$1" "$2" left 2; }
+cmd_rclick() { [[ $# -eq 2 ]] || die "rclick X Y"; click_at "$1" "$2" right 1; }
+
+# run_ps SCRIPT: a PowerShell script in the guest, over SSH. The script
+# goes in on stdin (UTF-8), so no quoting of the host's or of cmd.exe can
+# touch it and its length is not bound by cmd's 8191-character command
+# line (an -EncodedCommand of the window-listing script went past it).
+# Progress records are off: over SSH they come out as CLIXML.
+run_ps() {
+  printf '$ProgressPreference = %s\r\n%s\r\n' "'SilentlyContinue'" "$1" \
+    | cmd_run 'powershell -NoProfile -NonInteractive -Command "[Console]::InputEncoding = [Text.Encoding]::UTF8; Invoke-Expression ([Console]::In.ReadToEnd())"'
+}
+
+# A PowerShell single-quoted string.
+# PowerShell ends a single-quoted string at ' and at the typographic
+# quotes U+2018–U+201B as well (‘ ’ ‚ ‛): each is doubled, so a name like
+# "John’s notes.txt" stays one string.
+ps_quote() {
+  local s=$1
+  s=${s//\'/\'\'}
+  s=${s//‘/‘‘}; s=${s//’/’’}; s=${s//‚/‚‚}; s=${s//‛/‛‛}
+  printf "'%s'" "$s"
+}
+
+# One argument on a Windows command line, as CommandLineToArgvW reads it
+# back: quoted when it is empty or holds a space, a tab or a double quote.
+# Inside quotes, backslashes before a " are doubled and the " escaped, and
+# trailing backslashes are doubled before the closing quote; other
+# backslashes stay as they are.
+win_arg() {
+  local a=$1 out='"' n=0 i c
+  if [[ -n $a && $a != *[[:space:]\"]* ]]; then
+    printf '%s' "$a"
+    return
+  fi
+  for (( i = 0; i < ${#a}; i++ )); do
+    c=${a:i:1}
+    if [[ $c == \\ ]]; then
+      (( n += 1 ))
+    elif [[ $c == \" ]]; then
+      out+=$(printf '%*s' $(( 2 * n + 1 )) '' | tr ' ' '\\')\"
+      n=0
+    else
+      (( n > 0 )) && out+=$(printf '%*s' "$n" '' | tr ' ' '\\')
+      out+=$c
+      n=0
+    fi
+  done
+  (( n > 0 )) && out+=$(printf '%*s' $(( 2 * n )) '' | tr ' ' '\\')
+  printf '%s"' "$out"
+}
+
+# in_session EXE ARGS [WAIT]: start EXE in the desktop session, the way the
+# user starting it there would (unelevated), through a scheduled task with
+# an Interactive principal. With WAIT=1, wait for it to end. The user is
+# named with its computer: the base's computer is WINVM and its user
+# winvm, so a bare "winvm" does not resolve.
+in_session() {
+  local exe=$1 args=$2 wait=${3:-0} name dir=""
+  name="winvm-$(date +%s%N)"
+  [[ $exe == *\\* ]] && dir=${exe%\\*}
+  run_ps "\$ErrorActionPreference = 'Stop'
+\$a = New-ScheduledTaskAction -Execute $(ps_quote "$exe")$([[ -n $args ]] && printf ' -Argument %s' "$(ps_quote "$args")")$([[ -n $dir ]] && printf ' -WorkingDirectory %s' "$(ps_quote "$dir")")
+\$p = New-ScheduledTaskPrincipal -UserId \"\$env:COMPUTERNAME\\$GUEST_USER\" -LogonType Interactive -RunLevel Limited
+\$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName '$name' -Action \$a -Principal \$p -Settings \$s -Force | Out-Null
+Start-ScheduledTask -TaskName '$name'
+if ($wait) {
+  \$t = 0
+  do { Start-Sleep -Milliseconds 200; \$t++ } while ((Get-ScheduledTask -TaskName '$name').State -eq 'Running' -and \$t -lt 150)
+  Unregister-ScheduledTask -TaskName '$name' -Confirm:\$false
+}"
+}
+
+# launch EXE [ARGS…]: start a program in the desktop session.
+cmd_launch() {
+  [[ $# -ge 1 ]] || die "launch <exe> [args…]"
+  local exe=$1 args="" a
+  shift
+  for a in "$@"; do args+="${args:+ }$(win_arg "$a")"; done
+  in_session "$exe" "$args"
+}
+
+# explorer-open PATH: what a double-click in Explorer does: the file opens
+# in the app registered for its type.
+cmd_explorer_open() {
+  [[ $# -eq 1 ]] || die "explorer-open <path>"
+  in_session 'C:\Windows\explorer.exe' "$(win_arg "$1")"
+}
+
+# windows: the desktop's visible top-level windows, one per line, as
+# "win<TAB>title<TAB>left,top,right,bottom" (screen pixels), or "min…"
+# for a minimized one. Read in the session by a
+# task with no window of its own (conhost --headless), so it takes no focus.
+WINDOWS_LIST='C:\Users\Public\winvm-windows.txt'
+WINDOWS_FG='C:\Users\Public\winvm-foreground.txt'
+cmd_windows() {
+  list_windows
+  cmd_run "type $WINDOWS_LIST" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+}
+
+# foreground: the foreground window, as "fg<TAB>title<TAB>rect<TAB>pid=N
+# process active=Class:title focus=Class:title" (its thread's active
+# window and the window with the Win32 keyboard focus, from
+# GetGUIThreadInfo); "fg<TAB>(none)" when there is none. Read the same way
+# as `windows`.
+cmd_foreground() {
+  list_windows
+  cmd_run "type $WINDOWS_FG" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+}
+
+# list_windows: run the lister in the session; it writes WINDOWS_LIST and
+# WINDOWS_FG.
+list_windows() {
+  local list=$WINDOWS_LIST fg=$WINDOWS_FG lister='C:\Users\Public\winvm-windows.ps1' script
+  script="Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class WinvmWindows {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport(\"user32.dll\")] static extern bool IsIconic(IntPtr h);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+  [DllImport(\"user32.dll\")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();
+  [DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
+    public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public Rect CaretRect;
+  }
+  [DllImport(\"user32.dll\")] static extern bool GetGUIThreadInfo(uint tid, ref GuiInfo g);
+  static string Describe(IntPtr h) {
+    if (h == IntPtr.Zero) return \"(none)\";
+    var c = new StringBuilder(256); var t = new StringBuilder(256);
+    GetClassName(h, c, 256); GetWindowText(h, t, 256);
+    return c.ToString() + \":\" + t.ToString();
+  }
+  public static string Foreground() {
+    var h = GetForegroundWindow();
+    var s = new StringBuilder(512);
+    Rect b;
+    if (h == IntPtr.Zero || !GetWindowRect(h, out b)) return \"fg\\t(none)\\t\";
+    GetWindowText(h, s, 512);
+    uint pid; uint tid = GetWindowThreadProcessId(h, out pid);
+    var g = new GuiInfo(); g.Size = Marshal.SizeOf(typeof(GuiInfo));
+    string extra = \"\";
+    if (GetGUIThreadInfo(tid, ref g)) extra = \" active=\" + Describe(g.Active) + \" focus=\" + Describe(g.Focus);
+    string proc = \"?\";
+    try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+    return \"fg\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B + \"\\tpid=\" + pid + \" \" + proc + extra;
+  }
+  public static List<string> All() {
+    var r = new List<string>();
+    EnumWindows((h, l) => {
+      if (IsWindowVisible(h)) {
+        var s = new StringBuilder(512);
+        Rect b;
+        if (GetWindowText(h, s, 512) > 0 && GetWindowRect(h, out b))
+          r.Add((IsIconic(h) ? \"min\" : \"win\") + \"\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return r;
+  }
+}
+'@
+[WinvmWindows]::All() | Set-Content -Encoding UTF8 $(ps_quote "$list")
+[WinvmWindows]::Foreground() | Set-Content -Encoding UTF8 $(ps_quote "$fg")"
+  # The lister goes to a file (through run_ps's stdin), and the task runs
+  # that file: no script on any command line.
+  run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$lister") -Value $(ps_quote "$script")
+Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$list"), $(ps_quote "$fg")" >/dev/null
+  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $lister" 1 >/dev/null
+}
+
+# wait-window REGEX [SECONDS]: wait until a visible window's title matches
+# REGEX (extended, as bash's =~), and print that line.
+cmd_wait_window() {
+  [[ $# -ge 1 && $# -le 2 ]] || die "wait-window <title regex> [seconds]"
+  local re=$1 limit=${2:-30} start=$SECONDS line title
+  while (( SECONDS - start < limit )); do
+    while IFS= read -r line; do
+      title=${line#*$'\t'}; title=${title%$'\t'*}
+      if [[ $title =~ $re ]]; then
+        echo "$line"
+        return 0
+      fi
+    done < <(cmd_windows)
+    sleep 1
+  done
+  log "no window matches /$re/ after $limit s; visible:"
+  cmd_windows >&2
+  return 1
+}
+
+# console-host terminal|conhost: which host a console program (cmd,
+# PowerShell) opens in for the test user, so a scenario does not depend on
+# Windows' "Let Windows decide" default: Windows Terminal, or the classic
+# console. It sets HKCU\Console\%%Startup (through PowerShell: cmd would
+# read the %% as a variable).
+cmd_console_host() {
+  [[ $# -eq 1 ]] || die "console-host terminal|conhost"
+  local console terminal
+  case $1 in
+    terminal) console='{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'; terminal='{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}' ;;
+    conhost) console='{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'; terminal=$console ;;
+    *) die "console-host terminal|conhost" ;;
+  esac
+  run_ps "\$ErrorActionPreference = 'Stop'
+\$k = 'HKCU:\\Console\\%%Startup'
+New-Item -Path \$k -Force | Out-Null
+Set-ItemProperty -Path \$k -Name DelegationConsole -Value '$console'
+Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/null
+}
+
+# close_script PATTERN-FILE RESULT-FILE: the closer's PowerShell, which
+# reads the pattern and writes what it closed (checked by --selftest).
+close_script() {
+  local pattern=$1 result=$2
+  printf '%s\n' "Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices; using System.Text.RegularExpressions;
+public static class WinvmClose {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport(\"user32.dll\")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static string First(string pattern) {
+    Regex re;
+    try { re = new Regex(pattern, RegexOptions.None, TimeSpan.FromSeconds(2)); }
+    catch (ArgumentException e) { return \"ERROR invalid regex: \" + e.Message; }
+    string done = null;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var s = new StringBuilder(512);
+      bool hit;
+      try { hit = GetWindowText(h, s, 512) > 0 && re.IsMatch(s.ToString()); }
+      catch (RegexMatchTimeoutException) { done = \"ERROR regex timed out\"; return false; }
+      if (hit) {
+        PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); done = s.ToString(); return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return done ?? \"\";
+  }
+}
+'@
+[WinvmClose]::First(((Get-Content -Raw -Encoding UTF8 $(ps_quote "$pattern")) -replace '[\r\n]+$', '')) | Set-Content -Encoding UTF8 $(ps_quote "$result")"
+}
+
+# close REGEX: ask the first visible window whose title matches (a .NET
+# regex, matched with a 2 s timeout; an invalid one is reported) to close
+# (WM_CLOSE, what its close button does), from inside the desktop session:
+# over SSH the session's window titles cannot be seen, so `taskkill /fi
+# "windowtitle eq …"` finds nothing. Prints the title it closed; fails
+# when none matches.
+cmd_close() {
+  [[ $# -eq 1 ]] || die "close <title regex>"
+  local closer='C:\Users\Public\winvm-close.ps1' pattern='C:\Users\Public\winvm-close.txt' result='C:\Users\Public\winvm-closed.txt' script out
+  script=$(close_script "$pattern" "$result")
+  run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$closer") -Value $(ps_quote "$script")
+Set-Content -Encoding UTF8 -Path $(ps_quote "$pattern") -Value $(ps_quote "$1")
+Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$result")" >/dev/null
+  in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $closer" 1 >/dev/null
+  out=$(cmd_run "type $result" 2>/dev/null | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')
+  [[ -n $out ]] || { log "close: no visible window matches /$1/"; return 1; }
+  [[ $out != ERROR* ]] || { log "close: ${out#ERROR }: /$1/"; return 1; }
+  echo "closed: $out"
+}
+
+# focus REGEX [SECONDS]: give the keyboard to the first visible window
+# whose title matches, by clicking its title bar (QMP input is real
+# input, so Windows lets it take the foreground; a program started by
+# `launch` does not get it by itself, and keys typed before would go
+# elsewhere). The click lands on a part of the title bar that no window
+# above it covers (`windows` lists them top first), away from the caption
+# buttons; if the whole bar is covered, on an uncovered point inside the
+# window; with none, it fails rather than click another window.
+cmd_focus() {
+  [[ $# -ge 1 && $# -le 2 ]] || die "focus <title regex> [seconds]"
+  local re=$1 limit=${2:-30} start=$SECONDS line title state rect l t r b x y
+  local -a above=()
+  while (( SECONDS - start < limit )); do
+    above=()
+    while IFS= read -r line; do
+      state=${line%%$'\t'*}; rect=${line##*$'\t'}
+      title=${line#*$'\t'}; title=${title%$'\t'*}
+      if [[ $title =~ $re ]]; then
+        [[ $state == win ]] || die "focus: the window is minimized: $line"
+        IFS=, read -r l t r b <<< "$rect"
+        [[ $l =~ ^-?[0-9]+$ && $t =~ ^-?[0-9]+$ && $r =~ ^-?[0-9]+$ ]] || die "focus: no rectangle in: $line"
+        (( t < 0 )) && t=0   # a maximized window starts at -8
+        y=$(( t + 15 ))
+        for (( x = r - 160; x >= l + 20; x -= 30 )); do
+          title_point_free "$x" "$y" "${above[@]}" || continue
+          click_at "$x" "$y" left 1
+          return 0
+        done
+        # The whole title bar is covered: an uncovered point inside the
+        # window activates it too (in an editor it also moves the caret).
+        for (( y = b - 30; y >= t + 60; y -= 40 )); do
+          for (( x = r - 30; x >= l + 30; x -= 40 )); do
+            title_point_free "$x" "$y" "${above[@]}" || continue
+            log "focus: the title bar is covered; clicking inside the window at $x,$y"
+            click_at "$x" "$y" left 1
+            return 0
+          done
+        done
+        die "focus: /$re/ is covered by other windows: $line"
+      fi
+      # `windows` lists titled windows only: an untitled menu or flyout
+      # above the target is not in this list, so a click could land on it.
+      [[ $state == win ]] && above+=("$rect")
+    done < <(cmd_windows)
+    sleep 1
+  done
+  log "no window matches /$re/ after $limit s; visible:"
+  cmd_windows >&2
+  return 1
+}
+
+# title_point_free X Y RECT…: X,Y lies in none of the rectangles.
+title_point_free() {
+  local x=$1 y=$2 rect l t r b
+  shift 2
+  for rect in "$@"; do
+    IFS=, read -r l t r b <<< "$rect"
+    (( x >= l && x < r && y >= t && y < b )) && return 1
+  done
+  return 0
+}
+
+# scenario SCRIPT OUTDIR [--app LOCAL.exe]: up, run SCRIPT's scenario()
+# with the helpers below, down. With --app, the program is put into the
+# guest first, as $APP.
+# scenario_traps: a scenario ends with `down`, also when it fails or is
+# stopped by TERM/INT/HUP, and a second signal does not cut the `down`
+# short. (The signals go through `exit` as in build_traps, so the EXIT
+# trap sees their status, not the last command's.)
+scenario_traps() {
+  trap 'trap "" TERM INT HUP; [[ -z ${SCENARIO_PID:-} ]] || kill_tree "$SCENARIO_PID"; cmd_down' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
+# kill_tree PID: TERM PID and everything below it, children first.
+kill_tree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
+
+cmd_scenario() {
+  [[ $# -eq 2 || $# -eq 4 ]] || die "scenario <scenario.sh> <outdir> [--app <local exe>]"
+  local scen=$1 out=$2 app=""
+  [[ $# -eq 4 ]] && { [[ $3 == --app ]] || die "scenario: unknown argument $3"; app=$4; }
+  [[ -f $scen ]] || die "no scenario $scen"
+  [[ -z $app || -f $app ]] || die "no app $app"
+  [[ ! -e $RUN ]] || die "a run is up; scenario boots its own (winvm.sh down)"
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd)
+  cmd_up
+  scenario_traps
+  APP=""
+  if [[ -n $app ]]; then
+    APP='C:\app\'"$(basename "$app")"
+    cmd_put "$app" "$APP"
+  fi
+  # The scenario's helpers: the commands above, and `shot NAME`.
+  # shellcheck disable=SC2317  # called by the scenario
+  {
+    shot() { cmd_shot "$out/$1.png"; }
+    key() { cmd_key "$@"; }
+    type_text() { cmd_type "$@"; }
+    click() { cmd_click "$@"; }
+    dclick() { cmd_dclick "$@"; }
+    rclick() { cmd_rclick "$@"; }
+    move() { cmd_move "$@"; }
+    launch() { cmd_launch "$@"; }
+    explorer_open() { cmd_explorer_open "$@"; }
+    wait_window() { cmd_wait_window "$@"; }
+    focus() { cmd_focus "$@"; }
+    close() { cmd_close "$@"; }
+    foreground() { cmd_foreground; }
+    console_host() { cmd_console_host "$@"; }
+    windows() { cmd_windows; }
+    run() { cmd_run "$@"; }
+    put() { cmd_put "$@"; }
+    get() { cmd_get "$@"; }
+  }
+  # shellcheck source=/dev/null
+  source "$scen"
+  declare -F scenario >/dev/null || die "$scen defines no scenario()"
+  # In the background, so a TERM is handled at once (bash runs a trap only
+  # after a foreground pipeline ends, but interrupts `wait`).
+  ( scenario 2>&1 | tee "$out/scenario.log"; exit "${PIPESTATUS[0]}" ) &
+  SCENARIO_PID=$!
+  wait "$SCENARIO_PID" || die "the scenario failed (log: $out/scenario.log)"
+  SCENARIO_PID=
+}
+
+# montage BEFORE_DIR AFTER_DIR OUTDIR [BEFORE_LABEL AFTER_LABEL]: one
+# labelled before|after image per shot found in both folders.
+cmd_montage() {
+  [[ $# -eq 3 || $# -eq 5 ]] || die "montage <before dir> <after dir> <outdir> [before label] [after label]"
+  local before=$1 after=$2 out=$3 lb=${4:-before} la=${5:-after} b n
+  local -a im=()
+  command -v magick >/dev/null || im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  mkdir -p "$out"
+  for b in "$before"/*.png; do
+    n=$(basename "$b" .png)
+    [[ -f $after/$n.png ]] || { log "no after shot for $n"; continue; }
+    "${im[@]}" montage -pointsize 22 -background '#d8dde3' \
+      -label "$lb" "$b" -label "$la" "$after/$n.png" \
+      -tile 2x1 -geometry '+12+12' "$out/$n-compare.png"
+    "${im[@]}" magick "$out/$n-compare.png" -resize '1600x>' -strip "$out/$n-compare.png"
+    echo "$out/$n-compare.png"
+  done
+}
+
+# fetch-build REF OUTDIR: download the Windows build a CI run made for REF
+# (a branch, a commit SHA or pr/<n>), with gh. WINVM_FETCH_WORKFLOW (ci.yml)
+# and WINVM_FETCH_ARTIFACT (*windows*) choose the run and the artifact.
+cmd_fetch_build() {
+  [[ $# -eq 2 ]] || die "fetch-build <branch | sha | pr/N> <outdir>"
+  command -v gh >/dev/null || die "fetch-build needs gh"
+  local ref=$1 out=$2 wf=${WINVM_FETCH_WORKFLOW:-ci.yml} pat=${WINVM_FETCH_ARTIFACT:-*windows*} sha run name digest
+  # An empty outdir: a stale artifact must not be found as this one.
+  if [[ -e $out ]]; then
+    [[ -d $out && -z $(ls -A "$out") ]] || die "fetch-build: $out is not an empty folder"
+  fi
+  # Always one commit: a PR's head, a SHA, or a branch's head now. The
+  # build is that commit's, never an older run of the branch.
+  if [[ $ref == pr/* ]]; then
+    sha=$(gh pr view "${ref#pr/}" --json headRefOid --jq .headRefOid) || die "no PR ${ref#pr/}"
+  else
+    sha=$(gh api "repos/{owner}/{repo}/commits/$ref" --jq .sha) || die "no commit for $ref"
+  fi
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "fetch-build: $ref did not resolve to a commit ($sha)"
+  run=$(gh run list --workflow "$wf" --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  [[ -n $run ]] || die "no successful $wf run for $ref at $sha (yet)"
+  log "run $run for $sha"
+  while IFS=$'\t' read -r name digest; do
+    # shellcheck disable=SC2053  # $pat is a glob on purpose
+    [[ $name == $pat ]] && log "artifact $name ${digest:-(no digest)}"
+  done < <(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts" --jq '.artifacts[] | [.name, (.digest // "")] | @tsv')
+  mkdir -p "$out"
+  gh run download "$run" --pattern "$pat" --dir "$out" || die "no artifact matching $pat in run $run"
+  find "$out" -name '*.exe' -print
 }
 
 # ---------------------------------------------------------------------------
@@ -782,6 +1413,31 @@ cmd_selftest() {
   [[ -z $mres ]] && ok "OpenSSH MSI: a wrong cached file is refused and removed" \
     || bad "OpenSSH MSI: a wrong cached file is ${mres//$'\n'/, }"
 
+  # GUI commands talk only to the run's own QMP socket: a listener there
+  # records what they send.
+  local g glog
+  g=$(mktemp -d)
+  glog=$(
+    RUN=$g/run
+    mkdir -p "$RUN"
+    printf '1280 800\n' > "$RUN/screen"
+    socat -u "UNIX-LISTEN:$RUN/qmp.sock,fork" "OPEN:$g/qmp.log,creat,append" >/dev/null 2>&1 &
+    sp=$!
+    for _ in $(seq 50); do [[ -S $RUN/qmp.sock ]] && break; sleep 0.05; done
+    # Each in a subshell: a command that dies must not skip the kill below.
+    ( cmd_key ctrl+s ) >/dev/null 2>&1 || true
+    ( cmd_type 'Hi' ) >/dev/null 2>&1 || true
+    ( cmd_click 639 399 ) >/dev/null 2>&1 || true
+    kill "$sp" 2>/dev/null
+    wait "$sp" 2>/dev/null
+    cat "$g/qmp.log" 2>/dev/null || true
+  )
+  find "$g" -mindepth 1 -delete; rmdir "$g"
+  if [[ $glog == *'"data":"ctrl"},{"type":"qcode","data":"s"'* && $glog == *'"data":"shift"},{"type":"qcode","data":"h"'* \
+      && $glog == *'"axis":"x","value":16370'* && $glog == *'"axis":"y","value":16362'* && $glog == *'"button":"left"'* ]]; then
+    ok "gui: key, type and click reach the run's own QMP socket, in screen pixels"
+  else bad "gui: the input commands did not reach \$RUN/qmp.sock as expected"; fi
+
   # The host key: pinned, never trusted on sight.
   ssh_opts
   if [[ " ${SSH_OPTS[*]} " == *" StrictHostKeyChecking=yes "* && " ${SSH_OPTS[*]} " == *" HostKeyAlias=winvm "* \
@@ -823,6 +1479,27 @@ cmd_selftest() {
       sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
     [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo upsignal
     [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
+    # A scenario stopped by TERM: the same, through scenario_traps.
+    mkdir -p "$RUN"; rm -f "$t/upg"
+    ( scenario_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
+      sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo scensignal
+    # cmd_scenario itself, stopped by a TERM to its shell while the
+    # scenario sleeps: up and down are stubs; down must run and the sleep
+    # must go with the scenario (kill_tree).
+    [[ -e $RUN ]] && remove_tree "$RUN" >/dev/null 2>&1
+    printf 'scenario() { sleep 61.7; }\n' > "$t/sleeping-scenario.sh"
+    ( cmd_up() { mkdir -p "$RUN"; }
+      cmd_down() { echo down > "$t/down-ran"; remove_tree "$RUN"; }
+      cmd_scenario "$t/sleeping-scenario.sh" "$t/scenario-out" ) >/dev/null 2>&1 &
+    scen_shell=$!
+    for _ in $(seq 50); do pgrep -f '^sleep 61\.7$' >/dev/null && break; sleep 0.1; done
+    kill -TERM "$scen_shell" 2>/dev/null || true
+    wait "$scen_shell" 2>/dev/null || true
+    sleep 0.3
+    [[ -s $t/down-ran ]] && ! pgrep -f '^sleep 61\.7$' >/dev/null && echo scenterm
+    pkill -KILL -f '^sleep 61\.7$' 2>/dev/null || true
+    [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
     true
   )
   chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
@@ -833,6 +1510,45 @@ cmd_selftest() {
   [[ $out == *symlink* ]] && ok "clean: a symlink is refused" || bad "clean: follows a symlink"
   [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
   [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
+  [[ $out == *scensignal* ]] && ok "clean: a scenario stopped by TERM ends with down" || bad "clean: a TERM on a scenario leaves the run"
+  [[ $out == *scenterm* ]] && ok "clean: cmd_scenario stopped by TERM runs down and kills the scenario's processes" || bad "clean: a TERM on cmd_scenario leaves the scenario's processes"
+
+  # PowerShell quoting: a typographic quote does not end the string.
+  [[ $(ps_quote "John’s notes.txt") == "'John’’s notes.txt'" && $(ps_quote "it's") == "'it''s'" ]] \
+    && ok "ps_quote: ' and U+2018–U+201B are doubled" || bad "ps_quote: a typographic quote ends the string"
+  # Windows command-line quoting, as CommandLineToArgvW reads it back.
+  if [[ $(win_arg 'C:\a b\') == '"C:\a b\\"' && $(win_arg 'say "hi"') == '"say \"hi\""' \
+      && $(win_arg 'a\" b') == '"a\\\" b"' && $(win_arg 'C:\t\x.txt') == 'C:\t\x.txt' && $(win_arg '') == '""' ]]; then
+    ok "win_arg: CommandLineToArgvW's backslash and quote rules"
+  else bad "win_arg: backslashes before a quote or the end are not doubled"; fi
+
+  # The closer's PowerShell: [WinvmClose]::First must get ONE argument.
+  # A comma at the top level of its parentheses splits it into two (as an
+  # unparenthesized "x -replace a, b" did once), and the closer fails.
+  local first_args
+  first_args=$(close_script 'C:\p.txt' 'C:\r.txt' | awk '
+    /\[WinvmClose\]::First\(/ {
+      line = substr($0, index($0, "[WinvmClose]::First(") + 20)
+      depth = 1; q = 0; commas = 0
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (c == "\047") { q = !q; continue }
+        if (q) continue
+        if (c == "(") depth++
+        else if (c == ")") { depth--; if (depth == 0) break }
+        else if (c == "," && depth == 1) commas++
+      }
+      print (depth == 0 ? commas + 1 : "unclosed")
+    }')
+  [[ $first_args == 1 ]] && ok "close: the closer calls First with one argument" \
+    || bad "close: the closer calls First with ${first_args:-no} arguments"
+
+  # focus never clicks a window that covers the target's title bar.
+  # (The 2026-11-30 case: cmd's title bar at y=171 under FerrisPad's
+  # window 92,69,748,588; x=652 is covered, x=800 is not.)
+  if ! title_point_free 652 171 92,69,748,588 && title_point_free 800 171 92,69,748,588; then
+    ok "focus: a title-bar point under another window is skipped"
+  else bad "focus: a covered title-bar point counts as free"; fi
 
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"
@@ -842,10 +1558,10 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
-    --selftest) cmd_selftest ;;
+    --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
     build-base) ensure_tools "$cmd" "$@"; cmd_build_base "$@" ;;
     up) ensure_tools "$cmd" "$@"; cmd_up ;;
     down) cmd_down ;;
@@ -855,6 +1571,24 @@ main() {
     get) ensure_tools "$cmd" "$@"; cmd_get "$@" ;;
     verify-base) cmd_verify_base ;;
     print-cmd) cmd_print "$@" ;;
+    shot) ensure_tools "$cmd" "$@"; cmd_shot "$@" ;;
+    key) ensure_tools "$cmd" "$@"; cmd_key "$@" ;;
+    type) ensure_tools "$cmd" "$@"; cmd_type "$@" ;;
+    click) ensure_tools "$cmd" "$@"; cmd_click "$@" ;;
+    dclick) ensure_tools "$cmd" "$@"; cmd_dclick "$@" ;;
+    rclick) ensure_tools "$cmd" "$@"; cmd_rclick "$@" ;;
+    move) ensure_tools "$cmd" "$@"; cmd_move "$@" ;;
+    launch) ensure_tools "$cmd" "$@"; cmd_launch "$@" ;;
+    explorer-open) ensure_tools "$cmd" "$@"; cmd_explorer_open "$@" ;;
+    windows) ensure_tools "$cmd" "$@"; cmd_windows ;;
+    wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
+    focus) ensure_tools "$cmd" "$@"; cmd_focus "$@" ;;
+    close) ensure_tools "$cmd" "$@"; cmd_close "$@" ;;
+    foreground) ensure_tools "$cmd" "$@"; cmd_foreground ;;
+    console-host) ensure_tools "$cmd" "$@"; cmd_console_host "$@" ;;
+    scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;
+    montage) cmd_montage "$@" ;;
+    fetch-build) cmd_fetch_build "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac
 }
