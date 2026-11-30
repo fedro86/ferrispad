@@ -597,8 +597,11 @@ cmd_windows() {
   cmd_run "type $WINDOWS_LIST" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
 }
 
-# foreground: the window that has the keyboard, as "fg<TAB>title<TAB>rect"
-# ("fg<TAB>(none)" when there is none). Read the same way as `windows`.
+# foreground: the foreground window, as "fg<TAB>title<TAB>rect<TAB>pid=N
+# process active=Class:title focus=Class:title" (its thread's active
+# window and the window with the Win32 keyboard focus, from
+# GetGUIThreadInfo); "fg<TAB>(none)" when there is none. Read the same way
+# as `windows`.
 cmd_foreground() {
   list_windows
   cmd_run "type $WINDOWS_FG" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
@@ -619,13 +622,31 @@ public static class WinvmWindows {
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
   [DllImport(\"user32.dll\")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();
+  [DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
+    public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public Rect CaretRect;
+  }
+  [DllImport(\"user32.dll\")] static extern bool GetGUIThreadInfo(uint tid, ref GuiInfo g);
+  static string Describe(IntPtr h) {
+    if (h == IntPtr.Zero) return \"(none)\";
+    var c = new StringBuilder(256); var t = new StringBuilder(256);
+    GetClassName(h, c, 256); GetWindowText(h, t, 256);
+    return c.ToString() + \":\" + t.ToString();
+  }
   public static string Foreground() {
     var h = GetForegroundWindow();
     var s = new StringBuilder(512);
     Rect b;
     if (h == IntPtr.Zero || !GetWindowRect(h, out b)) return \"fg\\t(none)\\t\";
     GetWindowText(h, s, 512);
-    return \"fg\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B;
+    uint pid; uint tid = GetWindowThreadProcessId(h, out pid);
+    var g = new GuiInfo(); g.Size = Marshal.SizeOf(typeof(GuiInfo));
+    string extra = \"\";
+    if (GetGUIThreadInfo(tid, ref g)) extra = \" active=\" + Describe(g.Active) + \" focus=\" + Describe(g.Focus);
+    string proc = \"?\";
+    try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+    return \"fg\\t\" + s.ToString() + \"\\t\" + b.L + \",\" + b.T + \",\" + b.R + \",\" + b.B + \"\\tpid=\" + pid + \" \" + proc + extra;
   }
   public static List<string> All() {
     var r = new List<string>();
