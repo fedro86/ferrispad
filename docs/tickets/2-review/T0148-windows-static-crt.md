@@ -105,8 +105,11 @@ $W down
   (mlua's `lua-src`) and Oniguruma (`onig_sys`) build through `cc`,
   which reads the target feature itself. `Cargo.lock` is unchanged.
 - `scripts/check-windows-imports.ps1` (new): finds `dumpbin` with
-  `vswhere`, lists the executable's imports, and fails on
-  `VCRUNTIME140*`, `MSVCP140*` and `api-ms-win-crt-*`. It runs after the
+  `vswhere`, lists the executable's imports, and fails on any name
+  starting with `vcruntime`, `msvcp`, `msvcr`, `concrt`, `vcomp`,
+  `vccorlib`, `ucrtbase` or `api-ms-win-crt-` (ignoring case): any Visual
+  C++ version's runtime, OpenMP and the Universal CRT, so it asserts a
+  fully static C runtime (ferrispad-90's review, note 1). It runs after the
   build in `ci.yml`'s `build (windows x64)` and in `release.yml`'s
   `build-windows`.
 - `ci.yml`'s Windows job also uploads the exe as
@@ -142,11 +145,18 @@ $W down
 | after (7f5f9c8) | 12,082,176 |
 | difference | +368,128 (+3.1%) |
 
-### Still to verify
+### Clean Windows (winvm, ferrispad-3b)
 
-- winvm's clean base (ferrispad-03): `--version` exits 0 and the GUI
-  starts, with the CI artifact `FerrisPad-windows-x64-7f5f9c8` (or the
-  PR head's).
+On winvm's base build13, a clean Windows 11 25H2 26200.8037 with no
+Visual C++ runtime (log and shots: `T0148.saved/winvm-check.log`,
+`winvm-before-launch.png`, `winvm-after-start-page.png`, next to the
+worktree):
+
+- before, CI artifact of df00a05: `--version` exits 53 and prints
+  nothing; after a launch the only window is "Program Manager";
+- after, CI artifact of 2c160db: `--version` prints
+  `FerrisPad 0.9.11-rc.1`, exit 0; `wait-window` finds "FerrisPad"
+  (92,69 748×588), on the start page.
 
 ## Affected files
 

@@ -2,10 +2,14 @@
 #
 # FerrisPad links the C runtime statically (.cargo/config.toml), so it starts
 # on a clean Windows with no redistributable installed. A dynamic CRT shows
-# up as an import of VCRUNTIME140*.dll, MSVCP140*.dll or an api-ms-win-crt-*
-# DLL: this lists the executable's imports with dumpbin and fails on any of
-# them. Used by ci.yml's "build (windows x64)" and release.yml's
-# build-windows, so no build and no tag ships the dependency.
+# up as an import of a C or C++ runtime DLL, of any Visual C++ version:
+# vcruntime*, msvcp*, msvcr* (before 2015), concrt*, vcomp* (OpenMP),
+# vccorlib*, or the Universal CRT (ucrtbase, api-ms-win-crt-*). The Universal
+# CRT ships with Windows 10 and 11, but it is matched too, so the check
+# asserts a fully static C runtime. This lists the executable's imports with
+# dumpbin and fails on any of them. Used by ci.yml's "build (windows x64)"
+# and release.yml's build-windows, so no build and no tag ships the
+# dependency.
 #
 # Usage: pwsh scripts/check-windows-imports.ps1 target\release\FerrisPad.exe
 
@@ -44,9 +48,12 @@ if ($imports.Count -eq 0) {
 Write-Host "Imports of ${Exe}:"
 $imports | ForEach-Object { Write-Host "  $_" }
 
-$crt = @($imports | Where-Object { $_ -match '^(vcruntime140|msvcp140|api-ms-win-crt-)' })
+# -match ignores case: VCRUNTIME140.dll, ucrtbase.dll, MSVCR120.dll …
+$crt = @($imports | Where-Object {
+        $_ -match '^(vcruntime|msvcp|msvcr|concrt|vcomp|vccorlib|ucrtbase|api-ms-win-crt-)'
+    })
 if ($crt.Count -gt 0) {
-    Write-Host "::error::$Exe needs the Visual C++ runtime, absent on a clean Windows: $($crt -join ', ')"
+    Write-Host "::error::$Exe links the C runtime dynamically; a clean Windows lacks the Visual C++ runtime: $($crt -join ', ')"
     exit 1
 }
 Write-Host 'No Visual C++ runtime import.'
