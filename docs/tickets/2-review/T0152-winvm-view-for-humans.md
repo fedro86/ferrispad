@@ -245,3 +245,74 @@ copy's `winvm.sh`, and run the copy's `--selftest`:
 - **Not checked by me:** a real viewer window, and the mouse through
   VNC. The viewer is for the user only (manual steps 1–6). The RFB check
   covers the keyboard path and the frame.
+
+## Review fixes (ferrispad-90 on f96da06)
+
+ferrispad-90 approved the `winvm.sh` code and blocked on the Python
+helpers, which trusted what they read. The orchestrator and ferrispad-90
+accepted `up --view` without a guard.
+
+- **`rfb-check.py` no longer trusts the server:**
+  - the frame must be 1..4096 on each side, checked before anything is
+    allocated;
+  - the desktop name, a refusal reason and ServerCutText are capped at
+    64 KiB;
+  - a rectangle must be non-empty and inside the frame;
+  - a pixel counts as covered once, through a per-pixel mask, so an
+    overlap can't stand in for the whole frame;
+  - one 30 s deadline covers the whole run (each read and send gets the
+    time left), plus caps of 10,000 messages and 100,000 rectangles;
+  - a lost connection is an error message, not a traceback.
+- **`ppm-tools.py` no longer trusts the file:**
+  - the header parse stops at the end of the data;
+  - the size is 1..4096 on each side;
+  - the pixel data must be exactly w*h*3 bytes.
+- **`close_viewer`** matches one argv element exactly
+  (`tr '\0' '\n' | grep -qxF`), so a process that names
+  `$RUN/vnc.sock.bak` is left alone.
+- **SKILL.md:**
+  - the first section now says that agents may use `up --view` for a
+    headless check, since it opens no window, but never call `view` and
+    never start `vncviewer`;
+  - the description names `view` as the one exception.
+- **The page:** the "End" card gives TERM, then KILL after 2 s, and the
+  size chip counts the whole diff.
+
+Red then green against a hostile server: `fake-rfb2.py`, built from
+ferrispad-90's `fake-rfb.py` (its `oob` and `empty` cases, plus eight
+more). Each run had at most 60 s and 2 GiB (`ulimit -v`). The old
+helpers are those of f96da06.
+
+| Case | f96da06 | now |
+|---|---|---|
+| `oob`: a 4x4 rect at (3,3) in a 4x4 frame | exit 0, a 104-byte PPM (59 expected) | exit 1, "rectangle 4x4 at (3,3) is empty or leaves the 4x4 frame" |
+| `empty`: endless 0x0 rects | killed by `timeout` after 60 s | exit 1 at once, "rectangle 0x0 … is empty" |
+| `overlap`: the top half twice, the bottom never | exit 0, a PPM with the bottom half never read | exit 1, "connection lost after 0/1 bytes" (no full frame) |
+| `bigframe`: 65535x65535 | exit 1, MemoryError | exit 1, "frame 65535x65535 outside 1..4096" |
+| `bigname`: a ~4 GiB name, streamed | exit 1, MemoryError | exit 1, "desktop name of 4294967280 bytes (cap 65536)" |
+| `bigreason`: no security types, a ~4 GiB reason | exit 1, MemoryError | exit 1, "refusal reason of 4294967280 bytes" |
+| `bigcut`: a ~4 GiB ServerCutText | exit 1, MemoryError | exit 1, "cut text of 4294967280 bytes" |
+| `bells`: endless Bell messages | killed after 60 s | exit 1, "more than 10000 server messages" |
+| `trickle`: a rect's pixels, one byte per second | killed after 60 s | exit 1 at 30 s, "not done within 30 s" |
+| `good`: a full frame in two halves | exit 0, 59-byte PPM | exit 0, 59-byte PPM |
+| PPM `P6\n10 10\n255`, no newline | hangs, killed after 20 s | exit 1, "the header ends early" |
+| PPM 100x100 with 3 bytes of pixels | exit 0, "1/10000 identical" | exit 1, "3 bytes of pixels, 30000 expected" |
+| PPM 100000x100000 | exit 0, "1/10000000000 identical" | exit 1, "size … outside 1..4096" |
+| PPM 2x1, complete | exit 0, 2/2 | exit 0, 2/2 |
+
+`close_viewer`, with ferrispad-90's `cv-test2.sh`:
+- f96da06: "other-socket:alive **prefix-match:KILLED**
+  this-run-ignoring-TERM:killed after 3 s this-run:killed";
+- now: "other-socket:alive **prefix-match:alive** …", with the rest the
+  same.
+
+(The harness's stand-in that ignores TERM leaves a `sleep 299` holding
+its output pipe, so each run waits until that sleep ends or is killed.
+That is the harness, not `close_viewer`.)
+
+With the new helpers, `view-headless-check.sh` ran again on the real VM.
+SSH came up in 32 s, the RFB handshake and "vnc ok 123" in Notepad
+worked as before, and the VNC frame equalled QMP's screendump in all
+1024000 pixels. After `down`, nothing was left. `--selftest`: 43 ok.
+shellcheck: no new warning in `winvm.sh`. `view-headless-check.sh` is
+clean once `$qpid` is written `${qpid}` before `[,)]` (SC1087).

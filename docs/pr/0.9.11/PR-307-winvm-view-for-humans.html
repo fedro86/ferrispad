@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0152</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +666 / −15</span>
+    <span class="chip"><strong>6</strong> files · +864 / −16 without this page</span>
     <span class="chip warn">no FerrisPad change</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/307">PR #307 on GitHub</a></span>
@@ -109,8 +109,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">6fcfb71</code></td>
       <td><code>up --view</code> and <code>view</code>, the guards, <code>down</code> closing the viewer, the three self-test lines, SKILL.md, the ticket and the headless check.</td></tr>
-    <tr><td><code class="sha">this commit</code></td>
+    <tr><td><code class="sha">f96da06</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">this commit</code></td>
+      <td>Review fixes (ferrispad-90 on <code class="sha">f96da06</code>). <code>rfb-check.py</code> and <code>ppm-tools.py</code> no longer trust what they read: sizes and lengths are capped, rectangles must lie inside the frame, there is one deadline and a message cap, and a PPM's length must be exact. <code>close_viewer</code> matches one argument exactly. SKILL.md says agents may use <code>up --view</code> headless. This page.</td></tr>
   </table>
   </div>
 </section>
@@ -121,7 +123,7 @@
     <div><strong>Guard</strong> · stdin is a TTY, and neither <code>WINVM_AGENT</code> nor <code>CLAUDECODE</code> is set. Then the shell must have <code>DISPLAY</code> or <code>WAYLAND_DISPLAY</code>. Otherwise it refuses, before anything starts.</div>
     <div><strong>Boot</strong> · with no run up, <code>up --view</code>: the usual run plus <code>-vnc unix:$RUN/vnc.sock</code>, with <code>-display none</code> kept. The socket is set to 0600, in the 0700 run folder. A run started with plain <code>up</code> has no display, and <code>view</code> says so: <code>down</code>, then <code>view</code>.</div>
     <div><strong>Viewer</strong> · TigerVNC's <code>vncviewer</code>, run through <code>nix shell nixpkgs#tigervnc</code>, in the foreground. Its pid goes to <code>$RUN/viewer.pid</code>.</div>
-    <div><strong>End</strong> · closing the viewer leaves the VM up. <code>down</code> sends TERM to the viewer, only if its command line names this run's socket, then stops the run's process group as before.</div>
+    <div><strong>End</strong> · closing the viewer leaves the VM up. <code>down</code> sends TERM to the viewer, then KILL if it is still there after 2 s. It touches the viewer only when one of its arguments is exactly this run's socket. Then it stops the run's process group as before.</div>
   </div>
 </section>
 
@@ -146,11 +148,14 @@
   </figure>
   <p>Pending the user, on the host's desktop: the TigerVNC window itself, and the mouse through VNC (manual steps 1–6 below). The headless check covers the keyboard path and the frame.</p>
   <div class="why"><strong>Why no test seam for the guards.</strong> The self-test's other barriers can be removed with <code>WINVM_SELFTEST_MUTATE</code>. A value that turned off the TTY or the marker check would itself be a way around them. So the guard lines are proven red by six <code>sed</code> edits to a copy of the script, listed in the ticket.</div>
-  <div class="followup"><strong class="tag">Decision for the reviewer.</strong> <code>up --view</code> alone is not guarded. It opens no window: the socket sits next to <code>qmp.sock</code>, which already gives the same user the screen and the input. It is also how I checked the display headless. If it should be guarded too, the headless check needs a TTY. My call, open to ferrispad-90.</div>
+  <div class="followup"><strong class="tag">Accepted by ferrispad-90 and the orchestrator.</strong> <code>up --view</code> alone is not guarded. It opens no window: the socket sits next to <code>qmp.sock</code>, which already gives the same user the screen and the input. The headless check uses it, and SKILL.md says agents may run it for that, but never <code>view</code> or <code>vncviewer</code>.</div>
+  <div class="bad"><strong class="tag">Review fix: the helpers trusted their input.</strong> ferrispad-90 showed it with a fake RFB server at <code class="sha">f96da06</code>. A 4x4 rectangle at (3,3) in a 4x4 frame wrote a 104-byte PPM instead of 59, and endless 0x0 rectangles never ended. Eight more hostile cases (a 65535x65535 frame, a 4 GiB name, reason or cut text, endless bells, a one-byte-per-second trickle, overlapping halves) ended in MemoryError, a 60 s kill, or a wrong frame with exit 0. A PPM header without a final newline hung <code>ppm-tools.py</code>, and 3 bytes of pixels counted as "1/10000 identical". Now each case ends at once (the trickle at the 30 s deadline) with exit 1 and its reason, and the complete frame still passes. The ticket has the table.</div>
   <h3>How to test T0152</h3>
   <ol class="steps">
     <li><code>.claude/skills/winvm/winvm.sh --selftest</code> (on the host)
       <span class="expect">43 lines "ok", "selftest: all barriers in place". The new lines: "view: the only display path (build and up name none; view adds one VNC on $RUN/vnc.sock; a scenario boots plain up)", "view: refuses without a TTY (a person at a terminal gets the viewer)", "view: refuses an agent marker (WINVM_AGENT, CLAUDECODE); a scenario exports WINVM_AGENT=1". On <code class="sha">4dc545d</code>, before the code, all three failed: "3 barrier(s) missing".</span></li>
+    <li>The hostile cases in the ticket's review table, run on <code>rfb-check.py</code> and <code>ppm-tools.py</code>
+      <span class="expect">each ends with exit 1 and its reason (the trickle at 30 s); the complete 4x4 frame and the complete PPM pass.</span></li>
     <li>The six mutations in the ticket's table, each on a copy of the skill folder
       <span class="expect">each fails exactly its line(s): "1 barrier(s) missing". The VNC leak into <code>up</code> also fails "up: a display backend is named", so 2.</span></li>
     <li><code>docs/pr/scenarios/windows/view-headless-check.sh &lt;outdir&gt;</code>, in the <code>nix shell</code> its header gives, with <code>DISPLAY</code> and <code>WAYLAND_*</code> unset
@@ -170,7 +175,6 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>The real viewer and the mouse:</strong> only the user opens the viewer (manual steps below).</li>
-    <li><strong>Whether <code>up --view</code> gets the guard too:</strong> ferrispad-90's call (see the ticket card).</li>
   </ul>
 </section>
 
@@ -207,7 +211,7 @@
 </section>
 
 <footer>
-  Presentation of PR #307 · branch <code>ticket/T0152</code> · commits <code>6fcfb71</code> → this page ·
+  Presentation of PR #307 · branch <code>ticket/T0152</code> · commits <code>6fcfb71</code> → <code>f96da06</code> → the review fixes ·
   ticket <code>docs/tickets/2-review/T0152-winvm-view-for-humans.md</code> · issue #306.
 </footer>
 </div>

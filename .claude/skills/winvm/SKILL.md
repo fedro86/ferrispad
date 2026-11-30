@@ -1,6 +1,6 @@
 ---
 name: winvm
-description: A headless Windows 11 test VM under KVM/QEMU. Build an unattended base image once from a Windows 11 ISO, then boot throwaway copies of it, copy files in and out, and run commands over SSH, without ever showing anything on the host's desktop. Use when a change must be checked on real Windows (a Windows-only code path, a cross-built test binary, an installer), not only built for it.
+description: A headless Windows 11 test VM under KVM/QEMU. Build an unattended base image once from a Windows 11 ISO, then boot throwaway copies of it, copy files in and out, and run commands over SSH, without ever showing anything on the host's desktop (`view`, for a person at a terminal, is the one exception). Use when a change must be checked on real Windows (a Windows-only code path, a cross-built test binary, an installer), not only built for it.
 ---
 
 # winvm: a throwaway Windows 11 VM for tests
@@ -10,11 +10,13 @@ it can boot, use and throw away, headless, on a Linux host with KVM. It
 knows nothing about the project that uses it: copy this folder into any
 project or Claude setup as is.
 
-**`view` is for a person only. Agents never call it**, nor
-`up --view` to open one: it puts a window on the person's desktop.
-It refuses with no TTY on stdin, or with an agent marker set
-(`WINVM_AGENT`, which `scenario` exports, or Claude Code's
-`CLAUDECODE`). An agent that needs the screen uses `shot`. See *view*
+**`view` is for a person only. Agents never call `view` and never
+start `vncviewer`**: they put a window on the person's desktop. `view`
+refuses with no TTY on stdin, or with an agent marker set (`WINVM_AGENT`,
+which `scenario` exports, or Claude Code's `CLAUDECODE`). An agent may
+run `up --view` for a headless check of the display, since it opens no
+window, as FerrisPad's
+`docs/pr/scenarios/windows/view-headless-check.sh` does. An agent that needs the screen uses `shot`. See *view*
 below.
 
 ## When to use it

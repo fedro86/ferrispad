@@ -1402,13 +1402,14 @@ open_viewer() {
 }
 
 # close_viewer: end this run's viewer, if one is open. Only a process
-# whose command line names this run's socket is touched.
+# with this run's socket as one whole argument is touched (not, say,
+# "$RUN/vnc.sock.bak").
 close_viewer() {
   local pid _
   [[ -s $RUN/viewer.pid ]] || return 0
   pid=$(cat "$RUN/viewer.pid")
   [[ $pid =~ ^[0-9]+$ ]] || return 0
-  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "$RUN/vnc.sock" || return 0
+  tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$RUN/vnc.sock" || return 0
   kill -TERM "$pid" 2>/dev/null || true
   for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
   kill -KILL "$pid" 2>/dev/null || true

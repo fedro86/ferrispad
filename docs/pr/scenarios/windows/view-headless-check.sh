@@ -25,8 +25,8 @@ step "QMP query-vnc"
 printf '%s\n%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"query-vnc"}' | socat -t 2 - "UNIX-CONNECT:$RUN/qmp.sock" | tail -1
 step "the run's QEMU listeners"
 qpid=$(cat "$RUN/qemu.pid")
-echo "TCP:"; ss -ltnp 2>/dev/null | grep -E "pid=$qpid[,)]" || echo "  none"
-echo "unix:"; ss -lxp 2>/dev/null | grep -E "pid=$qpid[,)]" || echo "  none"
+echo "TCP:"; ss -ltnp 2>/dev/null | grep -E "pid=${qpid}[,)]" || echo "  none"
+echo "unix:"; ss -lxp 2>/dev/null | grep -E "pid=${qpid}[,)]" || echo "  none"
 step "view with no TTY (must refuse; nothing opens)"
 "$W" view < /dev/null; echo "view exit: $?"
 step "Notepad, focused"
