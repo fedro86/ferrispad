@@ -132,6 +132,10 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   only to the run's QMP socket (`$WINVM_HOME/run/qmp.sock`); the pointer
   is the absolute `usb-tablet`, so coordinates are screen pixels of the
   size the guest reports (read once per run from a screendump).
+  QEMU serves one QMP session at a time, so a pointer command computes
+  its events (and reads the screen size) before it opens its session
+  (`pointer_at`); piping a producer that itself needs QMP into
+  `qmp_session` hangs (T0155).
 - **`scenario <scenario.sh> <outdir> [--app <local exe>]`** boots a run,
   copies the app in as `$APP` (`C:\app\<name>`), runs the file's
   `scenario()` with the helpers `shot NAME`, `key`, `type_text`, `click`,

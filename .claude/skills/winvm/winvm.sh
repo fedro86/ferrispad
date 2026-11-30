@@ -522,10 +522,13 @@ btn_json() {
   printf '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":%s,"button":"%s"}}]}}\n' "$2" "$1"
 }
 
-cmd_move() { [[ $# -eq 2 ]] || die "move X Y"; abs_json "$1" "$2" | qmp_session; }
-
-# click X Y [BUTTON [COUNT]]
-click_at() {
+# pointer_at X Y [BUTTON [COUNT]]: the pointer to (X, Y), then COUNT clicks
+# of BUTTON (0: a move only). Every line is computed before the session
+# opens: abs_json may need a screendump for the screen size, in a QMP
+# session of its own, and QEMU serves one session at a time. A producer
+# piped into qmp_session would hold that one session while it waits for
+# its screendump (T0155).
+pointer_at() {
   local x=$1 y=$2 button=${3:-left} count=${4:-1} lines i
   lines=$(abs_json "$x" "$y")$'\n'
   for (( i = 0; i < count; i++ )); do
@@ -533,9 +536,10 @@ click_at() {
   done
   QMP_GAP=0.06 qmp_session <<< "${lines%$'\n'}"
 }
-cmd_click() { [[ $# -eq 2 ]] || die "click X Y"; click_at "$1" "$2" left 1; }
-cmd_dclick() { [[ $# -eq 2 ]] || die "dclick X Y"; click_at "$1" "$2" left 2; }
-cmd_rclick() { [[ $# -eq 2 ]] || die "rclick X Y"; click_at "$1" "$2" right 1; }
+cmd_move() { [[ $# -eq 2 ]] || die "move X Y"; pointer_at "$1" "$2" left 0; }
+cmd_click() { [[ $# -eq 2 ]] || die "click X Y"; pointer_at "$1" "$2" left 1; }
+cmd_dclick() { [[ $# -eq 2 ]] || die "dclick X Y"; pointer_at "$1" "$2" left 2; }
+cmd_rclick() { [[ $# -eq 2 ]] || die "rclick X Y"; pointer_at "$1" "$2" right 1; }
 
 # run_ps SCRIPT: a PowerShell script in the guest, over SSH. The script
 # goes in on stdin (UTF-8), so no quoting of the host's or of cmd.exe can
@@ -830,7 +834,7 @@ cmd_focus() {
         y=$(( t + 15 ))
         for (( x = r - 160; x >= l + 20; x -= 30 )); do
           title_point_free "$x" "$y" "${above[@]}" || continue
-          click_at "$x" "$y" left 1
+          pointer_at "$x" "$y" left 1
           return 0
         done
         # The whole title bar is covered: an uncovered point inside the
@@ -839,7 +843,7 @@ cmd_focus() {
           for (( x = r - 30; x >= l + 30; x -= 40 )); do
             title_point_free "$x" "$y" "${above[@]}" || continue
             log "focus: the title bar is covered; clicking inside the window at $x,$y"
-            click_at "$x" "$y" left 1
+            pointer_at "$x" "$y" left 1
             return 0
           done
         done
@@ -1533,6 +1537,51 @@ cmd_selftest() {
       && $glog == *'"axis":"x","value":16370'* && $glog == *'"axis":"y","value":16362'* && $glog == *'"button":"left"'* ]]; then
     ok "gui: key, type and click reach the run's own QMP socket, in screen pixels"
   else bad "gui: the input commands did not reach \$RUN/qmp.sock as expected"; fi
+
+  # `move` as a run's first pointer command (T0155): the screen size is not
+  # known yet, so it needs a screendump first. The stub serves one QMP
+  # connection at a time, as QEMU does (the others wait), answers every
+  # command, and writes a 1280x800 PNG header for a screendump. A command
+  # that holds the connection while it still needs a screendump hangs.
+  local mlog
+  g=$(mktemp -d)
+  mlog=$(
+    RUN=$g/run
+    mkdir -p "$RUN"
+    cat > "$g/qmp-stub.sh" <<'STUB'
+log=$1
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$log"
+  if [[ $line == *'"screendump"'* ]]; then
+    f=$(sed -n 's/.*"filename":"\([^"]*\)".*/\1/p' <<< "$line")
+    printf '\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x05\x00\x00\x00\x03\x20' > "$f"
+  fi
+  printf '{"return": {}}\n'
+done
+STUB
+    socat "UNIX-LISTEN:$RUN/qmp.sock,fork" "EXEC:flock $g/one bash $g/qmp-stub.sh $g/qmp.log" >/dev/null 2>&1 &
+    sp=$!
+    for _ in $(seq 50); do [[ -S $RUN/qmp.sock ]] && break; sleep 0.05; done
+    ( cmd_move 639 399 ) >"$g/move.out" 2>&1 &
+    mp=$!
+    # The command, or 15 s: on a hang, the stub's handlers are left behind
+    # with the socat that forked them, so both go.
+    for _ in $(seq 150); do kill -0 "$mp" 2>/dev/null || break; sleep 0.1; done
+    if kill -0 "$mp" 2>/dev/null; then echo "move: still running after 15 s"; kill "$mp" 2>/dev/null; fi
+    wait "$mp" 2>/dev/null && echo "move: exit 0" || echo "move: failed: $(tail -1 "$g/move.out" 2>/dev/null)"
+    pkill -P "$sp" 2>/dev/null
+    kill "$sp" 2>/dev/null
+    wait "$sp" 2>/dev/null
+    cat "$g/qmp.log" 2>/dev/null || true
+  )
+  find "$g" -mindepth 1 -delete; rmdir "$g"
+  if [[ $mlog == *'move: exit 0'* && $mlog == *'"screendump"'* \
+      && $(grep -c '"type":"abs"' <<< "$mlog") -eq 1 \
+      && $mlog == *'"axis":"x","value":16370'* && $mlog == *'"axis":"y","value":16362'* ]]; then
+    ok "gui: move as a run's first pointer command reads the screen size, then moves"
+  else
+    bad "gui: move as a run's first pointer command: $(grep -E '^move: ' <<< "$mlog" | tr '\n' ' ')($(grep -c '"type":"abs"' <<< "$mlog") moves sent)"
+  fi
 
   # The host key: pinned, never trusted on sight.
   ssh_opts
