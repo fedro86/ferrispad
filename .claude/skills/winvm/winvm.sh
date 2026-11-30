@@ -1,0 +1,863 @@
+#!/usr/bin/env bash
+# winvm: a headless Windows 11 test VM under KVM/QEMU. Build an unattended
+# base image once, then boot throwaway copies of it, copy files in and out
+# and run commands over SSH. Self-contained: it knows nothing about the
+# project that uses it.
+#
+#   winvm.sh build-base --iso <Win11.iso> [--force]
+#   winvm.sh up | down | status
+#   winvm.sh run <command…>          # remote exit code and output
+#   winvm.sh put <local> <remote>    # e.g. C:\t\t.exe
+#   winvm.sh get <remote> <local>
+#   winvm.sh verify-base             # the base still matches its checksum
+#   winvm.sh print-cmd build|up [iso]  # the exact command line, not run
+#   winvm.sh --selftest              # the barriers, without booting Windows
+#
+# Barriers: the VM must never reach the user's desktop or network. Every
+# QEMU start goes through qemu_args() and start_vm(), which --selftest
+# checks:
+#   1. no display at all: -nodefaults -display none, no VNC, no SPICE, no
+#      monitor or serial on stdio. The guest's screen exists only inside
+#      QEMU, reachable through QMP on a Unix socket in the run's directory;
+#   2. a cleared environment (env -i): no DISPLAY, WAYLAND_DISPLAY,
+#      WAYLAND_SOCKET or session bus, and a private, empty XDG_RUNTIME_DIR;
+#   3. one process group (setsid) for swtpm and QEMU, killed by `down`,
+#      which then checks that nothing of the run is left;
+#   4. user-mode networking whose only forward is 127.0.0.1:<port> to the
+#      guest's SSH; no shared folders;
+#   5. a run writes to a qcow2 overlay, never to the base, which is
+#      read-only once built.
+#
+# Environment: WINVM_HOME (default ~/.local/share/winvm, outside any repo),
+# WINVM_CPUS (4), WINVM_MEM (6G), WINVM_DISK (64G), WINVM_TIMEOUT (600 s
+# per command), WINVM_BUILD_HOURS (2: a hard bound on the install),
+# WINVM_KEEP_FAILED (1: a failed build keeps its base for diagnosis),
+# WINVM_EDITION ("Windows 11 Pro"), WINVM_OVMF_DIR (OVMF with
+# Secure Boot; default: nixpkgs#OVMFFull.fd), WINVM_NIX_FLAGS (extra flags
+# for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs).
+# Tools missing from PATH are taken from nixpkgs with `nix shell`.
+# -E: the ERR trap of build-base (a diagnostic line) fires inside the
+# functions it calls too.
+set -Eeuo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+WINVM_HOME=${WINVM_HOME:-$HOME/.local/share/winvm}
+BASE=$WINVM_HOME/base
+RUN=$WINVM_HOME/run
+CPUS=${WINVM_CPUS:-4}
+MEM=${WINVM_MEM:-6G}
+DISK_SIZE=${WINVM_DISK:-64G}
+CMD_TIMEOUT=${WINVM_TIMEOUT:-600}
+EDITION=${WINVM_EDITION:-Windows 11 Pro}
+# It goes into autounattend.xml through sed: letters, digits, spaces and
+# ". _ -" only.
+[[ $EDITION =~ ^[A-Za-z0-9\ ._-]+$ ]] || { echo "winvm: WINVM_EDITION may hold only letters, digits, spaces and . _ -" >&2; exit 1; }
+GUEST_USER=winvm
+read -r -a NIX_FLAGS <<< "${WINVM_NIX_FLAGS:-}"
+
+die() { echo "winvm: $*" >&2; exit 1; }
+log() { echo "winvm: $*" >&2; }
+
+# ---------------------------------------------------------------------------
+# Tools
+# ---------------------------------------------------------------------------
+
+TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum)
+
+# Re-run inside `nix shell` when a tool is missing (once).
+ensure_tools() {
+  local t missing=()
+  for t in "${TOOLS[@]}"; do command -v "$t" >/dev/null || missing+=("$t"); done
+  [[ ${#missing[@]} -eq 0 ]] && return 0
+  [[ -z ${WINVM_IN_NIX:-} ]] || die "missing even inside nix shell: ${missing[*]}"
+  command -v nix >/dev/null || die "missing tools (${missing[*]}) and no nix"
+  log "taking ${missing[*]} from nixpkgs"
+  exec nix shell "${NIX_FLAGS[@]}" nixpkgs#qemu_kvm nixpkgs#swtpm nixpkgs#xorriso \
+    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils --command env WINVM_IN_NIX=1 bash "$0" "$@"
+}
+
+# OVMF with Secure Boot and Microsoft's keys enrolled (OVMF_VARS.ms.fd).
+ovmf_dir() {
+  if [[ -n ${WINVM_OVMF_DIR:-} ]]; then
+    echo "$WINVM_OVMF_DIR"
+  else
+    local out
+    out=$(nix build "${NIX_FLAGS[@]}" --no-link --print-out-paths nixpkgs#OVMFFull.fd) \
+      || die "cannot get OVMF from nixpkgs; set WINVM_OVMF_DIR"
+    echo "$out/FV"
+  fi
+}
+
+# OpenSSH for the guest: PowerShell's Win32-OpenSSH MSI, at a pinned
+# version and checksum, downloaded on the host (the guest has no way out)
+# and kept in $WINVM_HOME/cache.
+OPENSSH_URL=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi
+OPENSSH_SHA256=788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9
+
+# openssh_msi -> the verified MSI's path on stdout
+openssh_msi() {
+  local cache=$WINVM_HOME/cache msi part
+  msi=$cache/${OPENSSH_URL##*/}
+  mkdir -p "$cache"
+  if [[ ! -f $msi ]]; then
+    log "downloading ${OPENSSH_URL##*/} (the guest's OpenSSH)"
+    part=$msi.part
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$part" "$OPENSSH_URL" \
+      || { rm -f "$part"; die "cannot download $OPENSSH_URL"; }
+    mv "$part" "$msi"
+  fi
+  if ! echo "$OPENSSH_SHA256  $msi" | sha256sum -c --status; then
+    rm -f "$msi"
+    die "${msi##*/} does not match its pinned sha256; removed it"
+  fi
+  echo "$msi"
+}
+
+# ---------------------------------------------------------------------------
+# The QEMU command line and environment (checked by --selftest)
+# ---------------------------------------------------------------------------
+
+# qemu_args MODE DISK VARS RUNDIR PORT [ISO UNATTEND_ISO] -> QEMU_ARGS
+# MODE is "build" (installs from the ISOs onto DISK) or "up".
+qemu_args() {
+  local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
+  # The guest reaches nothing, in a build as in a run: restrict=on cuts
+  # every outbound connection (LAN, internet, the host's own services
+  # through 10.0.2.2), and the SSH forward still comes in. What the guest
+  # needs comes from the host: OpenSSH on the unattend CD, files by `put`.
+  # (A build with a way out met Windows Update in OOBE: it installed an
+  # update and restarted, and the first-logon setup never ran.)
+  local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on"
+  # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
+  QEMU_ARGS=(
+    -name winvm
+    -nodefaults
+    -machine q35,smm=on,accel=kvm
+    -cpu host -smp "$CPUS" -m "$MEM"
+    -global driver=cfi.pflash01,property=secure,value=on
+    -global ICH9-LPC.disable_s3=1
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE"
+    -drive "if=pflash,format=raw,unit=1,file=$vars"
+    -chardev "socket,id=chrtpm,path=$rundir/swtpm.sock"
+    -tpmdev emulator,id=tpm0,chardev=chrtpm
+    -device tpm-tis,tpmdev=tpm0
+    -device ahci,id=ahci
+    -drive "if=none,id=disk0,format=qcow2,file=$disk"
+    -device ide-hd,drive=disk0,bus=ahci.0,bootindex=1
+    -netdev "$net"
+    -device e1000e,netdev=net0
+    -device qemu-xhci -device usb-tablet
+    -device VGA
+    -display none -monitor none -serial none -parallel none
+    -qmp "unix:$rundir/qmp.sock,server=on,wait=off"
+    -pidfile "$rundir/qemu.pid"
+  )
+  if [[ $mode == build ]]; then
+    # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
+    QEMU_ARGS+=(
+      -drive "if=none,id=cd0,media=cdrom,readonly=on,file=$iso"
+      -device ide-cd,drive=cd0,bus=ahci.1,bootindex=0
+      -drive "if=none,id=cd1,media=cdrom,readonly=on,file=$uiso"
+      -device ide-cd,drive=cd1,bus=ahci.2
+    )
+  fi
+  # Test seam for --selftest (never set it by hand).
+  case ${WINVM_SELFTEST_MUTATE:-} in
+    display) local i a=(); for i in "${QEMU_ARGS[@]}"; do [[ $i == none && ${a[-1]:-} == -display ]] && { unset 'a[-1]'; continue; }; a+=("$i"); done; QEMU_ARGS=("${a[@]}") ;;
+    fwd) QEMU_ARGS=("${QEMU_ARGS[@]/hostfwd=tcp:127.0.0.1:/hostfwd=tcp::}") ;;
+    disk) local pat="file=$disk" rep="file=$BASE/base.qcow2"; QEMU_ARGS=("${QEMU_ARGS[@]/"$pat"/"$rep"}") ;;
+    net) QEMU_ARGS=("${QEMU_ARGS[@]/,restrict=on/}") ;;
+  esac
+}
+
+# vm_env XDG_DIR -> VM_ENV: the only environment QEMU and swtpm get.
+vm_env() {
+  VM_ENV=(env -i "HOME=$HOME" "PATH=$PATH" "LANG=C" "XDG_RUNTIME_DIR=$1")
+  if [[ ${WINVM_SELFTEST_MUTATE:-} == env ]]; then
+    VM_ENV+=("DISPLAY=${DISPLAY:-:0}")
+  fi
+}
+
+# launcher XDG_DIR -> LAUNCH: the cleared environment, then setsid, so what
+# follows runs in a process group of its own. --selftest starts a `sleep`
+# through it and checks that its group is its own.
+launcher() {
+  vm_env "$1"
+  LAUNCH=("${VM_ENV[@]}" setsid)
+  if [[ ${WINVM_SELFTEST_MUTATE:-} == setsid ]]; then
+    LAUNCH=("${VM_ENV[@]}")
+  fi
+}
+
+# start_vm RUNDIR TPMDIR: swtpm and QEMU in one new process group.
+start_vm() {
+  local rundir=$1 tpmdir=$2
+  mkdir -m 700 "$rundir/xdg"
+  launcher "$rundir/xdg"
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  "${LAUNCH[@]}" bash -c '
+    tpm=$1 dir=$2; shift 2
+    swtpm socket --tpm2 --tpmstate "dir=$tpm" \
+      --ctrl "type=unixio,path=$dir/swtpm.sock" --terminate \
+      --log "file=$dir/swtpm.log" &
+    for _ in $(seq 100); do [ -S "$dir/swtpm.sock" ] && break; sleep 0.1; done
+    exec qemu-system-x86_64 "$@"
+  ' winvm "$tpmdir" "$rundir" "${QEMU_ARGS[@]}" > "$rundir/qemu.log" 2>&1 < /dev/null &
+  echo $! > "$rundir/group.pid"
+  local _
+  for _ in $(seq 100); do
+    [[ -s $rundir/qemu.pid ]] && return 0
+    kill -0 "$(cat "$rundir/group.pid")" 2>/dev/null || break
+    sleep 0.1
+  done
+  [[ -s $rundir/qemu.pid ]] || { cat "$rundir/qemu.log" >&2; die "QEMU did not start (log above)"; }
+}
+
+# stop_group RUNDIR: kill the run's process group and check it is gone.
+stop_group() {
+  local rundir=$1 pg _
+  [[ -s $rundir/group.pid ]] || return 0
+  pg=$(cat "$rundir/group.pid")
+  kill -TERM -- "-$pg" 2>/dev/null || true
+  for _ in $(seq 50); do pgrep -g "$pg" >/dev/null || return 0; sleep 0.2; done
+  kill -KILL -- "-$pg" 2>/dev/null || true
+  sleep 0.5
+  if pgrep -g "$pg" >/dev/null; then
+    pgrep -a -g "$pg" >&2
+    die "processes of the run are left (above)"
+  fi
+}
+
+# remove_tree DIR: delete DIR and everything in it, read-only parts too.
+# Only a path below $WINVM_HOME; anything else is refused.
+remove_tree() {
+  local d=$1
+  [[ ! -L $d ]] || die "refusing to remove a symlink: $d"
+  [[ -e $d ]] || return 0
+  [[ $WINVM_HOME == /* && $WINVM_HOME != / && $d == "$WINVM_HOME"/?* && $d != *..* ]] \
+    || die "refusing to remove $d"
+  chmod -R u+w "$d"
+  find "$d" -mindepth 1 -delete
+  rmdir "$d"
+}
+
+# build_cleanup STATUS: build-base's EXIT trap. When the build failed, stop
+# its VMs, keep the last screen as $WINVM_HOME/failed-build.ppm, and delete
+# the build directory (the unattend CD holds the password; the verification
+# overlay can grow to tens of GB) and the base, which is not ready. With
+# WINVM_KEEP_FAILED=1 the base stays, for diagnosis.
+# From build_traps on, a failure of any kind removes what the build made,
+# and one that is not a `die` still says where it happened. A signal goes
+# through `exit` with its own status: killed by TERM/INT/HUP, bash still
+# runs the EXIT trap, but there $? is the last command's status, often 0,
+# which build_cleanup takes for a success (a TERM once left the build's
+# QEMU running that way).
+build_traps() {
+  trap 'build_cleanup $?' EXIT
+  trap 'log "build-base stopped at line $LINENO: $BASH_COMMAND"' ERR
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
+build_cleanup() {
+  local status=$1 build=$WINVM_HOME/build shot
+  (( status == 0 )) && return 0
+  # A second signal must not cut the cleanup short.
+  trap '' TERM INT HUP
+  ( stop_group "$build/verify" ) || true
+  ( stop_group "$build" ) || true
+  for shot in verify-stuck stuck progress; do
+    if [[ -f $build/$shot.ppm ]]; then
+      mv -f "$build/$shot.ppm" "$WINVM_HOME/failed-build.ppm"
+      break
+    fi
+  done
+  remove_tree "$build"
+  if [[ ${WINVM_KEEP_FAILED:-0} == 1 ]]; then
+    log "kept the failed base for diagnosis: $BASE (not ready; build-base --force replaces it)"
+  else
+    remove_tree "$BASE"
+    log "removed the failed base and the build directory; last screen: $WINVM_HOME/failed-build.ppm"
+  fi
+}
+
+# qmp RUNDIR JSON: one QMP command on the run's own socket.
+qmp() {
+  printf '%s\n%s\n' '{"execute":"qmp_capabilities"}' "$2" \
+    | socat -t 2 - "UNIX-CONNECT:$1/qmp.sock"
+}
+
+free_port() {
+  local p
+  for p in $(seq 22200 22299); do
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "$p"; return; fi
+  done
+  die "no free port in 22200-22299"
+}
+
+# ---------------------------------------------------------------------------
+# SSH
+# ---------------------------------------------------------------------------
+
+# The guest's host key is pinned: build-base records it in
+# $BASE/known_hosts during the verification boot, under the alias "winvm",
+# and every later connection must match it. Another process listening on
+# the forwarded port (after a crash, say) is refused.
+ssh_opts() {
+  SSH_OPTS=(-F /dev/null -i "$BASE/id_ed25519" -o IdentitiesOnly=yes
+    -o BatchMode=yes -o HostKeyAlias=winvm -o "UserKnownHostsFile=$BASE/known_hosts"
+    -o StrictHostKeyChecking=yes -o LogLevel=ERROR -o ConnectTimeout=10)
+}
+
+run_port() { [[ -s $RUN/ssh_port ]] || die "no run is up (winvm.sh up)"; cat "$RUN/ssh_port"; }
+
+# Windows paths as scp wants them: C:\t\t.exe -> C:/t/t.exe
+fwd() { printf '%s' "${1//\\//}"; }
+
+cmd_run() {
+  [[ $# -gt 0 ]] || die "run: no command"
+  local port; port=$(run_port); ssh_opts
+  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+    ssh "${SSH_OPTS[@]}" -p "$port" "$GUEST_USER@127.0.0.1" -- "$*"
+}
+
+cmd_put() {
+  [[ $# -eq 2 ]] || die "put <local> <remote>"
+  local port win dir; port=$(run_port); ssh_opts
+  # The guest's shell is cmd.exe: make the folder with its own `mkdir`
+  # (which makes the parents too), on the path with backslashes. A failed
+  # mkdir stops here (set -e).
+  win=${2//\//\\}
+  dir=${win%\\*}
+  if [[ $dir != "$win" && -n $dir ]]; then
+    cmd_run "if not exist \"$dir\" mkdir \"$dir\""
+  fi
+  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+    scp "${SSH_OPTS[@]}" -P "$port" "$1" "$GUEST_USER@127.0.0.1:$(fwd "$2")"
+}
+
+cmd_get() {
+  [[ $# -eq 2 ]] || die "get <remote> <local>"
+  local port; port=$(run_port); ssh_opts
+  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+    scp "${SSH_OPTS[@]}" -P "$port" "$GUEST_USER@127.0.0.1:$(fwd "$1")" "$2"
+}
+
+# ---------------------------------------------------------------------------
+# build-base
+# ---------------------------------------------------------------------------
+
+# password_scan PORT PASSWORD: run winvm-scan.ps1 in the guest, with the
+# password and a fresh canary (random, not a secret) on stdin before it,
+# so neither is in an argv on the host (other local users could read it
+# with ps). The canary's file must be the only hit: a scan that finds
+# nothing at all proves nothing. Like password_check, it runs only in the
+# verification boot (script block logging may record the script).
+# Prints the hits, the skipped files and the counts.
+password_scan() {
+  local port=$1 password=$2 canary out hits
+  canary="winvm-canary-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  out=$( { printf "\$password = '%s'\r\n\$canary = '%s'\r\n" "$password" "$canary"; cat "$HERE/winvm-scan.ps1"; } \
+      | env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+        'powershell -NoProfile -NonInteractive -Command "Invoke-Expression ([Console]::In.ReadToEnd())"' 2>&1 \
+      | tr -d '\r' | grep -E '^(hit|skip|root|scan) ' || true)
+  echo "$out"
+  hits=$(grep '^hit ' <<< "$out" || true)
+  [[ $out == *$'\n'"scan files="* || $out == "scan files="* ]] && [[ $hits == 'hit C:\Windows\Temp\winvm-canary.txt' ]]
+}
+
+# winlogon_check PORT: autologon keeps its password as the LSA secret
+# DefaultPassword (encrypted in the SECURITY hive, SYSTEM only), which it
+# needs at every boot for the console session. A plaintext DefaultPassword
+# value in the Winlogon key must not exist. Prints AutoAdminLogon,
+# AutoLogonCount and DefaultUserName for the record; fails if the
+# plaintext value is there.
+winlogon_check() {
+  local port=$1 key='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' out
+  out=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      "reg query \"$key\"" 2>&1 | tr -d '\r' \
+      | awk '$1 ~ /^(AutoAdminLogon|AutoLogonCount|DefaultUserName|DefaultPassword)$/ {print $1 "=" ($3 == "" ? "(empty)" : $3)}' || true)
+  # Never print a DefaultPassword's value.
+  if [[ -z $out ]]; then
+    echo "no answer from the guest"
+  else
+    echo "$(grep -v '^DefaultPassword=' <<< "$out" | tr '\n' ' ')$(grep -q '^DefaultPassword=' <<< "$out" && echo 'DefaultPassword=PRESENT' || echo 'DefaultPassword=absent')"
+  fi
+  # The guest must say "absent" itself: an ssh failure is not an answer.
+  local probe
+  probe=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      "reg query \"$key\" /v DefaultPassword >nul 2>&1 && echo present || echo absent" 2>/dev/null | tr -d '\r ' || true)
+  [[ $probe == absent ]]
+}
+
+# password_check PORT PASSWORD: the test account must log on with its
+# password, and not with an empty one. LogonUser answers 1326 (wrong
+# password) for an account that has a password, and 1327 (blank password
+# restriction) for one that has none. The script goes in on stdin, so the
+# password is on no command line; PowerShell's script block logging may
+# still record it in the guest's event log. So it runs only in the
+# verification boot, whose overlay is thrown away, never in a run. Prints the verdict; fails unless it is
+# "password=True empty=False/1326".
+password_check() {
+  local port=$1 password=$2 out
+  out=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      powershell -NoProfile -NonInteractive -Command - 2>&1 <<EOF | tr -d '\r' | grep '^password=' || true
+\$sig = '[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool LogonUser(string u, string d, string p, int t, int v, out System.IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(System.IntPtr h);'
+\$w = Add-Type -MemberDefinition \$sig -Name Logon -Namespace Winvm -PassThru
+\$h = [IntPtr]::Zero
+\$good = \$w::LogonUser('$GUEST_USER', '.', '$password', 2, 0, [ref]\$h); if (\$good) { [void]\$w::CloseHandle(\$h) }
+\$empty = \$w::LogonUser('$GUEST_USER', '.', '', 2, 0, [ref]\$h); \$err = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); if (\$empty) { [void]\$w::CloseHandle(\$h) }
+"password=\$good empty=\$empty/\$err"
+exit
+EOF
+)
+  echo "$out"
+  [[ $out == "password=True empty=False/1326" ]]
+}
+
+cmd_build_base() {
+  local iso="" force=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --iso) iso=$2; shift 2 ;;
+      --force) force=1; shift ;;
+      *) die "build-base: unknown argument $1" ;;
+    esac
+  done
+  [[ -f $iso ]] || die "build-base: --iso <Windows 11 ISO> is required"
+  [[ ! -e $RUN ]] || die "a run is up; winvm.sh down first"
+  if [[ -e $BASE/base.qcow2 ]]; then
+    [[ $force == 1 ]] || die "a base exists in $BASE (--force rebuilds it)"
+  fi
+  # Before the old base goes: a failed download leaves it as it was.
+  local msi
+  msi=$(openssh_msi)
+  remove_tree "$BASE"
+  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
+  [[ -f $OVMF/OVMF_VARS.ms.fd ]] || die "no OVMF_VARS.ms.fd in $OVMF"
+
+  umask 077
+  mkdir -p "$BASE" "$BASE/tpm"
+  local build=$WINVM_HOME/build
+  remove_tree "$build"
+  rm -f "$WINVM_HOME/failed-build.ppm"
+  mkdir -p "$build/cd"
+  build_traps
+
+  ssh-keygen -q -t ed25519 -N '' -C winvm -f "$BASE/id_ed25519"
+  local password
+  password="Wv$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)9"
+  printf '%s\n' "$password" > "$BASE/password"
+  sed -e "s/@USER@/$GUEST_USER/g" -e "s/@PASSWORD@/$password/g" \
+    -e "s/@EDITION@/$EDITION/g" "$HERE/autounattend.xml.in" > "$build/cd/autounattend.xml"
+  cp "$HERE/winvm-setup.ps1" "$build/cd/winvm-setup.ps1"
+  cp "$HERE/winvm-account.ps1" "$build/cd/winvm-account.ps1"
+  printf '%s' "$GUEST_USER" > "$build/cd/winvm-user.txt"
+  printf '%s' "$password" > "$build/cd/winvm-password.txt"
+  cp "$BASE/id_ed25519.pub" "$build/cd/winvm.pub"
+  cp "$msi" "$build/cd/openssh.msi"
+  echo "$OPENSSH_SHA256  $build/cd/openssh.msi" | sha256sum -c --status \
+    || die "the OpenSSH MSI on the unattend CD does not match its pinned sha256"
+  xorriso -as mkisofs -quiet -J -R -V WINVM -o "$build/unattend.iso" "$build/cd"
+
+  qemu-img create -q -f qcow2 "$BASE/base.qcow2" "$DISK_SIZE"
+  install -m 600 "$OVMF/OVMF_VARS.ms.fd" "$BASE/OVMF_VARS.fd"
+
+  local port; port=$(free_port)
+  qemu_args build "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$build" "$port" "$iso" "$build/unattend.iso"
+  log "installing Windows into $BASE/base.qcow2 (headless; this takes a while)"
+  start_vm "$build" "$BASE/tpm"
+
+  # "Press any key to boot from CD or DVD": press Enter only until the
+  # boot manager has read Windows PE from the CD (well over 50 MB), then
+  # stop. A key pressed later lands in Setup's own window: on the first
+  # build, late presses opened its Support link and its Cancel dialog.
+  local i cd_read=0
+  for i in $(seq 120); do
+    cd_read=$(qmp "$build" '{"execute":"query-blockstats"}' 2>/dev/null \
+      | jq -r 'select(.return | type == "array") | .return[] | select(.device == "cd0") | .stats.rd_bytes' 2>/dev/null || true)
+    (( ${cd_read:-0} > 50000000 )) && break
+    qmp "$build" '{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"ret"}]}}' >/dev/null 2>&1 || true
+    sleep 0.5
+  done
+  log "booted from the ISO (read ${cd_read:-0} bytes); no more key presses"
+
+  # Wait for the guest to power off (winvm-setup.ps1's last step).
+  local start=$SECONDS limit=$(( ${WINVM_BUILD_HOURS:-2} * 3600 )) qpid next_shot=$SECONDS
+  qpid=$(cat "$build/qemu.pid")
+  while kill -0 "$qpid" 2>/dev/null; do
+    if (( SECONDS - start > limit )); then
+      qmp "$build" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$build/stuck.ppm\"}}" >/dev/null 2>&1 || true
+      stop_group "$build"
+      die "the install did not finish in ${WINVM_BUILD_HOURS:-2} h; last screen: $WINVM_HOME/failed-build.ppm"
+    fi
+    if (( SECONDS >= next_shot )); then
+      qmp "$build" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$build/progress.ppm\"}}" >/dev/null 2>&1 || true
+      log "still installing ($(( (SECONDS - start) / 60 )) min; screen: $build/progress.ppm)"
+      next_shot=$(( SECONDS + 300 ))
+    fi
+    sleep 10
+  done
+  stop_group "$build"
+
+  # The guest powered itself off. Before the base counts as ready, boot it
+  # once from a throwaway overlay and check that SSH answers: a setup that
+  # failed inside the guest must not leave a "ready" base behind.
+  log "verifying the base: boot it, wait for SSH, stop it"
+  local vdir=$build/verify vport ok=0 vstart
+  mkdir -p "$vdir"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$BASE/base.qcow2" "$vdir/overlay.qcow2"
+  install -m 600 "$BASE/OVMF_VARS.fd" "$vdir/OVMF_VARS.fd"
+  cp -r "$BASE/tpm" "$vdir/tpm"
+  vport=$(free_port)
+  qemu_args up "$vdir/overlay.qcow2" "$vdir/OVMF_VARS.fd" "$vdir" "$vport"
+  start_vm "$vdir" "$vdir/tpm"
+  ssh_opts
+  vstart=$SECONDS
+  # First contact: record the new guest's host key (the port is this
+  # build's own, and the guest was installed a minute ago), then talk to it
+  # only through the pinned key. The guest's SSH shell is cmd.exe already:
+  # the command is `ver`, not `cmd /c ver` (a nested cmd gets the quoting
+  # wrong and fails).
+  local scanned
+  while (( SECONDS - vstart < ${WINVM_BOOT_TIMEOUT:-900} )); do
+    # Until sshd answers, ssh-keyscan fails: that is not an error here.
+    scanned=$(ssh-keyscan -T 5 -t ed25519 -p "$vport" 127.0.0.1 2>/dev/null | awk '$2 == "ssh-ed25519" {print "winvm", $2, $3; exit}') || scanned=""
+    if [[ -n $scanned ]]; then
+      printf '%s\n' "$scanned" > "$BASE/known_hosts"
+      if env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" \
+          "$GUEST_USER@127.0.0.1" -- ver >/dev/null 2>&1; then
+        ok=1
+        break
+      fi
+    fi
+    sleep 5
+  done
+  if (( ! ok )); then
+    qmp "$vdir" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$build/verify-stuck.ppm\"}}" >/dev/null 2>&1 || true
+    stop_group "$vdir"
+    die "the installed base gives no SSH (not marked ready); screen: $WINVM_HOME/failed-build.ppm"
+  fi
+  # BitLocker device encryption would rewrite the whole disk into every
+  # run's overlay: the base must boot with C: fully decrypted.
+  local bde
+  bde=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" \
+      "$GUEST_USER@127.0.0.1" -- manage-bde -status C: 2>&1 | tr -d '\r' | grep 'Conversion Status' || true)
+  # The status alone can read "Fully Decrypted" just before encryption
+  # starts, so the policy that prevents it must be set too.
+  local prevent
+  prevent=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" \
+      "$GUEST_USER@127.0.0.1" -- reg query 'HKLM\SYSTEM\CurrentControlSet\Control\BitLocker' \
+      /v PreventDeviceEncryption 2>&1 | tr -d '\r' | grep PreventDeviceEncryption || true)
+  if [[ $bde != *"Fully Decrypted"* || $prevent != *0x1 ]]; then
+    stop_group "$vdir"
+    die "the installed base encrypts its disk (${bde:-no BitLocker status}; ${prevent:-PreventDeviceEncryption unset}; not marked ready)"
+  fi
+  # No plaintext secret in the base: Setup's copies of the unattend file
+  # and its logs held the password; winvm-setup.ps1 removes them.
+  # password_scan reads Setup's folders, Windows' temp folder and the test
+  # user's profile. It runs before password_check, so it does not look at
+  # what that check leaves.
+  local scan
+  if ! scan=$(password_scan "$vport" "$password"); then
+    stop_group "$vdir"
+    die "the password scan did not come out clean (only the canary may hit; not marked ready): ${scan//$'\n'/; }"
+  fi
+  log "password scan: ${scan//$'\n'/; }"
+  # The account's password is set: never an administrator without one.
+  local pw
+  if ! pw=$(password_check "$vport" "$password"); then
+    stop_group "$vdir"
+    die "the test account's password is not what build-base set (${pw:-no answer}; not marked ready)"
+  fi
+  log "password check: $pw"
+  # No plaintext autologon password in the registry (the LSA secret stays:
+  # autologon reads it at every boot).
+  local wl
+  if ! wl=$(winlogon_check "$vport"); then
+    stop_group "$vdir"
+    die "the Winlogon key holds a plaintext DefaultPassword ($wl; not marked ready)"
+  fi
+  log "winlogon: $wl"
+  # For the record: what the guest's setup said (the account script's log
+  # is copied into it) and how the OpenSSH MSI ended.
+  local line
+  while IFS= read -r line; do log "guest: $line"; done < <(
+    env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" "$GUEST_USER@127.0.0.1" -- \
+      "type C:\\Users\\$GUEST_USER\\winvm-setup.log & type C:\\Users\\$GUEST_USER\\winvm-openssh-msi.log" 2>/dev/null \
+      | tr -d '\r' | grep -E 'account|password set|groups:|winvm-setup:|sshd:|BitLocker|Installation success or error status' || true)
+  # The desktop session: autologon (from an LSA secret, not the registry)
+  # must bring the test user's console session up, for GUI tests.
+  local session="" _
+  for _ in $(seq 24); do
+    session=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$vport" \
+        "$GUEST_USER@127.0.0.1" -- query user 2>&1 | tr -d '\r' | grep -i "^ *$GUEST_USER *console .*Active" || true)
+    [[ -n $session ]] && break
+    sleep 5
+  done
+  if [[ -z $session ]]; then
+    stop_group "$vdir"
+    die "the installed base logs nobody on at the console (not marked ready)"
+  fi
+  stop_group "$vdir"
+
+  # The unattend CD holds the password: it goes with the build directory.
+  remove_tree "$build"
+  sha256sum "$BASE/base.qcow2" | cut -d' ' -f1 > "$BASE/base.sha256"
+  chmod 444 "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$BASE/base.sha256" "$BASE/known_hosts"
+  chmod -R a-w "$BASE/tpm"
+  trap - EXIT ERR TERM INT HUP
+  log "base ready: $BASE ($(( (SECONDS - start) / 60 )) min)"
+}
+
+# print-cmd build|up: the exact environment and command line a start would
+# use, from the same functions, without starting anything.
+cmd_print() {
+  local mode=${1:-up}
+  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
+  case $mode in
+    build) qemu_args build "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$WINVM_HOME/build" 22200 \
+             "${2:-<Win11.iso>}" "$WINVM_HOME/build/unattend.iso"
+           vm_env "$WINVM_HOME/build/xdg" ;;
+    up) qemu_args up "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" 22200
+        vm_env "$RUN/xdg" ;;
+    *) die "print-cmd build|up" ;;
+  esac
+  printf '%q ' "${VM_ENV[@]}" setsid bash -c '<swtpm socket --tpm2 … --terminate &; exec qemu-system-x86_64 "$@">' winvm
+  echo
+  printf '  %q' qemu-system-x86_64 "${QEMU_ARGS[@]}"
+  echo
+}
+
+cmd_verify_base() {
+  [[ -f $BASE/base.sha256 ]] || die "no base"
+  local now; now=$(sha256sum "$BASE/base.qcow2" | cut -d' ' -f1)
+  [[ $now == "$(cat "$BASE/base.sha256")" ]] || die "the base changed: $now"
+  echo "base unchanged: $now"
+}
+
+# ---------------------------------------------------------------------------
+# up / down / status
+# ---------------------------------------------------------------------------
+
+# up_traps: until `up` is done, a failure or a TERM/INT/HUP stops the run
+# and removes it, so a killed `up` never leaves QEMU or swtpm behind.
+up_traps() {
+  trap 'up_cleanup $?' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
+up_cleanup() {
+  local status=$1
+  (( status == 0 )) && return 0
+  trap '' TERM INT HUP
+  ( stop_group "$RUN" ) || true
+  remove_tree "$RUN"
+  log "up did not finish: the run is stopped and removed"
+}
+
+cmd_up() {
+  [[ -f $BASE/base.sha256 ]] || die "no base (winvm.sh build-base --iso …)"
+  [[ -s $BASE/known_hosts ]] || die "the base has no pinned host key: rebuild it (build-base --force)"
+  mkdir "$RUN" 2>/dev/null || die "a run is already up ($RUN); winvm.sh down"
+  up_traps
+  chmod 700 "$RUN"
+  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
+  qemu-img create -q -f qcow2 -F qcow2 -b "$BASE/base.qcow2" "$RUN/overlay.qcow2"
+  install -m 600 "$BASE/OVMF_VARS.fd" "$RUN/OVMF_VARS.fd"
+  cp -r "$BASE/tpm" "$RUN/tpm"; chmod -R u+w "$RUN/tpm"
+  local port; port=$(free_port); echo "$port" > "$RUN/ssh_port"
+  qemu_args up "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" "$port"
+  start_vm "$RUN" "$RUN/tpm"
+  ssh_opts
+  local start=$SECONDS
+  until env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" \
+      "$GUEST_USER@127.0.0.1" -- exit 0 2>/dev/null; do
+    if (( SECONDS - start > ${WINVM_BOOT_TIMEOUT:-600} )); then
+      qmp "$RUN" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$WINVM_HOME/boot-stuck.ppm\"}}" >/dev/null 2>&1 || true
+      die "no SSH after ${WINVM_BOOT_TIMEOUT:-600} s; screen: $WINVM_HOME/boot-stuck.ppm"
+    fi
+    sleep 3
+  done
+  trap - EXIT TERM INT HUP
+  log "up: ssh on 127.0.0.1:$port ($(( SECONDS - start )) s)"
+}
+
+cmd_down() {
+  [[ -d $RUN ]] || { log "no run"; return 0; }
+  stop_group "$RUN"
+  remove_tree "$RUN"
+  log "down: the run and its overlay are gone"
+}
+
+cmd_status() {
+  if [[ -d $RUN ]]; then
+    echo "up: ssh on 127.0.0.1:$(cat "$RUN/ssh_port" 2>/dev/null), group $(cat "$RUN/group.pid" 2>/dev/null)"
+  else
+    echo "down"
+  fi
+  [[ -f $BASE/base.sha256 ]] && echo "base: $BASE" || echo "no base"
+}
+
+# ---------------------------------------------------------------------------
+# --selftest: the barriers, without starting anything
+# ---------------------------------------------------------------------------
+
+cmd_selftest() {
+  local fails=0
+  ok() { echo "ok    $*"; }
+  bad() { echo "FAIL  $*"; fails=$((fails + 1)); }
+  has() { local w=$1 a; shift; for a in "$@"; do [[ $a == "$w" ]] && return 0; done; return 1; }
+  pair() { local k=$1 v=$2 i; shift 2; local a=("$@"); for ((i = 0; i + 1 < ${#a[@]}; i++)); do [[ ${a[i]} == "$k" && ${a[i+1]} == "$v" ]] && return 0; done; return 1; }
+
+  OVMF_CODE=/selftest/OVMF_CODE.fd
+  local mode
+  for mode in up build; do
+    local disk=$RUN/overlay.qcow2
+    [[ $mode == build ]] && disk=$BASE/base.qcow2
+    qemu_args "$mode" "$disk" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
+    local all=" ${QEMU_ARGS[*]} "
+    pair -display none "${QEMU_ARGS[@]}" && ok "$mode: -display none" || bad "$mode: no -display none"
+    [[ $(grep -o -- ' -display ' <<< "$all" | wc -l) -eq 1 ]] && ok "$mode: one -display" || bad "$mode: another -display"
+    if grep -Eq -- ' -(vnc|spice|sdl|curses|nographic) |gtk|egl-headless|dbus' <<< "$all"; then bad "$mode: a display backend is named"; else ok "$mode: no VNC/SPICE/GTK/SDL"; fi
+    pair -monitor none "${QEMU_ARGS[@]}" && pair -serial none "${QEMU_ARGS[@]}" && ok "$mode: no monitor or serial on stdio" || bad "$mode: monitor or serial not none"
+    has -nodefaults "${QEMU_ARGS[@]}" && ok "$mode: -nodefaults" || bad "$mode: no -nodefaults"
+    if grep -q 'hostfwd=' <<< "$all" && ! grep -Eq 'hostfwd=(tcp|udp):[^1]|hostfwd=(tcp|udp)::|hostfwd=(tcp|udp):0\.0\.0\.0' <<< "$all" \
+        && [[ $(grep -o 'hostfwd=' <<< "$all" | wc -l) -eq 1 ]] && grep -q 'hostfwd=tcp:127.0.0.1:22222-:22' <<< "$all"; then
+      ok "$mode: one forward, 127.0.0.1 → guest 22"
+    else bad "$mode: the forward is not 127.0.0.1-only"; fi
+    if grep -Eq -- ' -(virtfs|fsdev) |smb=|guestfwd' <<< "$all"; then bad "$mode: a shared folder or guest forward"; else ok "$mode: no shared folders"; fi
+    grep -q "unix:/selftest/run/qmp.sock" <<< "$all" && ok "$mode: QMP on the run's own socket" || bad "$mode: QMP elsewhere"
+    if [[ $mode == up ]]; then
+      if grep -q "file=$RUN/overlay.qcow2" <<< "$all" && ! grep -q "file=$BASE/base.qcow2" <<< "$all"; then
+        ok "up: the disk is the run's overlay, never the base"
+      else bad "up: the disk is not the overlay"; fi
+    fi
+  done
+
+  vm_env /selftest/run/xdg
+  local env_all=" ${VM_ENV[*]} "
+  [[ ${VM_ENV[0]} == env && ${VM_ENV[1]} == -i ]] && ok "env: cleared (env -i)" || bad "env: not cleared"
+  if grep -Eq ' (DISPLAY|WAYLAND_DISPLAY|WAYLAND_SOCKET|DBUS_SESSION_BUS_ADDRESS)=' <<< "$env_all"; then
+    bad "env: a display or session-bus variable"
+  else ok "env: no DISPLAY, WAYLAND_*, session bus"; fi
+  grep -q ' XDG_RUNTIME_DIR=/selftest/run/xdg ' <<< "$env_all" && ok "env: private XDG_RUNTIME_DIR" || bad "env: XDG_RUNTIME_DIR not the run's own"
+  # The launcher, tried: a harmless sleep started through it must lead a
+  # process group of its own.
+  local lx lpid lpgid
+  lx=$(mktemp -d)
+  launcher "$lx"
+  "${LAUNCH[@]}" sleep 30 &
+  lpid=$!
+  sleep 0.3
+  lpgid=$(ps -o pgid= -p "$lpid" | tr -d ' ') || lpgid=""
+  kill -- "-$lpid" 2>/dev/null || kill "$lpid" 2>/dev/null || true
+  wait "$lpid" 2>/dev/null || true
+  rmdir "$lx"
+  [[ $lpgid == "$lpid" ]] && ok "start: own process group (a sleep through the launcher leads its group)" \
+    || bad "start: the launcher's child is in group $lpgid, not its own ($lpid)"
+
+  # The network: the guest reaches nothing outward, in a run or a build.
+  qemu_args up "$RUN/overlay.qcow2" /selftest/vars.fd /selftest/run 22222
+  [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "up: restrict=on (no outbound network)" || bad "up: the guest can reach out"
+  qemu_args build "$BASE/base.qcow2" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
+  [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "build: restrict=on (OpenSSH comes on the CD)" || bad "build: the guest can reach out"
+  [[ $OPENSSH_URL == https://github.com/PowerShell/Win32-OpenSSH/releases/download/* && $OPENSSH_SHA256 =~ ^[0-9a-f]{64}$ ]] \
+    && ok "OpenSSH MSI: pinned release URL and sha256" || bad "OpenSSH MSI: not pinned"
+  # The pin, tried: a cached MSI with the wrong content is refused and
+  # removed. The file is there, so nothing is downloaded.
+  local mt mres
+  mt=$(mktemp -d)
+  mres=$(
+    WINVM_HOME=$mt
+    mkdir -p "$mt/cache"; echo 'not the MSI' > "$mt/cache/${OPENSSH_URL##*/}"
+    ( openssh_msi ) >/dev/null 2>&1 && echo accepted
+    [[ -e $mt/cache/${OPENSSH_URL##*/} ]] && echo kept
+    true
+  )
+  find "$mt" -mindepth 1 -delete; rmdir "$mt"
+  [[ -z $mres ]] && ok "OpenSSH MSI: a wrong cached file is refused and removed" \
+    || bad "OpenSSH MSI: a wrong cached file is ${mres//$'\n'/, }"
+
+  # The host key: pinned, never trusted on sight.
+  ssh_opts
+  if [[ " ${SSH_OPTS[*]} " == *" StrictHostKeyChecking=yes "* && " ${SSH_OPTS[*]} " == *" HostKeyAlias=winvm "* \
+      && " ${SSH_OPTS[*]} " == *" UserKnownHostsFile=$BASE/known_hosts "* \
+      && " ${SSH_OPTS[*]} " != *"UserKnownHostsFile=/dev/null"* && " ${SSH_OPTS[*]} " != *"StrictHostKeyChecking=no"* ]]; then
+    ok "ssh: the host key is pinned in \$BASE/known_hosts"
+  else bad "ssh: the host key is not pinned"; fi
+
+  # Cleanup: down, --force and a failed build leave nothing behind. Dummy
+  # files in a throwaway WINVM_HOME; nothing is started.
+  local t out
+  t=$(mktemp -d)
+  out=$(
+    WINVM_HOME=$t/home BASE=$t/home/base RUN=$t/home/run
+    mkdir -p "$RUN/tpm" "$BASE/tpm" "$WINVM_HOME/build/verify" "$t/outside"
+    : > "$RUN/overlay.qcow2"; chmod 444 "$RUN/overlay.qcow2"; chmod a-w "$RUN/tpm"
+    cmd_down >/dev/null 2>&1
+    [[ ! -e $RUN ]] && echo down
+    : > "$BASE/base.qcow2"; : > "$WINVM_HOME/build/unattend.iso"
+    : > "$WINVM_HOME/build/verify/overlay.qcow2"; : > "$WINVM_HOME/build/verify-stuck.ppm"
+    # In a subshell: its trap '' TERM INT HUP must not reach the signal
+    # tests below.
+    ( build_cleanup 1 ) >/dev/null 2>&1
+    [[ ! -e $BASE && ! -e $WINVM_HOME/build && -f $WINVM_HOME/failed-build.ppm ]] && echo failed
+    mkdir -p "$BASE/tpm"; : > "$BASE/base.qcow2"; chmod 444 "$BASE/base.qcow2"; chmod a-w "$BASE/tpm"
+    remove_tree "$BASE" >/dev/null 2>&1
+    [[ ! -e $BASE ]] && echo force
+    ( remove_tree "$t/outside" ) >/dev/null 2>&1 || echo refuse
+    mkdir -p "$WINVM_HOME"; ln -s "$t/outside" "$WINVM_HOME/link"
+    ( remove_tree "$WINVM_HOME/link" ) >/dev/null 2>&1 || { [[ -d $t/outside ]] && echo symlink; }
+    rm -f "$WINVM_HOME/link" "$WINVM_HOME/failed-build.ppm"
+    mkdir -p "$BASE" "$WINVM_HOME/build"; : > "$BASE/base.qcow2"; : > "$WINVM_HOME/build/progress.ppm"
+    ( build_traps; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $BASE && ! -e $WINVM_HOME/build && -f $WINVM_HOME/failed-build.ppm ]] && echo signal
+    # `up` killed while it waits: a sleep stands in for QEMU, started
+    # through the launcher as the run's group.
+    mkdir -p "$RUN" "$t/lx"
+    ( up_traps; launcher "$t/lx"; "${LAUNCH[@]}" sleep 60 & echo $! > "$RUN/group.pid"; echo $! > "$t/upg"
+      sleep 0.3; kill -TERM "$BASHPID"; sleep 5 ) >/dev/null 2>&1
+    [[ ! -e $RUN && -s $t/upg ]] && ! pgrep -g "$(cat "$t/upg")" >/dev/null && echo upsignal
+    [[ -s $t/upg ]] && { kill -KILL -- "-$(cat "$t/upg")" || kill -KILL "$(cat "$t/upg")"; } 2>/dev/null
+    true
+  )
+  chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
+  [[ $out == *down* ]] && ok "clean: down removes the run and its overlay" || bad "clean: down leaves the run"
+  [[ $out == *failed* ]] && ok "clean: a failed build removes the build dir and the unready base, keeps the screen" || bad "clean: a failed build leaves files"
+  [[ $out == *force* ]] && ok "clean: --force removes a read-only base" || bad "clean: --force leaves the base"
+  [[ $out == *refuse* ]] && ok "clean: nothing outside WINVM_HOME is removed" || bad "clean: removes outside WINVM_HOME"
+  [[ $out == *symlink* ]] && ok "clean: a symlink is refused" || bad "clean: follows a symlink"
+  [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
+  [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
+
+  [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
+  echo "selftest: all barriers in place"
+}
+
+# ---------------------------------------------------------------------------
+
+main() {
+  local cmd=${1:-}
+  [[ -n $cmd ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  shift
+  case $cmd in
+    --selftest) cmd_selftest ;;
+    build-base) ensure_tools "$cmd" "$@"; cmd_build_base "$@" ;;
+    up) ensure_tools "$cmd" "$@"; cmd_up ;;
+    down) cmd_down ;;
+    status) cmd_status ;;
+    run) ensure_tools "$cmd" "$@"; cmd_run "$@" ;;
+    put) ensure_tools "$cmd" "$@"; cmd_put "$@" ;;
+    get) ensure_tools "$cmd" "$@"; cmd_get "$@" ;;
+    verify-base) cmd_verify_base ;;
+    print-cmd) cmd_print "$@" ;;
+    *) die "unknown command: $cmd" ;;
+  esac
+}
+
+# Run only when executed; sourcing it (a test harness) defines the functions.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"
