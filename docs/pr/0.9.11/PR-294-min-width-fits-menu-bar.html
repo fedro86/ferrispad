@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0146</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +362 / −11</span>
+    <span class="chip"><strong>7</strong> files · +392 / −11</span>
     <span class="chip warn">the narrowest window is wider</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/294">PR #294 on GitHub</a></span>
@@ -110,6 +110,12 @@
       <td>The menu bar measurement, the floor in both minimums, the red main-thread check, the pure tests, the scenario and the ticket.</td></tr>
     <tr><td><code class="sha">f8cb2e2</code></td>
       <td>Merge of master: T0144 (#289) and T0145 (#291). No conflict; the gates are green on the result.</td></tr>
+    <tr><td><code class="sha">73cbc02</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">619f6a3</code></td>
+      <td>The check's failure message also reports the window and the page before the minimum is applied (to read CI's failure).</td></tr>
+    <tr><td><code class="sha">9314a97</code></td>
+      <td>CI fix, in the check only: its window is built top-level, as the app's is.</td></tr>
   </table>
   </div>
 </section>
@@ -140,6 +146,7 @@
   </figure>
   <p>Pending the user on a native desktop with a window manager (GNOME, and the Mac): drag the window as narrow as it goes. Xvfb has no window manager, so it cannot show the drag stopping. The scenario shows the minimum that FerrisPad applies.</p>
   <div class="bad"><strong class="tag">The defect.</strong> <code>min_window_fits_the_menu_bar</code>, a main-thread check on a private Xvfb (:99), builds the real main window and menu, squeezes the window to 120×100 and applies the minimum. Written against master's signatures, it failed: <code>editor: the window is 168 px wide at its minimum; the menu bar, to Help, needs 316 px</code>. The start-page half was already green on master, since its own minimum is 364 px.</div>
+  <div class="bad"><strong class="tag">A CI failure in the check, not in the app.</strong> CI failed the start-page half ("213 px … needs 326 px" on Linux, 267 against 307 on macOS) while a local run passed. Ubuntu's <code>xvfb-run</code> has a 1280×1024 screen, nixpkgs' a 640×480 one, and on 1280×1024 it failed locally too. An earlier main-thread check leaves an FLTK group current, so the check's window was built as a subwindow of earlier windows, and the start page sized the outermost one. In the app the main window is built once, top-level. The check now builds it inside <code>TopLevelScope</code> (T0058's guard for dialogs) and passes on both screens.</div>
   <div class="why"><strong>Why measure the live menu bar.</strong> A fixed constant would be wrong as soon as a plugin adds a top-level menu, or the app font grows the menu text. The measurement runs only when the minimum is computed, in the loop iteration that handles a message, so it adds no idle work.</div>
   <div class="followup"><strong class="tag">For T0147.</strong> T0147 (the tab bar's text size, ferrispad-39) also changes <code>editor_min_size</code> and lands after this PR. The function now takes a fifth argument, <code>menu_w</code>.</div>
   <h3>How to test T0146</h3>
@@ -198,7 +205,7 @@
 </section>
 
 <footer>
-  Presentation of PR #294 · branch <code>ticket/T0146</code> · commits <code>506fa38</code> → <code>f8cb2e2</code> ·
+  Presentation of PR #294 · branch <code>ticket/T0146</code> · commits <code>506fa38</code> → <code>9314a97</code> (this page is committed after it) ·
   ticket <code>docs/tickets/2-review/T0146-min-width-fits-menu-bar.md</code> · issue #292.
 </footer>
 </div>
