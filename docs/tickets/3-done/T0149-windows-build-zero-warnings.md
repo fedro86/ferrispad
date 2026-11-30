@@ -1,7 +1,7 @@
 ---
 id: T0149
 title: The Windows build is warning-free, and CI fails on a Windows-only warning
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: minor
 area: build
@@ -110,3 +110,13 @@ library:
 ## Notes
 
 - Origin: ferrispad-90's review of #298 (T0148), 2026-11-30.
+
+## Review
+
+ferrispad-90 approved 71af291 with no findings: the red run (d398135) fails
+only on Windows, with exactly the 3 errors named; the fix puts every use
+under `cfg(unix)` with no `#[allow]`, so the Unix checks are unchanged.
+
+## User verification
+
+The user verified it on 2026-12-01 ("ok 311").
