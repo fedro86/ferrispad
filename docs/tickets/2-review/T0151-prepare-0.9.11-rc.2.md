@@ -1,13 +1,13 @@
 ---
 id: T0151
 title: Prepare the 0.9.11-rc.2 release candidate
-status: todo            # todo | review | done
+status: review          # todo | review | done
 created: 2026-11-30
 severity: ~
 area: process
 release: 0.9.11
 depends-on: [T0136]
-issue: ~
+issue: 304
 ---
 
 ## Goal
@@ -89,6 +89,51 @@ The same channels as T0131. Re-check each one before tagging:
 - [ ] `[Unreleased]` is gone; the version reads 0.9.11-rc.2 everywhere.
 - [ ] `cargo test`, `cargo clippy --all-targets --all-features`, and
       `cargo fmt --check` all pass with zero warnings.
+
+## What was done (2026-11-30)
+
+- `CHANGELOG.md` `## [0.9.11-rc.2] - 2026-11-30` (e0ef74c). It opens with
+  rc.1's one-line pre-release note. It has these sections:
+  - **Added:** Files Open in the Running Window, Linux and macOS (T0134,
+    with T0135's setting in the same entry); Finder on macOS (T0137,
+    T0139); PowerShell Highlighting (T0132); Third-Party Licenses (T0133);
+  - **Changed:** Tab Bar Text Size (T0147, moved from `[Unreleased]`);
+  - **Fixed:**
+    - Windows Without the Visual C++ Runtime (T0148, moved from
+      `[Unreleased]`);
+    - Window Minimum Size (T0143, T0146);
+    - Live Resize (T0142);
+    - Unsaved Text With Tabs Off (T0138);
+    - Unreadable Settings (T0144);
+    - Typing a Font Size (T0145).
+  `[Unreleased]` is gone.
+- Left out:
+  - T0150: its bug came with T0143, after rc.1, and never shipped;
+  - process and test-only tickets: T0140 (winvm), T0141;
+  - **T0136 (#276), on hold:** its Windows line goes in when #276 lands
+    and master is merged here. The Added entry then says "Linux, macOS
+    and Windows".
+- Start page: the six changelog lines are now
+  - "Files open in one window"
+  - "Tab bar text size setting"
+  - "PowerShell highlighting"
+  - "New compact tab bar"
+  - "File → Open Recent"
+  - "Responsive start page"
+
+  The three rc.2 highlights are on top, the three newest rc.1 lines stay,
+  and the count is unchanged.
+- `scripts/bump-version.sh -y 0.9.11-rc.2`, committed by the script
+  (0273ab5): `Cargo.toml` and `scripts/build-releases.sh`. README uses
+  `<version>` placeholders, so the script changed nothing there. A build
+  updated `Cargo.lock`'s `FerrisPad` entry (56a1a36).
+- Seen in the app: `compare.sh` on `start-page.sh`, tag 0.9.11-rc.1 vs the
+  branch, light and dark, at font 16 and 18. The page shows
+  `v0.9.11-rc.2`, and every line fits inside the card with room to spare.
+- release.yml's `awk` extraction prints the section.
+- Gates green through the pre-commit hook on e0ef74c and 56a1a36. The
+  script's own commit (0273ab5) skips the hook; 56a1a36 is its tree plus
+  `Cargo.lock`, so the gates cover it.
 
 ## Affected files
 
