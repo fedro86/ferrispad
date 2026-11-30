@@ -1,7 +1,7 @@
 ---
 id: T0156
 title: Ctrl+Tab switches tabs while the editor has the keyboard, instead of typing a tab
-status: todo            # todo | review | done
+status: review          # todo | review | done
 created: 2026-11-30
 severity: major
 area: ui
@@ -57,15 +57,53 @@ Ctrl+Tab / Ctrl+Shift+Tab items never fire.
 
 ## Acceptance criteria
 
-- [ ] Ctrl+Tab / Ctrl+Shift+Tab switch tabs with the editor focused, and
+- [x] Ctrl+Tab / Ctrl+Shift+Tab switch tabs with the editor focused, and
       type nothing.
-- [ ] Tab still indents as before, with and without "use spaces".
-- [ ] The helper's test was red before the fix.
-- [ ] `scripts/gates.sh` green.
+- [x] Tab still indents as before, with and without "use spaces" (the
+      handler's indent code is unchanged; plain Tab shown in compare.sh).
+- [x] The helper's test was red before the fix.
+- [x] `scripts/gates.sh` green.
+
+## What was done (2026-12-01)
+
+- `src/ui/editor_container.rs`: `tab_key_inserts_indent(state: Shortcut)
+  -> bool`, true unless Ctrl, Alt or Meta is held. The Tab handler in
+  `src/main.rs` takes the key only when it says so; otherwise it returns
+  `false` and FLTK goes on with the key, to the menu's shortcuts. The
+  indent code (tab, or spaces with "use spaces") is unchanged.
+- **Red** (`T0156.saved/red-tab_key.log`): the current rule was first
+  extracted unchanged (`true` for every state) and the test
+  `tab_key_indents_only_without_ctrl_alt_or_meta` run against it:
+  ```
+  Tab with Shortcut(Ctrl): want false, Shortcut(Shift | Ctrl): want false,
+  Shortcut(Alt): want false, Shortcut(Shift | Alt): want false,
+  Shortcut(Meta): want false, Shortcut(Shift | Meta): want false
+  test result: FAILED. 0 passed; 1 failed
+  ```
+  Green after the fix (`green-tab_key.log`).
+- **Seen in the app**, compare.sh, master f87e4c1 vs the branch, light
+  and dark:
+  - `ctrl-tab.sh` (tabs on, hello.rs and notes.txt, the editor focused at
+    the start of notes.txt). Master: Ctrl+Tab types a tab, notes.txt turns
+    modified and stays active; Ctrl+Shift+Tab types another. Branch:
+    Ctrl+Tab activates hello.rs, Ctrl+Shift+Tab goes back to notes.txt,
+    and neither file is modified.
+  - `ctrl-tab-tabs-off.sh` (tabs off): Ctrl+Tab, Ctrl+Shift+Tab, then
+    `x`, Tab, `y` at the start of hello.rs. Master: two tabs before the
+    `x` (Ln 1, Col 6). Branch: `x<tab>y` (Ln 1, Col 4).
+- **Tabs off, the check asked by ferrispad-03:** with Next/Previous Tab
+  disabled, the Ctrl+Tab our handler lets through types nothing in
+  FLTK's `Fl_Text_Editor`: `handle_key()` finds no binding for Tab with
+  Ctrl, and runs its default (typing) key function only with no modifier
+  (`if (default_key_function_ && !state)`, `Fl_Text_Editor.cxx` in
+  fltk-sys 1.5.24). The focus stays in the editor: the `x` typed next
+  lands at column 1 (`ctrl-tab-tabs-off.sh`).
+- Gates green through the pre-commit hook.
 
 ## Affected files
 
-- `src/main.rs` (or the module the helper moves to).
+- `src/main.rs`, `src/ui/editor_container.rs`.
+- `docs/pr/scenarios/ctrl-tab.sh`, `docs/pr/scenarios/ctrl-tab-tabs-off.sh`.
 
 ## Notes
 
