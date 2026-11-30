@@ -535,18 +535,42 @@ run_ps() {
 }
 
 # A PowerShell single-quoted string.
-ps_quote() { printf "'%s'" "${1//\'/\'\'}"; }
+# PowerShell ends a single-quoted string at ' and at the typographic
+# quotes U+2018–U+201B as well (‘ ’ ‚ ‛): each is doubled, so a name like
+# "John’s notes.txt" stays one string.
+ps_quote() {
+  local s=$1
+  s=${s//\'/\'\'}
+  s=${s//‘/‘‘}; s=${s//’/’’}; s=${s//‚/‚‚}; s=${s//‛/‛‛}
+  printf "'%s'" "$s"
+}
 
-# One argument on a Windows command line: quoted when it holds a space, a
-# tab or a double quote, with the quotes escaped.
+# One argument on a Windows command line, as CommandLineToArgvW reads it
+# back: quoted when it is empty or holds a space, a tab or a double quote.
+# Inside quotes, backslashes before a " are doubled and the " escaped, and
+# trailing backslashes are doubled before the closing quote; other
+# backslashes stay as they are.
 win_arg() {
-  local a=$1
-  if [[ -z $a || $a == *[[:space:]\"]* ]]; then
-    a=${a//\"/\\\"}
-    printf '"%s"' "$a"
-  else
+  local a=$1 out='"' n=0 i c
+  if [[ -n $a && $a != *[[:space:]\"]* ]]; then
     printf '%s' "$a"
+    return
   fi
+  for (( i = 0; i < ${#a}; i++ )); do
+    c=${a:i:1}
+    if [[ $c == \\ ]]; then
+      (( n += 1 ))
+    elif [[ $c == \" ]]; then
+      out+=$(printf '%*s' $(( 2 * n + 1 )) '' | tr ' ' '\\')\"
+      n=0
+    else
+      (( n > 0 )) && out+=$(printf '%*s' "$n" '' | tr ' ' '\\')
+      out+=$c
+      n=0
+    fi
+  done
+  (( n > 0 )) && out+=$(printf '%*s' $(( 2 * n )) '' | tr ' ' '\\')
+  printf '%s"' "$out"
 }
 
 # in_session EXE ARGS [WAIT]: start EXE in the desktop session, the way the
@@ -753,6 +777,8 @@ cmd_focus() {
         done
         die "focus: /$re/ is covered by other windows: $line"
       fi
+      # `windows` lists titled windows only: an untitled menu or flyout
+      # above the target is not in this list, so a click could land on it.
       [[ $state == win ]] && above+=("$rect")
     done < <(cmd_windows)
     sleep 1
@@ -781,10 +807,17 @@ title_point_free() {
 # short. (The signals go through `exit` as in build_traps, so the EXIT
 # trap sees their status, not the last command's.)
 scenario_traps() {
-  trap 'trap "" TERM INT HUP; cmd_down' EXIT
+  trap 'trap "" TERM INT HUP; [[ -z ${SCENARIO_PID:-} ]] || kill_tree "$SCENARIO_PID"; cmd_down' EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT
   trap 'exit 129' HUP
+}
+
+# kill_tree PID: TERM PID and everything below it, children first.
+kill_tree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+  kill -TERM "$1" 2>/dev/null || true
 }
 
 cmd_scenario() {
@@ -827,8 +860,12 @@ cmd_scenario() {
   # shellcheck source=/dev/null
   source "$scen"
   declare -F scenario >/dev/null || die "$scen defines no scenario()"
-  scenario 2>&1 | tee "$out/scenario.log"
-  [[ ${PIPESTATUS[0]} -eq 0 ]] || die "the scenario failed (log: $out/scenario.log)"
+  # In the background, so a TERM is handled at once (bash runs a trap only
+  # after a foreground pipeline ends, but interrupts `wait`).
+  ( scenario 2>&1 | tee "$out/scenario.log"; exit "${PIPESTATUS[0]}" ) &
+  SCENARIO_PID=$!
+  wait "$SCENARIO_PID" || die "the scenario failed (log: $out/scenario.log)"
+  SCENARIO_PID=
 }
 
 # montage BEFORE_DIR AFTER_DIR OUTDIR [BEFORE_LABEL AFTER_LABEL]: one
@@ -856,18 +893,26 @@ cmd_montage() {
 cmd_fetch_build() {
   [[ $# -eq 2 ]] || die "fetch-build <branch | sha | pr/N> <outdir>"
   command -v gh >/dev/null || die "fetch-build needs gh"
-  local ref=$1 out=$2 wf=${WINVM_FETCH_WORKFLOW:-ci.yml} pat=${WINVM_FETCH_ARTIFACT:-*windows*} sel run
-  if [[ $ref == pr/* ]]; then
-    # The PR's head commit, not its branch's latest run: the build is the
-    # one under review.
-    sel=(--commit "$(gh pr view "${ref#pr/}" --json headRefOid --jq .headRefOid)")
-  elif [[ $ref =~ ^[0-9a-f]{7,40}$ ]]; then
-    sel=(--commit "$(git rev-parse "$ref" 2>/dev/null || echo "$ref")")
-  else
-    sel=(--branch "$ref")
+  local ref=$1 out=$2 wf=${WINVM_FETCH_WORKFLOW:-ci.yml} pat=${WINVM_FETCH_ARTIFACT:-*windows*} sha run name digest
+  # An empty outdir: a stale artifact must not be found as this one.
+  if [[ -e $out ]]; then
+    [[ -d $out && -z $(ls -A "$out") ]] || die "fetch-build: $out is not an empty folder"
   fi
-  run=$(gh run list --workflow "$wf" "${sel[@]}" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-  [[ -n $run ]] || die "no successful $wf run for $ref"
+  # Always one commit: a PR's head, a SHA, or a branch's head now. The
+  # build is that commit's, never an older run of the branch.
+  if [[ $ref == pr/* ]]; then
+    sha=$(gh pr view "${ref#pr/}" --json headRefOid --jq .headRefOid) || die "no PR ${ref#pr/}"
+  else
+    sha=$(gh api "repos/{owner}/{repo}/commits/$ref" --jq .sha) || die "no commit for $ref"
+  fi
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "fetch-build: $ref did not resolve to a commit ($sha)"
+  run=$(gh run list --workflow "$wf" --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  [[ -n $run ]] || die "no successful $wf run for $ref at $sha (yet)"
+  log "run $run for $sha"
+  while IFS=$'\t' read -r name digest; do
+    # shellcheck disable=SC2053  # $pat is a glob on purpose
+    [[ $name == $pat ]] && log "artifact $name ${digest:-(no digest)}"
+  done < <(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts" --jq '.artifacts[] | [.name, (.digest // "")] | @tsv')
   mkdir -p "$out"
   gh run download "$run" --pattern "$pat" --dir "$out" || die "no artifact matching $pat in run $run"
   find "$out" -name '*.exe' -print
@@ -1394,6 +1439,15 @@ cmd_selftest() {
   [[ $out == *$'\n'signal* || $out == signal* ]] && ok "clean: a build stopped by TERM cleans up too" || bad "clean: a TERM skips the build's cleanup"
   [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
   [[ $out == *scensignal* ]] && ok "clean: a scenario stopped by TERM ends with down" || bad "clean: a TERM on a scenario leaves the run"
+
+  # PowerShell quoting: a typographic quote does not end the string.
+  [[ $(ps_quote "John’s notes.txt") == "'John’’s notes.txt'" && $(ps_quote "it's") == "'it''s'" ]] \
+    && ok "ps_quote: ' and U+2018–U+201B are doubled" || bad "ps_quote: a typographic quote ends the string"
+  # Windows command-line quoting, as CommandLineToArgvW reads it back.
+  if [[ $(win_arg 'C:\a b\') == '"C:\a b\\"' && $(win_arg 'say "hi"') == '"say \"hi\""' \
+      && $(win_arg 'a\" b') == '"a\\\" b"' && $(win_arg 'C:\t\x.txt') == 'C:\t\x.txt' && $(win_arg '') == '""' ]]; then
+    ok "win_arg: CommandLineToArgvW's backslash and quote rules"
+  else bad "win_arg: backslashes before a quote or the end are not doubled"; fi
 
   # focus never clicks a window that covers the target's title bar.
   # (The 2026-11-30 case: cmd's title bar at y=171 under FerrisPad's

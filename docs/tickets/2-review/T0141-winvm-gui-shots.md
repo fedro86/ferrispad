@@ -1,7 +1,7 @@
 ---
 id: T0141
 title: Drive and screenshot Windows GUI apps in the test VM, and shoot FerrisPad scenarios on Windows
-status: todo            # todo | review | done
+status: review            # todo | review | done
 created: 2026-11-29
 severity: ~
 area: process
@@ -220,4 +220,28 @@ writes a file if cmd gets it, or lands in c.txt if FerrisPad does.
 fake socket) and "clean: a scenario stopped by TERM ends with down" (red
 without the EXIT trap). Mutations: `display` 4 lines, `fwd` 2, `disk` 1,
 `env` 1, `net` 2, `setsid` 1. Nothing left running after any run.
+
+## Review fixes (ferrispad-90 on 8e3c280)
+
+1. **`fetch-build` is pinned.** It resolves one commit first (a PR's
+   head, a SHA, or a branch's head through the API) and takes that
+   commit's successful run; with none yet it fails ("no successful ci.yml
+   run for pr/276 at f7a26c9… (yet)", seen live while 39's push was in
+   CI). It prints `run <id> for <sha>` and the artifact's digest
+   (`sha256:…` from the API), and refuses a non-empty outdir.
+2. **`ps_quote` and the typographic quotes.** PowerShell also ends a
+   single-quoted string at U+2018–U+201B; all four are doubled like `'`.
+   Selftest line "ps_quote: ' and U+2018–U+201B are doubled"; without the
+   fix: "FAIL ps_quote: a typographic quote ends the string".
+3. **A TERM during a scenario** no longer waits for the scenario: it runs
+   in the background and `wait` is interrupted; the EXIT trap kills its
+   process tree (`kill_tree`) before `down`. Live: TERM to winvm.sh's pid
+   while the scenario slept 300 s, exit after 1 s, nothing left.
+4. **`win_arg`** follows `CommandLineToArgvW`: backslashes before a `"`
+   and at the end are doubled. Selftest line, red with the old quoting.
+5. **`focus`** says in a comment that untitled windows (menus, flyouts)
+   are not in its "above" list.
+6. (in 1) the outdir must be empty or new.
+7. **SKILL.md** says each `launch`/`explorer-open` task stays registered
+   until `down` removes the run.
 

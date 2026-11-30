@@ -71,7 +71,10 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
 - **`launch`** registers a scheduled task with an *Interactive* principal
   for the test user, unelevated, and starts it: the program runs in the
   desktop session the way a user's start would. Its working folder is the
-  program's own. Arguments with spaces are quoted for Windows. The task's
+  program's own. Arguments are quoted as Windows' `CommandLineToArgvW`
+  reads them back (backslashes before a quote and at the end doubled).
+  Each `launch` and `explorer-open` registers a task of its own
+  (`winvm-<time>`); they stay registered until `down` removes the run. The task's
   user is `WINVM\winvm`: the base's computer is named WINVM, so a bare
   `winvm` does not resolve.
 - **A launched program does not get the keyboard.** Windows keeps the
@@ -121,9 +124,13 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
 - **`fetch-build <branch | sha | pr/N> <outdir>`** downloads the Windows
   build a successful CI run made, with `gh run download`
   (`WINVM_FETCH_WORKFLOW`, default `ci.yml`; `WINVM_FETCH_ARTIFACT`,
-  default `*windows*`). `pr/N` takes the run of the PR's head commit. A
-  run has no network, so builds are fetched on the host and `put` in,
-  never downloaded by the guest.
+  default `*windows*`). It always resolves one commit first (a PR's head,
+  a SHA, or a branch's head now) and takes that commit's successful run,
+  never an older run of the branch; with none yet, it fails. It prints
+  `run <id> for <sha>` and each matching artifact's digest, so a caption
+  can name the build, and it wants an empty (or new) outdir. A run has no
+  network, so builds are fetched on the host and `put` in, never
+  downloaded by the guest.
 - **File associations.** Windows 11 protects the default app of a type
   (`UserChoice`, with a hash, guarded by the UCPD driver): a script cannot
   delete or write it. A scenario registers the app as a possible handler
