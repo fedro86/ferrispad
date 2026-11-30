@@ -903,7 +903,12 @@ fn main() {
                 }
 
                 Message::ShowMainWindow => {
-                    ui::main_window::bring_to_front(&mut lw.wind);
+                    let raised = ui::main_window::bring_to_front(&mut lw.wind);
+                    // An activated window gives the editor the keyboard, as
+                    // a click in it would (T0136).
+                    if raised == ui::main_window::Raised::Activated && state.editor.visible() {
+                        let _ = state.editor.take_focus();
+                    }
                     dispatch::DispatchResult::Continue
                 }
 

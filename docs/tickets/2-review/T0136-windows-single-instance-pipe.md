@@ -298,3 +298,26 @@ files `a.txt`, `b.txt`, `c.txt` in one folder.
 - Order: after T0134, before T0135.
 - None of this can run on Linux; the CI Windows build compiles it and
   the user verifies it on Windows.
+- **Found in the winvm VM, 2026-11-30 (ferrispad-3b): a forwarded open
+  from cmd left the window on top but inactive.** `FerrisPad c.txt` typed
+  into cmd (Windows Terminal, the Windows 11 default) was forwarded; the
+  window became the foreground window, but `GetGUIThreadInfo` reported
+  `active=(none) focus=(none)`: a grey caption, and typed keys went
+  nowhere, neither to FerrisPad nor to cmd. From Explorer the same
+  forward worked. Logs: `T0141.saved/probe-before/run.log` (master: a new
+  process, active and focused) and `probe-after/run.log` (this branch at
+  cea0e5c). Likely cause: the console launch is not the foreground process
+  (the terminal is), so its `AllowSetForegroundWindow(server_pid)` grants
+  nothing, and FLTK's `show()` on a shown window calls `BringWindowToTop`,
+  which raises the window even when the foreground is refused.
+  Fix (`main_window::bring_to_front`, `windows_raise`): on Windows the
+  shown window is no longer passed to `show()`. It is activated in three
+  steps: `SetForegroundWindow`, then `SetActiveWindow`/`SetFocus` in its
+  own thread, checked with `GetActiveWindow`/`GetFocus`; if refused,
+  `AttachThreadInput` to the foreground thread for that one call, as a
+  last resort, detached at once; if still refused, `FlashWindowEx` flashes
+  the taskbar button and the window stays where it was. Once activated,
+  the editor takes the keyboard (`take_focus`). No unit test can drive
+  Windows' foreground rules: the red evidence is the probe above, the
+  green is the same probe on this fix, in both console hosts (Windows
+  Terminal, and conhost via `HKCU\Console\%%Startup`).

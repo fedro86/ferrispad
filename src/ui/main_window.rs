@@ -228,29 +228,137 @@ pub fn install_geometry_tracking(wind: &mut Window, tracker: Rc<RefCell<WindowGe
     });
 }
 
+/// What `bring_to_front` achieved (T0136).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raised {
+    /// Shown and raised as the platform allows (X11, Wayland, macOS).
+    Shown,
+    /// Windows: the foreground, active window, with the keyboard focus.
+    Activated,
+    /// Windows refused the foreground: the taskbar button flashes until the
+    /// user picks the window, which stays where it was.
+    Flashed,
+}
+
 /// Show the main window after a later launch forwarded its files here
 /// (T0134, T0136). `show()` maps a minimized window again and raises it on
 /// X11 (a Wayland compositor decides for itself, and may only highlight
-/// it). On Windows it is also restored and given the foreground, which
-/// Windows allows because the launch passed its foreground right on with
-/// `AllowSetForegroundWindow`.
-pub fn bring_to_front(wind: &mut Window) {
-    wind.show();
+/// it). On Windows the window is activated with the keyboard focus, or,
+/// when Windows refuses, its taskbar button flashes (`windows_raise`).
+pub fn bring_to_front(wind: &mut Window) -> Raised {
     #[cfg(target_os = "windows")]
     if wind.shown() {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
-        };
-        // SAFETY: the window is shown, so its HWND is valid; these calls
-        // take only the handle and report failure in their return value,
-        // which is ignored (the window then stays where it is).
+        // Not `show()`: on a shown window FLTK's Windows driver calls
+        // `BringWindowToTop`, which puts the window on top even when the
+        // foreground is refused, leaving it there inactive (no active
+        // window, no focus: typed keys go nowhere). Found in the winvm VM,
+        // 2026-11-30, with a file typed into cmd in Windows Terminal.
+        let hwnd = windows::Win32::Foundation::HWND(wind.raw_handle());
+        return windows_raise::activate(hwnd);
+    }
+    wind.show();
+    Raised::Shown
+}
+
+/// Windows' foreground rules for a forwarded open (T0136).
+///
+/// A process may take the foreground only if it is allowed to: the launch
+/// that forwarded the files passes its right on with
+/// `AllowSetForegroundWindow`, but it has that right only when it is the
+/// foreground process or was started by it. From Explorer it is; from cmd
+/// in Windows Terminal it is not (the terminal is the foreground process),
+/// so the grant does nothing and `SetForegroundWindow` is refused.
+#[cfg(target_os = "windows")]
+mod windows_raise {
+    use super::Raised;
+    use windows::Win32::Foundation::{BOOL, HWND};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetActiveWindow, GetFocus, SetActiveWindow, SetFocus,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
+        GetWindowThreadProcessId, IsChild, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+
+    /// Activate `hwnd`, the main window, as a click on it would.
+    pub fn activate(hwnd: HWND) -> Raised {
+        // 1. The documented way: allowed when the launch passed its
+        //    foreground right on (opened from Explorer, a shortcut, or a
+        //    console that is itself the foreground process).
+        if try_foreground(hwnd) {
+            return Raised::Activated;
+        }
+        // 2. Last resort, only after the documented call failed: share the
+        //    foreground thread's input state for the duration of the call
+        //    (AttachThreadInput), so the foreground passes as from that
+        //    thread; detached at once. Attached threads share their active
+        //    and focus windows (AttachThreadInput's documentation). Meant for
+        //    a file typed into cmd in Windows Terminal; Raymond Chen warns
+        //    against keeping threads attached, so it lasts one call.
+        // SAFETY: plain queries and calls on window handles and thread ids;
+        // failures are reported in the return values, checked below.
         unsafe {
-            let hwnd = HWND(wind.raw_handle());
+            let ours = GetCurrentThreadId();
+            let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            if fg_thread != 0 && fg_thread != ours {
+                let attached = AttachThreadInput(ours, fg_thread, BOOL::from(true)).as_bool();
+                let raised = attached && try_foreground(hwnd);
+                if attached {
+                    let _ = AttachThreadInput(ours, fg_thread, BOOL::from(false));
+                }
+                if raised {
+                    return Raised::Activated;
+                }
+            }
+        }
+        // 3. Refused: flash the taskbar button until the user picks the
+        //    window; a minimized window stays minimized, a shown one stays
+        //    in its place. Never on top but inactive.
+        let info = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+            uCount: 0,
+            dwTimeout: 0,
+        };
+        // SAFETY: `info` is a valid FLASHWINFO with its size set.
+        let _ = unsafe { FlashWindowEx(&info) };
+        eprintln!("[single-instance] Windows refused the foreground: the taskbar button flashes");
+        Raised::Flashed
+    }
+
+    /// Bring `hwnd` to the foreground, restore it if minimized, and give it
+    /// the keyboard focus. True only when it ended up active with the
+    /// focus, as after a click.
+    fn try_foreground(hwnd: HWND) -> bool {
+        // SAFETY: calls on a valid window handle; failures are reported in
+        // the return values, and the last line checks the outcome.
+        unsafe {
+            if !SetForegroundWindow(hwnd).as_bool() || GetForegroundWindow() != hwnd {
+                return false;
+            }
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(hwnd);
+            // The foreground window with no active window is what the
+            // VM showed: activate it in its own thread, then focus it.
+            if GetActiveWindow() != hwnd {
+                let _ = SetActiveWindow(hwnd);
+            }
+            if !has_focus(hwnd) {
+                let _ = SetFocus(hwnd);
+            }
+            GetActiveWindow() == hwnd && has_focus(hwnd)
+        }
+    }
+
+    /// Whether the keyboard focus is `hwnd` or a window inside it.
+    fn has_focus(hwnd: HWND) -> bool {
+        // SAFETY: plain queries on window handles.
+        unsafe {
+            let focus = GetFocus();
+            focus == hwnd || (!focus.is_invalid() && IsChild(hwnd, focus).as_bool())
         }
     }
 }
