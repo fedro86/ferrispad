@@ -76,6 +76,9 @@ pub struct TabBarMetrics {
     pub close_hover_pad: i32,
     pub close_hover_top: i32,
     pub close_hover_height: i32,
+    /// The dot of unsaved changes, drawn in the close mark's place (T0154):
+    /// its diameter, about the mark's width.
+    pub dirty_dot_size: i32,
     /// The group colour under a grouped tab, inside it (`border-b-[3px]`).
     pub group_underline: i32,
     /// Group chips and pills: bold white text.
@@ -138,6 +141,7 @@ pub const fn metrics(size: i32) -> TabBarMetrics {
         close_hover_pad: scaled(2, size),
         close_hover_top: bar_top_gap + scaled(10, size),
         close_hover_height: scaled(9, size),
+        dirty_dot_size: scaled(5, size),
         group_underline: scaled(3, size),
         group_font_size: size,
         chip_h_padding: scaled(12, size),
@@ -667,15 +671,6 @@ fn fltk_measure(text: &str, font: Font, size: i32) -> i32 {
     draw::width(text).ceil() as i32
 }
 
-/// The label a tab draws: its name, after a dot when it has unsaved changes.
-fn tab_label(tab: &TabInfo) -> String {
-    if tab.is_dirty {
-        format!("\u{25cf} {}", tab.display_name)
-    } else {
-        tab.display_name.clone()
-    }
-}
-
 /// A tab's own width: its label and close mark, with the mock's padding.
 fn natural_tab_width(m: &TabBarMetrics, label: &str, measure: Measure) -> i32 {
     let label_w = measure(label, Font::Helvetica, m.tab_font_size);
@@ -863,7 +858,7 @@ fn compute_layout(st: &mut TabBarState) {
                 x: 0,
                 width: 0,
             },
-            width: natural_tab_width(&st.metrics, &tab_label(&st.tabs[i]), measure),
+            width: natural_tab_width(&st.metrics, &st.tabs[i].display_name, measure),
             is_tab: true,
             group_label: grp_label,
             group_label_width: grp_label_w,
@@ -1326,6 +1321,53 @@ fn draw_tab_title(m: &TabBarMetrics, label: &str, tx: i32, wy: i32, tab_width: i
     draw::draw_text(&display_text, tx + m.tab_h_padding, wy + m.tab_baseline);
 }
 
+/// What a tab's close slot shows (T0154).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseSlot {
+    /// The `×`.
+    Mark,
+    /// The `×` on its hover square: the pointer is on the slot.
+    HoveredMark,
+    /// The dot of unsaved changes, in the `×`'s place.
+    DirtyDot,
+}
+
+/// A dirty tab shows its dot in the close mark's slot. With the pointer on
+/// the slot, any tab shows the mark on its hover square, so a click there
+/// closes the tab as before (the unsaved-changes prompt included).
+fn close_slot(is_dirty: bool, close_hovered: bool) -> CloseSlot {
+    if close_hovered {
+        CloseSlot::HoveredMark
+    } else if is_dirty {
+        CloseSlot::DirtyDot
+    } else {
+        CloseSlot::Mark
+    }
+}
+
+/// Where the `×` starts: right after the label's room, `close_w` wide.
+fn close_mark_x(m: &TabBarMetrics, tx: i32, tab_width: i32, close_w: i32) -> i32 {
+    tx + tab_width - m.tab_h_padding - close_w
+}
+
+/// The dirty dot's square: `(x, y, diameter)`, `y` from the bar's top.
+/// Centred on the `×`'s slot, and on its hover square.
+fn dirty_dot_box(m: &TabBarMetrics, tx: i32, tab_width: i32, close_w: i32) -> (i32, i32, i32) {
+    let d = m.dirty_dot_size;
+    let x = close_mark_x(m, tx, tab_width, close_w) + (close_w - d) / 2;
+    let y = m.close_hover_top + (m.close_hover_height - d) / 2;
+    (x, y, d)
+}
+
+/// Draw a dirty tab's dot in the close mark's slot: a filled circle, one
+/// primitive, in `color`.
+fn draw_dirty_dot(m: &TabBarMetrics, tx: i32, wy: i32, tab_width: i32, color: Color) {
+    let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
+    let (x, y, d) = dirty_dot_box(m, tx, tab_width, close_w);
+    draw::set_draw_color(color);
+    draw::draw_pie(x, wy + y, d, d, 0.0, 360.0);
+}
+
 /// Draw a tab's close mark, right after the label's room: the hover square
 /// when `hover_bg` is set, then the thin `×` in `color`.
 fn draw_close_button(
@@ -1337,7 +1379,7 @@ fn draw_close_button(
     color: Color,
 ) {
     let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
-    let mark_x = tx + tab_width - m.tab_h_padding - close_w;
+    let mark_x = close_mark_x(m, tx, tab_width, close_w);
     if let Some(bg) = hover_bg {
         draw_rounded_rect(
             mark_x - m.close_hover_pad,
@@ -1446,9 +1488,17 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     colors.inactive_text
                 };
 
-                draw_tab_title(&st.metrics, &tab_label(tab), tx, wy, tab_width, text_color);
+                draw_tab_title(
+                    &st.metrics,
+                    &tab.display_name,
+                    tx,
+                    wy,
+                    tab_width,
+                    text_color,
+                );
 
-                // Close button: always drawn, highlighted while the pointer is on it
+                // The close slot: the mark, highlighted while the pointer is on it,
+                // or the dot of unsaved changes in its place (T0154)
                 let (is_hovered_tab, close_hovered) = match st.hover {
                     HitResult::Tab {
                         index: hovered,
@@ -1462,14 +1512,19 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 } else {
                     colors.inactive_text
                 };
-                draw_close_button(
-                    &st.metrics,
-                    tx,
-                    wy,
-                    tab_width,
-                    close_hovered.then_some(colors.close_hover_bg),
-                    close_color,
-                );
+                match close_slot(tab.is_dirty, close_hovered) {
+                    CloseSlot::DirtyDot => {
+                        draw_dirty_dot(&st.metrics, tx, wy, tab_width, close_color);
+                    }
+                    slot => draw_close_button(
+                        &st.metrics,
+                        tx,
+                        wy,
+                        tab_width,
+                        (slot == CloseSlot::HoveredMark).then_some(colors.close_hover_bg),
+                        close_color,
+                    ),
+                }
             }
             LayoutItem::GroupLabel { group_id, x, width } => {
                 let lx = wx + *x;
@@ -2945,14 +3000,73 @@ mod tests {
         assert_eq!(tab_boxes(&st), vec![(0, M11.bar_pad_left, expected)]);
     }
 
+    /// T0154: the dot of unsaved changes sits in the close mark's slot, so a
+    /// tab keeps its width when its document becomes dirty, and its
+    /// neighbours do not move while the user types.
     #[test]
-    fn an_unsaved_tab_makes_room_for_its_dot() {
-        let mut st = state_with_tabs(1);
-        let clean = tab_boxes(&st)[0].2;
-        st.tabs[0].is_dirty = true;
+    fn a_dirty_tab_is_as_wide_as_a_clean_one() {
+        let mut st = state_with_tabs(3);
+        let clean = tab_boxes(&st);
+        st.tabs[1].is_dirty = true;
         compute_layout(&mut st);
-        // "● " adds two characters.
-        assert_eq!(tab_boxes(&st)[0].2, clean + 12);
+        assert_eq!(tab_boxes(&st), clean);
+    }
+
+    /// T0154: what the close slot shows. A dirty tab shows its dot; with the
+    /// pointer on the slot, any tab shows the mark on its hover square, so
+    /// the click that closes it is where it was.
+    #[test]
+    fn the_close_slot_shows_the_dot_until_the_pointer_is_on_it() {
+        assert_eq!(close_slot(false, false), CloseSlot::Mark);
+        assert_eq!(close_slot(false, true), CloseSlot::HoveredMark);
+        assert_eq!(close_slot(true, false), CloseSlot::DirtyDot);
+        assert_eq!(close_slot(true, true), CloseSlot::HoveredMark);
+    }
+
+    /// T0154: at every text size the dirty dot sits in the mark's slot,
+    /// centred on it and on the hover square, inside the tab, and a click on
+    /// it is a click on the close box.
+    #[test]
+    fn every_text_size_puts_the_dirty_dot_in_the_close_slot() {
+        let mut failures = Vec::new();
+        for size in SIZES {
+            let mut st = every_item_at(size);
+            for tab in &mut st.tabs {
+                tab.is_dirty = true;
+            }
+            compute_layout(&mut st);
+            let m = st.metrics;
+            let close_w = (st.measure)(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
+            for (index, x, width) in tab_boxes(&st) {
+                let what = format!("{size} pt, tab {index} [{x}, {})", x + width);
+                let (dx, dy, d) = dirty_dot_box(&m, x, width, close_w);
+                let mark = close_mark_x(&m, x, width, close_w);
+                if d < 4 || d > close_w + 1 {
+                    failures.push(format!("{what}: dot {d} px for a {close_w} px mark"));
+                }
+                if (2 * dx + d - 2 * mark - close_w).abs() > 1 {
+                    failures.push(format!(
+                        "{what}: dot x {dx}+{d} off the mark at {mark}+{close_w}"
+                    ));
+                }
+                if (2 * dy + d - 2 * m.close_hover_top - m.close_hover_height).abs() > 1 {
+                    failures.push(format!("{what}: dot y {dy}+{d} off the hover square"));
+                }
+                if dx < x || dx + d > x + width || dy < m.tab_top || dy + d > m.bar_height {
+                    failures.push(format!("{what}: dot leaves the tab"));
+                }
+                let hit = hit_test_layout(&m, &st.layout, 0, dx + d / 2, dy + d / 2);
+                if hit
+                    != (HitResult::Tab {
+                        index,
+                        is_close: true,
+                    })
+                {
+                    failures.push(format!("{what}: the dot hits {hit:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
