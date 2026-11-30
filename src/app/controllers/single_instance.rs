@@ -5,16 +5,14 @@
 //! removed; switched on, it starts again, with the same private-directory
 //! and stale-socket checks as at startup.
 
-use std::path::PathBuf;
-
-use crate::app::services::single_instance::{self, Listener, OpenRequest, Server};
+use crate::app::services::single_instance::{self, Endpoint, Listener, OpenRequest, Server};
 
 /// What the listener does with a request; a new one for each start.
 pub type Handler = Box<dyn FnMut(OpenRequest) -> bool + Send + 'static>;
 
 /// The endpoint this instance may listen on, and its listener when it does.
 pub struct SingleInstanceController {
-    endpoint: Option<PathBuf>,
+    endpoint: Option<Endpoint>,
     make_handler: Box<dyn Fn() -> Handler>,
     /// Bound at startup, before the state existed, and not serving yet:
     /// connections made in between wait in its backlog.
@@ -25,7 +23,7 @@ pub struct SingleInstanceController {
 impl SingleInstanceController {
     /// `endpoint`: the socket of this instance's startup session, or `None`
     /// when there is no private place for one (then it never listens).
-    pub fn new(endpoint: Option<PathBuf>, make_handler: impl Fn() -> Handler + 'static) -> Self {
+    pub fn new(endpoint: Option<Endpoint>, make_handler: impl Fn() -> Handler + 'static) -> Self {
         Self::new_with(endpoint, None, make_handler)
     }
 
@@ -33,7 +31,7 @@ impl SingleInstanceController {
     /// FLTK started), so the first `set_listening(true)` only starts
     /// serving it.
     pub fn new_with(
-        endpoint: Option<PathBuf>,
+        endpoint: Option<Endpoint>,
         bound: Option<Listener>,
         make_handler: impl Fn() -> Handler + 'static,
     ) -> Self {
@@ -62,9 +60,7 @@ impl SingleInstanceController {
             (false, None) => {
                 // Bound early but never served: let it go, socket and all.
                 if let Some(bound) = self.bound.take() {
-                    let (path, identity) = bound.path_and_identity();
-                    drop(bound);
-                    single_instance::remove_endpoint(&path, identity);
+                    bound.discard();
                 }
             }
         }
@@ -75,7 +71,7 @@ impl SingleInstanceController {
             return Some(bound.serve((self.make_handler)()));
         }
         let path = self.endpoint.as_ref()?;
-        if let Err(e) = single_instance::ensure_private_dir(path.parent()?) {
+        if let Err(e) = single_instance::prepare(path) {
             eprintln!("[single-instance] {e}");
             return None;
         }
@@ -84,7 +80,7 @@ impl SingleInstanceController {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::app::services::single_instance::{Forward, encode, endpoint_in, forward};

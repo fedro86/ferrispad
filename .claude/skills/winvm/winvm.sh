@@ -5,12 +5,13 @@
 # project that uses it.
 #
 #   winvm.sh build-base --iso <Win11.iso> [--force]
-#   winvm.sh up | down | status
+#   winvm.sh up [--view] | down | status
+#   winvm.sh view                    # a person only: see and use the VM (T0152)
 #   winvm.sh run <command…>          # remote exit code and output
 #   winvm.sh put <local> <remote>    # e.g. C:\t\t.exe
 #   winvm.sh get <remote> <local>
 #   winvm.sh verify-base             # the base still matches its checksum
-#   winvm.sh print-cmd build|up [iso]  # the exact command line, not run
+#   winvm.sh print-cmd build|up|view [iso]  # the exact command line, not run
 #   winvm.sh --selftest              # the barriers, without booting Windows
 #   GUI, in the logged-on desktop session (T0141):
 #   winvm.sh launch <exe> [args…] | explorer-open <path>
@@ -27,7 +28,10 @@
 # checks:
 #   1. no display at all: -nodefaults -display none, no VNC, no SPICE, no
 #      monitor or serial on stdio. The guest's screen exists only inside
-#      QEMU, reachable through QMP on a Unix socket in the run's directory;
+#      QEMU, reachable through QMP on a Unix socket in the run's directory.
+#      The one exception is `view` (`up --view`), for a person at a
+#      terminal: one VNC server on a Unix socket in that same directory,
+#      never on TCP, and a viewer only with a TTY and no agent marker;
 #   2. a cleared environment (env -i): no DISPLAY, WAYLAND_DISPLAY,
 #      WAYLAND_SOCKET or session bus, and a private, empty XDG_RUNTIME_DIR;
 #   3. one process group (setsid) for swtpm and QEMU, killed by `down`,
@@ -71,7 +75,7 @@ log() { echo "winvm: $*" >&2; }
 # Tools
 # ---------------------------------------------------------------------------
 
-TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum)
+TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum script)
 
 # Re-run inside `nix shell` when a tool is missing (once).
 ensure_tools() {
@@ -82,7 +86,7 @@ ensure_tools() {
   command -v nix >/dev/null || die "missing tools (${missing[*]}) and no nix"
   log "taking ${missing[*]} from nixpkgs"
   exec nix shell "${NIX_FLAGS[@]}" nixpkgs#qemu_kvm nixpkgs#swtpm nixpkgs#xorriso \
-    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils --command env WINVM_IN_NIX=1 bash "$0" "$@"
+    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils nixpkgs#util-linux --command env WINVM_IN_NIX=1 bash "$0" "$@"
 }
 
 # OVMF with Secure Boot and Microsoft's keys enrolled (OVMF_VARS.ms.fd).
@@ -127,7 +131,8 @@ openssh_msi() {
 # ---------------------------------------------------------------------------
 
 # qemu_args MODE DISK VARS RUNDIR PORT [ISO UNATTEND_ISO] -> QEMU_ARGS
-# MODE is "build" (installs from the ISOs onto DISK) or "up".
+# MODE is "build" (installs from the ISOs onto DISK), "up", or "view": up
+# plus one VNC server on RUNDIR/vnc.sock, for `view` (T0152).
 qemu_args() {
   local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
   # The guest reaches nothing, in a build as in a run: restrict=on cuts
@@ -169,6 +174,13 @@ qemu_args() {
       -drive "if=none,id=cd1,media=cdrom,readonly=on,file=$uiso"
       -device ide-cd,drive=cd1,bus=ahci.2
     )
+  fi
+  # The only display in this file: a VNC server on a Unix socket in the
+  # run's own 0700 folder, never on TCP. QEMU can't add one at runtime
+  # ("Can not find vnc display" from display-update, QEMU 11.1), so the
+  # run starts with it.
+  if [[ $mode == view ]]; then
+    QEMU_ARGS+=(-vnc "unix:$rundir/vnc.sock")
   fi
   # Test seam for --selftest (never set it by hand).
   case ${WINVM_SELFTEST_MUTATE:-} in
@@ -885,6 +897,8 @@ cmd_scenario() {
   [[ ! -e $RUN ]] || die "a run is up; scenario boots its own (winvm.sh down)"
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
+  # The agent marker: nothing a scenario starts can open a viewer.
+  export WINVM_AGENT=1
   cmd_up
   scenario_traps
   APP=""
@@ -1242,7 +1256,7 @@ cmd_build_base() {
   log "base ready: $BASE ($(( (SECONDS - start) / 60 )) min)"
 }
 
-# print-cmd build|up: the exact environment and command line a start would
+# print-cmd build|up|view: the exact environment and command line a start would
 # use, from the same functions, without starting anything.
 cmd_print() {
   local mode=${1:-up}
@@ -1251,9 +1265,9 @@ cmd_print() {
     build) qemu_args build "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$WINVM_HOME/build" 22200 \
              "${2:-<Win11.iso>}" "$WINVM_HOME/build/unattend.iso"
            vm_env "$WINVM_HOME/build/xdg" ;;
-    up) qemu_args up "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" 22200
+    up|view) qemu_args "$mode" "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" 22200
         vm_env "$RUN/xdg" ;;
-    *) die "print-cmd build|up" ;;
+    *) die "print-cmd build|up|view" ;;
   esac
   printf '%q ' "${VM_ENV[@]}" setsid bash -c '<swtpm socket --tpm2 … --terminate &; exec qemu-system-x86_64 "$@">' winvm
   echo
@@ -1291,6 +1305,12 @@ up_cleanup() {
 }
 
 cmd_up() {
+  local mode=up
+  case ${1:-} in
+    "") ;;
+    --view) mode=view ;;
+    *) die "up [--view]" ;;
+  esac
   [[ -f $BASE/base.sha256 ]] || die "no base (winvm.sh build-base --iso …)"
   [[ -s $BASE/known_hosts ]] || die "the base has no pinned host key: rebuild it (build-base --force)"
   mkdir "$RUN" 2>/dev/null || die "a run is already up ($RUN); winvm.sh down"
@@ -1301,8 +1321,14 @@ cmd_up() {
   install -m 600 "$BASE/OVMF_VARS.fd" "$RUN/OVMF_VARS.fd"
   cp -r "$BASE/tpm" "$RUN/tpm"; chmod -R u+w "$RUN/tpm"
   local port; port=$(free_port); echo "$port" > "$RUN/ssh_port"
-  qemu_args up "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" "$port"
+  qemu_args "$mode" "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" "$port"
   start_vm "$RUN" "$RUN/tpm"
+  if [[ $mode == view ]]; then
+    local _
+    for _ in $(seq 50); do [[ -S $RUN/vnc.sock ]] && break; sleep 0.1; done
+    [[ -S $RUN/vnc.sock ]] || die "QEMU made no VNC socket at $RUN/vnc.sock"
+    chmod 600 "$RUN/vnc.sock"
+  fi
   ssh_opts
   local start=$SECONDS
   until env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" \
@@ -1314,11 +1340,14 @@ cmd_up() {
     sleep 3
   done
   trap - EXIT TERM INT HUP
-  log "up: ssh on 127.0.0.1:$port ($(( SECONDS - start )) s)"
+  local shown=""
+  [[ $mode == view ]] && shown="; VNC on $RUN/vnc.sock (winvm.sh view)"
+  log "up: ssh on 127.0.0.1:$port ($(( SECONDS - start )) s)$shown"
 }
 
 cmd_down() {
   [[ -d $RUN ]] || { log "no run"; return 0; }
+  close_viewer
   stop_group "$RUN"
   remove_tree "$RUN"
   log "down: the run and its overlay are gone"
@@ -1327,10 +1356,77 @@ cmd_down() {
 cmd_status() {
   if [[ -d $RUN ]]; then
     echo "up: ssh on 127.0.0.1:$(cat "$RUN/ssh_port" 2>/dev/null), group $(cat "$RUN/group.pid" 2>/dev/null)"
+    [[ -S $RUN/vnc.sock ]] && echo "view: VNC on $RUN/vnc.sock"
   else
     echo "down"
   fi
   [[ -f $BASE/base.sha256 ]] && echo "base: $BASE" || echo "no base"
+}
+
+# ---------------------------------------------------------------------------
+# view: for a person at a terminal, never for an agent (T0152)
+# ---------------------------------------------------------------------------
+
+# require_person: refuse unless stdin is a TTY and no agent marker is set.
+# WINVM_AGENT is exported by `scenario` for its scenario, and any
+# automation may set it; CLAUDECODE is set by Claude Code in every command
+# it runs. flatpak-spawn --host drops both, so the TTY is the main guard.
+require_person() {
+  [[ -t 0 ]] || die "view is for a person at a terminal, and stdin is not a TTY: refused (agents and scripts never open a viewer)"
+  local m
+  for m in WINVM_AGENT CLAUDECODE; do
+    [[ -z ${!m:-} ]] || die "view is for a person only, and $m is set (an agent or a scenario): refused"
+  done
+}
+
+# have_desktop: this shell can open a window on the person's desktop.
+have_desktop() { [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; }
+
+# open_viewer SOCKET: TigerVNC's vncviewer (nixpkgs#tigervnc), which takes
+# a Unix socket path as its server; remote-viewer and gvncviewer take only
+# host:port for VNC. In the foreground; its pid goes to $RUN/viewer.pid, so
+# `down` closes it. -RemoteResize=0 keeps the guest's resolution.
+open_viewer() {
+  local sock=$1
+  local args=(-RemoteResize=0 -ReconnectOnError=0 -AlertOnFatalError=0 "$sock")
+  if ! command -v nix >/dev/null; then
+    log "no nix to fetch a viewer; run TigerVNC's (1.11 or later) yourself:"
+    printf '  vncviewer'; printf ' %q' "${args[@]}"; echo
+    return 0
+  fi
+  log "view: TigerVNC's vncviewer on $sock; closing its window leaves the VM running (winvm.sh down ends it)"
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  bash -c 'echo $$ > "$1"; shift; exec "$@"' winvm-view "$RUN/viewer.pid" \
+    nix shell "${NIX_FLAGS[@]}" nixpkgs#tigervnc --command vncviewer "${args[@]}" || true
+  rm -f "$RUN/viewer.pid"
+}
+
+# close_viewer: end this run's viewer, if one is open. Only a process
+# with this run's socket as one whole argument is touched (not, say,
+# "$RUN/vnc.sock.bak").
+close_viewer() {
+  local pid _
+  [[ -s $RUN/viewer.pid ]] || return 0
+  pid=$(cat "$RUN/viewer.pid")
+  [[ $pid =~ ^[0-9]+$ ]] || return 0
+  tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$RUN/vnc.sock" || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+# view: show the run's screen in a viewer, with mouse and keyboard. With no
+# run up, it boots one with a display (up --view); a run started without
+# one can't get it later.
+cmd_view() {
+  require_person
+  have_desktop || die "no desktop in this shell (DISPLAY and WAYLAND_DISPLAY are unset): run view from a terminal on your desktop"
+  if [[ ! -d $RUN ]]; then
+    log "view: no run is up; booting one with a display (up --view)"
+    cmd_up --view
+  fi
+  [[ -S $RUN/vnc.sock ]] || die "this run was started without a display (plain up): winvm.sh down, then winvm.sh view"
+  open_viewer "$RUN/vnc.sock"
 }
 
 # ---------------------------------------------------------------------------
@@ -1550,6 +1646,80 @@ cmd_selftest() {
     ok "focus: a title-bar point under another window is skipped"
   else bad "focus: a covered title-bar point counts as free"; fi
 
+  # view (T0152): the only display path. build and up name no display;
+  # view is up plus exactly one VNC server, on a Unix socket in the run's
+  # own folder; a scenario boots plain up.
+  local up_all view_all build_all view_ok=1
+  qemu_args build "$BASE/base.qcow2" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
+  build_all=" ${QEMU_ARGS[*]} "
+  qemu_args up "$RUN/overlay.qcow2" /selftest/vars.fd /selftest/run 22222
+  up_all=" ${QEMU_ARGS[*]} "
+  qemu_args view "$RUN/overlay.qcow2" /selftest/vars.fd /selftest/run 22222
+  view_all=" ${QEMU_ARGS[*]} "
+  [[ ${view_all/ -vnc unix:\/selftest\/run\/vnc.sock / } == "$up_all" ]] || view_ok=0
+  [[ $(grep -o -- ' -vnc ' <<< "$view_all" | wc -l) -eq 1 ]] || view_ok=0
+  pair -display none "${QEMU_ARGS[@]}" || view_ok=0
+  grep -Eq -- ' -vnc |-spice|websocket' <<< "$up_all$build_all" && view_ok=0
+  # A scenario, with up and down stubbed: up must get no --view, and the
+  # scenario must see the agent marker.
+  local vs scen_marked=0
+  vs=$(mktemp -d)
+  (
+    RUN=$vs/scen-run
+    cmd_up() { echo "up:$*" > "$vs/up-args"; mkdir -p "$RUN"; }
+    cmd_down() { rmdir "$RUN" 2>/dev/null || true; }
+    # shellcheck disable=SC2016  # expanded by the scenario, on purpose
+    printf 'scenario() { echo "agent=${WINVM_AGENT:-}" > %q; }\n' "$vs/scen-env" > "$vs/s.sh"
+    cmd_scenario "$vs/s.sh" "$vs/out"
+  ) >/dev/null 2>&1 || true
+  [[ $(cat "$vs/up-args" 2>/dev/null) == "up:" ]] || view_ok=0
+  [[ $view_ok == 1 ]] && ok "view: the only display path (build and up name none; view adds one VNC on \$RUN/vnc.sock; a scenario boots plain up)" \
+    || bad "view: a display outside view, a TCP VNC, or a scenario that boots with one"
+  [[ $(cat "$vs/scen-env" 2>/dev/null) == "agent=1" ]] && scen_marked=1
+
+  # view is for a person at a terminal: with no TTY on stdin, or with an
+  # agent marker (WINVM_AGENT, which a scenario exports, or Claude Code's
+  # CLAUDECODE), it refuses before anything starts. A stub stands in for
+  # the viewer, so nothing ever opens; `script` gives the TTY.
+  mkdir -p "$vs/run"
+  socat -u "UNIX-LISTEN:$vs/run/vnc.sock,fork" OPEN:/dev/null >/dev/null 2>&1 &
+  local vsp=$!
+  for _ in $(seq 50); do [[ -S $vs/run/vnc.sock ]] && break; sleep 0.05; done
+  cat > "$vs/try.sh" <<'EOF'
+self=$1 run=$2 opened=$3
+source "$self"
+RUN=$run
+open_viewer() { echo opened >> "$opened"; }
+have_desktop() { true; }
+cmd_up() { echo up >> "$opened"; }
+cmd_view
+EOF
+  local self=$HERE/${BASH_SOURCE[0]##*/} tries=()
+  vtry() { # NAME TTY(0|1) [VAR=VALUE…]: did cmd_view reach the viewer?
+    local name=$1 tty=$2; shift 2
+    local log=$vs/$name.log
+    local vcmd=(env -u WINVM_AGENT -u CLAUDECODE "$@" bash "$vs/try.sh" "$self" "$vs/run" "$log")
+    if [[ $tty == 1 ]]; then
+      script -qec "$(printf '%q ' "${vcmd[@]}")" /dev/null < /dev/null >/dev/null 2>&1 || true
+    else
+      "${vcmd[@]}" < /dev/null >/dev/null 2>&1 || true
+    fi
+    if [[ -s $log ]]; then tries+=("$name:opened"); else tries+=("$name:refused"); fi
+  }
+  vtry person 1
+  vtry notty 0
+  vtry agent 1 WINVM_AGENT=1
+  vtry claude 1 CLAUDECODE=1
+  kill "$vsp" 2>/dev/null; wait "$vsp" 2>/dev/null || true
+  find "$vs" -mindepth 1 -delete; rmdir "$vs"
+  local tr=" ${tries[*]} "
+  [[ $tr == *" person:opened "* && $tr == *" notty:refused "* ]] \
+    && ok "view: refuses without a TTY (a person at a terminal gets the viewer)" \
+    || bad "view: without a TTY it is not refused, or a person is refused too (${tries[*]})"
+  [[ $tr == *" person:opened "* && $tr == *" agent:refused "* && $tr == *" claude:refused "* && $scen_marked == 1 ]] \
+    && ok "view: refuses an agent marker (WINVM_AGENT, CLAUDECODE); a scenario exports WINVM_AGENT=1" \
+    || bad "view: an agent marker is not refused, or a scenario does not carry it (${tries[*]}, scenario marker $scen_marked)"
+
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"
 }
@@ -1558,13 +1728,14 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
     build-base) ensure_tools "$cmd" "$@"; cmd_build_base "$@" ;;
-    up) ensure_tools "$cmd" "$@"; cmd_up ;;
+    up) ensure_tools "$cmd" "$@"; cmd_up "$@" ;;
     down) cmd_down ;;
+    view) require_person; ensure_tools "$cmd" "$@"; cmd_view ;;
     status) cmd_status ;;
     run) ensure_tools "$cmd" "$@"; cmd_run "$@" ;;
     put) ensure_tools "$cmd" "$@"; cmd_put "$@" ;;
