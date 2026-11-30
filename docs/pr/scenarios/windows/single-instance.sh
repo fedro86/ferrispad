@@ -13,11 +13,15 @@
 #
 # The steps follow #276's recipe: FerrisPad becomes the handler of .txt
 # files for the test user; a.txt is opened from Explorer, the window is
-# minimized; b.txt is opened from Explorer, then c.txt is typed into cmd.
+# minimized; b.txt is opened from Explorer; c.txt is typed into cmd; keys
+# are typed; d.txt is opened from Explorer and keys are typed again.
 # One shot after each step, and the list of windows and the foreground
 # window (the one with the keyboard) in scenario.log.
-# With T0136, b.txt is a second tab in the restored first window. Before
-# it, every open is a window of its own.
+# With T0136, an open from Explorer goes to the running window (b.txt and
+# d.txt become tabs of the first window, restored and activated, and keys
+# typed then land in it), while a launch from a console gets a window of
+# its own, as on Linux (the user's rule, 2026-11-30). Before T0136 every
+# open is a window of its own.
 
 scenario() {
   # Where cmd opens: Windows Terminal (Windows 11's default) or the classic
@@ -47,6 +51,11 @@ scenario() {
   local try
   for try in 1 2 3; do
     sleep 15
+    # The dialog may open behind, its taskbar button flashing (Explorer was
+    # started by a task, not by the user, so Windows keeps the foreground
+    # from it). From the second try, a click on that button (the first
+    # after the pinned apps, at the start of a run) brings it forward.
+    (( try == 1 )) || { click 885 776; sleep 3; }
     shot 0-select-an-app
     click 560 365
     sleep 1
@@ -73,7 +82,7 @@ scenario() {
   foreground
   shot 3-b-from-explorer
 
-  echo "== c.txt typed into cmd"
+  echo "== c.txt typed into cmd: with T0136, a window of its own (a console launch)"
   launch 'C:\Windows\System32\cmd.exe' /k 'cd /d C:\t'
   # A launched program does not get the keyboard by itself: click its
   # title bar first.
@@ -98,4 +107,16 @@ scenario() {
   run 'if exist C:\t\cmdgot.txt (echo keys: cmd got them) else (echo keys: cmd did not get them)'
   foreground
   shot 5-keys-after-c
+
+  echo "== d.txt from Explorer: with T0136, a tab of the first window, activated"
+  run '(echo delta& echo second line)> C:\t\d.txt'
+  explorer_open 'C:\t\d.txt'
+  sleep 5
+  windows
+  foreground
+  # The keys land in d.txt when its window was activated.
+  type_text 'typed after d.txt '
+  sleep 1
+  foreground
+  shot 6-d-from-explorer
 }
