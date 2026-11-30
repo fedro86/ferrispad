@@ -5,6 +5,11 @@ All notable changes to FerrisPad will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Windows Without the Visual C++ Runtime**: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that `VCRUNTIME140.dll` was not found. The runtime is now built into `FerrisPad.exe`.
+
 ## [0.9.11-rc.1] - 2026-11-29
 
 Release candidate: it is published as a GitHub pre-release only. The website, FlatPark and the in-app updater on the stable channel stay on 0.9.10.

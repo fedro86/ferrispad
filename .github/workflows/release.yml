@@ -139,6 +139,12 @@ jobs:
       - name: Build binary
         run: cargo build --release --verbose
 
+      # A clean Windows has no Visual C++ runtime (T0148): a tag never
+      # ships an executable that imports it.
+      - name: No Visual C++ runtime import
+        shell: pwsh
+        run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe
+
       - name: Create zip archive
         run: |
           cd target/release
