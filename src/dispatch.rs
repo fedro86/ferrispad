@@ -1367,8 +1367,15 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
 /// shows. Cheap: recomputes from the layout, and calls `size_range` only when
 /// the minimum changed.
 pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
+    // The menus can change while either page shows (a plugin adds one):
+    // the cache re-measures only then (T0147). Not before the window is
+    // shown: measuring needs the display open.
+    let menu_changed = lw.wind.shown() && lw.menu_width.refresh(&state.menu);
     if lw.start_page.visible() {
         lw.editor_min_size = None;
+        if menu_changed {
+            lw.start_page.enforce_min_window_size(lw.menu_width.width());
+        }
         return;
     }
     // Not before the window exists. A collapsed editor (width <= 0) is
@@ -1382,7 +1389,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         &state.editor,
         state.tab_bar.as_ref(),
         state.editor.text_size(),
-        crate::ui::menu::menu_bar_min_width(&state.menu),
+        lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
 }
@@ -1418,8 +1425,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
                 .show(state.sender, theme_bg, &session_name, &state.recent_files);
             let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
             parent.layout();
-            lw.start_page
-                .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
+            lw.menu_width.refresh(&state.menu);
+            lw.start_page.enforce_min_window_size(lw.menu_width.width());
             lw.wind.redraw();
         }
     } else if !has_tabs && !start_visible {
@@ -1436,8 +1443,8 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
             .show(state.sender, theme_bg, &session_name, &state.recent_files);
         let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
         parent.layout();
-        lw.start_page
-            .enforce_min_window_size(crate::ui::menu::menu_bar_min_width(&state.menu));
+        lw.menu_width.refresh(&state.menu);
+        lw.start_page.enforce_min_window_size(lw.menu_width.width());
         state.update_window_title();
         fltk::app::flush();
         lw.wind.redraw();

@@ -650,6 +650,7 @@ fn main() {
         start_page: w.start_page,
         editor_col: w.editor_col,
         editor_min_size: None,
+        menu_width: Default::default(),
     };
 
     // Apply the initial theme to every panel (and the menu text colour, with

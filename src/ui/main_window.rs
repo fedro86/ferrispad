@@ -48,6 +48,9 @@ pub struct LayoutWidgets {
     /// The editor's minimum window size last applied (T0143); `None` while
     /// the start page sets its own.
     pub editor_min_size: Option<(i32, i32)>,
+    /// The menu bar's natural width, the floor of both minimum sizes
+    /// (T0146), measured again only when the menus change (T0147).
+    pub menu_width: crate::ui::menu::MenuWidthCache,
 }
 
 impl LayoutWidgets {
@@ -72,6 +75,7 @@ impl LayoutWidgets {
             start_page: _,
             editor_col: _,
             editor_min_size: _,
+            menu_width: _,
         } = self;
         [
             tree_panel,
@@ -122,14 +126,20 @@ pub fn clamp_to_work_area(min: (i32, i32), work: (i32, i32)) -> (i32, i32) {
     (min.0.min(work.0.max(1)), min.1.min(work.1.max(1)))
 }
 
+/// The work area (width, height) of the screen the window `w` is on, by
+/// its centre (T0143; the start page uses it too, T0147).
+pub fn work_area_of(w: &(impl WidgetExt + ?Sized)) -> (i32, i32) {
+    let screen = fltk::app::screen_num(w.x() + w.w() / 2, w.y() + w.h() / 2);
+    let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
+    (work_w, work_h)
+}
+
 /// Make `min` the window's minimum size, clamped to the work area of the
 /// screen the window is on, and grow the window if it is smaller. Does
 /// nothing when that is what `applied` says is already set, so it can run on
 /// every loop iteration (T0143).
 pub fn apply_min_size(wind: &mut Window, applied: &mut Option<(i32, i32)>, min: (i32, i32)) {
-    let screen = fltk::app::screen_num(wind.x() + wind.w() / 2, wind.y() + wind.h() / 2);
-    let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
-    let min = clamp_to_work_area(min, (work_w, work_h));
+    let min = clamp_to_work_area(min, work_area_of(wind));
     if *applied == Some(min) {
         return;
     }
@@ -789,6 +799,42 @@ pub mod main_thread_checks {
             ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0147: the start page's minimum, like the editor's, never exceeds the
+    /// screen's work area, even when the menu bar asks for more.
+    pub fn start_page_minimum_fits_the_work_area() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let rect = ScreenRect::new(0, 0, 1200, 800);
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        drop(top_level);
+        w.wind.resize(0, 0, 1201, 800);
+        w.wind.resize(0, 0, 1200, 800);
+        let mut editor = w.editor_container.editor().clone();
+        editor.hide();
+        if let Some(bar) = w.tab_bar.as_mut() {
+            bar.widget.hide();
+        }
+        w.start_page.show(sender, (43, 48, 59), "default", &[]);
+        let parent = w
+            .editor_col
+            .clone()
+            .unwrap_or_else(|| w.content_row.clone());
+        parent.layout();
+        // Squeezed, as a user would, then the page enforces its minimum
+        // with a menu bar three screens wide.
+        w.wind.size_range(1, 1, 0, 0);
+        w.wind.resize(0, 0, 120, 100);
+        w.wind.resize(0, 0, 200, 300);
+        let (work_w, work_h) = work_area_of(&w.wind);
+        w.start_page.enforce_min_window_size(work_w * 3);
+        assert!(
+            w.wind.w() <= work_w && w.wind.h() <= work_h,
+            "the start page grew the window to {}x{}, past the {work_w}x{work_h} work area",
+            w.wind.w(),
+            w.wind.h()
+        );
     }
 
     /// T0142: the start page switches between one and two columns while the
