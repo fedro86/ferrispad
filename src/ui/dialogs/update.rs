@@ -70,7 +70,7 @@ pub fn check_for_updates_ui(
 
     let mut settings_mut = settings.borrow_mut();
     settings_mut.last_update_check = current_timestamp();
-    let _ = settings_mut.save();
+    let _ = settings_mut.save_automatic();
 }
 
 /// Smallest size of the Update Available dialog; it widens when the

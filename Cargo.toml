@@ -80,6 +80,13 @@ windows = { version = "0.58", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# FLTK built with the static C runtime, to match `+crt-static` in
+# .cargo/config.toml (T0148). fltk-sys's build script also turns it on from
+# that target feature, but only when cargo passes the flags to build
+# scripts (not with an explicit --target): the feature makes it certain.
+[target.'cfg(all(windows, target_env = "msvc"))'.dependencies]
+fltk = { version = "1.5.24", features = ["static-msvcrt"] }
+
 [build-dependencies]
 winres = "0.1"
 # Deflates THIRD-PARTY-NOTICES.md into the binary (T0133)

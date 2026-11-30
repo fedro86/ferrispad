@@ -15,7 +15,7 @@
 use fltk::{
     browser::HoldBrowser,
     button::{Button, CheckButton, RadioRoundButton},
-    enums::{Color, FrameType},
+    enums::{Color, Event, FrameType, Key},
     group::{ColorChooser, Group, Tabs},
     input::{Input, IntInput},
     menu::{Choice, MenuButton},
@@ -24,7 +24,10 @@ use fltk::{
     text::{TextDisplay, TextEditor},
 };
 
+use std::cell::Cell;
 use std::ffi::{c_int, c_uint};
+use std::ops::RangeInclusive;
+use std::rc::Rc;
 use std::sync::Once;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -169,6 +172,38 @@ impl DialogTheme {
         let mut input = IntInput::default();
         self.style_text_field(&mut input);
         input
+    }
+
+    /// An integer field limited to `range`, showing `value` (T0145). While
+    /// the user types, any digits are accepted and the field is never
+    /// rewritten, so "18" can be typed as "1", "8". The range is applied
+    /// when the value is committed: on leaving the field, on Enter, and
+    /// when the dialog reads it with [`RangedIntInput::commit`].
+    pub fn ranged_int_input(&self, range: RangeInclusive<u32>, value: u32) -> RangedIntInput {
+        let mut input = self.int_input();
+        let value = value.clamp(*range.start(), *range.end());
+        input.set_value(&value.to_string());
+        let field = RangedIntInput {
+            input: input.clone(),
+            range,
+            last: Rc::new(Cell::new(value)),
+        };
+        let mut on_commit = field.clone();
+        // FLTK's own handler runs first (fltk-rs calls it before this one),
+        // so typing is unchanged. Returning false never consumes Enter: the
+        // dialog's default button still gets it, and commits too.
+        input.handle(move |_, event| {
+            let commit = match event {
+                Event::Unfocus => true,
+                Event::KeyDown => matches!(fltk::app::event_key(), Key::Enter | Key::KPEnter),
+                _ => false,
+            };
+            if commit {
+                on_commit.commit();
+            }
+            false
+        });
+        field
     }
 
     /// A multi-line text view or editor (`TextDisplay` / `TextEditor`): the
@@ -370,8 +405,133 @@ impl DialogTheme {
     }
 }
 
+/// The value a ranged number field stands for (T0145): its text, clamped to
+/// `range`. An empty or unreadable text stands for `previous`, the last
+/// committed value; a number too long to parse stands for the upper bound.
+pub fn committed_number(text: &str, range: &RangeInclusive<u32>, previous: u32) -> u32 {
+    let (lo, hi) = (*range.start(), *range.end());
+    let text = text.trim();
+    match text.parse::<i64>() {
+        Ok(v) => u32::try_from(v.clamp(i64::from(lo), i64::from(hi))).unwrap_or(lo),
+        Err(_) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => hi,
+        Err(_) => previous.clamp(lo, hi),
+    }
+}
+
+/// The value a live preview shows while the user types (T0145): like
+/// [`committed_number`], except that a number below the range is most
+/// likely the first digits of a longer one ("1" on the way to "18"), so it
+/// keeps showing `previous` instead of flashing the lower bound.
+pub fn preview_number(text: &str, range: &RangeInclusive<u32>, previous: u32) -> u32 {
+    match text.trim().parse::<i64>() {
+        Ok(v) if v < i64::from(*range.start()) => previous.clamp(*range.start(), *range.end()),
+        _ => committed_number(text, range, previous),
+    }
+}
+
+/// An integer field with a range, built by [`DialogTheme::ranged_int_input`]:
+/// the typed text stays as typed until it is committed.
+#[derive(Clone)]
+pub struct RangedIntInput {
+    input: IntInput,
+    range: RangeInclusive<u32>,
+    /// The last committed value, which an emptied field returns to.
+    last: Rc<Cell<u32>>,
+}
+
+impl RangedIntInput {
+    /// Place the field (the constructors' `with_pos` layout style).
+    pub fn with_pos(mut self, x: i32, y: i32) -> Self {
+        self.input = self.input.with_pos(x, y);
+        self
+    }
+
+    /// Size the field.
+    pub fn with_size(mut self, w: i32, h: i32) -> Self {
+        self.input = self.input.with_size(w, h);
+        self
+    }
+
+    /// The FLTK field, for a callback or a layout check.
+    pub fn input(&self) -> IntInput {
+        self.input.clone()
+    }
+
+    /// The value the field stands for now, without rewriting it: what a
+    /// commit would write.
+    pub fn value(&self) -> u32 {
+        committed_number(&self.input.value(), &self.range, self.last.get())
+    }
+
+    /// The value a live preview shows now (see [`preview_number`]).
+    pub fn preview_value(&self) -> u32 {
+        preview_number(&self.input.value(), &self.range, self.last.get())
+    }
+
+    /// Commit the typed text: the field shows the value it stands for, which
+    /// becomes the one an emptied field returns to.
+    pub fn commit(&mut self) -> u32 {
+        let value = self.value();
+        let shown = value.to_string();
+        if self.input.value() != shown {
+            self.input.set_value(&shown);
+        }
+        self.last.set(value);
+        value
+    }
+
+    /// Show `value` (clamped) as the committed value.
+    pub fn set(&mut self, value: u32) {
+        let value = value.clamp(*self.range.start(), *self.range.end());
+        self.input.set_value(&value.to_string());
+        self.last.set(value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{committed_number, preview_number};
+
+    /// T0145: a live preview keeps the last value while the typed text is
+    /// below the range, the prefix of a longer number.
+    #[test]
+    fn ranged_number_preview_keeps_the_last_value_for_a_prefix() {
+        let range = 6..=96;
+        let preview = |text: &str| preview_number(text, &range, 14);
+        assert_eq!(preview("1"), 14, "\"1\" on the way to \"18\"");
+        assert_eq!(preview("0"), 14);
+        assert_eq!(preview("-5"), 14);
+        assert_eq!(preview("18"), 18);
+        assert_eq!(preview("6"), 6);
+        assert_eq!(preview("200"), 96, "above the range: the upper bound");
+        assert_eq!(preview(""), 14);
+        assert_eq!(preview("abc"), 14);
+    }
+
+    /// T0145: what a Font Size field (6–96) commits for a typed text.
+    #[test]
+    fn ranged_number_commits_the_text_clamped_to_the_range() {
+        let range = 6..=96;
+        let commit = |text: &str| committed_number(text, &range, 14);
+        assert_eq!(commit("18"), 18);
+        assert_eq!(commit(" 18 "), 18);
+        assert_eq!(commit("6"), 6);
+        assert_eq!(commit("96"), 96);
+        assert_eq!(commit("1"), 6, "below the range: the lower bound");
+        assert_eq!(commit("0"), 6);
+        assert_eq!(commit("-5"), 6);
+        assert_eq!(commit("200"), 96, "above the range: the upper bound");
+        assert_eq!(commit("99999999999999999999999"), 96, "too long to parse");
+        assert_eq!(commit(""), 14, "empty: the previous value");
+        assert_eq!(commit("abc"), 14, "unreadable: the previous value");
+        assert_eq!(commit("-"), 14);
+        assert_eq!(
+            committed_number("", &range, 200),
+            96,
+            "the previous value is clamped too"
+        );
+    }
+
     /// T0105: dialogs build their themed widgets only through this module,
     /// so none can forget a themed property again. Outside it, the dialog
     /// sources (and the themed file chooser) must not construct these

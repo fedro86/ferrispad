@@ -1138,14 +1138,31 @@ impl AppState {
             self.apply_theme_to_owned_widgets();
         }
         if let Some(new_settings) = result {
-            if let Err(e) = new_settings.save() {
-                show_themed_message(
+            let confirm = |error: &str| {
+                show_themed_choice(
                     theme_bg,
-                    "Settings",
-                    &format!("Failed to save settings: {}", e),
-                );
-                return;
-            }
+                    "Replace settings.json?",
+                    &format!(
+                        "settings.json could not be read ({error}).\n\nSaving replaces \
+                         it with the settings shown here, which started from the \
+                         defaults: your earlier settings in that file are lost."
+                    ),
+                    "Replace file",
+                    "Keep for this session",
+                    "",
+                ) == Some(0)
+            };
+            let new_settings = match new_settings.save_from_dialog(confirm) {
+                Ok(saved) => saved,
+                Err(e) => {
+                    show_themed_message(
+                        theme_bg,
+                        "Settings",
+                        &format!("Failed to save settings: {}", e),
+                    );
+                    return;
+                }
+            };
             let is_dark = new_settings
                 .theme_mode
                 .resolve_dark(detect_system_dark_mode);

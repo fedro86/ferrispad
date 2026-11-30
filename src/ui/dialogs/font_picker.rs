@@ -11,7 +11,7 @@ use fltk::{
     button::{Button, CheckButton},
     enums::{CallbackTrigger, Event, Key},
     frame::Frame,
-    input::{Input, IntInput},
+    input::Input,
     prelude::*,
     text::{TextBuffer, TextDisplay},
     window::Window,
@@ -20,6 +20,7 @@ use fltk::{
 use crate::app::domain::settings;
 use crate::app::services::font_catalog::{self, FontEntry};
 
+use super::widgets::RangedIntInput;
 use super::{DialogTheme, label_width};
 
 const PREVIEW_SAMPLE: &str =
@@ -38,7 +39,7 @@ pub struct FontPickerUi {
     pub search_input: Input,
     pub monospace_toggle: CheckButton,
     pub browser: HoldBrowser,
-    pub size_input: IntInput,
+    pub size_input: RangedIntInput,
     pub preview: TextDisplay,
     pub ok_btn: Button,
     pub cancel_btn: Button,
@@ -101,11 +102,11 @@ pub fn build_font_picker(
         .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
     size_label.set_label_color(theme.text);
 
-    let mut size_input = theme
-        .int_input()
+    // The range applies on commit, never while typing (T0145).
+    let size_input = theme
+        .ranged_int_input(settings::FONT_SIZE_RANGE, current_size)
         .with_pos(right_x + 60, list_y)
         .with_size(70, 25);
-    size_input.set_value(&current_size.to_string());
 
     let mut size_hint = Frame::default()
         .with_pos(right_x + 135, list_y)
@@ -131,7 +132,7 @@ pub fn build_font_picker(
         .with_size(right_w, preview_h);
     preview.set_buffer(preview_buffer);
     preview.set_text_font(settings::resolve_font(current_name));
-    preview.set_text_size(current_size as i32);
+    preview.set_text_size(size_input.value() as i32);
 
     // Bottom button row
     let btn_y = DH - 45;
@@ -187,7 +188,7 @@ pub fn show_font_picker(
         search_input,
         monospace_toggle,
         mut browser,
-        mut size_input,
+        size_input,
         preview,
         mut ok_btn,
         mut cancel_btn,
@@ -325,26 +326,23 @@ pub fn show_font_picker(
         });
     }
 
-    // Size change → update preview
+    // Size typed → update the preview with the value the field stands for,
+    // without rewriting the field (T0145)
     {
         let entries = entries.clone();
         let visible_indices = visible_indices.clone();
         let preview = preview.clone();
         let browser = browser.clone();
-        size_input.set_trigger(CallbackTrigger::Changed);
-        size_input.clone().set_callback(move |s| {
-            if let Ok(v) = s.value().parse::<i32>() {
-                let clamped = v.clamp(6, 96);
-                if clamped != v {
-                    s.set_value(&clamped.to_string());
-                }
-            }
+        let size_field = size_input.clone();
+        let mut input = size_input.input();
+        input.set_trigger(CallbackTrigger::Changed);
+        input.set_callback(move |_| {
             update_preview(
                 &mut preview.clone(),
                 &browser,
                 &visible_indices,
                 &entries,
-                s,
+                &size_field,
             );
         });
     }
@@ -356,7 +354,7 @@ pub fn show_font_picker(
         let browser = browser.clone();
         let visible_indices = visible_indices.clone();
         let entries = entries.clone();
-        let size_input = size_input.clone();
+        let mut size_input = size_input.clone();
         ok_btn.set_callback(move |_| {
             let row = browser.value();
             if row < 1 {
@@ -367,7 +365,7 @@ pub fn show_font_picker(
                 return;
             };
             let entry: &FontEntry = &entries[entry_idx];
-            let size = size_input.value().parse::<i32>().unwrap_or(16).clamp(6, 96) as u32;
+            let size = size_input.commit();
             // Pick the canonical name to persist:
             //   - Built-in monospace (Courier) keeps its bare name
             //   - Custom fonts use their fltk_name (preserves leading-space marker
@@ -448,7 +446,7 @@ fn update_preview(
     browser: &HoldBrowser,
     visible_indices: &Rc<RefCell<Vec<usize>>>,
     entries: &[FontEntry],
-    size_input: &IntInput,
+    size_input: &RangedIntInput,
 ) {
     let row = browser.value();
     if row < 1 {
@@ -460,7 +458,7 @@ fn update_preview(
     };
     let entry = &entries[entry_idx];
     let font = settings::resolve_font(&entry.fltk_name);
-    let size = size_input.value().parse::<i32>().unwrap_or(16).clamp(6, 96);
+    let size = size_input.preview_value() as i32;
     preview.set_text_font(font);
     preview.set_text_size(size);
     preview.redraw();

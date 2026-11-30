@@ -1,7 +1,8 @@
 use fltk::{
-    enums::{CallbackTrigger, FrameType},
+    enums::FrameType,
     frame::Frame,
     group::{Group, Scroll, ScrollType},
+    input::IntInput,
     menu::Choice,
     prelude::*,
     window::Window,
@@ -9,7 +10,7 @@ use fltk::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::app::domain::settings::default_syntax_theme;
+use crate::app::domain::settings::{FONT_SIZE_RANGE, FileState, default_syntax_theme};
 use crate::app::{AppSettings, SessionRestore, SyntaxTheme, ThemeMode, ThemeRef, UpdateChannel};
 
 use super::DialogTheme;
@@ -28,6 +29,11 @@ const LEFT_COL: i32 = 15;
 const LABEL_HEIGHT: i32 = 20;
 const ITEM_HEIGHT: i32 = 22;
 const SECTION_GAP: i32 = 15;
+/// The notice above the columns when settings.json could not be read.
+const NOTICE_HEIGHT: i32 = 24;
+/// Its text (T0144).
+pub const UNREADABLE_NOTICE: &str =
+    "settings.json could not be read: these settings start from the defaults.";
 
 /// What the Settings dialog asks of its caller while it is open. The dialog
 /// is modal, so the caller acts from inside the dialog loop.
@@ -65,6 +71,7 @@ pub fn show_settings_dialog(
         dark_choices,
         text_rgb: (tr, tg, tb),
         mut scroll,
+        font_size_input: _,
     } = build_settings_dialog(current_settings, theme_bg, custom_themes);
     dialog.show();
     DialogTheme::from_theme_bg(theme_bg).apply_titlebar(&dialog);
@@ -120,6 +127,8 @@ pub struct SettingsUi {
     text_rgb: (u8, u8, u8),
     /// The scrolling content area (everything above Save/Cancel).
     scroll: Scroll,
+    /// The Font Size field (a seam for the typing test, T0145).
+    pub font_size_input: IntInput,
 }
 
 /// Widths measured from the labels with the installed fonts (T0083):
@@ -247,8 +256,23 @@ pub fn build_settings_dialog(
     vpack.set_color(theme.bg);
     theme.style_scroll(&mut vpack);
 
+    // settings.json could not be read (T0144): say so above both columns,
+    // since what the dialog shows started from the defaults.
+    let top = if matches!(current_settings.file_state, FileState::Unreadable(_)) {
+        let mut notice = Frame::default()
+            .with_pos(LEFT_COL, 12)
+            .with_size(m.right_x + m.right_w - LEFT_COL, NOTICE_HEIGHT)
+            .with_label(UNREADABLE_NOTICE)
+            .with_align(fltk::enums::Align::Left | fltk::enums::Align::Inside);
+        notice.set_label_size(13);
+        notice.set_label_color(theme.error_color());
+        15 + NOTICE_HEIGHT
+    } else {
+        15
+    };
+
     // ============ LEFT COLUMN - Appearance ============
-    let mut y = 15;
+    let mut y = top;
 
     // Theme section
     let mut theme_label = Frame::default()
@@ -398,23 +422,12 @@ pub fn build_settings_dialog(
     size_label.set_label_color(theme.text);
     y += LABEL_HEIGHT + 5;
 
+    // The range applies on commit, never while typing (T0145).
     let mut size_input = theme
-        .int_input()
+        .ranged_int_input(FONT_SIZE_RANGE, current_settings.font_size)
         .with_pos(LEFT_COL + 10, y)
         .with_size(70, ITEM_HEIGHT);
-    size_input.set_value(&current_settings.font_size.to_string());
-    size_input.set_trigger(CallbackTrigger::Changed);
-    {
-        let mut s = size_input.clone();
-        size_input.set_callback(move |_| {
-            if let Ok(v) = s.value().parse::<i32>() {
-                let clamped = v.clamp(6, 96);
-                if clamped != v {
-                    s.set_value(&clamped.to_string());
-                }
-            }
-        });
-    }
+    let size_input_seam = size_input.input();
 
     let mut size_hint = Frame::default()
         .with_pos(LEFT_COL + 90, y)
@@ -432,7 +445,7 @@ pub fn build_settings_dialog(
         let theme_bg_for_picker = theme_bg;
         change_font_btn.set_callback(move |_| {
             let current_name = font_value.value();
-            let current_size = size_input.value().parse::<u32>().unwrap_or(16);
+            let current_size = size_input.value();
             if let Some((name, size)) = super::font_picker::show_font_picker(
                 &dialog_for_picker,
                 &current_name,
@@ -440,7 +453,7 @@ pub fn build_settings_dialog(
                 theme_bg_for_picker,
             ) {
                 font_value.set_value(&name);
-                size_input.set_value(&size.to_string());
+                size_input.set(size);
             }
         });
     }
@@ -492,7 +505,7 @@ pub fn build_settings_dialog(
     let left_bottom = y + ITEM_HEIGHT;
 
     // ============ RIGHT COLUMN - Behavior ============
-    let mut y = 15;
+    let mut y = top;
 
     // View options section
     let mut view_label = Frame::default()
@@ -769,7 +782,7 @@ pub fn build_settings_dialog(
                     v
                 }
             },
-            font_size: size_input.value().parse::<u32>().unwrap_or(16).clamp(6, 96),
+            font_size: size_input.commit(),
             line_numbers_enabled: check_line_numbers.value(),
             word_wrap_enabled: check_word_wrap.value(),
             highlighting_enabled: check_highlighting.value(),
@@ -821,6 +834,9 @@ pub fn build_settings_dialog(
             window: current.window,
             highlight_current_line: check_current_line.value(),
             open_in_running_window: check_running_window.value(),
+            // How this run read settings.json: the Save decides from it
+            // whether to ask before writing (T0144).
+            file_state: current.file_state.clone(),
         };
 
         *result_save.borrow_mut() = Some(new_settings);
@@ -859,6 +875,7 @@ pub fn build_settings_dialog(
         dark_choices,
         text_rgb: (tr, tg, tb),
         scroll: vpack,
+        font_size_input: size_input_seam,
     }
 }
 

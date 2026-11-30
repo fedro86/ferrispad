@@ -137,6 +137,13 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+      # A clean Windows has no Visual C++ runtime (T0148): the executable
+      # must not import it. After the upload, so a failing build can still
+      # be looked at.
+      - name: No Visual C++ runtime import
+        shell: pwsh
+        run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe
+
       # The single-instance pipe (T0136) on a real Windows: its current-user
       # DACL, FILE_FLAG_FIRST_PIPE_INSTANCE and the server-user check, which
       # Linux cannot run. `--lib` leaves out tests/ and the doctests; the
