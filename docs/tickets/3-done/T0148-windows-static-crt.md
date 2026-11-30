@@ -1,7 +1,7 @@
 ---
 id: T0148
 title: The Windows build starts on a clean Windows, with no Visual C++ runtime installed
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: major
 area: build
@@ -170,3 +170,23 @@ worktree):
 - Origin: the winvm VM's first run of the T0141 GUI work, 2026-11-30.
 - #276 (T0136, Windows single instance) is verified on a build that
   contains this fix. Its branch merges master after this lands.
+
+## Review
+
+ferrispad-90 approved at 2c160db and confirmed 5acc633:
+- the import list of the CI exe holds no C or C++ runtime DLL;
+- no C object links with `/MD`: no LNK warning, and no CRT import;
+- the fltk-sys `static-msvcrt` claim, checked against fltk-sys 1.5.24's
+  build script;
+- the guard fails closed, and in `release.yml` it runs before any
+  artifact is made.
+
+Follow-ups opened elsewhere: T0149 (the Windows-only compiler warnings,
+and `-D warnings` on the Windows job). The CHANGELOG entry moves from
+`[Unreleased]` into the 0.9.11 section at release prep.
+
+## User verification
+
+The user verified on 2026-11-30 ("ok 298"), on this page's evidence:
+master's exe exits with 0xC0000135 on winvm's clean Windows 11 25H2, and
+this branch's exe starts there and shows the start page.
