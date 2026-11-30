@@ -738,7 +738,8 @@ Set-ItemProperty -Path \$k -Name DelegationConsole -Value '$console'
 Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/null
 }
 
-# close REGEX: ask the first visible window whose title matches to close
+# close REGEX: ask the first visible window whose title matches (a .NET
+# regex, matched with a 2 s timeout; an invalid one is reported) to close
 # (WM_CLOSE, what its close button does), from inside the desktop session:
 # over SSH the session's window titles cannot be seen, so `taskkill /fi
 # "windowtitle eq …"` finds nothing. Prints the title it closed; fails
@@ -755,11 +756,17 @@ public static class WinvmClose {
   [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport(\"user32.dll\")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static string First(string pattern) {
-    var re = new Regex(pattern); string done = null;
+    Regex re;
+    try { re = new Regex(pattern, RegexOptions.None, TimeSpan.FromSeconds(2)); }
+    catch (ArgumentException e) { return \"ERROR invalid regex: \" + e.Message; }
+    string done = null;
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h)) return true;
       var s = new StringBuilder(512);
-      if (GetWindowText(h, s, 512) > 0 && re.IsMatch(s.ToString())) {
+      bool hit;
+      try { hit = GetWindowText(h, s, 512) > 0 && re.IsMatch(s.ToString()); }
+      catch (RegexMatchTimeoutException) { done = \"ERROR regex timed out\"; return false; }
+      if (hit) {
         PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); done = s.ToString(); return false;
       }
       return true;
@@ -768,13 +775,14 @@ public static class WinvmClose {
   }
 }
 '@
-[WinvmClose]::First((Get-Content -Raw -Encoding UTF8 $(ps_quote "$pattern")) -replace '[\r\n]+$', '') | Set-Content -Encoding UTF8 $(ps_quote "$result")"
+[WinvmClose]::First(((Get-Content -Raw -Encoding UTF8 $(ps_quote "$pattern")) -replace '[\r\n]+$', '')) | Set-Content -Encoding UTF8 $(ps_quote "$result")"
   run_ps "Set-Content -Encoding UTF8 -Path $(ps_quote "$closer") -Value $(ps_quote "$script")
 Set-Content -Encoding UTF8 -Path $(ps_quote "$pattern") -Value $(ps_quote "$1")
 Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$result")" >/dev/null
   in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $closer" 1 >/dev/null
   out=$(cmd_run "type $result" 2>/dev/null | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')
   [[ -n $out ]] || { log "close: no visible window matches /$1/"; return 1; }
+  [[ $out != ERROR* ]] || { log "close: ${out#ERROR }: /$1/"; return 1; }
   echo "closed: $out"
 }
 
