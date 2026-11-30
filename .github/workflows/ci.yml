@@ -114,7 +114,13 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # The same build release.yml runs; --locked also fails on Cargo.lock drift.
+      # Clippy with -D warnings, as on Linux and macOS (T0149): code behind
+      # cfg(windows) or cfg(not(unix)) is only compiled here, so a warning in
+      # it is only seen here. --locked also fails on Cargo.lock drift.
+      - name: cargo clippy (-D warnings)
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      # The same build release.yml runs.
       - name: cargo build --release
         run: cargo build --release --locked
 
