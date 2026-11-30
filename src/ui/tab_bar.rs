@@ -1265,27 +1265,46 @@ fn truncate_to_fit(m: &TabBarMetrics, text: &str, max_width: i32, measure: Measu
 
 // --- Drawing ---
 
+/// Run `draw` with drawing clipped to the box `x, y, w, h` (T0153).
+///
+/// A rounded shape is crisp rectangles for its straight parts and quarter
+/// pies for its corners. On Windows FLTK fills a pie through GDI+,
+/// anti-aliased, on a box one pixel wider and taller than the one it is
+/// given (`Fl_Scalable_Graphics_Driver::pie`), so each corner reached half
+/// a pixel past the straight edges and left pale dots outside them. The
+/// clip keeps every pixel of the shape inside its box, on every platform.
+/// With Cairo (Linux) the pies already fit the box, so nothing changes there.
+fn clipped_to(x: i32, y: i32, w: i32, h: i32, draw: impl FnOnce()) {
+    draw::push_clip(x, y, w, h);
+    draw();
+    draw::pop_clip();
+}
+
 fn draw_rounded_top_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color) {
-    draw::set_draw_color(color);
-    draw::draw_rectf(x, y + r, w, h - r);
-    draw::draw_rectf(x + r, y, w - 2 * r, r);
-    draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
-    draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
+    clipped_to(x, y, w, h, || {
+        draw::set_draw_color(color);
+        draw::draw_rectf(x, y + r, w, h - r);
+        draw::draw_rectf(x + r, y, w - 2 * r, r);
+        draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
+        draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
+    });
 }
 
 fn draw_rounded_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color) {
-    draw::set_draw_color(color);
-    // Center body
-    draw::draw_rectf(x + r, y, w - 2 * r, h);
-    // Left strip
-    draw::draw_rectf(x, y + r, r, h - 2 * r);
-    // Right strip
-    draw::draw_rectf(x + w - r, y + r, r, h - 2 * r);
-    // Four corners
-    draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
-    draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
-    draw::draw_pie(x, y + h - 2 * r, 2 * r, 2 * r, 180.0, 270.0);
-    draw::draw_pie(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 270.0, 360.0);
+    clipped_to(x, y, w, h, || {
+        draw::set_draw_color(color);
+        // Center body
+        draw::draw_rectf(x + r, y, w - 2 * r, h);
+        // Left strip
+        draw::draw_rectf(x, y + r, r, h - 2 * r);
+        // Right strip
+        draw::draw_rectf(x + w - r, y + r, r, h - 2 * r);
+        // Four corners
+        draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
+        draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
+        draw::draw_pie(x, y + h - 2 * r, 2 * r, 2 * r, 180.0, 270.0);
+        draw::draw_pie(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 270.0, 360.0);
+    });
 }
 
 fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
