@@ -49,6 +49,10 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::min_window_editor_size_fits_the_bars,
     ),
     (
+        "min_window_fits_the_menu_bar",
+        main_window::min_window_fits_the_menu_bar,
+    ),
+    (
         "tabs_off_dirty_file_new_keeps_the_text",
         file::tabs_off_dirty_file_new_keeps_the_text,
     ),
