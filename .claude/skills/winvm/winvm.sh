@@ -16,6 +16,7 @@
 #   winvm.sh launch <exe> [args…] | explorer-open <path>
 #   winvm.sh shot <out.png> | windows | wait-window <regex> [seconds]
 #   winvm.sh focus <regex> [seconds] | foreground   # give / show the keyboard
+#   winvm.sh console-host terminal|conhost           # where cmd windows open
 #   winvm.sh key <combo>… | type <text> | click|dclick|rclick|move X Y
 #   winvm.sh scenario <scenario.sh> <outdir> [--app <local exe>]
 #   winvm.sh montage <before> <after> <outdir> [labels] | fetch-build <ref> <outdir>
@@ -692,22 +693,73 @@ cmd_wait_window() {
   return 1
 }
 
+# console-host terminal|conhost: which host a console program (cmd,
+# PowerShell) opens in for the test user, so a scenario does not depend on
+# Windows' "Let Windows decide" default: Windows Terminal, or the classic
+# console. It sets HKCU\Console\%%Startup (through PowerShell: cmd would
+# read the %% as a variable).
+cmd_console_host() {
+  [[ $# -eq 1 ]] || die "console-host terminal|conhost"
+  local console terminal
+  case $1 in
+    terminal) console='{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'; terminal='{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}' ;;
+    conhost) console='{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'; terminal=$console ;;
+    *) die "console-host terminal|conhost" ;;
+  esac
+  run_ps "\$ErrorActionPreference = 'Stop'
+\$k = 'HKCU:\\Console\\%%Startup'
+New-Item -Path \$k -Force | Out-Null
+Set-ItemProperty -Path \$k -Name DelegationConsole -Value '$console'
+Set-ItemProperty -Path \$k -Name DelegationTerminal -Value '$terminal'" >/dev/null
+}
+
 # focus REGEX [SECONDS]: give the keyboard to the first visible window
 # whose title matches, by clicking its title bar (QMP input is real
 # input, so Windows lets it take the foreground; a program started by
 # `launch` does not get it by itself, and keys typed before would go
-# elsewhere).
+# elsewhere). The click lands on a part of the title bar that no window
+# above it covers (`windows` lists them top first), away from the caption
+# buttons; with none uncovered, it fails rather than click another window.
 cmd_focus() {
   [[ $# -ge 1 && $# -le 2 ]] || die "focus <title regex> [seconds]"
-  local line state rect l t r b
-  line=$(cmd_wait_window "$@") || return 1
-  state=${line%%$'\t'*}
-  [[ $state == win ]] || die "focus: the window is minimized: $line"
-  rect=${line##*$'\t'}
-  IFS=, read -r l t r b <<< "$rect"
-  [[ $l =~ ^-?[0-9]+$ && $t =~ ^-?[0-9]+$ && $r =~ ^-?[0-9]+$ ]] || die "focus: no rectangle in: $line"
-  # The middle of the title bar; a maximized window starts at -8.
-  click_at $(( (l + r) / 2 )) $(( (t < 0 ? 0 : t) + 15 )) left 1
+  local re=$1 limit=${2:-30} start=$SECONDS line title state rect l t r b x y
+  local -a above=()
+  while (( SECONDS - start < limit )); do
+    above=()
+    while IFS= read -r line; do
+      state=${line%%$'\t'*}; rect=${line##*$'\t'}
+      title=${line#*$'\t'}; title=${title%$'\t'*}
+      if [[ $title =~ $re ]]; then
+        [[ $state == win ]] || die "focus: the window is minimized: $line"
+        IFS=, read -r l t r b <<< "$rect"
+        [[ $l =~ ^-?[0-9]+$ && $t =~ ^-?[0-9]+$ && $r =~ ^-?[0-9]+$ ]] || die "focus: no rectangle in: $line"
+        (( t < 0 )) && t=0   # a maximized window starts at -8
+        y=$(( t + 15 ))
+        for (( x = r - 160; x >= l + 20; x -= 30 )); do
+          title_point_free "$x" "$y" "${above[@]}" || continue
+          click_at "$x" "$y" left 1
+          return 0
+        done
+        die "focus: the title bar of /$re/ is covered by other windows: $line"
+      fi
+      [[ $state == win ]] && above+=("$rect")
+    done < <(cmd_windows)
+    sleep 1
+  done
+  log "no window matches /$re/ after $limit s; visible:"
+  cmd_windows >&2
+  return 1
+}
+
+# title_point_free X Y RECT…: X,Y lies in none of the rectangles.
+title_point_free() {
+  local x=$1 y=$2 rect l t r b
+  shift 2
+  for rect in "$@"; do
+    IFS=, read -r l t r b <<< "$rect"
+    (( x >= l && x < r && y >= t && y < b )) && return 1
+  done
+  return 0
 }
 
 # scenario SCRIPT OUTDIR [--app LOCAL.exe]: up, run SCRIPT's scenario()
@@ -755,6 +807,7 @@ cmd_scenario() {
     wait_window() { cmd_wait_window "$@"; }
     focus() { cmd_focus "$@"; }
     foreground() { cmd_foreground; }
+    console_host() { cmd_console_host "$@"; }
     windows() { cmd_windows; }
     run() { cmd_run "$@"; }
     put() { cmd_put "$@"; }
@@ -1331,6 +1384,13 @@ cmd_selftest() {
   [[ $out == *upsignal* ]] && ok "clean: an up stopped by TERM stops its group and removes the run" || bad "clean: a TERM on up leaves the run"
   [[ $out == *scensignal* ]] && ok "clean: a scenario stopped by TERM ends with down" || bad "clean: a TERM on a scenario leaves the run"
 
+  # focus never clicks a window that covers the target's title bar.
+  # (The 2026-11-30 case: cmd's title bar at y=171 under FerrisPad's
+  # window 92,69,748,588; x=652 is covered, x=800 is not.)
+  if ! title_point_free 652 171 92,69,748,588 && title_point_free 800 171 92,69,748,588; then
+    ok "focus: a title-bar point under another window is skipped"
+  else bad "focus: a covered title-bar point counts as free"; fi
+
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"
 }
@@ -1339,7 +1399,7 @@ cmd_selftest() {
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
@@ -1365,6 +1425,7 @@ main() {
     wait-window) ensure_tools "$cmd" "$@"; cmd_wait_window "$@" ;;
     focus) ensure_tools "$cmd" "$@"; cmd_focus "$@" ;;
     foreground) ensure_tools "$cmd" "$@"; cmd_foreground ;;
+    console-host) ensure_tools "$cmd" "$@"; cmd_console_host "$@" ;;
     scenario) ensure_tools "$cmd" "$@"; cmd_scenario "$@" ;;
     montage) cmd_montage "$@" ;;
     fetch-build) cmd_fetch_build "$@" ;;

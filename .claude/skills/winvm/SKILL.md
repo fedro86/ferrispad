@@ -60,6 +60,8 @@ $W explorer-open 'C:\t\a.txt'                     # what a double-click in Explo
 $W windows                                         # visible windows: "win<TAB>title<TAB>L,T,R,B" ("min…" if minimized)
 $W wait-window 'Notepad' 30                        # until a title matches (bash ERE), or fail
 $W focus 'Notepad' 30                              # click its title bar: keys go there
+$W foreground                                      # who has the keyboard (active, focus)
+$W console-host terminal|conhost                   # where cmd windows open
 $W key ctrl+s   |   $W key super+m Return          # key combos, xdotool names
 $W type 'hello world'                              # ASCII text, US layout
 $W click 640 400 | dclick X Y | rclick X Y | move X Y   # screen pixels
@@ -76,7 +78,19 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   foreground from a program started by a task, so keys typed right after
   `launch` go elsewhere. **`focus REGEX`** waits for the window and clicks
   the middle of its title bar: QMP input is real input, so the click
-  brings it forward and keys reach it. Use it before `type`/`key`.
+  brings it forward and keys reach it. Use it before `type`/`key`. It
+  clicks a part of the title bar that no window above covers (a click on
+  a covering window once sent cmd's keys into FerrisPad).
+- **`foreground`** prints the foreground window and, from
+  `GetGUIThreadInfo` on its thread, the active window and the one with
+  the keyboard focus. A window can be the foreground one yet have no
+  active or focus window (raised but not activated): keys typed then are
+  lost. That told T0136's raise gap apart from a scenario artifact.
+- **`console-host terminal|conhost`** pins where a console program opens
+  for the test user (`HKCU\Console\%%Startup`): Windows Terminal, Windows
+  11's default, or the classic console. "Let Windows decide" changed
+  between runs on the same base, and the two behave differently for
+  foreground rules (the terminal is its own process).
 - **`windows`** reads the window list inside the session through a task
   run by `conhost --headless`, so it opens no window and takes no focus.
   Each line ends with the window's rectangle in screen pixels, the same

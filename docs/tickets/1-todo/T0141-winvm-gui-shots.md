@@ -181,6 +181,39 @@ T0148): master 24d7136 against ticket/T0136 cea0e5c, both exit 0.
 
 The montages are labelled "local gnu build".
 
+### The keyboard after a forwarded open (#276)
+
+ferrispad-03 saw an inactive-looking title bar on FerrisPad after c.txt
+was typed into cmd. `foreground` now reports the active and focus windows
+(`GetGUIThreadInfo`), and the scenario's step 5 types a command that
+writes a file if cmd gets it, or lands in c.txt if FerrisPad does.
+
+- On ticket/T0136 cea0e5c with cmd in **Windows Terminal**, after the
+  forward FerrisPad's window was the foreground window but its thread had
+  `active=(none) focus=(none)`: raised, never activated. The keys went
+  nowhere. With **conhost**, active and focus were FerrisPad's and the
+  keys landed in c.txt. On master each open is a new process, activated.
+- Handed to T0136 (ferrispad-39). Its fix (8da19c9, then 57cf480 with a
+  hung-window skip and a detach guard) activates the window, or else
+  flashes its taskbar button; checked in this VM with both hosts, and a
+  forward to a minimized window from cmd (results in the PR page).
+- `console-host` pins the host per scenario (`CONSOLE_HOST`), since
+  "Let Windows decide" opened cmd in conhost in some runs and in Windows
+  Terminal in others, on the same base.
+- `focus` once clicked the middle of cmd's title bar where FerrisPad's
+  window covered it, so cmd's keys went into FerrisPad. It now clicks a
+  part of the title bar that no window above covers.
+
+### Scenario limits
+
+- `explorer_open` starts `explorer.exe <path>` from a scheduled task, not
+  from a real double-click. On master, after b.txt from Explorer, the new
+  window was not activated (the foreground stayed Program Manager); with
+  T0136 the forwarded open was. Probably the task launch, not FerrisPad:
+  not chased.
+- The "Select an app" choice is made by coordinates (first "Suggested
+  apps" row, "Always") on the 1280x800 screen, after a 15 s wait.
+
 ### Checks
 
 `--selftest`: all lines ok, including the GUI commands' QMP JSON (on a

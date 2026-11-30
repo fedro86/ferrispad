@@ -8,6 +8,9 @@
 #   $W scenario docs/pr/scenarios/windows/single-instance.sh <outdir> \
 #       --app /tmp/fp-after/<artifact>/FerrisPad.exe
 #
+# CONSOLE_HOST=conhost runs cmd in the classic console instead of Windows
+# Terminal (the default here, as on Windows 11).
+#
 # The steps follow #276's recipe: FerrisPad becomes the handler of .txt
 # files for the test user; a.txt is opened from Explorer, the window is
 # minimized; b.txt is opened from Explorer, then c.txt is typed into cmd.
@@ -17,6 +20,12 @@
 # it, every open is a window of its own.
 
 scenario() {
+  # Where cmd opens: Windows Terminal (Windows 11's default) or the classic
+  # console. Pinned, so a run does not depend on "Let Windows decide":
+  # CONSOLE_HOST=conhost winvm.sh scenario … for the classic one.
+  echo "== console host: ${CONSOLE_HOST:-terminal}"
+  console_host "${CONSOLE_HOST:-terminal}"
+
   # Three files, and FerrisPad offered as a handler of .txt files for this
   # user. Windows 11 protects the default app (UserChoice, with a hash,
   # guarded by the UCPD driver): only the user's own choice in the "Select
@@ -72,8 +81,12 @@ scenario() {
 
   echo "== keys typed now: where do they go?"
   # No click and no focus: the keys go to whichever window has the
-  # keyboard, FerrisPad's c.txt or the cmd prompt.
-  type_text 'typed after c.txt'
-  sleep 1
+  # keyboard. In FerrisPad they become a line of c.txt; in cmd they run
+  # and write a file; if nothing is activated, they are lost.
+  type_text 'echo cmdgot> C:\t\cmdgot.txt'
+  key Return
+  sleep 2
+  run 'if exist C:\t\cmdgot.txt (echo keys: cmd got them) else (echo keys: cmd did not get them)'
+  foreground
   shot 5-keys-after-c
 }
