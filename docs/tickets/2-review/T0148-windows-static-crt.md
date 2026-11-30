@@ -1,7 +1,7 @@
 ---
 id: T0148
 title: The Windows build starts on a clean Windows, with no Visual C++ runtime installed
-status: todo            # todo | review | done
+status: review          # todo | review | done
 created: 2026-11-30
 severity: major
 area: build
@@ -93,9 +93,65 @@ $W down
 - [ ] CHANGELOG (0.9.11, Fixed): the Windows build no longer needs the
       Visual C++ runtime installed.
 
+## What was done
+
+- `.cargo/config.toml` (new): `+crt-static` for `x86_64-pc-windows-msvc`.
+  It applies to `ci.yml`, `release.yml` and local builds.
+- `Cargo.toml`: fltk's `static-msvcrt` feature, on MSVC only
+  (`cfg(all(windows, target_env = "msvc"))`). fltk-sys builds cfltk and
+  FLTK with `CFLTK_MSVC_CRT_STATIC` when its build script sees
+  `crt-static`, but cargo passes `rustflags` to build scripts only
+  without an explicit `--target`; the feature makes it certain. Lua
+  (mlua's `lua-src`) and Oniguruma (`onig_sys`) build through `cc`,
+  which reads the target feature itself. `Cargo.lock` is unchanged.
+- `scripts/check-windows-imports.ps1` (new): finds `dumpbin` with
+  `vswhere`, lists the executable's imports, and fails on
+  `VCRUNTIME140*`, `MSVCP140*` and `api-ms-win-crt-*`. It runs after the
+  build in `ci.yml`'s `build (windows x64)` and in `release.yml`'s
+  `build-windows`.
+- `ci.yml`'s Windows job also uploads the exe as
+  `FerrisPad-windows-x64-<short sha>` (3 days), the same steps as T0136
+  (#276), so the build can be tried on winvm. When #276 merges master,
+  those steps meet: keep one copy.
+- `CHANGELOG.md`: an `[Unreleased]` section, Fixed.
+
+### Red, then green (CI)
+
+- **Red**, the guard alone on master's code (df00a05), run
+  [46369732852](https://github.com/fedro86/ferrispad/actions/runs/46369732852/job/141683535420):
+  `##[error]target/release/FerrisPad.exe needs the Visual C++ runtime,
+  absent on a clean Windows: VCRUNTIME140.dll,
+  api-ms-win-crt-math-l1-1-0.dll, …` (13 DLLs: `VCRUNTIME140.dll` and 12
+  `api-ms-win-crt-*`).
+- **Green**, with the fix (7f5f9c8), run
+  [46370116176](https://github.com/fedro86/ferrispad/actions/runs/46370116176/job/141684759293):
+  17 imports, all Windows system DLLs (`kernel32`, `user32`, `gdi32`,
+  `gdiplus`, `comctl32`, `ws2_32`, `bcrypt`, `ntdll`, …), and "No Visual
+  C++ runtime import.". Every other check is green on the same head.
+- **Linker warnings:** none in the log. rustc does not print the linker's
+  output when the link succeeds, so the log alone proves little; the
+  import list does: an object built with `/MD` references the CRT through
+  `__imp_` symbols, which would bring back `VCRUNTIME140.dll` or the
+  `api-ms-win-crt-*` imports (or fail the link with LNK2038).
+
+### Size
+
+| `FerrisPad.exe` (CI, release) | bytes |
+|---|---|
+| before (df00a05) | 11,714,048 |
+| after (7f5f9c8) | 12,082,176 |
+| difference | +368,128 (+3.1%) |
+
+### Still to verify
+
+- winvm's clean base (ferrispad-03): `--version` exits 0 and the GUI
+  starts, with the CI artifact `FerrisPad-windows-x64-7f5f9c8` (or the
+  PR head's).
+
 ## Affected files
 
-- `.cargo/config.toml` (new).
+- `.cargo/config.toml` (new), `Cargo.toml`.
+- `scripts/check-windows-imports.ps1` (new).
 - `.github/workflows/ci.yml`, `.github/workflows/release.yml` (the guard).
 - `CHANGELOG.md`.
 
