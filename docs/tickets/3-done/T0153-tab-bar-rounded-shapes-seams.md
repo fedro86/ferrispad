@@ -1,7 +1,7 @@
 ---
 id: T0153
 title: The tab bar's rounded shapes have no pale bumps where a corner meets a straight edge
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: minor
 area: ui
@@ -215,3 +215,14 @@ their box, as Cairo's do, so the clip should change nothing there.
   radius `w/2`, the same pixels as its `rectf` (`x - 0.5`, width `w`), and it
   does not go through `Fl_Scalable_Graphics_Driver::pie`. So nothing should
   stick out there, and the clip should change nothing.
+
+## Review
+
+ferrispad-90 approved ed0543b, agreeing with the clip: in FLTK's source the
+clip box gives exactly the rectangles' pixels on GDI (fractional scales
+included), Quartz and Cairo, so only the pies' overhang is cut. Its one text
+fix (the size-20 difference is the editor's cursor line) is 3a6e213.
+
+## User verification
+
+The user verified it on 2026-11-30 ("ok 309").
