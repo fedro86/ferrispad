@@ -144,8 +144,19 @@ current user can reach.
   It fails toward not forwarding: only `ERROR_INVALID_HANDLE` ("the
   parent has no console") lets a launch forward; "already attached", a
   parent that has exited, or any other error keep a window of its own.
-  `is_terminal` is kept as well. Git Bash (mintty) depends on whether the
-  shell or git has a hidden console: the recipe checks it (step 9).
+  `is_terminal` is kept as well.
+  **Measured** (ferrispad-3b's console probe in the winvm VM, a
+  GUI-subsystem exe on the clean base with Git for Windows; log
+  `T0141.saved/conprobe/conprobe-run1/run.log`): `AttachConsole` succeeds,
+  with a console window, from cmd in Windows Terminal and in conhost,
+  PowerShell in both, Git Bash (mintty: `bash.exe` has a hidden console),
+  and git's `core.editor` launch from all three hosts (parent `sh.exe` ←
+  `git.exe`). It fails with `ERROR_INVALID_HANDLE` from an Explorer
+  double-click and a desktop shortcut. The standard handles could not
+  have told: null from cmd and PowerShell, msys pty pipes from Git Bash,
+  and from git's editor launch the same as from Explorer. No console
+  window flashed in the shots, and nothing stays attached. The Run dialog
+  (Win+R) was not in the probe: the recipe's step 4 checks it.
 
 ### ferrispad-90's notes (approved at a2b7909)
 
