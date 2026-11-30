@@ -715,7 +715,12 @@ pub mod main_thread_checks {
 
         let (sender, _receiver) = fltk::app::channel::<Message>();
         let rect = ScreenRect::new(0, 0, 1200, 800);
+        // A top-level window, as in the app: an earlier check can leave an
+        // FLTK group current, and the window would then be built inside it
+        // as a subwindow, so the start page would size that outer window.
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
         let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
+        drop(top_level);
         build_menu(
             &mut w.menu,
             &sender,

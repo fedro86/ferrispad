@@ -139,3 +139,18 @@ gates (`scripts/gates.sh`) are green.
 
 Pending the user: the drag on a real desktop with a window manager
 (GNOME), and on the Mac.
+
+## CI fix (the check, not the app)
+
+CI failed the start-page half of `min_window_fits_the_menu_bar` (Linux:
+"the window is 213 px … needs 326 px"; macOS: 267 against 307), and a
+local run passed. Ubuntu's `xvfb-run` opens a 1280×1024 screen, nixpkgs'
+a 640×480 one, and with `-s '-screen 0 1280x1024x8'` it failed locally
+too. The cause: an earlier check leaves an FLTK group current, so the
+check's `build_main_window` became a **subwindow** of the earlier checks'
+windows (its parent chain ended in a 900×600 window). The start page's
+`top_window()` is then that outer window, and the minimum was applied to
+it. In the app the main window is built once, at startup, as a top-level
+window. The check now builds its window inside `TopLevelScope` (T0058's
+guard for dialogs), and passes on both screens. Its failure message also
+reports the window and page width before the minimum is applied.
