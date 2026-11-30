@@ -114,8 +114,10 @@
       <td><code>Cargo.lock</code>'s FerrisPad entry, written by the first build after the bump.</td></tr>
     <tr><td><code class="sha">489864b</code></td>
       <td>Docs only: the ticket to <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">f76eade</code></td>
+      <td>Docs only: this page, first version.</td></tr>
     <tr><td>this commit</td>
-      <td>Docs only: this page.</td></tr>
+      <td>Review fix (ferrispad-90), text only: the running window comes to the front where the desktop allows it (Wayland may only highlight it); the notices' places per package; the gates step runs <code>scripts/gates.sh</code> only.</td></tr>
   </table>
   </div>
   <p>The branch starts at master 716d227. Master gets merged in again when #276 (T0136) lands, with its CHANGELOG line.</p>
@@ -127,6 +129,7 @@
     <div><strong>Before</strong> · No release notes for the work since rc.1; the app said v0.9.11-rc.1.</div>
     <div><strong>After</strong> · A section release.yml can extract, the version everywhere, and a start page that names the new work.</div>
   </div>
+  <p>Two review fixes in the text (ferrispad-90): the running window comes to the front "where the desktop allows it (on Wayland it may only be highlighted)", and the licenses ship as <code>THIRD-PARTY-NOTICES.md</code> in the Windows .zip and the macOS app, and as the .deb's copyright file.</p>
   <p>The section follows rc.1's: the same one-line pre-release note, and plain sentences that say what a user can do now and what went wrong before. It was written from each ticket's goal and from what landed (labels and flags checked in the code: Help → About FerrisPad → Third-party licenses, <code>--licenses</code>, <code>--new</code>, <code>--new-window</code>, <code>--line</code>, File → Settings → Opening Files).</p>
   <ul>
     <li><strong>Added:</strong> Files Open in the Running Window, on Linux and macOS (T0134, with T0135's setting in the same entry); Finder on macOS (T0137, T0139); PowerShell Highlighting (T0132); Third-Party Licenses (T0133).</li>
@@ -193,7 +196,7 @@
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
-    <li><code>nix develop -c cargo test</code>, <code>nix develop -c cargo clippy --all-targets --all-features -- -D warnings</code>, <code>nix develop -c cargo fmt --check</code> (through <code>scripts/gates.sh</code>, on a private display)
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code> and the tests, on a private display: never run the UI tests on your own)
       <span class="expect">all green, zero warnings.</span></li>
   </ol>
 </section>
