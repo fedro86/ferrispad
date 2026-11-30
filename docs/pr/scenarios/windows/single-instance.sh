@@ -37,16 +37,25 @@ scenario() {
 
   echo "== a.txt from Explorer: choose FerrisPad, Always"
   explorer_open 'C:\t\a.txt'
-  # The dialog draws its frame first and its content seconds later; a
-  # click on the frame alone would fall through to the default (Notepad).
-  sleep 15
-  shot 0-select-an-app
+  # The dialog draws its frame first and its content seconds later (a
+  # click on the frame alone falls through to the default, Notepad), and
+  # on a loaded host it can take longer than 15 s to appear at all. So:
+  # up to three tries of shot, choose, wait; the second one opens the file
+  # again in case the first open was lost.
   # FerrisPad is the dialog's one "New" suggested app (first row under
   # "Suggested apps"), then "Always". At 1280x800, the guest's screen.
-  click 560 365
-  sleep 1
-  click 539 630
-  wait_window 'a\.txt.*FerrisPad' 60
+  local try
+  for try in 1 2 3; do
+    sleep 15
+    shot 0-select-an-app
+    click 560 365
+    sleep 1
+    click 539 630
+    wait_window 'a\.txt.*FerrisPad' 20 && break
+    (( try < 3 )) || return 1
+    echo "== the dialog was not ready (try $try); again"
+    (( try == 2 )) && explorer_open 'C:\t\a.txt'
+  done
   sleep 2
   foreground
   shot 1-a-from-explorer
