@@ -89,11 +89,11 @@
   <ul>
     <li>the minimum window size is measured against what fills the editor's slot. That is the editor, or a diff tab shown over it, never a 0-pixel editor that is not really collapsed;</li>
     <li>the main window is laid out as it is built, so the slot has its real size from the first loop turn;</li>
-    <li>three main-thread checks, all red before their fix, and a committed scenario for the diff-tab case.</li>
+    <li>four main-thread checks, all red before their fix, and a committed scenario for the diff-tab case.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0150</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +458 / −13</span>
+    <span class="chip"><strong>5</strong> files · +522 / −13</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/303">PR #303 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/302">issue #302</a></span>
@@ -113,8 +113,10 @@
       <td>Merge of master (T0147 #300, the 13 pt tab bar), no conflict. The startup step on master grows from 168 to 197 px; the checks stay green.</td></tr>
     <tr><td><code class="sha">ddfc69a</code></td>
       <td>Review fix (ferrispad-90): the diff-tab cause. <code>editor_slot</code>, and <code>editor_min_size</code> measures the slot. Red test first. Adds the scenario <code>diff-tab-height.sh</code>. Drops the checks' hand-made first layout.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">43ae477</code></td>
       <td>Docs only: the ticket and this page, for two causes and one rule.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix (ferrispad-90): a diff tab parked behind a normal tab no longer counts in the editor's slot (<code>editor_slot</code> reads the container's own visibility). Red test first. Ticket and page follow.</td></tr>
   </table>
   </div>
   <p>Master was merged once (ef7d17c), with no conflict.</p>
@@ -142,6 +144,7 @@
   </ul>
   <ul>
     <li><strong>The fix, one rule:</strong> measure against what fills the editor's slot. <code>build_main_window</code> lays the window out at its rect, so the slot has its real size from the start. <code>editor_min_size</code> takes the slot's size, which <code>editor_slot</code> gives: the editor, plus a tab-mode split view shown over it. The width stays the editor's, since the split spans the same column. T0143's tab-bar floor still applies with a diff tab.</li>
+    <li><strong>Parked diff tabs:</strong> "shown over it" is the split container's own visibility. <code>TabSwitch</code> parks a diff tab by hiding the container directly, which leaves <code>SplitPanel::is_visible</code> true, and a hidden Flex child keeps its last height. So a parked diff tab would have cut the minimum height to three text lines (ferrispad-90's second review).</li>
     <li><strong>Unchanged:</strong> a docked split view is still chrome, like the terminal and the tree. A genuinely collapsed editor is still a 0-pixel slot, and still gets its minimum (T0143's check stays green).</li>
   </ul>
   <figure>
@@ -169,11 +172,14 @@ height: saved 460 px on a 480 px screen, opened at 480 px</pre>
     That is +197 px per launch, until the screen stops it (168 before T0147's 13 pt default).</div>
   <div class="bad"><strong class="tag">Red first, diff tab.</strong> A diff tab over the editor, then five loop turns of minimum and apply (<code>diff_tab_keeps_the_window_height</code>), on 77dc6d3, before the second fix:
     <pre>a diff tab over the editor, 400 px high on a 480 px screen: after each loop turn [466, 480, 480, 480, 480]</pre></div>
+  <div class="bad"><strong class="tag">Red first, parked diff tab.</strong> Found by ferrispad-90 with a probe on 43ae477: a diff tab parked as <code>TabSwitch</code> parks it still counted in the slot (<code>parked_diff_tab_leaves_the_editor_minimum</code>):
+    <pre>a parked diff tab: minimum (197, 66), the editor's alone is (197, 154)</pre>
+    That left no room for the menu, the tab bar and the status bar: with a real window manager, the window could be squeezed into the overlap T0143 prevents. Master reads 154 there.</div>
   <div class="why"><strong>Why measure the slot, not hide the editor.</strong> The other option was to treat a shown diff tab like a hidden editor. That skips the minimum while a diff tab shows, which loses the width floor (the tab bar with a diff tab, T0143) and the screen clamp. Measuring the slot keeps one reading for every case. Laying out at build, instead of skipping a "not yet laid out" reading, removes the state in which a fresh editor looks collapsed. A flag would only hide it. ferrispad-39's call, as ferrispad-03 asked.</div>
   <h3>How to test T0150</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test fltk_main_thread</code> (on a private display, as <code>scripts/gates.sh</code> runs it)
-      <span class="expect">32 passed. That includes the three new checks, T0143's <code>min_window_editor_size_fits_the_bars</code> (a collapsed editor still gets its minimum), T0146's and T0147's minimum checks, and T0142's live resize. Before each fix, the new checks failed with the output above.</span></li>
+      <span class="expect">33 passed. That includes the four new checks, T0143's <code>min_window_editor_size_fits_the_bars</code> (a collapsed editor still gets its minimum), T0146's and T0147's minimum checks, and T0142's live resize. Before each fix, the new checks failed with the output above.</span></li>
     <li><code>.claude/skills/new-pr/compare.sh docs/pr/scenarios/diff-tab-height.sh &lt;outdir&gt;</code>
       <span class="expect">before: 1297×1136, then 1297×1168 with no status bar; after: 1100×740 in both shots.</span></li>
   </ol>

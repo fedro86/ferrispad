@@ -61,6 +61,10 @@ const CHECKS: &[(&str, fn())] = &[
         main_window::diff_tab_keeps_the_window_height,
     ),
     (
+        "parked_diff_tab_leaves_the_editor_minimum",
+        main_window::parked_diff_tab_leaves_the_editor_minimum,
+    ),
+    (
         "min_window_fits_the_menu_bar",
         main_window::min_window_fits_the_menu_bar,
     ),

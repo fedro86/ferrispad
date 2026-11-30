@@ -86,10 +86,16 @@ show it, then what `sync_start_page` does before any tab, then what
   fix** (ddfc69a's parent, 77dc6d3):
   `a diff tab over the editor, 400 px high on a 480 px screen: after each
   loop turn [466, 480, 480, 480, 480]`: +66 px per turn, three text lines.
+- `parked_diff_tab_leaves_the_editor_minimum`: a diff tab parked behind
+  a normal tab, as `TabSwitch` parks it (container hidden directly,
+  fixed at 0), leaves the editor's own minimum. **Red before the review
+  fix** (ferrispad-90's probe, on 43ae477): `a parked diff tab: minimum
+  (197, 66), the editor's alone is (197, 154)`: no room for the menu, the
+  tab bar and the status bar.
 - T0143's `min_window_editor_size_fits_the_bars` (a really collapsed
   editor still gets its minimum), T0146's `min_window_fits_the_menu_bar`,
   T0147's `start_page_minimum_fits_the_work_area` and T0142's live-resize
-  checks stay green: all 32 main-thread checks pass.
+  checks stay green: all 33 main-thread checks pass.
 
 ### Manual check
 
@@ -150,6 +156,12 @@ editor's slot.
   check with a diff tab, still apply. A docked split stays chrome, like
   the terminal and the tree. A genuinely collapsed editor is still a
   0 px slot and still gets its minimum.
+- "Shown over it" is the split container's own visibility
+  (`split.widget().visible()`), not `SplitPanel::is_visible`: `TabSwitch`
+  parks a diff tab by hiding the container directly, which leaves that
+  flag true, and a hidden Flex child keeps its last height. Counting it
+  made the minimum height 66 px instead of 154 with a parked diff tab
+  (ferrispad-90's second review of #303).
 - Chosen over "treat a shown tab-mode split like a hidden editor" (the
   other option given): hiding the editor would skip the minimum
   altogether while a diff tab shows, and lose the width floor; measuring
@@ -162,7 +174,8 @@ editor's slot.
 - Red: `T0150.saved/red.txt` (startup, on 2bb8073), `red-merged.txt`
   (startup, on ef7d17c) and `red-diff-tab.txt` (the diff tab, on 77dc6d3),
   next to the worktree; outputs above.
-- Green: `T0150.saved/green-2.txt`, all 32 main-thread checks.
+- Red, parked diff tab: `T0150.saved/red-parked.txt`.
+- Green: `T0150.saved/green-3.txt`, all 33 main-thread checks.
 
 ### In the real app (new-pr `compare.sh`, isolated Xvfb)
 

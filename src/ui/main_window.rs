@@ -93,9 +93,12 @@ impl LayoutWidgets {
 /// split then takes the column and leaves the editor at 0 px, which is not
 /// a collapsed editor: the split is the content, not chrome around it. A
 /// docked split stays chrome, as the terminal and the tree are (T0143).
-/// The width is the editor's: the split spans the same column.
+/// The width is the editor's: the split spans the same column. "Shown" is
+/// the container's own visibility, not `SplitPanel::is_visible`: a diff
+/// tab parked behind a normal tab (`TabSwitch`) has its container hidden
+/// directly, and a hidden Flex child keeps its last height.
 pub fn editor_slot(editor: &impl WidgetExt, split: &SplitPanel) -> (i32, i32) {
-    let over = if split.is_tab_mode() && split.is_visible() {
+    let over = if split.is_tab_mode() && split.widget().visible() {
         split.widget().h()
     } else {
         0
@@ -916,6 +919,50 @@ pub mod main_thread_checks {
             heights.iter().all(|h| *h == saved.h),
             "a diff tab over the editor, {} px high on a {work_h} px screen: after each loop turn {heights:?}",
             saved.h
+        );
+    }
+
+    /// T0150: a diff tab parked behind a normal tab, as `TabSwitch` parks
+    /// it (its container hidden directly, its height fixed at 0), is no
+    /// longer in the editor's slot: the minimum is the editor's alone, with
+    /// room for the menu, the tab bar and the status bar.
+    pub fn parked_diff_tab_leaves_the_editor_minimum() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let saved = ScreenRect::new(0, 0, 600, 400);
+        let top_level = crate::ui::dialogs::TopLevelScope::new();
+        let mut w = build_main_window(true, &sender, TreePanelPosition::Left, saved);
+        drop(top_level);
+        w.wind.end();
+        w.wind.show();
+        let editor = w.editor_container.editor().clone();
+        let alone = editor_min_size(&w.wind, (editor.w(), editor.h()), w.tab_bar.as_ref(), 16, 0);
+
+        // The diff tab, active, then parked as `TabSwitch` parks it.
+        w.split_panel.set_tab_mode(true);
+        w.split_panel.show_existing();
+        {
+            let parent = w.right_col.as_mut().unwrap_or(&mut w.flex);
+            let full = parent.h() - crate::ui::tab_bar::bar_height();
+            parent.fixed(w.split_panel.widget(), full);
+            parent.recalc();
+        }
+        w.split_panel.container.hide();
+        {
+            let parent = w.right_col.as_mut().unwrap_or(&mut w.flex);
+            parent.fixed(w.split_panel.widget(), 0);
+            parent.recalc();
+        }
+        let parked = editor_min_size(
+            &w.wind,
+            editor_slot(&editor, &w.split_panel),
+            w.tab_bar.as_ref(),
+            16,
+            0,
+        );
+        w.wind.hide();
+        assert_eq!(
+            parked, alone,
+            "a parked diff tab: minimum {parked:?}, the editor's alone is {alone:?}"
         );
     }
 
