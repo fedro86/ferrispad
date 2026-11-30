@@ -100,7 +100,10 @@ typing and its neighbours don't shift.
 - [x] Closing a dirty tab still asks about unsaved changes (the click path
       is unchanged: the slot's hit box and `HitResult::Tab { is_close }`
       are the same; to confirm by hand, step 4).
-- [ ] Montages approved by the user, light and dark.
+- [ ] Montages approved by the user, light and dark. The user's "ok 313"
+      came with the choice "come consigli" (2026-12-01); the montages of
+      that choice (`s13f`, `win2-*`) go to the user through the
+      orchestrator.
 - [x] `scripts/gates.sh` green.
 
 ## As built
@@ -112,45 +115,52 @@ typing and its neighbours don't shift.
   `DirtyDot`. The draw code matches on it: `draw_dirty_dot` or
   `draw_close_button` as before.
 - `draw_dirty_dot` fills one circle (`draw::draw_pie`, a lone full
-  circle, as the pill's dot) in the colour the `×` would have: dim until
-  the pointer is on the tab, then the tab's text colour.
+  circle, as the pill's dot) in the tab's label colour (active or
+  inactive, from the theme), as master's dot before the name had.
 - Its square is `dirty_dot_box`: centred on the `×`'s slot
   (`close_mark_x`, shared with `draw_close_button`) and on the hover
-  square. Its diameter is the new metric `dirty_dot_size`, `scaled(5)`:
-  6 px at the default size 13. A first try at `scaled(6)` (7 px) sat
-  1 px below the `×`; at 6 px the dot's top is the `×`'s top (rows
-  48–53 against 48–52 in the Linux shot), measured with
-  `T0154.saved/glyph-box.py`.
+  square. Its diameter is the new metric `dirty_dot_size`, `scaled(7)`:
+  8 px at the default size 13, about the old "●" glyph, scaled with the
+  text size like the rest (13 px at 20). In the Linux shot the dot covers
+  rows 47–54 around the `×`'s 48–52: centred on it within half a pixel
+  (`T0154.saved/glyph-box.py`).
 - Hit testing is untouched: the close box was already the slot's.
 - `docs/pr/scenarios/tab-dirty-dot.sh` (Linux) and
   `docs/pr/scenarios/windows/tab-dirty-dot.sh` (Windows). Ctrl+Tab did not
-  switch tabs under Xvfb (the typed keys stayed in a.txt), so both click
-  the tabs; the Linux clicks land on the tab bodies in both master's
+  switch tabs under Xvfb (the typed keys stayed in a.txt): master does the
+  same, since the editor's Tab handler (`src/main.rs`) takes Tab whatever
+  the modifiers and inserts a tab, so the menu's "Next Tab" never fires
+  while the editor has the focus. Reported to the orchestrator for a
+  ticket of its own. Both scenarios click the tabs; the Linux clicks land on the tab bodies in both master's
   layout (a dirty tab grows there) and the branch's.
 
-**For the user to judge on the montages:** the dot is the `×`'s colour, as
-the ticket asked, so on the active tab it is dim until the pointer is on
-the tab; master's dot before the name was in the label's colour. It is
-also smaller than master's "●" glyph. Both are one-line changes if a
-stronger dot is wanted.
+**The user's choice, 2026-12-01** ("come consigli", relayed by the
+orchestrator, who recommended it): the dot takes the label's colour, as on
+master, and is about the old glyph's size. The first build drew it in the
+`×`'s colour (dim on the active tab until hover) at 6 px, as the ticket
+first said; the user saw both on the montages. The size test now bounds
+the dot by the hover square's height instead of the `×`'s width.
 
 ## Verification
 
 - Red: `a_dirty_tab_is_as_wide_as_a_clean_one` on master's code,
   `T0154.saved/red-width.txt` (output under *How to test*).
 - Green: `cargo test --lib tab_bar`, 33 passed, with the three new tests
-  (`T0154.saved/green-tabbar.txt`); `scripts/gates.sh` green after the
+  (`T0154.saved/green-tabbar.txt`, and `green-tabbar-2.txt` after the
+  colour and size change); `scripts/gates.sh` green after the
   merge of master (939 tests, `T0154.saved/gates-1.txt`).
-- Linux, `compare.sh` master `f1cfe9f` vs the branch `82a1eac`, light and
-  dark, size 13: `~/Code/personal/ferrispad-wt/uitest-T0154/s13d/`. Read
+- Linux, `compare.sh` master `f87e4c1` vs the branch `48341da` (the dot in
+  the label's colour, 8 px), light and dark, size 13:
+  `~/Code/personal/ferrispad-wt/uitest-T0154/s13f/` (the first look,
+  6 px in the `×`'s colour: `s13d/`, `s13e/`). Read
   edge by edge: no tab changes width when its document becomes dirty (the
   branch's a–d stay at the same x in all three shots), the dot sits in the
   slot, the hover square and the `×` replace it under the pointer, nothing
-  is clipped. The dot's box is x 106–111, y 48–53 against the `×`'s
+  is clipped. The dot's box is x 106–113, y 47–54 against the `×`'s
   x 225–229, y 48–52 (`glyph-box.py`).
-- Windows (winvm), CI's build of `6ad3001` (the branch with master
-  merged): `windows/tab-dirty-dot.sh`, light and dark, exit 0;
-  `T0154.saved/win-light/`, `win-dark/`. The same row; GDI+ draws the dot
+- Windows (winvm), CI's build of `48341da`: `windows/tab-dirty-dot.sh`,
+  light and dark, exit 0; `T0154.saved/win2-light/`, `win2-dark/` (the
+  first look, from `6ad3001`: `win-light/`, `win-dark/`). The same row; GDI+ draws the dot
   about a pixel larger (a pie's box grows by one pixel there, T0153), a
   lone circle, so nothing sticks out of a shape.
 - Closing a dirty tab from its dot: the Linux scenario's last step clicks
