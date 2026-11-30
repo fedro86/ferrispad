@@ -58,29 +58,38 @@ the same arithmetic, so it has to be measured too.
 
 ```bash
 scripts/gates.sh     # the new checks run under the private Xvfb
-# or only them:
-nix develop -c cargo test --test fltk_main_thread -- startup_ min_window live_resize
+# or only them, with the minimum-size checks they sit next to:
+nix develop -c cargo test --test fltk_main_thread -- startup_ diff_tab min_window live_resize start_page_minimum
 ```
 
-Both new checks (`main_window::main_thread_checks`) run one launch the way
-`main` does (`launch_at`): build the window at the saved rect, show it,
-then what `sync_start_page` does before any tab, then what
+The two startup checks (`main_window::main_thread_checks`) run one launch
+the way `main` does (`launch_at`): build the window at the saved rect,
+show it, then what `sync_start_page` does before any tab, then what
 `sync_min_window_size` does once a tab shows the editor.
 
 - `startup_keeps_the_saved_size`: saved 600×460 (under the gates' 640×480
   Xvfb, above every minimum) opens at 600×460. Width and height are
-  checked apart. **Red on master:**
+  checked apart. **Red on master** (ef7d17c):
   `width: saved 600 px on a 640 px screen, opened at 640 px` and
   `height: saved 460 px on a 480 px screen, opened at 480 px` (both
   stopped only by the screen).
 - `startup_does_not_creep_launch_after_launch`: from a saved 300×300 (below
   the minimums), three launches in a row, each from the last one's size,
-  give the same size. **Red on master:**
-  `saved 300x300, then each launch from the last one's size: 468x399,
-  636x480, 640x480`: +168 px per launch, the tab bar's minimum, until the
-  screen stops it.
-- T0143's `min_window_editor_size_fits_the_bars`, T0146's
-  `min_window_fits_the_menu_bar` and T0142's live-resize checks stay green.
+  give the same size. **Red on master** (ef7d17c, 13 pt tabs):
+  `saved 300x300, then each launch from the last one's size: 497x404,
+  640x480, 640x480`: +197 px per launch, the tab bar's minimum, until the
+  screen stops it. (On 2bb8073, before T0147's 13 pt default, the step was
+  168: `468x399, 636x480, 640x480`.)
+- `diff_tab_keeps_the_window_height`: a diff tab (a split view in tab
+  mode) over the editor, then five loop turns of minimum + apply, as the
+  main loop runs them: the height stays 400 px. **Red before the second
+  fix** (ddfc69a's parent, 77dc6d3):
+  `a diff tab over the editor, 400 px high on a 480 px screen: after each
+  loop turn [466, 480, 480, 480, 480]`: +66 px per turn, three text lines.
+- T0143's `min_window_editor_size_fits_the_bars` (a really collapsed
+  editor still gets its minimum), T0146's `min_window_fits_the_menu_bar`,
+  T0147's `start_page_minimum_fits_the_work_area` and T0142's live-resize
+  checks stay green: all 32 main-thread checks pass.
 
 ### Manual check
 
@@ -88,12 +97,17 @@ then what `sync_start_page` does before any tab, then what
    FerrisPad, resize the window to about 1000×700 and close it.
 2. Start it again: same size. Close and start a third time: still the
    same. Before the fix it grows wider each time.
-3. Drag the window narrower than the menu bar: it still stops at the
+3. With a plugin that opens a diff tab in tab mode (the fixture
+   `docs/pr/scenarios/plugins/diff-demo` on `diff-me.txt`), click the diff
+   tab several times: the window keeps its height and the status bar
+   stays on screen.
+4. Drag the window narrower than the menu bar: it still stops at the
    minimum (T0146).
 
 ## Acceptance criteria
 
 - [ ] The window opens at its saved size; repeated launches do not grow it.
+- [ ] An open diff tab does not grow the window.
 - [ ] A collapsed editor still gets its minimum (T0143 unchanged).
 - [ ] Regression tests added and green; they failed before the fix.
 - [ ] `cargo test`, `cargo clippy --all-targets --all-features`, and
@@ -101,57 +115,83 @@ then what `sync_start_page` does before any tab, then what
 
 ## What was done
 
-- The cause, for both directions: `build_main_window` built the Flex
-  layout but never laid it out. Flex sizes its children only on a resize,
-  so until the first one the editor and the start page were 0×0. The
-  first minimum-size readings then took the whole window for the chrome
-  around them:
-  - the editor's (`editor_min_size`): width = the window + the tab bar's
-    minimum (1100 + 168 = 1268 in the shoot.sh runs; +168 per launch in
-    the test);
-  - the start page's (`enforce_min_window_size`), which runs first, while
-    no tab is open: its height = the window + the page's own minimum
-    height (300 → 399 in the test). The height growth in the shoot.sh
-    runs (740 → 1136) has the same cause; the amount depends on the
-    page's layout at that size.
-  The close saves the current rect (`geometry_to_save`), so the next
-  launch started from the grown size and grew again.
-- The fix, one rule: `build_main_window` lays the window out at its rect
-  (`flex.layout()` after `flex.end()`), so no reading ever sees a
-  not-yet-laid-out child. No startup special case: a genuinely collapsed
-  editor (T0143) is still measured as before, laid out at 0 px.
-- Tests: the two checks above, with a `launch_at` helper.
+Two causes of the same class, found in two steps (the second by
+ferrispad-90's review of #303): a minimum read against an editor at 0 px
+that was not a collapsed editor. `editor_min_size` takes "the window
+minus the editor" for the chrome around it, so a 0 px editor made the
+whole window chrome, and the minimum became the window plus the tab
+bar's minimum (width) or plus three text lines (height).
+`apply_min_size` grew the window to it, and the close saved the grown
+rect (`geometry_to_save`), so it grew again next time.
+
+1. **At startup:** `build_main_window` built the Flex layout but never
+   laid it out. Flex sizes its children only on a resize, so until the
+   first one the editor and the start page were 0×0. 1100×740 saved
+   opened at 1297×806 on master (1100 + 197, the tab bar's minimum at
+   13 pt; 740 + 66, three lines at font 16).
+2. **With a diff tab open:** in tab mode `handle_split_view` fixes the
+   split view at the column's height minus the tab bar, and the editor
+   stays visible at 0 px under it (only the start page hides the
+   editor). Every loop turn with a Message read the minimum again; the
+   split's resize callback (`follow_parent`) gave the split the new
+   height, the editor was back at 0 px, and the next turn grew the window
+   another 66 px. That is the 1136 seen in #300's shots: 740 + 6 × 66.
+   ferrispad-90's probe (eight clicks on the diff tab) grew it to the
+   screen's height and pushed the status bar off it.
+
+**One rule for both:** the minimum is measured against what fills the
+editor's slot.
+- `build_main_window` lays the window out at its rect (`flex.layout()`
+  after `flex.end()`), so the slot has its real size from the start.
+- `editor_min_size` takes the slot's size instead of the editor widget,
+  and `editor_slot(editor, split_panel)` gives it: the editor, plus a
+  tab-mode split view shown over it. The width is the editor's (the split
+  spans the same column), so T0143's tab-bar minimum, and its overlap
+  check with a diff tab, still apply. A docked split stays chrome, like
+  the terminal and the tree. A genuinely collapsed editor is still a
+  0 px slot and still gets its minimum.
+- Chosen over "treat a shown tab-mode split like a hidden editor" (the
+  other option given): hiding the editor would skip the minimum
+  altogether while a diff tab shows, and lose the width floor; measuring
+  the slot keeps one reading for every case.
+- The checks no longer resize the window by hand before their first
+  reading: it comes out of its build laid out.
 
 ### Red, then green
 
-- Red on master (2bb8073), both checks, output above
-  (`T0150.saved/red.txt`, next to the worktree).
-- Green with the fix, with T0142's, T0143's and T0146's checks
-  (`T0150.saved/green.txt`).
+- Red: `T0150.saved/red.txt` (startup, on 2bb8073), `red-merged.txt`
+  (startup, on ef7d17c) and `red-diff-tab.txt` (the diff tab, on 77dc6d3),
+  next to the worktree; outputs above.
+- Green: `T0150.saved/green-2.txt`, all 32 main-thread checks.
 
 ### In the real app (new-pr `compare.sh`, isolated Xvfb)
 
 `settings.json` asks for 1100×740 in every scenario. The window as shot,
-master (2bb8073) | this fix, light and dark alike:
+master (ef7d17c) | this fix (ddfc69a), light and dark alike:
 
 | scenario | master | fix |
 |---|---|---|
-| `start-page.sh` | 1268×806 | 1100×740 |
-| `editor.sh` | 1268×806 | 1100×740 |
-| `tab-bar-mock.sh` | 1268×806 | 1100×740 |
+| `start-page.sh` | 1297×806 | 1100×740 |
+| `tab-bar-mock.sh` | 1297×806 | 1100×740 |
+| `tab-bar-sizes.sh` (a session with a diff tab) | 1297×1136 | 1100×740 |
+| `diff-tab-height.sh`, diff tab open | 1297×1136 | 1100×740 |
+| `diff-tab-height.sh`, after 8 clicks on it | 1297×1168, status bar off screen | 1100×740 |
 
-1268 = 1100 + 168, the tab bar's minimum; 806 = 740 + 66, the editor's
-three minimum lines at font 16 (`MIN_TEXT_LINES`): the editor's reading,
-taking the whole window for chrome.
+`diff-tab-height.sh` is ferrispad-90's probe, committed as a scenario.
 
 ## Affected files
 
-- `src/ui/main_window.rs` (`build_main_window`; the checks and
-  `launch_at`), `tests/fltk_main_thread.rs`.
-- Not changed: `src/dispatch.rs`, `src/main.rs`, `editor_min_size`,
-  `apply_min_size`: the readings were right once the layout exists.
+- `src/ui/main_window.rs` (`build_main_window`, `editor_min_size`,
+  `editor_slot`; the checks and `launch_at`), `src/dispatch.rs`
+  (`sync_min_window_size` passes the slot), `tests/fltk_main_thread.rs`,
+  `docs/pr/scenarios/diff-tab-height.sh`.
+- Not changed: `apply_min_size`, the start page's minimum,
+  `handle_split_view`, `src/main.rs`.
 
 ## Notes
 
 - Origin: ferrispad-39's observation while shooting T0147 (#300), with
   ferrispad-90's analysis, 2026-11-30. To land before 0.9.11 stable.
+- The diff-tab cause: ferrispad-90's review of #303; the orchestrator,
+  ferrispad-03, chose to fix it in this ticket (option a), as one rule
+  with the startup cause.
