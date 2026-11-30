@@ -1,7 +1,7 @@
 ---
 id: T0141
 title: Drive and screenshot Windows GUI apps in the test VM, and shoot FerrisPad scenarios on Windows
-status: review            # todo | review | done
+status: done              # todo | review | done
 created: 2026-11-29
 severity: ~
 area: process
@@ -280,3 +280,14 @@ without the EXIT trap). Mutations: `display` 4 lines, `fwd` 2, `disk` 1,
   ("invalid regex: parsing "[" - Unterminated [] set."). SKILL.md says
   `close` takes a .NET regex, `wait-window` and `focus` bash ERE.
 
+
+## Review
+
+ferrispad-90 approved 90ba07f: the selftest passes (with the closer's
+argument check red on 7bb5f08's line), a PowerShell parse of the closer
+counts one argument to `First`, and the closer run with stubs returns the
+title intact. The awk line stays; pwsh is not a dependency.
+
+## User verification
+
+The user verified the recipe on 2026-11-30 ("ok 301").
