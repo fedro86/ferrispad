@@ -1,7 +1,7 @@
 ---
 id: T0152
 title: winvm view, so a person can see and use the test VM with mouse and keyboard
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: minor
 area: process
@@ -316,3 +316,16 @@ worked as before, and the VNC frame equalled QMP's screendump in all
 1024000 pixels. After `down`, nothing was left. `--selftest`: 43 ok.
 shellcheck: no new warning in `winvm.sh`. `view-headless-check.sh` is
 clean once `$qpid` is written `${qpid}` before `[,)]` (SC1087).
+
+## Review
+
+ferrispad-90 approved 485c952: the display paths (three selftest layers,
+ten mutations red), `close_viewer` (exact argv match, unrelated processes
+kept), and the bounded helpers against its fake RFB server (eight hostile
+cases end at once with exit 1, the good frame passes). `up --view` without
+a guard accepted: it gives nothing beyond `qmp.sock`.
+
+## User verification
+
+The user verified the manual steps on 2026-11-30 ("ok 307"), using the
+viewer by hand to run #276's recipe in the VM.
