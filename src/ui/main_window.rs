@@ -728,6 +728,7 @@ pub fn build_main_window(
 #[doc(hidden)]
 pub mod main_thread_checks {
     use super::*;
+    #[cfg(unix)]
     use crate::app::plugins::widgets::terminal_view::TerminalViewRequest;
     use crate::ui::start_page::Columns;
 
@@ -764,6 +765,7 @@ pub mod main_thread_checks {
         parent.fixed(w.split_panel.widget(), parent.h() - bar_height());
         parent.recalc();
 
+        #[cfg(unix)]
         let grid_before = w.terminal_panel.grid_size();
         let bar_before = w.tab_bar.as_ref().map(|b| b.layout_width());
 
@@ -807,12 +809,6 @@ pub mod main_thread_checks {
         let mut w = build_main_window(true, &sender, TreePanelPosition::Left, rect);
         let editor = w.editor_container.editor().clone();
         let text_size = 14;
-        // Back to 1200x800, laid out, after a squeeze. The window comes out
-        // of its build laid out already (T0150).
-        let lay_out = |w: &mut MainWidgets| {
-            w.wind.resize(0, 0, 1201, 800);
-            w.wind.resize(0, 0, 1200, 800);
-        };
         let screen = fltk::app::screen_num(0, 0);
         let (_, _, work_w, work_h) = fltk::app::screen_work_area(screen);
 
@@ -859,6 +855,12 @@ pub mod main_thread_checks {
         // A side panel: the terminal, shown the way `TerminalViewShow` does.
         #[cfg(unix)]
         {
+            // Back to 1200x800, laid out, after a squeeze. The window comes
+            // out of its build laid out already (T0150).
+            let lay_out = |w: &mut MainWidgets| {
+                w.wind.resize(0, 0, 1201, 800);
+                w.wind.resize(0, 0, 1200, 800);
+            };
             lay_out(&mut w);
             let request = TerminalViewRequest {
                 title: "t".into(),
