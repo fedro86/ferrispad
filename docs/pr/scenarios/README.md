@@ -105,5 +105,14 @@ Coordinates are relative to the main window.
 | `settings-invalid-utf8.sh` | a `settings.json` with one byte that is not UTF-8: whether the run's settings hold and the file is left alone (T0144) | a raw byte in `SETTINGS_EXTRA` (`$'…'`), a check logged by the scenario |
 | `settings-unreadable.sh` | a `settings.json` made `0000`, then a second FerrisPad (`--new-window`): its toast, its Settings dialog with the notice, the Save's confirm answered Keep, a graceful quit, and whether the file survived (T0144) | driving a second instance's windows (`win_of_p`, `click_p`, `shot_p`), a checksum in the log |
 
+
+Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
+`.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
+(the helpers are in the winvm skill's *GUI* section).
+
+| Scenario | Shows | Model for |
+|---|---|---|
+| `windows/single-instance.sh` | FerrisPad chosen as the `.txt` handler in the "Select an app" dialog, a.txt from Explorer, minimized, b.txt from Explorer, c.txt typed into cmd, with the window list after each step (T0136, #276) | a Windows scenario: the default-app choice made through the system dialog, Explorer opens, a cmd window given the keyboard with `focus` and driven by keys |
+
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

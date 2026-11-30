@@ -15,9 +15,8 @@ project or Claude setup as is.
 - A change touches Windows-only code (`#[cfg(windows)]`, a named pipe, a
   registry key, a file association) and CI only **builds** for Windows.
 - A test binary cross-built on the host must run on real Windows.
-- Not for screenshots or GUI input. A command over SSH runs in a
-  non-interactive session, where GUI apps never appear. That is a separate
-  feature, still to come.
+- A GUI change must be seen on Windows: start the app in the guest's
+  desktop, press keys, click and take screenshots (see *GUI* below).
 
 ## Commands
 
@@ -46,6 +45,117 @@ on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/win
   `socat`, OpenSSH, `curl`) come from nixpkgs through `nix shell`, and OVMF from
   `nixpkgs#OVMFFull.fd`. `WINVM_NIX_FLAGS="--inputs-from ."` takes them from
   the current flake's pinned nixpkgs instead of the registry's.
+
+## GUI: the guest's desktop, still headless on the host
+
+A command over SSH runs in a session with no desktop, so a GUI program
+started there never appears. These commands work on the **logged-on
+desktop session** (autologon brings it up at every boot) and on the
+guest's screen, which exists only inside QEMU. Each is one line, usable by
+hand while a run is up:
+
+```bash
+$W launch 'C:\Windows\System32\notepad.exe'      # start a program in the desktop session
+$W explorer-open 'C:\t\a.txt'                     # what a double-click in Explorer does
+$W windows                                         # visible windows: "win<TAB>title<TAB>L,T,R,B" ("min…" if minimized)
+$W wait-window 'Notepad' 30                        # until a title matches (bash ERE), or fail
+$W focus 'Notepad' 30                              # click its title bar: keys go there
+$W foreground                                      # who has the keyboard (active, focus)
+$W close '^c\.txt - FerrisPad$'                    # WM_CLOSE to the first matching window
+$W console-host terminal|conhost                   # where cmd windows open
+$W key ctrl+s   |   $W key super+m Return          # key combos, xdotool names
+$W type 'hello world'                              # ASCII text, US layout
+$W click 640 400 | dclick X Y | rclick X Y | move X Y   # screen pixels
+$W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x800)
+```
+
+- **`launch`** registers a scheduled task with an *Interactive* principal
+  for the test user, unelevated, and starts it: the program runs in the
+  desktop session the way a user's start would. Its working folder is the
+  program's own. Arguments are quoted as Windows' `CommandLineToArgvW`
+  reads them back (backslashes before a quote and at the end doubled).
+  Each `launch` and `explorer-open` registers a task of its own
+  (`winvm-<time>`); they stay registered until `down` removes the run. The task's
+  user is `WINVM\winvm`: the base's computer is named WINVM, so a bare
+  `winvm` does not resolve.
+- **A launched program does not get the keyboard.** Windows keeps the
+  foreground from a program started by a task, so keys typed right after
+  `launch` go elsewhere. **`focus REGEX`** waits for the window and clicks
+  the middle of its title bar: QMP input is real input, so the click
+  brings it forward and keys reach it. Use it before `type`/`key`. It
+  clicks a part of the title bar that no window above covers (a click on
+  a covering window once sent cmd's keys into FerrisPad), or, when the
+  whole bar is covered, an uncovered point inside the window; with none,
+  it fails.
+- **By hand, chain the steps with `&&`.** A scenario stops at its first
+  failing helper; a hand-typed sequence does not. After a failed `focus`,
+  `key alt+F4` closes whatever has the keyboard: once, the main FerrisPad
+  window instead of a second one.
+- **`foreground`** prints the foreground window and, from
+  `GetGUIThreadInfo` on its thread, the active window and the one with
+  the keyboard focus. A window can be the foreground one yet have no
+  active or focus window (raised but not activated): keys typed then are
+  lost. That told T0136's raise gap apart from a scenario artifact.
+- **Two regex dialects.** `wait-window` and `focus` match titles in bash
+  (`=~`, POSIX ERE). `close` matches inside the guest, with a .NET regex
+  (2 s timeout; an invalid pattern is reported as such). Plain text and
+  `^`, `$`, `.`, `\.`, `|` read the same in both.
+- **`close REGEX`** posts `WM_CLOSE` (what the close button does) to the
+  first visible window whose title matches, from inside the desktop
+  session. Over SSH the session's window titles cannot be seen, so
+  `taskkill /fi "windowtitle eq …"` finds nothing; and `focus` + `alt+F4`
+  closes whatever has the keyboard if the focus fails.
+- **`console-host terminal|conhost`** pins where a console program opens
+  for the test user (`HKCU\Console\%%Startup`): Windows Terminal, Windows
+  11's default, or the classic console. "Let Windows decide" changed
+  between runs on the same base, and the two behave differently for
+  foreground rules (the terminal is its own process).
+- **`windows`** reads the window list inside the session through a task
+  run by `conhost --headless`, so it opens no window and takes no focus.
+  Each line ends with the window's rectangle in screen pixels, the same
+  coordinates `click` takes. Windows without a title (some system popups,
+  the "Select an app" dialog) are not listed: take a `shot`.
+- PowerShell scripts go to the guest on stdin (`run_ps`), not as
+  `-EncodedCommand`: the window lister's encoded form went past cmd's
+  8191-character command line.
+- **`shot`, `key`, `type`, `click`** and the other pointer commands talk
+  only to the run's QMP socket (`$WINVM_HOME/run/qmp.sock`); the pointer
+  is the absolute `usb-tablet`, so coordinates are screen pixels of the
+  size the guest reports (read once per run from a screendump).
+- **`scenario <scenario.sh> <outdir> [--app <local exe>]`** boots a run,
+  copies the app in as `$APP` (`C:\app\<name>`), runs the file's
+  `scenario()` with the helpers `shot NAME`, `key`, `type_text`, `click`,
+  `dclick`, `rclick`, `move`, `launch`, `explorer_open`, `wait_window`,
+  `focus`, `windows`, `run`, `put` and `get`, writes `scenario.log`, and
+  shuts the run down, even on failure or a TERM/INT/HUP. (`type_text`, not `type`, so bash's own
+  `type` keeps working.)
+- **`montage <before> <after> <outdir> [labels]`** makes one labelled
+  before|after PNG per shot found in both folders.
+- **`fetch-build <branch | sha | pr/N> <outdir>`** downloads the Windows
+  build a successful CI run made, with `gh run download`
+  (`WINVM_FETCH_WORKFLOW`, default `ci.yml`; `WINVM_FETCH_ARTIFACT`,
+  default `*windows*`). It always resolves one commit first (a PR's head,
+  a SHA, or a branch's head now) and takes that commit's successful run,
+  never an older run of the branch; with none yet, it fails. It prints
+  `run <id> for <sha>` and each matching artifact's digest, so a caption
+  can name the build, and it wants an empty (or new) outdir. A run has no
+  network, so builds are fetched on the host and `put` in, never
+  downloaded by the guest.
+- **File associations.** Windows 11 protects the default app of a type
+  (`UserChoice`, with a hash, guarded by the UCPD driver): a script cannot
+  delete or write it. A scenario registers the app as a possible handler
+  (`HKCU\Software\Classes\.txt\OpenWithProgids`) and makes the user's
+  choice in the "Select an app" dialog that the first `explorer_open`
+  shows: the new app is the first "Suggested apps" row, then "Always".
+  The dialog draws its frame seconds before its content, so wait (15 s)
+  and `shot` it before clicking.
+- **The base is a clean Windows.** It has no Visual C++ runtime
+  (`VCRUNTIME140.dll`): a build that needs one fails to start there, as it
+  would on a user's fresh install (found with this VM, T0148).
+
+Autologon keeps the test user's password in the guest, as an LSA secret.
+The account exists only in throwaway VMs, and the password is random per
+base image, so that is acceptable here.
 
 ## The barriers: nothing reaches the host's desktop
 
