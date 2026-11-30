@@ -472,5 +472,29 @@ The verification also logs the guest setup's account and MSI lines.
 `winvm.sh` runs `main` only when executed, so a harness can source it.
 The base must come from the code that verified it, so it is rebuilt.
 
-- **build12** (from the commit with the scan): {{build12 result}}
+- **build12** (from b07493d, which ferrispad-90 approved) was stopped
+  during the install with a TERM: the two changes below alter the
+  verification, so its base would not have counted.
+
+### Autologon's password, and what the scan could not list
+
+- **The LSA secret stays.** ferrispad-90 and ferrispad-03: every run
+  boots the frozen base, and the verification needs an Active console
+  session through autologon, so autologon must keep its password. It is
+  the LSA secret `DefaultPassword`, encrypted in the SECURITY hive,
+  readable by SYSTEM only (the test account is an administrator, so
+  nothing above its own level). It is not cleared, and `AutoAdminLogon`
+  stays 1.
+- **No plaintext copy in the Winlogon key** (fails the build):
+  `winlogon_check` requires the guest itself to answer "absent" to `reg
+  query … Winlogon /v DefaultPassword` (an ssh failure is no answer), and
+  logs `AutoAdminLogon`, `AutoLogonCount`, `DefaultUserName` (never a
+  password value). `winvm-scan.ps1` also reads every value of that key
+  for the password and the canary.
+- **Folders the scan cannot list**: `winvm-scan.ps1` collects
+  `Get-ChildItem`'s errors (`-ErrorVariable`) and prints each as `skip
+  <target>`, and prints `root <path> files=<n>` per root, so a root that
+  is empty or denied shows in the log.
+
+- **build13** (from the commit with these): {{build13 result}}
 

@@ -6,10 +6,14 @@
 # findstr was not enough: given several folders it stopped early without
 # an error, and it skips UTF-16 files.
 #
-# Output, one item per line: "hit <path>" for a file holding either
-# string, "skip <path>" for a file it could not read (a loaded registry
-# hive, say), then "scan files=<read> skipped=<n>". winvm.sh requires the
-# canary's file to be the only hit.
+# It also reads the values of the Winlogon key, where Setup can leave an
+# autologon DefaultPassword in plaintext.
+#
+# Output, one item per line: "hit <path>" for a file or registry value
+# holding either string, "skip <target>" for a file it could not read (a
+# loaded registry hive, say) or a folder it could not list, "root <path>
+# files=<n>" per root, then "scan files=<read> skipped=<n>". winvm.sh
+# requires the canary's file to be the only hit.
 $ErrorActionPreference = 'Continue'
 $canaryFile = 'C:\Windows\Temp\winvm-canary.txt'
 Set-Content -Path $canaryFile -Value $canary -Encoding ascii
@@ -24,7 +28,13 @@ $patterns = foreach ($s in @($password, $canary)) {
 }
 
 $read = 0; $skipped = 0
-$files = Get-ChildItem -LiteralPath $roots -Recurse -File -Force -ErrorAction SilentlyContinue
+$files = foreach ($r in $roots) {
+    $enumErr = $null
+    $found = @(Get-ChildItem -LiteralPath $r -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable enumErr)
+    foreach ($e in $enumErr) { $skipped++; "skip $($e.TargetObject)" | Write-Host }
+    "root $r files=$($found.Count)" | Write-Host
+    $found
+}
 foreach ($f in $files) {
     try {
         # Shared read: logs that a running process holds open for writing
@@ -46,4 +56,13 @@ foreach ($f in $files) {
         if ($text.Contains($p)) { "hit $($f.FullName)"; break }
     }
 }
+$winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+$values = Get-ItemProperty -LiteralPath $winlogon
+foreach ($v in $values.PSObject.Properties) {
+    if ($v.Name -like 'PS*') { continue }
+    foreach ($p in @($password, $canary)) {
+        if ("$($v.Value)".Contains($p)) { "hit $winlogon\$($v.Name)"; break }
+    }
+}
+
 "scan files=$read skipped=$skipped"

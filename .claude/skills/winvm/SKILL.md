@@ -151,7 +151,8 @@ profile as bytes, shared-read so open logs are read too, and looks for
 the password in ASCII/UTF-8 and UTF-16LE. The canary, which it writes
 into the temp folder, must be the only hit: a scan that reads nothing
 fails. It lists the files it could not read (loaded registry hives,
-lock files). `findstr` was dropped: given several folders it stopped
+lock files) and the folders it could not list, counts the files of each
+root, and also reads the values of the Winlogon key. `findstr` was dropped: given several folders it stopped
 early without an error, and it skips UTF-16 files.
 
 **The host key is pinned.** The verification boot records the guest's
@@ -162,7 +163,13 @@ rebuild replaces it.
 
 **The desktop session.** Autologon logs `winvm` on at the console at every
 boot; the verification boot checks that the session is active. GUI tests
-need it.
+need it. So the password stays in the base in one place: the LSA secret
+`DefaultPassword`, encrypted in the SECURITY hive and readable by SYSTEM
+only, which autologon reads at every boot (a run boots the frozen base,
+so it cannot be removed after the first logon). A plaintext
+`DefaultPassword` value in the Winlogon key must not exist: the
+verification fails the build if it does (`winlogon_check`), and logs
+`AutoAdminLogon`, `AutoLogonCount` and `DefaultUserName`.
 
 **Nothing is left behind.** `down` deletes the run's overlay, and
 `build-base --force` deletes the old base before it starts. A build that

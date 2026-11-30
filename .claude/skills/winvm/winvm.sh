@@ -359,10 +359,30 @@ password_scan() {
   out=$( { printf "\$password = '%s'\r\n\$canary = '%s'\r\n" "$password" "$canary"; cat "$HERE/winvm-scan.ps1"; } \
       | env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
         'powershell -NoProfile -NonInteractive -Command "Invoke-Expression ([Console]::In.ReadToEnd())"' 2>&1 \
-      | tr -d '\r' | grep -E '^(hit|skip|scan) ' || true)
+      | tr -d '\r' | grep -E '^(hit|skip|root|scan) ' || true)
   echo "$out"
   hits=$(grep '^hit ' <<< "$out" || true)
   [[ $out == *$'\n'"scan files="* || $out == "scan files="* ]] && [[ $hits == 'hit C:\Windows\Temp\winvm-canary.txt' ]]
+}
+
+# winlogon_check PORT: autologon keeps its password as the LSA secret
+# DefaultPassword (encrypted in the SECURITY hive, SYSTEM only), which it
+# needs at every boot for the console session. A plaintext DefaultPassword
+# value in the Winlogon key must not exist. Prints AutoAdminLogon,
+# AutoLogonCount and DefaultUserName for the record; fails if the
+# plaintext value is there.
+winlogon_check() {
+  local port=$1 key='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' out
+  out=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      "reg query \"$key\"" 2>&1 | tr -d '\r' \
+      | awk '$1 ~ /^(AutoAdminLogon|AutoLogonCount|DefaultUserName|DefaultPassword)$/ {print $1 "=" ($3 == "" ? "(empty)" : $3)}' || true)
+  # Never print a DefaultPassword's value.
+  echo "$(grep -v '^DefaultPassword=' <<< "$out" | tr '\n' ' ')$(grep -q '^DefaultPassword=' <<< "$out" && echo 'DefaultPassword=PRESENT' || echo 'DefaultPassword=absent')"
+  # The guest must say "absent" itself: an ssh failure is not an answer.
+  local probe
+  probe=$(env -u SSH_AUTH_SOCK ssh "${SSH_OPTS[@]}" -o ConnectTimeout=5 -p "$port" "$GUEST_USER@127.0.0.1" -- \
+      "reg query \"$key\" /v DefaultPassword >nul 2>&1 && echo present || echo absent" 2>/dev/null | tr -d '\r ' || true)
+  [[ $probe == absent ]]
 }
 
 # password_check PORT PASSWORD: the test account must log on with its
@@ -546,6 +566,14 @@ cmd_build_base() {
     die "the test account's password is not what build-base set (${pw:-no answer}; not marked ready)"
   fi
   log "password check: $pw"
+  # No plaintext autologon password in the registry (the LSA secret stays:
+  # autologon reads it at every boot).
+  local wl
+  if ! wl=$(winlogon_check "$vport"); then
+    stop_group "$vdir"
+    die "the Winlogon key holds a plaintext DefaultPassword ($wl; not marked ready)"
+  fi
+  log "winlogon: $wl"
   # For the record: what the guest's setup said (the account script's log
   # is copied into it) and how the OpenSSH MSI ended.
   local line
