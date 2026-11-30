@@ -6,7 +6,9 @@
 #   dirty-inactive  a clean, b and c dirty (inactive), d clean and active;
 #   dirty-active    c, dirty, is the active tab;
 #   hover-dot       the pointer on b.txt's dot: the slot shows the close
-#                   mark on its hover square.
+#                   mark on its hover square;
+#   close-prompt    the whole screen after a click on that dot: the
+#                   unsaved-changes prompt.
 # The clicks are at text size 13 in a 1100x740 window, on each tab's label
 # both on master (where a dirty tab grows by "● ") and on T0154's branch.
 # (Ctrl+Tab is not used: under Xvfb the keys stayed in a.txt.) DOT_X and
@@ -48,4 +50,11 @@ scenario() {
   point "$(( ${DOT_X:-108} + 1 ))" "${DOT_Y:-51}"
   wait_idle
   shot hover-dot
+  # A click on the dot closes b.txt, which has unsaved changes: the
+  # unsaved-changes prompt (a themed FLTK dialog, no file dialog). On
+  # master the same click lands on b.txt's label and selects it.
+  click "$(( ${DOT_X:-108} + 1 ))" "${DOT_Y:-51}"
+  sleep 1
+  wait_idle
+  shot_screen close-prompt
 }
