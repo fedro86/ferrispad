@@ -8,6 +8,11 @@
 #   THEME=light TAB_SIZE=13 $W scenario docs/pr/scenarios/windows/tab-bar-shapes.sh \
 #       <outdir> --app /tmp/fp-master/<artifact>/FerrisPad.exe
 #   python3 docs/pr/scenarios/windows/shape-edges.py <outdir>/tab-bar.png
+#   python3 docs/pr/scenarios/windows/corner-coverage.py <outdir>/tab-bar.png --size 13
+#
+# shape-edges.py looks for pixels past the shapes' straight edges (T0153),
+# corner-coverage.py at how round their corners are (T0157); both read
+# shoot.sh's shots of docs/pr/scenarios/tab-bar-shapes.sh too.
 #
 # THEME is light or dark (default light), TAB_SIZE the tab bar's text size
 # (default 13, the app's default). The bar holds an unnamed expanded group
