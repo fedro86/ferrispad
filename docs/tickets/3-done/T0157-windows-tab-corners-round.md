@@ -1,7 +1,7 @@
 ---
 id: T0157
 title: The tab bar's rounded corners on Windows are as round as on Linux
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-01
 severity: minor
 area: ui
@@ -115,14 +115,14 @@ from the VSCode Flatpak terminal, wrap each in
 
 ## Acceptance criteria
 
-- [ ] On Windows every rounded corner of the tab bar covers its pixels as
+- [x] On Windows every rounded corner of the tab bar covers its pixels as
       on Linux, within ±10 points, light and dark, at text sizes 13 and 20.
-- [ ] No pixel outside a shape's straight edges (`stray: 0`), on Windows and
+- [x] No pixel outside a shape's straight edges (`stray: 0`), on Windows and
       Linux.
-- [ ] Linux and macOS unchanged beyond the corner pixels' anti-aliasing
+- [x] Linux and macOS unchanged beyond the corner pixels' anti-aliasing
       (montages, the user's OK).
-- [ ] The red pixel check is saved and named in this ticket.
-- [ ] `scripts/gates.sh` green.
+- [x] The red pixel check is saved and named in this ticket.
+- [x] `scripts/gates.sh` green.
 
 ## As built
 
@@ -225,3 +225,13 @@ Outputs in `~/Code/personal/ferrispad-wt/T0157.saved/`.
 - The measurement in *Goal* came from the rc.2 release binaries: shoot.sh
   on Linux, winvm's `shot` on Windows, three fixture files opened on the
   command line.
+
+## Review
+
+- ferrispad-90 approved the branch at 2a285b9 and again at 7529578, after
+  its two optional nits (the `device_px` test, the manual check of the
+  hover square and the scroll arrows). CI 4/4 green on 7529578.
+
+## User verification
+
+- 2026-12-01: the user verified the PR on Windows ("ok 319").
