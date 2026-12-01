@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>winvm move first</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #317 · ticket/T0155 → master · process</div>
+  <h1>winvm's move works as a run's first pointer command</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · in the Windows test VM, <code>winvm.sh move X Y</code> before any click hung for five seconds and failed with "QEMU wrote no …/size.png". Scenarios had to click instead, even where a click changes the app's state.</div>
+    <div><strong>After</strong> · <code>move</code> works at any point of a run, like <code>click</code>.</div>
+  </div>
+  <p>Found while shooting T0153 on 2026-11-30: its scenario wanted to move the pointer off the tab bar and could not. The orchestrator opened this ticket. It touches only the test VM's skill: nothing ships in FerrisPad.</p>
+  <ul>
+    <li><code>move</code>, <code>click</code>, <code>dclick</code>, <code>rclick</code> and <code>focus</code> share one helper, <code>pointer_at</code>, which computes every event before it opens the QMP session.</li>
+    <li>A selftest line with a QMP stub that serves one connection at a time, as QEMU does: red before, green now.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0155</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>4</strong> files · +151 / −12</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/317">PR #317 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/314">issue #314</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">868224d</code></td>
+      <td>The fix, the selftest line (red on the code before it), the SKILL.md note, a stale comment in T0153's Windows scenario, the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">1495b05</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket to <code>3-done/</code> after the user's verification; this page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0155: move as the first pointer command</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>cmd_move</code> ran <code>abs_json X Y | qmp_session</code>. The right side opened the run's one QMP session at once and waited for its input. The left side needed the screen size first, which it reads from a screendump in a QMP session of its own. QEMU serves one session at a time, so the screendump waited behind the move, and the move behind the screendump, until <code>wait_file</code> gave up after 5 s.</div>
+    <div><strong>After</strong> · <code>pointer_at X Y [BUTTON [COUNT]]</code> computes the move and the clicks first, then opens one session for them. <code>move</code> is <code>pointer_at X Y left 0</code>.</div>
+  </div>
+  <p>Clicks never had the problem: <code>click_at</code> already computed its lines before the session. It is now <code>pointer_at</code>, so no pointer command can pipe a producer into <code>qmp_session</code> again. The other pipes into <code>qmp_session</code> were checked: <code>screen_size</code> and <code>shot</code> pipe a <code>printf</code>, and <code>key</code> and <code>type</code> compute their lines first.</p>
+  <p><strong>No visible change:</strong> a skill script and its docs only; nothing in FerrisPad changes.</p>
+  <div class="bad"><strong class="tag">The red test.</strong> The new selftest line, on the code before the fix: <code>FAIL  gui: move as a run's first pointer command: move: failed: winvm: QEMU wrote no /tmp/tmp.UXdHH92q0r/run/size.png (0 moves sent)</code>, exit 1. Its stub is <code>socat UNIX-LISTEN:…,fork</code> with every handler under one <code>flock</code>: connections queue and are served one at a time, as QEMU does. It answers every command and writes a 1280x800 PNG header for a screendump; no screen size is cached, so the move needs a screendump first.</div>
+  <div class="why"><strong>Why one helper.</strong> The ticket asked for <code>move</code> to compute before it opens the session, "better still" with one helper for all pointer commands. Sharing the helper removes the pipe shape rather than patching one caller.</div>
+  <h3>How to test T0155</h3>
+  <ol class="steps">
+    <li>On the host: <code>.claude/skills/winvm/winvm.sh --selftest</code>
+      <span class="expect">exit 0, 44 lines <code>ok</code>, among them <code>gui: move as a run's first pointer command reads the screen size, then moves</code>; no stub process left (<code>pgrep -af qmp-stub</code> finds nothing).</span></li>
+    <li>On the host: <code>W=.claude/skills/winvm/winvm.sh; $W up &amp;&amp; $W move 640 400 &amp;&amp; $W shot /tmp/t0155.png; $W down</code>
+      <span class="expect"><code>move</code> exits 0 and the pointer's tip is at the screen's centre, (640, 400), in <code>/tmp/t0155.png</code>; <code>down</code> leaves nothing.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only (the test VM's skill).</li>
+    <li>None: settings, session files, plugins and themes are not touched. Scenarios that click to move the pointer still work.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A Windows test run that starts with a pointer move, the case that used to fail. On the host, from the branch's worktree; the VM shows nothing on your desktop.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>.claude/skills/winvm/winvm.sh status</code>
+      <span class="expect"><code>down</code>, then <code>base: …</code>: no run is up.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>.claude/skills/winvm/winvm.sh up</code>
+      <span class="expect">"up: ssh on 127.0.0.1:…", after about half a minute.</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh move 100 100</code>, the run's first pointer command
+      <span class="expect">it returns at once, exit 0 (before: 5 s, then "QEMU wrote no …/size.png").</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh shot /tmp/t0155-e2e.png</code>, then open the PNG
+      <span class="expect">Windows' desktop with the pointer near the top-left corner, at (100, 100).</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh down</code>
+      <span class="expect">"down: the run and its overlay are gone".</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>
+      <span class="expect">fmt, clippy (<code>-D warnings</code>) and the tests on a private Xvfb: all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #317 · branch <code>ticket/T0155</code> · commits <code>868224d</code> → this page ·
+  ticket <code>docs/tickets/3-done/T0155-winvm-move-first-pointer-command.md</code> · issue #314.
+</footer>
+</div>
+</body>
+</html>

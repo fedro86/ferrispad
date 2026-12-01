@@ -60,9 +60,8 @@ EOF
   wait_window 'FerrisPad' 60
   sleep 5
   # The pointer away from the bar, so nothing is hovered: a click in the
-  # editor's text. (Not `move`: as the run's first pointer command it
-  # blocks on QMP, since its pipeline holds the one QMP connection while
-  # it reads the screen size.)
+  # editor's text. (A click, as when T0153 was shot: until T0155, `move`
+  # as a run's first pointer command blocked on QMP.)
   click 640 400
   sleep 2
   windows
