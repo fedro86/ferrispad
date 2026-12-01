@@ -13,6 +13,7 @@ use fltk::{
 };
 
 use super::color::ThemeRgb;
+use super::corner_coverage::{RoundedBox, draw_rounded_box};
 use super::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg};
 use crate::app::{Document, DocumentId, GroupColor, GroupId, Message, TabGroup};
 use crate::ui::menu::escape_menu_item;
@@ -1265,46 +1266,32 @@ fn truncate_to_fit(m: &TabBarMetrics, text: &str, max_width: i32, measure: Measu
 
 // --- Drawing ---
 
-/// Run `draw` with drawing clipped to the box `x, y, w, h` (T0153).
-///
-/// A rounded shape is crisp rectangles for its straight parts and quarter
-/// pies for its corners. On Windows FLTK fills a pie through GDI+,
-/// anti-aliased, on a box one pixel wider and taller than the one it is
-/// given (`Fl_Scalable_Graphics_Driver::pie`), so each corner reached half
-/// a pixel past the straight edges and left pale dots outside them. The
-/// clip keeps every pixel of the shape inside its box, on every platform.
-/// With Cairo (Linux) the pies already fit the box, so nothing changes there.
-fn clipped_to(x: i32, y: i32, w: i32, h: i32, draw: impl FnOnce()) {
-    draw::push_clip(x, y, w, h);
-    draw();
-    draw::pop_clip();
+/// A box with its two top corners rounded (radius `r`), over `under`: a
+/// tab, a collapsed chip. The corners are T0157's (`corner_coverage`).
+fn draw_rounded_top_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color, under: Color) {
+    let b = RoundedBox {
+        x,
+        y,
+        w,
+        h,
+        r,
+        round_bottom: false,
+    };
+    draw_rounded_box(b, color, under);
 }
 
-fn draw_rounded_top_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color) {
-    clipped_to(x, y, w, h, || {
-        draw::set_draw_color(color);
-        draw::draw_rectf(x, y + r, w, h - r);
-        draw::draw_rectf(x + r, y, w - 2 * r, r);
-        draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
-        draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
-    });
-}
-
-fn draw_rounded_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color) {
-    clipped_to(x, y, w, h, || {
-        draw::set_draw_color(color);
-        // Center body
-        draw::draw_rectf(x + r, y, w - 2 * r, h);
-        // Left strip
-        draw::draw_rectf(x, y + r, r, h - 2 * r);
-        // Right strip
-        draw::draw_rectf(x + w - r, y + r, r, h - 2 * r);
-        // Four corners
-        draw::draw_pie(x, y, 2 * r, 2 * r, 90.0, 180.0);
-        draw::draw_pie(x + w - 2 * r, y, 2 * r, 2 * r, 0.0, 90.0);
-        draw::draw_pie(x, y + h - 2 * r, 2 * r, 2 * r, 180.0, 270.0);
-        draw::draw_pie(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 270.0, 360.0);
-    });
+/// A box with its four corners rounded (radius `r`), over `under`: a group
+/// pill, the close mark's hover square, a scroll arrow.
+fn draw_rounded_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color, under: Color) {
+    let b = RoundedBox {
+        x,
+        y,
+        w,
+        h,
+        r,
+        round_bottom: true,
+    };
+    draw_rounded_box(b, color, under);
 }
 
 fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
@@ -1317,8 +1304,17 @@ fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
 }
 
 /// Draw a tab's background: 1 px below the bar's top down to its bottom,
-/// with small rounded top corners. Active and inactive tabs share the shape.
-fn draw_tab_background(m: &TabBarMetrics, tx: i32, wy: i32, wh: i32, tab_width: i32, bg: Color) {
+/// with small rounded top corners, over the bar's colour `under`. Active
+/// and inactive tabs share the shape.
+fn draw_tab_background(
+    m: &TabBarMetrics,
+    tx: i32,
+    wy: i32,
+    wh: i32,
+    tab_width: i32,
+    bg: Color,
+    under: Color,
+) {
     draw_rounded_top_rect(
         tx,
         wy + m.tab_top,
@@ -1326,6 +1322,7 @@ fn draw_tab_background(m: &TabBarMetrics, tx: i32, wy: i32, wh: i32, tab_width: 
         wh - m.tab_top,
         m.tab_corner_radius,
         bg,
+        under,
     );
 }
 
@@ -1389,13 +1386,15 @@ fn draw_dirty_dot(m: &TabBarMetrics, tx: i32, wy: i32, tab_width: i32, color: Co
 }
 
 /// Draw a tab's close mark, right after the label's room: the hover square
-/// when `hover_bg` is set, then the thin `×` in `color`.
+/// when `hover_bg` is set (over the tab's colour `tab_bg`), then the thin
+/// `×` in `color`.
 fn draw_close_button(
     m: &TabBarMetrics,
     tx: i32,
     wy: i32,
     tab_width: i32,
     hover_bg: Option<Color>,
+    tab_bg: Color,
     color: Color,
 ) {
     let close_w = fltk_measure(CLOSE_GLYPH, Font::Helvetica, m.close_font_size);
@@ -1408,6 +1407,7 @@ fn draw_close_button(
             m.close_hover_height,
             m.tab_corner_radius,
             bg,
+            tab_bg,
         );
     }
 
@@ -1437,7 +1437,15 @@ fn draw_scroll_arrow(
     } else {
         colors.inactive_bg
     };
-    draw_rounded_rect(ax, arrow_y, m.scroll_arrow_width, arrow_h, 4, bg);
+    draw_rounded_rect(
+        ax,
+        arrow_y,
+        m.scroll_arrow_width,
+        arrow_h,
+        4,
+        bg,
+        colors.bar_bg,
+    );
 
     let text_color = if !enabled {
         fltk_rgb(100, 100, 100)
@@ -1485,7 +1493,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 } else {
                     colors.inactive_bg
                 };
-                draw_tab_background(&st.metrics, tx, wy, wh, tab_width, bg);
+                draw_tab_background(&st.metrics, tx, wy, wh, tab_width, bg, colors.bar_bg);
 
                 // Group color underline
                 if let Some(gid) = tab.group_id
@@ -1542,6 +1550,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         wy,
                         tab_width,
                         (slot == CloseSlot::HoveredMark).then_some(colors.close_hover_bg),
+                        bg,
                         close_color,
                     ),
                 }
@@ -1576,6 +1585,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         pill_h,
                         st.metrics.pill_corner_radius,
                         bg,
+                        colors.bar_bg,
                     );
 
                     if ginfo.name.is_empty() {
@@ -1638,6 +1648,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     chip_h,
                     st.metrics.chip_corner_radius,
                     bg,
+                    colors.bar_bg,
                 );
 
                 // Label: "name (count)", or a dot then "(count)"
@@ -1674,7 +1685,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     } else {
                         colors.inactive_bg
                     };
-                    draw_tab_background(&st.metrics, tx, wy, wh, tab_width, bg);
+                    draw_tab_background(&st.metrics, tx, wy, wh, tab_width, bg, colors.bar_bg);
 
                     // Text label
                     let text_color = if dt.is_active {
@@ -1694,6 +1705,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                             wy,
                             tab_width,
                             is_hover.then_some(colors.close_hover_bg),
+                            bg,
                             text_color,
                         );
                     }
@@ -1800,7 +1812,15 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                         ((bg_g as u16 + tg as u16) / 2) as u8,
                         ((bb as u16 + tb as u16) / 2) as u8,
                     );
-                    draw_tab_background(&st.metrics, wx + *x, wy, wh, *width, blended);
+                    draw_tab_background(
+                        &st.metrics,
+                        wx + *x,
+                        wy,
+                        wh,
+                        *width,
+                        blended,
+                        colors.bar_bg,
+                    );
                 }
             }
             DragTarget::InsertAt(pos) => {
@@ -1877,6 +1897,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                             wh - st.metrics.bar_top_gap,
                             st.metrics.chip_corner_radius,
                             blended,
+                            colors.bar_bg,
                         );
                     }
             }

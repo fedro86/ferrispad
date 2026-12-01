@@ -106,11 +106,8 @@ def components(px, x0, y0, x1, y1):
             yield col, pts
 
 
-def main():
-    if len(sys.argv) != 2:
-        fail("usage: shape-edges.py SHOT.png")
-    w, h, px = read_png(sys.argv[1])
-
+def find_bar(w, h, px):
+    """The tab bar around the orange group pill: (left, right, top, bottom, background)."""
     # The pill: the largest orange region at least 8 px tall.
     best = None
     for col, pts in components(px, 0, 0, w, h):
@@ -141,9 +138,12 @@ def main():
         right += 1
     if bottom - top < 8 or right - left < 32:
         fail(f"no tab bar around the pill (rows {top}-{bottom}, x {left}-{right})")
-    print(f"bar: x {left}-{right}, y {top}-{bottom}, background #{'%02x%02x%02x' % bar_bg}")
+    return left, right, top, bottom, bar_bg
 
-    total = 0
+
+def shapes(px, bar):
+    """The bar's rounded rectangles: (colour, (x0, x1, y0, y1), rounded bottom)."""
+    left, right, top, bottom, bar_bg = bar
     for col, pts in components(px, left, top, right + 1, bottom + 1):
         if col == bar_bg:
             continue
@@ -156,6 +156,23 @@ def main():
         # square, inside a ring or a pill: not one of the shapes checked.
         if bh < 8 or bw < 1.25 * bh:
             continue
+        # A tab or chip is square at the bottom (a grouped tab has its
+        # underline there); a pill is rounded.
+        bottom_run = sum(1 for x in range(bx0, bx1 + 1) if px[by1][x] == col)
+        yield col, (bx0, bx1, by0, by1), bottom_run < bw
+
+
+def main():
+    if len(sys.argv) != 2:
+        fail("usage: shape-edges.py SHOT.png")
+    w, h, px = read_png(sys.argv[1])
+    bar = find_bar(w, h, px)
+    left, right, top, bottom, bar_bg = bar
+    print(f"bar: x {left}-{right}, y {top}-{bottom}, background #{'%02x%02x%02x' % bar_bg}")
+
+    total = 0
+    for col, (bx0, bx1, by0, by1), rounded_bottom in shapes(px, bar):
+        bw, bh = bx1 - bx0 + 1, by1 - by0 + 1
         stray = []
         if by0 - 1 >= top:
             stray += [(x, by0 - 1) for x in range(bx0, bx1 + 1) if px[by0 - 1][x] != bar_bg]
@@ -163,10 +180,8 @@ def main():
             stray += [(bx0 - 1, y) for y in range(by0, by1 + 1) if px[y][bx0 - 1] != bar_bg]
         if bx1 + 1 <= right:
             stray += [(bx1 + 1, y) for y in range(by0, by1 + 1) if px[y][bx1 + 1] != bar_bg]
-        # The row below only for a shape with a rounded bottom (a pill); a
-        # tab or chip is square there, and a grouped tab has its underline.
-        bottom_run = sum(1 for x in range(bx0, bx1 + 1) if px[by1][x] == col)
-        if bottom_run < bw and by1 + 2 < bottom:
+        # The row below only for a shape with a rounded bottom (a pill).
+        if rounded_bottom and by1 + 2 < bottom:
             stray += [(x, by1 + 1) for x in range(bx0, bx1 + 1) if px[by1 + 1][x] != bar_bg]
         total += len(stray)
         where = " ".join(f"({x},{y})#{'%02x%02x%02x' % px[y][x]}" for x, y in stray[:12])
@@ -177,4 +192,5 @@ def main():
     sys.exit(0 if total == 0 else 1)
 
 
-main()
+if __name__ == "__main__":
+    main()
