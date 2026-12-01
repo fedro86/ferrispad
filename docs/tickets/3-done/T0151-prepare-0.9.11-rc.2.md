@@ -1,7 +1,7 @@
 ---
 id: T0151
 title: Prepare the 0.9.11-rc.2 release candidate
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-11-30
 severity: ~
 area: process
@@ -157,3 +157,14 @@ The same channels as T0131. Re-check each one before tagging:
   landed), and #268's comment needs T0136 in rc.2.
 - The user, 2026-11-30: rc.2 waits for T0149, T0153 and T0154 too, and
   then for T0156 (both relayed by ferrispad-03).
+
+## Review
+
+- ferrispad-90 approved the branch at 3452eae, and again at 75fb776 after
+  master 37a0076 was merged in and the T0153, T0154 and T0156 entries were
+  added. CI green on 75fb776.
+
+## User verification
+
+- 2026-12-01: the user verified the PR ("ok 305") and gave consent for the
+  `0.9.11-rc.2` tag.
