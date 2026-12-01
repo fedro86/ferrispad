@@ -121,10 +121,96 @@ from the VSCode Flatpak terminal, wrap each in
 - [ ] The red pixel check is saved and named in this ticket.
 - [ ] `scripts/gates.sh` green.
 
+## As built
+
+Direction 1, the pure coverage helper, drawn in device pixels. It is used
+on Windows only; Cairo and Quartz keep their pies.
+
+- **`src/ui/corner_coverage.rs`** (new) holds the rounded boxes:
+  - `corner_coverage(radius, i, j)` gives the exact share of a corner
+    pixel inside the quarter disc, worked out analytically (no sampling).
+    At radius 2 it gives 31.6/91.3/91.3 %, where Linux draws 28/89/89 %.
+  - `rounded_box_fills(w, h, radius, round_bottom)` turns a box into
+    rectangles: the straight parts, then each corner row. A row is its
+    partly covered pixels one by one, then the covered rest as one
+    rectangle. Every fill lies inside the box and no two overlap.
+  - `blend`, and `device_px`, which maps a coordinate the way FLTK's
+    `Fl_Scalable_Graphics_Driver::floor` does.
+  - `draw_rounded_box(RoundedBox, color, under)` keeps T0153's clip
+    (`clipped_to` moved here with it). Then:
+    - **on Windows** (`PIE_OVERHANGS`), inside `draw::override_scale()`,
+      it draws the fills in device pixels, each partial pixel blended
+      from `under` to `color`. A corner at 150 % is as smooth as at 100 %.
+    - **on other platforms** it draws the same rectangles and pies as
+      before, byte for byte.
+- **`src/ui/tab_bar.rs`:** `draw_rounded_top_rect` and `draw_rounded_rect`
+  are thin wrappers that take the colour beneath the shape. Every caller
+  passes it:
+  - the bar's colour for tabs, the diff tab, the drop highlights, chips,
+    pills and the scroll arrows;
+  - the tab's colour for the close mark's hover square
+    (`draw_close_button` gets `tab_bg`).
+- **Why not on every platform.** In device pixels, Cairo's 0.5 offset under
+  `override_scale` would have to be matched by hand. In logical pixels,
+  a Retina Mac or a 200 % Linux desktop would get blocky 2×2 corners in
+  place of smooth pies. Linux's and macOS's pies are already right, so
+  they stay, and Linux's shots are byte-identical to master's.
+- **Why not direction 2.** A whole-pixel correction of the pie box can't
+  reach Linux's coverage. GDI+ fills the box `(x−1, y−1, w+1, h+1)` with
+  pixel centres on integers. A circle of diameter 2r then needs
+  `x + 0.5`. With `x + 1` and `w − 1` the centre is right, but the
+  radius is r − 0.5. At r = 2 that gives about 1/38/38 % against
+  32/91/91 %.
+- **The pixel checks:**
+  - `docs/pr/scenarios/windows/corner-coverage.py SHOT [--size N]
+    [--scale S]` finds the bar and its shapes as `shape-edges.py` does.
+    It compares every pixel of each corner's ceil(r)-square with the
+    exact coverage of the shape's radius (tab 2, chip 4, pill 8 at 11 pt,
+    scaled), and fails a corner off by more than 10 points.
+  - `shape-edges.py` is split into `read_png`, `components`, `find_bar`
+    and `shapes`, which the new script imports. Its own output is
+    unchanged.
+  - The Windows scenario takes `SCALE` (FLTK_SCALING_FACTOR via `setx`).
+- **The lone circles** (the pill's dot, the "+" ring, the dirty dot) are
+  out of scope and unchanged. On the shots, the pill's white dot and the
+  "+" ring look round on both builds.
+- **Found on the way.** At 150 %, master's Windows pill and chip show
+  thin light seams inside the shape, where a pie and a rectangle meet.
+  The branch has none, since the box is drawn in device pixels.
+
+## Verification
+
+Outputs in `~/Code/personal/ferrispad-wt/T0157.saved/`.
+
+- **Red, on Windows** (master `ae85a7d`, CI's build, winvm):
+  `corner-coverage.py` exits 1 with `off: 14`. Every corner misses, by
+  34 to 68 points. A tab corner reads 76–84/100/100 % against 32/91/91 %.
+  - light 13: `red-corner-coverage-master-light-13.txt`
+  - light 20: `red-corner-coverage-master-light-20.txt`
+  - dark 13, dark 20: `corner-master-dark-13.txt`,
+    `corner-master-dark-20.txt`
+  - at 150 %: `corner-master-light-13-s150.txt`
+  - `shape-edges.py`: `stray: 0` on all of them (T0153's clip).
+- **Green, on Windows** (branch `5761918`, CI's build, winvm), light and
+  dark, sizes 13 and 20, and light 13 at 150 %:
+  - `corner-coverage.py` exits 0, `off: 0`, every pixel within 4 points
+    (`corner-branch-*.txt`);
+  - `shape-edges.py` gives `stray: 0` (`edges-branch-*.txt`).
+- **Linux** (`compare.sh`, sizes 13 and 20, light and dark, in
+  `~/Code/personal/ferrispad-wt/uitest-T0157/s13` and `s20`):
+  - the branch's shots are byte-identical to master's (`cmp`);
+  - `corner-coverage.py` gives `off: 0`, within 9 points;
+  - `shape-edges.py` gives `stray: 0`.
+- **Unit tests:** `nix develop -c cargo test corner_coverage`, 8 passed.
+- **Gates:** `scripts/gates.sh` green (`gates-3.log`, and the pre-commit
+  hook at each commit).
+
 ## Affected files
 
-- `src/ui/tab_bar.rs` — `draw_rounded_rect`, `draw_rounded_top_rect`,
-  `clipped_to`, and their callers if they must pass the colour beneath.
+- `src/ui/corner_coverage.rs` (new) — the coverage helper and the rounded
+  boxes, with `clipped_to`.
+- `src/ui/tab_bar.rs` — `draw_rounded_rect`, `draw_rounded_top_rect` and
+  their callers, which pass the colour beneath.
 - `docs/pr/scenarios/windows/` — the corner-coverage script.
 
 ## Notes
