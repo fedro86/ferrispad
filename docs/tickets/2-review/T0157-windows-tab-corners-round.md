@@ -109,6 +109,9 @@ from the VSCode Flatpak terminal, wrap each in
 1. Download the branch's Windows build and open three files.
 2. Expect the tabs' top corners to look as round as in the same build on
    Linux and in the mock on ferrispad.com (before: nearly square).
+3. Hover a tab's ×, and open enough tabs for the scroll arrows: the ×'s
+   hover square and the arrows have round corners too (same code path,
+   in no Windows shot; ferrispad-90's review, 2026-12-01).
 
 ## Acceptance criteria
 

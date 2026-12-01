@@ -438,7 +438,9 @@ mod tests {
         assert_eq!(device_px(3, 1.5), 4);
         assert_eq!(device_px(-3, 1.5), -4);
         assert_eq!(device_px(10, 2.0), 20);
-        // 1.1 is not exact in binary: FLTK's 0.001 keeps 10 × 1.1 at 11.
-        assert_eq!(device_px(10, 1.1), 11);
+        // 1.05 is just under itself in f32: 60 × 1.05 is 62.99999…, which
+        // FLTK's 0.001 brings to 63 (62 without it).
+        assert_eq!(device_px(60, 1.05), 63);
+        assert_eq!(device_px(100, 1.05), 105);
     }
 }
