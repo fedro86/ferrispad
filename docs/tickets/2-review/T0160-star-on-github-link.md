@@ -144,6 +144,13 @@ Outputs in `~/Code/personal/ferrispad-wt/T0160.saved/`, shots in
   `kde-open5 --`, `kde-open --`. Every one carries
   `https://github.com/fedro86/ferrispad` and nothing else. `open::that`
   tries the next opener because each shim fails.
+- **Windows 11** (winvm, `docs/pr/scenarios/windows/star-link.sh`, CI's
+  build of `db04c48`, artifact sha256 `267ec90a…`): the link is drawn
+  below the cards at 100 %. The star is a glyph, not a box, but smaller
+  than on Linux (Windows' fallback font). The hover makes it bold and
+  shows the URL's tooltip. A click starts Edge on "github.com" (its
+  first-run page, since the guest has no network), and FerrisPad stays
+  up. Shots: `uitest-T0160/win1/`, `uitest-T0160/win2/`.
 - **Text size:** the start page's sizes are fixed and don't follow the
   editor or tab-bar text sizes, so no other size was shot.
 
