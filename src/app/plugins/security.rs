@@ -636,13 +636,26 @@ pub fn resolve_plugin_program(
 /// case-insensitively) with a non-empty host part qualifies; anything else
 /// (`file:`, a bare or Windows path, `javascript:`, whitespace or control
 /// characters anywhere) is refused (T0090).
+///
+/// The host a confirmation shows must be the one the browser opens (T0172), so
+/// a URL is also refused when it has userinfo (any `@` in the authority:
+/// `https://github.com@evil.example` opens evil.example), a backslash (a
+/// browser ends the host there, a reader does not), or a character that
+/// draws as nothing or reorders the text ([`is_invisible_char`]).
 pub fn is_web_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
+    web_url_host(url).is_some()
+}
+
+/// The host part (`host[:port]`) of a URL that [`is_web_url`] accepts, as
+/// the browser reads it; `None` for any URL it refuses.
+pub fn web_url_host(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
     let web_scheme = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    web_scheme && !host.is_empty() && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    let plain = !url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || is_invisible_char(c) || c == '\\');
+    (web_scheme && plain && !host.is_empty() && !host.contains('@')).then_some(host)
 }
 
 /// Check if a command argument contains shell injection characters.
@@ -1169,5 +1182,44 @@ mod tests {
             home_write_refusal(&dotfiles.join("README.md"), &dotfiles, &policy),
             None
         );
+    }
+
+    // ── T0172: a link opens the host it shows ────────────────────────────
+
+    /// T0172: userinfo (`user@`) before the host makes a URL read as one site
+    /// and open another: `https://github.com@evil.example/x` opens
+    /// evil.example. Any `@` in the authority is refused; an `@` later in
+    /// the path (an npm scope) is an ordinary character.
+    #[test]
+    fn is_web_url_rejects_userinfo() {
+        assert!(!is_web_url("https://github.com@evil.example/x"));
+        for bad in [
+            "https://user:pass@evil.example/",
+            "http://@evil.example",
+            "https://github.com%2F@evil.example",
+            "HTTPS://github.com@evil.example?x=1",
+        ] {
+            assert!(!is_web_url(bad), "{bad:?} must not be opened");
+        }
+        assert!(is_web_url("https://www.npmjs.com/package/@scope/pkg"));
+        assert!(is_web_url("https://github.com/fedro86/ferrispad?a=b@c#@d"));
+    }
+
+    /// T0172: a character that draws as nothing or reorders the text (a bidi
+    /// override, a zero-width space) lets the shown host differ from the one
+    /// opened, and a backslash ends the host for the browser but not for the
+    /// reader. Both are refused anywhere in the URL.
+    #[test]
+    fn is_web_url_rejects_hidden_or_ambiguous_characters() {
+        for bad in [
+            "https://evil.example/\u{202e}moc.buhtig",
+            "https://evil.example\u{202e}/moc.buhtig",
+            "https://git\u{200b}hub.com/x",
+            "https://github.com/x\u{feff}",
+            "https://evil.example\\github.com/x",
+            "https://github.com/a\\b",
+        ] {
+            assert!(!is_web_url(bad), "{bad:?} must not be opened");
+        }
     }
 }
