@@ -185,17 +185,7 @@ fn parent_name(path: &str) -> Option<String> {
 
 /// `s` cut to [`MAX_LABEL_CHARS`] characters, with "…" in the middle.
 fn elide(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= MAX_LABEL_CHARS {
-        return s.to_string();
-    }
-    let keep = MAX_LABEL_CHARS - 1;
-    let head = keep / 2;
-    let tail = keep - head;
-    let mut out: String = chars[..head].iter().collect();
-    out.push('…');
-    out.extend(&chars[chars.len() - tail..]);
-    out
+    crate::app::services::text_ops::shorten_middle(s, MAX_LABEL_CHARS)
 }
 
 /// One label per entry: the file name, and " — <folder>" where two entries

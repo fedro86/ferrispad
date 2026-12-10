@@ -257,6 +257,29 @@ fn run_only_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
     dialogs
 }
 
+/// A file name at the 255-character limit (NAME_MAX on Linux, 255 UTF-16
+/// units on Windows), without spaces, so FLTK cannot wrap it (T0164).
+const LONG_NAME: &str = concat!(
+    "server-access-log-2026-12-10-production-eu-west-frontend-0001-",
+    "with-request-headers-and-response-bodies-captured-for-debugging-the-",
+    "intermittent-timeout-issue-reported-by-the-customer-support-team-on-",
+    "monday-morning-after-the-deploy-of-release-cand-4.log.txt",
+);
+/// The same length, with spaces, so FLTK wraps it onto many lines (T0164).
+const LONG_SPACED_NAME: &str = concat!(
+    "Server access log 2026-12-10 production eu-west frontend 0001 ",
+    "with request headers and response bodies captured for debugging the ",
+    "intermittent timeout issue reported by the customer support team on ",
+    "monday morning after the deploy of release cand 4.log.txt",
+);
+
+#[test]
+fn long_names_are_at_the_limit() {
+    assert_eq!(LONG_NAME.chars().count(), 255);
+    assert_eq!(LONG_SPACED_NAME.chars().count(), 255);
+    assert!(!LONG_NAME.contains(' '));
+}
+
 /// The run-only dialogs that show app data (shortcuts, an update, a large
 /// file), built from small fakes.
 fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str, Window)> {
@@ -264,7 +287,7 @@ fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
     use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
     use ferris_pad::app::services::updater::ReleaseInfo;
     use ferris_pad::ui::dialogs::{
-        large_file::build_file_too_large_dialog,
+        large_file::{build_file_too_large_dialog, build_loading_dialog},
         readonly_viewer::build_readonly_viewer,
         shortcut_dialog::{PluginShortcuts, build_shortcut_dialog},
         update::build_update_available_dialog,
@@ -308,6 +331,26 @@ fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
         (
             "file too large",
             build_file_too_large_dialog(theme, "huge.log", 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, long name",
+            build_file_too_large_dialog(theme, LONG_NAME, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, long name with spaces",
+            build_file_too_large_dialog(theme, LONG_SPACED_NAME, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "loading",
+            build_loading_dialog(theme, "huge.log", 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, long name",
+            build_loading_dialog(theme, LONG_NAME, 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, long name with spaces",
+            build_loading_dialog(theme, LONG_SPACED_NAME, 200 * 1024 * 1024).dialog,
         ),
         (
             "read-only viewer",

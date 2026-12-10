@@ -4,6 +4,7 @@
 //! Also provides progress dialog for loading large files.
 
 use super::DialogTheme;
+use crate::app::services::text_ops::shorten_middle;
 use fltk::{
     app,
     enums::{Align, FrameType},
@@ -66,6 +67,21 @@ pub struct FileTooLargeUi {
     pub cancel_btn: fltk::button::Button,
 }
 
+/// Most characters of a file name the "File Too Large" message shows; a
+/// longer name is shortened in the middle with "…" (T0164). A file name can
+/// be 255 characters long, and with no space FLTK cannot wrap it, so it ran
+/// past the message frame. At 40 characters the quoted name stays on the
+/// message's first line, 420 px wide, and the message keeps to the five
+/// lines its frame holds, also with the layout test's 2 pt larger font, in
+/// both Noto Sans and DejaVu Sans, the fonts the tests run with
+/// (`tests/ui_dialogs.rs`, the long-name entries).
+const TOO_LARGE_NAME_CHARS: usize = 40;
+
+/// Most characters of a file name the "Loading File" line shows, for the
+/// same reason: `Loading "<name>"...` is one line in a 380 px frame, which
+/// 28 characters fit with the same margins as above (T0164).
+const LOADING_NAME_CHARS: usize = 28;
+
 /// Build the "File Too Large" dialog for `filename` of `size` bytes, over the
 /// `max_editable_mb` limit.
 pub fn build_file_too_large_dialog(
@@ -76,19 +92,20 @@ pub fn build_file_too_large_dialog(
 ) -> FileTooLargeUi {
     // Built top-level even if another group is current (T0058).
     let top_level = super::TopLevelScope::new();
-    let mut dialog = Window::new(100, 100, 450, 290, "File Too Large");
+    let mut dialog = Window::new(100, 100, 450, 298, "File Too Large");
     dialog.set_color(theme.bg);
 
-    let mut main_flex = Flex::new(15, 15, 420, 260, None);
+    let mut main_flex = Flex::new(15, 15, 420, 268, None);
     main_flex.set_type(fltk::group::FlexType::Column);
     main_flex.set_spacing(10);
 
-    // Message
+    // Message, with a long name shortened so it keeps to its first line
+    // (T0164).
     let msg = format!(
         "\"{}\" is {} which exceeds the maximum\n\
         editable file size ({} MB).\n\n\
         Choose an option:",
-        filename,
+        shorten_middle(filename, TOO_LARGE_NAME_CHARS),
         format_size(size),
         max_editable_mb
     );
@@ -97,9 +114,11 @@ pub fn build_file_too_large_dialog(
     msg_frame.set_label_color(theme.text);
     msg_frame.set_frame(FrameType::FlatBox);
     msg_frame.set_color(theme.bg);
-    // Room for five lines with a 2 pt larger font: with a wider font
-    // (DejaVu Sans, on CI) the first line wraps (T0162).
-    main_flex.fixed(&msg_frame, 96);
+    // Room for five lines with a 2 pt larger font, in Noto Sans (the
+    // tallest lines) and DejaVu Sans (the widest, on CI). Any name longer
+    // than a few characters wraps the first sentence onto two lines
+    // (T0162, T0164).
+    main_flex.fixed(&msg_frame, 104);
 
     // View Read-Only button
     let view_btn = theme
@@ -262,6 +281,72 @@ enum ChunkMessage {
     Error(io::Error),
 }
 
+/// The "Loading File" progress window for `filename` of `size` bytes, built
+/// but not shown (so the layout tests can measure it).
+pub struct LoadingUi {
+    pub dialog: Window,
+    pub progress: fltk::misc::Progress,
+    pub size_label: Frame,
+    pub cancel_btn: fltk::button::Button,
+}
+
+/// Build the "Loading File" progress window (see [`LoadingUi`]).
+pub fn build_loading_dialog(theme: &DialogTheme, filename: &str, size: u64) -> LoadingUi {
+    // Create progress dialog
+    // Built top-level even if another group is current (T0058).
+    let top_level = super::TopLevelScope::new();
+    let mut dialog = Window::new(100, 100, 400, 155, "Loading File");
+    dialog.make_modal(true);
+    dialog.set_color(theme.bg);
+
+    let mut flex = Flex::new(10, 10, 380, 135, None);
+    flex.set_type(fltk::group::FlexType::Column);
+    flex.set_spacing(10);
+
+    let label_text = format!(
+        "Loading \"{}\"...",
+        shorten_middle(filename, LOADING_NAME_CHARS)
+    );
+    let mut status = Frame::default().with_label(&label_text);
+    status.set_label_size(14);
+    status.set_label_color(theme.text);
+    flex.fixed(&status, 25);
+
+    let mut progress = theme.progress();
+    progress.set_minimum(0.0);
+    progress.set_maximum(size as f64);
+    progress.set_value(0.0);
+    flex.fixed(&progress, 25);
+
+    let size_text = format!("0 / {}", format_size(size));
+    let mut size_label = Frame::default().with_label(&size_text);
+    size_label.set_label_size(11);
+    size_label.set_label_color(theme.text_dim);
+    flex.fixed(&size_label, 20);
+
+    // Cancel button, right-aligned (T0039). It only hides the dialog, exactly
+    // like FLTK's default window callback does for the title-bar X (and
+    // Escape), so all three leave `load_to_buffer_with_progress`'s loop by the
+    // same path and end in `cancel_stream`.
+    let mut button_row = Flex::default();
+    button_row.set_type(fltk::group::FlexType::Row);
+    Frame::default(); // Spacer
+    let cancel_btn = theme.secondary_button().with_label("Cancel");
+    button_row.fixed(&cancel_btn, 90);
+    button_row.end();
+    flex.fixed(&button_row, 28);
+
+    flex.end();
+    dialog.end();
+    drop(top_level);
+    LoadingUi {
+        dialog,
+        progress,
+        size_label,
+        cancel_btn,
+    }
+}
+
 /// Load a large file with progress, streaming directly to TextBuffer.
 ///
 /// This is a memory-optimized version that avoids keeping the full file
@@ -286,51 +371,12 @@ pub fn load_to_buffer_with_progress(
         .to_string();
 
     let theme = DialogTheme::from_theme_bg(theme_bg);
-
-    // Create progress dialog
-    // Built top-level even if another group is current (T0058).
-    let top_level = super::TopLevelScope::new();
-    let mut dialog = Window::new(100, 100, 400, 155, "Loading File");
-    dialog.make_modal(true);
-    dialog.set_color(theme.bg);
-
-    let mut flex = Flex::new(10, 10, 380, 135, None);
-    flex.set_type(fltk::group::FlexType::Column);
-    flex.set_spacing(10);
-
-    let label_text = format!("Loading \"{}\"...", filename);
-    let mut status = Frame::default().with_label(&label_text);
-    status.set_label_size(14);
-    status.set_label_color(theme.text);
-    flex.fixed(&status, 25);
-
-    let mut progress = theme.progress();
-    progress.set_minimum(0.0);
-    progress.set_maximum(size as f64);
-    progress.set_value(0.0);
-    flex.fixed(&progress, 25);
-
-    let size_text = format!("0 / {}", format_size(size));
-    let mut size_label = Frame::default().with_label(&size_text);
-    size_label.set_label_size(11);
-    size_label.set_label_color(theme.text_dim);
-    flex.fixed(&size_label, 20);
-
-    // Cancel button, right-aligned (T0039). It only hides the dialog, exactly
-    // like FLTK's default window callback does for the title-bar X (and
-    // Escape), so all three leave the loop below by the same path and end in
-    // `cancel_stream`.
-    let mut button_row = Flex::default();
-    button_row.set_type(fltk::group::FlexType::Row);
-    Frame::default(); // Spacer
-    let mut cancel_btn = theme.secondary_button().with_label("Cancel");
-    button_row.fixed(&cancel_btn, 90);
-    button_row.end();
-    flex.fixed(&button_row, 28);
-
-    flex.end();
-    dialog.end();
-    drop(top_level);
+    let LoadingUi {
+        mut dialog,
+        progress,
+        size_label,
+        mut cancel_btn,
+    } = build_loading_dialog(&theme, &filename, size);
     dialog.show();
     theme.apply_titlebar(&dialog);
 
