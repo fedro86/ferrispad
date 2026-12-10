@@ -115,6 +115,38 @@ browser only when the link is clicked, as the start page's other links
   `main.rs`, handled in `dispatch.rs` (`handle_settings`) with
   `open::that(FERRISPAD_REPO)`.
 
+## Verification
+
+Outputs in `~/Code/personal/ferrispad-wt/T0160.saved/`, shots in
+`~/Code/personal/ferrispad-wt/uitest-T0160/`.
+
+- **Gates:** `scripts/gates.sh` green (`gates-3.log`), and the pre-commit
+  hook again on `db04c48`.
+- **Start page** (`compare.sh docs/pr/scenarios/star-link.sh`, light and
+  dark, 1100x740): the link is centred below the cards, muted, and the
+  star is drawn. On hover it turns bold, and the tooltip shows the URL,
+  as with the other links. The rest of the page moves up by half the
+  new row, which is how the page centres its content.
+- **Help menu** (same scenario): "Star FerrisPad on GitHub..." is the
+  last item, after "Check for Updates...".
+- **Sizes** (`compare.sh docs/pr/scenarios/star-sizes.sh`):
+  - one column at 600x900: the link below the changelog, whole;
+  - 600x560, 1100x520 and 300x260, scrolled to the end: the link is the
+    last row, whole, with no overlap.
+  - At 600x900 the page now has a scroll bar where master's had none:
+    the page is 39 px taller.
+- **No network before a click.** The `start-page.sh`, `star-link.sh` and
+  `star-sizes.sh` runs ended with exit 0, which shoot.sh gives only when
+  no shim was called.
+- **The clicks** (`shoot.sh … docs/pr/scenarios/star-click.sh`, which is
+  expected to exit 1). The shim log (`star-click-shim.log`) has two
+  rounds, one per click: `xdg-open`, `gio open`, `gnome-open`,
+  `kde-open5 --`, `kde-open --`. Every one carries
+  `https://github.com/fedro86/ferrispad` and nothing else. `open::that`
+  tries the next opener because each shim fails.
+- **Text size:** the start page's sizes are fixed and don't follow the
+  editor or tab-bar text sizes, so no other size was shot.
+
 ## Affected files
 
 - `src/ui/start_page.rs` — the link row, the URL constant, the layout
