@@ -107,6 +107,8 @@ montage (master | branch, light and dark) must show:
       and DejaVu.
 - [x] Loading File keeps `Loading "<name>"...` within its width for the
       same names.
+- [x] The same holds for a name of capitals and for a CJK name, which are
+      wider per character (review, ferrispad-3a).
 - [x] One shared middle-shortening helper. `recent_files.rs` and
       `start_page.rs` use it instead of their own copies, and their existing
       tests still pass.
@@ -140,14 +142,25 @@ montage (master | branch, light and dark) must show:
 - `recent_files.rs`: `elide` is `shorten_middle(s, MAX_LABEL_CHARS)`.
   `start_page.rs`: `fit_row_label` uses `elide_keeping`. Both behave as
   before, and their tests are unchanged.
+- `text_ops.rs` also has `shorten_middle_to_fit(s, fits)`. It returns `s`
+  when `fits` accepts it. Otherwise it returns the longest
+  `elide_keeping(s, keep)` that `fits` accepts, or "…" alone. Its unit
+  test uses a fake width in which "W" is three times as wide: a short name
+  is kept, wide characters are cut further, the longest fit is found, and
+  multi-byte input is cut by characters.
 - `large_file.rs`:
-  - File Too Large shortens the name to `TOO_LARGE_NAME_CHARS = 40`.
+  - The name is shortened **by measured width, not by character count**.
+    `fit_name` uses `shorten_middle_to_fit` with `label_width`, the measure
+    the layout check uses: 2 pt larger, plus a margin on each side.
+  - File Too Large: the quoted `"<name>"` must fit the 420 px message width
+    on a line of its own, and the rest of the sentence wraps after it.
+  - Loading File: the whole `Loading "<name>"...` line must fit 380 px.
   - The Loading File window has its own builder, `build_loading_dialog`,
     which returns the window without showing it.
-    `load_to_buffer_with_progress` uses it. The name in
-    `Loading "<name>"...` is shortened to `LOADING_NAME_CHARS = 28`.
-  - Both limits pass the layout test at +2 pt with Noto Sans and with a
-    DejaVu-only fontconfig.
+    `load_to_buffer_with_progress` uses it.
+  - *Review fix (ferrispad-3a):* the first version used character limits
+    (40 and 28). A name of capitals or CJK characters still ran past both
+    dialogs at those limits. See *Red run 2*.
 - **The File Too Large message frame: 96 → 104 px** (window 450×290 →
   450×298, `main_flex` 420×260 → 420×268).
   - With the limit alone, the long-name entries still failed with Noto at
@@ -197,6 +210,25 @@ with the names left out:
   - `loading, long name`: 1985px / 2244px.
   - `loading, long name with spaces`: 1956px / 2215px.
 - The `huge.log` entries passed in both runs.
+
+### Red run 2 (review: wide names under the character limits)
+
+New entries `file too large, wide name` / `CJK name` and `loading, wide
+name` / `CJK name`. The names are `"W" × 251 + ".log"` and `"漢" × 80 +
+".log"`. They ran against the 40/28 character limits, at commit b99021a,
+light theme:
+
+- Noto Sans:
+  - File Too Large: wide 509px at +0pt / 586px at +2pt, CJK 546 / 623,
+    widget is 420px.
+  - Loading: wide 423 / 483, CJK 448 / 508, widget is 380px.
+- DejaVu Sans:
+  - File Too Large: wide 548 / 625, CJK 655 / 662.
+  - Loading: wide 453 / 516, CJK 524 / 541.
+- Only these entries failed.
+
+Mutation check on the width fit: allowing 40 px more (`<= width + 40`)
+fails the long, wide and CJK entries of both dialogs, in both fonts.
 
 ### Verification
 

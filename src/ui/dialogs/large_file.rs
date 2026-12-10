@@ -4,7 +4,8 @@
 //! Also provides progress dialog for loading large files.
 
 use super::DialogTheme;
-use crate::app::services::text_ops::shorten_middle;
+use super::label_width;
+use crate::app::services::text_ops::shorten_middle_to_fit;
 use fltk::{
     app,
     enums::{Align, FrameType},
@@ -67,20 +68,16 @@ pub struct FileTooLargeUi {
     pub cancel_btn: fltk::button::Button,
 }
 
-/// Most characters of a file name the "File Too Large" message shows; a
-/// longer name is shortened in the middle with "…" (T0164). A file name can
-/// be 255 characters long, and with no space FLTK cannot wrap it, so it ran
-/// past the message frame. At 40 characters the quoted name stays on the
-/// message's first line, 420 px wide, and the message keeps to the five
-/// lines its frame holds, also with the layout test's 2 pt larger font, in
-/// both Noto Sans and DejaVu Sans, the fonts the tests run with
-/// (`tests/ui_dialogs.rs`, the long-name entries).
-const TOO_LARGE_NAME_CHARS: usize = 40;
-
-/// Most characters of a file name the "Loading File" line shows, for the
-/// same reason: `Loading "<name>"...` is one line in a 380 px frame, which
-/// 28 characters fit with the same margins as above (T0164).
-const LOADING_NAME_CHARS: usize = 28;
+/// `filename` shortened in the middle with "…" until `line(name)` fits
+/// `width` px as a label of `size` pt, measured as the layout check does:
+/// 2 pt larger and with a margin on each side (`label_width`). A file name
+/// can be 255 characters long, and with no space FLTK cannot wrap it, so it
+/// ran past both large-file dialogs. A character limit cannot bound the
+/// width: capitals and CJK characters are much wider than lowercase Latin
+/// letters (T0164).
+fn fit_name(filename: &str, width: i32, size: i32, line: impl Fn(&str) -> String) -> String {
+    shorten_middle_to_fit(filename, |name| label_width(&line(name), size) <= width)
+}
 
 /// Build the "File Too Large" dialog for `filename` of `size` bytes, over the
 /// `max_editable_mb` limit.
@@ -99,17 +96,20 @@ pub fn build_file_too_large_dialog(
     main_flex.set_type(fltk::group::FlexType::Column);
     main_flex.set_spacing(10);
 
-    // Message, with a long name shortened so it keeps to its first line
-    // (T0164).
+    // Message, with a long name shortened so the quoted name fits a line of
+    // its own; the rest of the sentence wraps after it (T0164).
+    let mut msg_frame = Frame::default();
+    let name = fit_name(filename, main_flex.w(), msg_frame.label_size(), |n| {
+        format!("\"{n}\"")
+    });
     let msg = format!(
-        "\"{}\" is {} which exceeds the maximum\n\
+        "\"{name}\" is {} which exceeds the maximum\n\
         editable file size ({} MB).\n\n\
         Choose an option:",
-        shorten_middle(filename, TOO_LARGE_NAME_CHARS),
         format_size(size),
         max_editable_mb
     );
-    let mut msg_frame = Frame::default().with_label(&msg);
+    msg_frame.set_label(&msg);
     msg_frame.set_align(Align::Left | Align::Inside | Align::Wrap);
     msg_frame.set_label_color(theme.text);
     msg_frame.set_frame(FrameType::FlatBox);
@@ -303,12 +303,11 @@ pub fn build_loading_dialog(theme: &DialogTheme, filename: &str, size: u64) -> L
     flex.set_type(fltk::group::FlexType::Column);
     flex.set_spacing(10);
 
-    let label_text = format!(
-        "Loading \"{}\"...",
-        shorten_middle(filename, LOADING_NAME_CHARS)
-    );
-    let mut status = Frame::default().with_label(&label_text);
+    // One line, with a long name shortened so it fits the width (T0164).
+    let mut status = Frame::default();
     status.set_label_size(14);
+    let loading = |name: &str| format!("Loading \"{name}\"...");
+    status.set_label(&loading(&fit_name(filename, flex.w(), 14, loading)));
     status.set_label_color(theme.text);
     flex.fixed(&status, 25);
 

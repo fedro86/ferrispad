@@ -271,6 +271,20 @@ pub fn shorten_middle(s: &str, max_chars: usize) -> String {
     elide_keeping(s, max_chars.saturating_sub(1))
 }
 
+/// `s` itself when `fits` accepts it, otherwise `s` shortened in the middle
+/// with "…" (as [`elide_keeping`]) to the most characters `fits` accepts.
+/// "…" alone when nothing fits. `fits` is usually a pixel width check: a
+/// character count cannot bound the width, since capitals and CJK
+/// characters are much wider than lowercase Latin letters (T0164).
+pub fn shorten_middle_to_fit(s: &str, fits: impl Fn(&str) -> bool) -> String {
+    let len = s.chars().count();
+    (0..=len)
+        .rev()
+        .map(|keep| elide_keeping(s, keep))
+        .find(|candidate| fits(candidate))
+        .unwrap_or_else(|| "…".to_string())
+}
+
 /// Find the first regex match starting at or after `start_pos`, returns
 /// (match_start, match_end) byte positions.
 ///
@@ -440,6 +454,37 @@ mod tests {
         assert_eq!(elide_keeping("abcdef", 6), "abcdef");
         assert_eq!(elide_keeping("abcdef", 5), "ab…def");
         assert_eq!(elide_keeping("abcdef", 0), "…");
+    }
+
+    #[test]
+    fn shorten_middle_to_fit_keeps_what_fits() {
+        // A fake width: "W" is 3 units, any other character 1.
+        let width = |t: &str| {
+            t.chars()
+                .map(|c| if c == 'W' { 3 } else { 1 })
+                .sum::<usize>()
+        };
+        assert_eq!(
+            shorten_middle_to_fit("abc.log", |t| width(t) <= 7),
+            "abc.log"
+        );
+        assert_eq!(
+            shorten_middle_to_fit("abcdef.log", |t| width(t) <= 7),
+            "abc…log"
+        );
+        // Wide characters are shortened further than narrow ones.
+        let wide = shorten_middle_to_fit("WWWWWWWWWW.log", |t| width(t) <= 12);
+        assert_eq!(wide, "WW…log");
+        assert!(width(&wide) <= 12);
+        // The longest that fits, not just one that fits.
+        let narrow = shorten_middle_to_fit(&"a".repeat(50), |t| width(t) <= 12);
+        assert_eq!(narrow.chars().count(), 12);
+        // Nothing fits: "…" alone; multi-byte input is cut by characters.
+        assert_eq!(shorten_middle_to_fit("abc", |_| false), "…");
+        assert_eq!(
+            shorten_middle_to_fit(&"é".repeat(300), |t| t.chars().count() <= 9),
+            format!("{}…{}", "é".repeat(4), "é".repeat(4))
+        );
     }
 
     #[test]
