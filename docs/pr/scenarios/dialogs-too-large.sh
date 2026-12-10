@@ -13,7 +13,7 @@ gen_fixture generated-3000k.log 3072000
 scenario() {
   shot too-large '^File Too Large$'
   # "View Read-Only", the first button under the message (y 105-135 before
-  # T0162, 117-147 after).
+  # T0162, 117-147 after it, 125-155 after T0164).
   click_in '^File Too Large$' 225 130
   shot readonly-viewer 'Read-Only Viewer\)$'
   close 'Read-Only Viewer\)$'

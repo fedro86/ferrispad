@@ -857,18 +857,7 @@ fn fit_row_label(name: &str, folder: &str, max_w: i32, measure: impl Fn(&str) ->
     if measure(&full) <= max_w {
         return full;
     }
-    let middle = |s: &str, keep: usize| -> String {
-        let chars: Vec<char> = s.chars().collect();
-        if keep >= chars.len() {
-            return s.to_string();
-        }
-        let head = keep / 2;
-        let tail = keep - head;
-        let mut out: String = chars[..head].iter().collect();
-        out.push('…');
-        out.extend(&chars[chars.len() - tail..]);
-        out
-    };
+    let middle = crate::app::services::text_ops::elide_keeping;
     let folder_len = folder.chars().count();
     for keep in (0..folder_len).rev() {
         let label = format!("{name} {}", middle(folder, keep));

@@ -257,6 +257,44 @@ fn run_only_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
     dialogs
 }
 
+/// A file name at the 255-character limit (NAME_MAX on Linux, 255 UTF-16
+/// units on Windows), without spaces, so FLTK cannot wrap it (T0164).
+const LONG_NAME: &str = concat!(
+    "server-access-log-2026-12-10-production-eu-west-frontend-0001-",
+    "with-request-headers-and-response-bodies-captured-for-debugging-the-",
+    "intermittent-timeout-issue-reported-by-the-customer-support-team-on-",
+    "monday-morning-after-the-deploy-of-release-cand-4.log.txt",
+);
+/// The same length, with spaces, so FLTK wraps it onto many lines (T0164).
+const LONG_SPACED_NAME: &str = concat!(
+    "Server access log 2026-12-10 production eu-west frontend 0001 ",
+    "with request headers and response bodies captured for debugging the ",
+    "intermittent timeout issue reported by the customer support team on ",
+    "monday morning after the deploy of release cand 4.log.txt",
+);
+
+#[test]
+fn long_names_are_at_the_limit() {
+    assert_eq!(LONG_NAME.chars().count(), 255);
+    assert_eq!(LONG_SPACED_NAME.chars().count(), 255);
+    assert!(!LONG_NAME.contains(' '));
+    assert_eq!(wide_name().chars().count(), 255);
+    assert!(cjk_name().len() <= 255, "a Linux name is at most 255 bytes");
+}
+
+/// A 255-character name of capitals, wider per character than
+/// [`LONG_NAME`]: a character limit alone lets it run past the frame
+/// (ferrispad-3a's probe on T0164).
+fn wide_name() -> String {
+    format!("{}.log", "W".repeat(251))
+}
+
+/// A name in CJK characters, each about twice as wide as a Latin letter
+/// (80 × 3 bytes plus ".log", under the 255-byte limit).
+fn cjk_name() -> String {
+    format!("{}.log", "漢".repeat(80))
+}
+
 /// The run-only dialogs that show app data (shortcuts, an update, a large
 /// file), built from small fakes.
 fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str, Window)> {
@@ -264,11 +302,12 @@ fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
     use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
     use ferris_pad::app::services::updater::ReleaseInfo;
     use ferris_pad::ui::dialogs::{
-        large_file::build_file_too_large_dialog,
+        large_file::{build_file_too_large_dialog, build_loading_dialog},
         readonly_viewer::build_readonly_viewer,
         shortcut_dialog::{PluginShortcuts, build_shortcut_dialog},
         update::build_update_available_dialog,
     };
+    let (wide, cjk) = (wide_name(), cjk_name());
     let items = vec![PluginMenuItem {
         label: "Lint".into(),
         action: "lint".into(),
@@ -308,6 +347,42 @@ fn app_data_dialogs(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<(&'static str,
         (
             "file too large",
             build_file_too_large_dialog(theme, "huge.log", 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, long name",
+            build_file_too_large_dialog(theme, LONG_NAME, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, long name with spaces",
+            build_file_too_large_dialog(theme, LONG_SPACED_NAME, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, wide name",
+            build_file_too_large_dialog(theme, &wide, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "file too large, CJK name",
+            build_file_too_large_dialog(theme, &cjk, 200 * 1024 * 1024, 150).dialog,
+        ),
+        (
+            "loading",
+            build_loading_dialog(theme, "huge.log", 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, long name",
+            build_loading_dialog(theme, LONG_NAME, 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, long name with spaces",
+            build_loading_dialog(theme, LONG_SPACED_NAME, 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, wide name",
+            build_loading_dialog(theme, &wide, 200 * 1024 * 1024).dialog,
+        ),
+        (
+            "loading, CJK name",
+            build_loading_dialog(theme, &cjk, 200 * 1024 * 1024).dialog,
         ),
         (
             "read-only viewer",

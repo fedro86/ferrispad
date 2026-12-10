@@ -244,6 +244,47 @@ pub(crate) fn floor_char_boundary(text: &str, mut idx: usize) -> usize {
     idx
 }
 
+/// `s` with only `keep` of its characters, the first half and the last half,
+/// joined by "…" (so `keep + 1` characters). `s` itself when it has `keep`
+/// characters or fewer. Counts characters, never bytes, so it cannot split a
+/// multi-byte character. The tail gets the odd character, so a file name
+/// keeps its extension.
+pub fn elide_keeping(s: &str, keep: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if keep >= chars.len() {
+        return s.to_string();
+    }
+    let head = keep / 2;
+    let tail = keep - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// `s` shortened in the middle to at most `max_chars` characters, "…"
+/// included; unchanged when it already fits (T0164).
+pub fn shorten_middle(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    elide_keeping(s, max_chars.saturating_sub(1))
+}
+
+/// `s` itself when `fits` accepts it, otherwise `s` shortened in the middle
+/// with "…" (as [`elide_keeping`]) to the most characters `fits` accepts.
+/// "…" alone when nothing fits. `fits` is usually a pixel width check: a
+/// character count cannot bound the width, since capitals and CJK
+/// characters are much wider than lowercase Latin letters (T0164).
+pub fn shorten_middle_to_fit(s: &str, fits: impl Fn(&str) -> bool) -> String {
+    let len = s.chars().count();
+    (0..=len)
+        .rev()
+        .map(|keep| elide_keeping(s, keep))
+        .find(|candidate| fits(candidate))
+        .unwrap_or_else(|| "…".to_string())
+}
+
 /// Find the first regex match starting at or after `start_pos`, returns
 /// (match_start, match_end) byte positions.
 ///
@@ -377,6 +418,74 @@ pub fn replace_first_regex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorten_middle_keeps_a_short_string() {
+        assert_eq!(shorten_middle("notes.txt", 9), "notes.txt");
+        assert_eq!(shorten_middle("notes.txt", 40), "notes.txt");
+        assert_eq!(shorten_middle("", 0), "");
+    }
+
+    #[test]
+    fn shorten_middle_cuts_to_the_limit_and_keeps_the_extension() {
+        let name = format!("{}.log", "x".repeat(300));
+        let short = shorten_middle(&name, 40);
+        assert_eq!(short.chars().count(), 40);
+        assert!(short.starts_with("xxxxxxxxx"), "{short}");
+        assert!(short.ends_with(".log"), "{short}");
+        assert_eq!(short.matches('…').count(), 1, "{short}");
+        assert_eq!(shorten_middle("abcdef", 5), "ab…ef");
+        assert_eq!(shorten_middle("abcdef", 1), "…");
+        assert_eq!(shorten_middle("abcdef", 0), "…");
+    }
+
+    #[test]
+    fn shorten_middle_counts_characters_not_bytes() {
+        let name = "é".repeat(300);
+        let short = shorten_middle(&name, 40);
+        assert_eq!(short.chars().count(), 40);
+        assert_eq!(short, format!("{}…{}", "é".repeat(19), "é".repeat(20)));
+        // A name under the limit in characters but over it in bytes is kept.
+        assert_eq!(shorten_middle(&"é".repeat(30), 40), "é".repeat(30));
+    }
+
+    #[test]
+    fn elide_keeping_elides_from_one_character_less() {
+        assert_eq!(elide_keeping("abcdef", 6), "abcdef");
+        assert_eq!(elide_keeping("abcdef", 5), "ab…def");
+        assert_eq!(elide_keeping("abcdef", 0), "…");
+    }
+
+    #[test]
+    fn shorten_middle_to_fit_keeps_what_fits() {
+        // A fake width: "W" is 3 units, any other character 1.
+        let width = |t: &str| {
+            t.chars()
+                .map(|c| if c == 'W' { 3 } else { 1 })
+                .sum::<usize>()
+        };
+        assert_eq!(
+            shorten_middle_to_fit("abc.log", |t| width(t) <= 7),
+            "abc.log"
+        );
+        assert_eq!(
+            shorten_middle_to_fit("abcdef.log", |t| width(t) <= 7),
+            "abc…log"
+        );
+        // Wide characters are shortened further than narrow ones.
+        let wide = shorten_middle_to_fit("WWWWWWWWWW.log", |t| width(t) <= 12);
+        assert_eq!(wide, "WW…log");
+        assert!(width(&wide) <= 12);
+        // The longest that fits, not just one that fits.
+        let narrow = shorten_middle_to_fit(&"a".repeat(50), |t| width(t) <= 12);
+        assert_eq!(narrow.chars().count(), 12);
+        // Nothing fits: "…" alone; multi-byte input is cut by characters.
+        assert_eq!(shorten_middle_to_fit("abc", |_| false), "…");
+        assert_eq!(
+            shorten_middle_to_fit(&"é".repeat(300), |t| t.chars().count() <= 9),
+            format!("{}…{}", "é".repeat(4), "é".repeat(4))
+        );
+    }
 
     #[test]
     fn test_extract_filename_from_path() {
