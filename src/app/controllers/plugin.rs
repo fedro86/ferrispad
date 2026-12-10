@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -9,46 +9,60 @@ use crate::app::domain::messages::Message;
 use crate::app::domain::settings::{AppSettings, PluginApprovals};
 use crate::app::plugins::{PluginManager, WidgetManager, get_plugin_dir};
 use crate::app::services::shortcut_registry::ShortcutRegistry;
-use crate::ui::dialogs::plugin_manager::{PluginManagerResult, show_plugin_manager_dialog};
+use crate::ui::dialogs::plugin_manager::{
+    PluginManagerResult, UninstalledPlugin, show_plugin_manager_dialog,
+};
 use crate::ui::dialogs::plugin_permissions::{
     ApprovalResult, PermissionRequest, show_permission_dialog,
 };
 
-/// Normalize a plugin name to its directory form (lowercase, spaces→dashes).
-fn normalize_plugin_name(name: &str) -> String {
-    name.to_lowercase().replace(' ', "-")
-}
-
-/// Process plugin uninstalls: delete plugin directories, skipping any that were reinstalled.
+/// Process plugin uninstalls: delete each plugin's own directory, skipping
+/// any that was reinstalled. The directory comes from where the plugin was
+/// loaded (T0177), not from its name: a manual install's directory can differ
+/// from its name, and a refused plugin has no trustworthy name.
 ///
-/// Returns `(actually_deleted, errors)` — names that were deleted and error messages.
+/// `installed` lists the directories installed into this session: only an
+/// install into the same directory (without case, as on macOS and Windows)
+/// cancels an uninstall.
+///
+/// Returns `(actually_deleted, errors)`.
 pub fn apply_plugin_uninstalls(
     plugins_dir: &Path,
     installed: &[String],
-    uninstalled: &[String],
-) -> (Vec<String>, Vec<String>) {
-    let installed_normalized: HashSet<String> =
-        installed.iter().map(|n| normalize_plugin_name(n)).collect();
-
+    uninstalled: &[UninstalledPlugin],
+) -> (Vec<UninstalledPlugin>, Vec<String>) {
     let mut deleted = Vec::new();
     let mut errors = Vec::new();
 
-    for name in uninstalled {
-        let dir_name = normalize_plugin_name(name);
-
+    for plugin in uninstalled {
         // Skip if this plugin was reinstalled during the same session
-        if installed_normalized.contains(&dir_name) {
-            eprintln!("[plugins] Skipping uninstall of {} (was reinstalled)", name);
+        if installed
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(&plugin.dir))
+        {
+            eprintln!(
+                "[plugins] Skipping uninstall of {} (was reinstalled)",
+                plugin.name
+            );
+            continue;
+        }
+        // One plain directory name under the plugins directory, nothing else.
+        let plain = !plugin.dir.is_empty()
+            && plugin.dir != "."
+            && plugin.dir != ".."
+            && !plugin.dir.contains(['/', '\\']);
+        if !plain {
+            errors.push(format!("{}: not a plugin directory", plugin.dir));
             continue;
         }
 
-        let plugin_path = plugins_dir.join(&dir_name);
+        let plugin_path = plugins_dir.join(&plugin.dir);
         if plugin_path.exists() {
             if let Err(e) = std::fs::remove_dir_all(&plugin_path) {
-                errors.push(format!("{}: {}", name, e));
+                errors.push(format!("{}: {}", plugin.dir, e));
             } else {
-                eprintln!("[plugins] Uninstalled: {}", name);
-                deleted.push(name.clone());
+                eprintln!("[plugins] Uninstalled: {} ({})", plugin.name, plugin.dir);
+                deleted.push(plugin.clone());
             }
         }
     }
@@ -60,12 +74,10 @@ pub fn apply_plugin_uninstalls(
 /// installed later in the same directory is asked again.
 pub fn forget_uninstalled_approvals(
     approvals: &mut HashMap<String, PluginApprovals>,
-    deleted: &[String],
+    deleted: &[UninstalledPlugin],
 ) {
-    for name in deleted {
-        approvals.remove(&crate::app::plugins::approval_key_for_dir(
-            &normalize_plugin_name(name),
-        ));
+    for plugin in deleted {
+        approvals.remove(&crate::app::plugins::approval_key_for_dir(&plugin.dir));
     }
 }
 
@@ -351,12 +363,14 @@ impl PluginController {
                 }
 
                 if !actually_deleted.is_empty() {
+                    let orphaned: Vec<String> =
+                        actually_deleted.iter().map(|p| p.name.clone()).collect();
                     crate::ui::menu::rebuild_plugins_menu_with_orphans(
                         &mut self.menu,
                         &self.sender,
                         &settings.borrow(),
                         plugins,
-                        &actually_deleted,
+                        &orphaned,
                         shortcut_registry,
                     );
                 } else {
@@ -507,7 +521,13 @@ mod tests {
                 },
             );
         }
-        forget_uninstalled_approvals(&mut approvals, &["Python Lint".to_string()]);
+        forget_uninstalled_approvals(
+            &mut approvals,
+            &[UninstalledPlugin {
+                dir: "python-lint".to_string(),
+                name: "Python Lint".to_string(),
+            }],
+        );
         let mut left: Vec<_> = approvals.keys().cloned().collect();
         left.sort();
         assert_eq!(
@@ -515,5 +535,48 @@ mod tests {
             vec![approval_key_for_dir("other")],
             "the uninstalled plugin's approvals were kept"
         );
+    }
+
+    /// T0177: a manual install's directory can differ from its name; the
+    /// uninstall removes the plugin's own directory.
+    #[test]
+    fn uninstall_removes_the_plugins_own_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("my-tools");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+        let (deleted, errors) = apply_plugin_uninstalls(
+            dir.path(),
+            &[],
+            &[UninstalledPlugin {
+                dir: "my-tools".to_string(),
+                name: "Python Lint".to_string(),
+            }],
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(
+            !plugin_dir.exists(),
+            "my-tools/ was not removed: {deleted:?}"
+        );
+    }
+
+    /// T0177: only an install into the same directory cancels an
+    /// uninstall. Uninstalling my-tools/ (named "Python Lint") and installing
+    /// the official python-lint/ in the same dialog removes my-tools/.
+    #[test]
+    fn an_install_elsewhere_does_not_cancel_an_uninstall() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("my-tools");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let (_, errors) = apply_plugin_uninstalls(
+            dir.path(),
+            &["python-lint".to_string()],
+            &[UninstalledPlugin {
+                dir: "my-tools".to_string(),
+                name: "Python Lint".to_string(),
+            }],
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!plugin_dir.exists(), "my-tools/ was kept");
     }
 }

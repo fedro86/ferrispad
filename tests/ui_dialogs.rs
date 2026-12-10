@@ -514,13 +514,27 @@ fn plugin_dialogs(theme: &DialogTheme) -> Vec<(&'static str, Window)> {
             vec![]
         },
     };
-    let installed = vec![InstalledPluginEntry {
-        name: "Python Lint".into(),
-        version: "1.2.0".into(),
-        description: "Lints Python".into(),
-        enabled: true,
-        tier: PluginTier::Official,
-    }];
+    let installed = vec![
+        InstalledPluginEntry {
+            dir: "python-lint".into(),
+            refused: None,
+            name: "Python Lint".into(),
+            version: "1.2.0".into(),
+            description: "Lints Python".into(),
+            enabled: true,
+            tier: PluginTier::Official,
+        },
+        // A plugin FerrisPad did not load (T0177): Uninstall only.
+        InstalledPluginEntry {
+            dir: "a-refused-plugin-with-a-long-directory-name".into(),
+            refused: Some("It could not be loaded (details in the log)".into()),
+            name: "a-refused-plugin-with-a-long-directory-name".into(),
+            version: String::new(),
+            description: String::new(),
+            enabled: false,
+            tier: PluginTier::Manual,
+        },
+    ];
     let official = vec![OfficialPluginEntry {
         info: AvailablePluginInfo {
             name: "python-lint".into(),
