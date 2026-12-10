@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #336 · shoot.sh errors</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #336 · ticket/T0163 → master · process</div>
+  <h1>shoot.sh shows why a scenario failed instead of exiting silently</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · when <code>shoot.sh</code> refused a run, for example because a scenario named a fixture that isn't there, it exited 2 and printed nothing. The reason was written to a stderr that went to <code>/dev/null</code>.</div>
+    <div><strong>After</strong> · the reason reaches the terminal: <code>no fixture: &lt;path&gt;</code>, the usage line, or any other refusal. A new check keeps it that way.</div>
+  </div>
+  <p>Found on 2026-12-10, while shooting a scenario for #333: a guard in that scenario refused a binary, and its message never appeared.</p>
+  <div class="meta">
+    <span class="chip green"><strong>T0163</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>4</strong> files · +201 / −3</span>
+    <span class="chip">no change to the app</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/336">PR #336 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/335">issue #335</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">7396c7c</code></td>
+      <td>The fix in <code>shoot.sh</code>, <code>test-shoot-errors.sh</code>, one line in <code>SKILL.md</code>, the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">16f445d</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket to <code>3-done/</code> after the user's verification; this page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0163: a refused run says why</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the inner half started with <code>exec 9&gt;&amp;- 2&gt;/dev/null || true</code>.</div>
+    <div><strong>After</strong> · it starts with a bare <code>exec 9&gt;&amp;-</code>.</div>
+  </div>
+  <ul>
+    <li><strong>The cause:</strong> <code>exec</code> with only redirections applies all of them to the shell itself. The line meant to close fd 9 quietly. It also sent the shell's stderr to <code>/dev/null</code> for the rest of the run.</li>
+    <li><strong>The fix:</strong> closing fd 9 needs no redirection, because closing an fd that is already closed is no error in bash. A comment says why the line stays bare.</li>
+    <li><strong>The rest of the scripts:</strong> no other <code>exec</code> with a redirection in <code>shoot.sh</code> or <code>compare.sh</code>. Every other <code>2&gt;/dev/null</code> belongs to one command (<code>kill</code>, <code>ps</code>, <code>xdotool</code>, <code>grep</code>, <code>git worktree remove</code>) and ends with it.</li>
+    <li><strong>The check:</strong> <code>.claude/skills/new-pr/test-shoot-errors.sh</code>, in the style of <code>test-page-dir.sh</code>. It runs <code>shoot.sh</code> the normal way, through its outer half and its private Xvfb, and every case is refused before any app starts. The binary is <code>/usr/bin/true</code>, which no case reaches. Two cases, each expecting exit 2 and a message:
+      <ul>
+        <li><code>missing-fixture</code>: a throwaway scenario with <code>OPEN_FILES=(missing.txt)</code> and no <code>fixtures/</code> folder;</li>
+        <li><code>usage</code>: an option the inner half doesn't know, <code>--bogus</code>.</li>
+      </ul></li>
+    <li><strong>Its temp folder</strong> is under <code>$HOME/.cache</code>, removed on exit. From the VSCode Flatpak the inner half runs on the host, which doesn't see the sandbox's <code>/tmp</code>.</li>
+    <li><strong>SKILL.md:</strong> the <code>--selftest</code> paragraph says to run the new check after any change to <code>shoot.sh</code>.</li>
+  </ul>
+  <p>No visible change: this touches the screenshot tooling only, not FerrisPad. To show that shots are unchanged, <code>editor.sh</code> was shot with master's <code>shoot.sh</code> and with the new one, on the same binary. All six shots (editor, Find dialog, View menu; light and dark) are pixel-identical (<code>compare -metric AE</code> = 0). <code>compare.sh</code> against master's build gives the same.</p>
+  <div class="bad"><strong>The red check.</strong> <code>test-shoot-errors.sh</code> before the fix. Both cases exit 2 with no message of their own; the first catches only nix's download line:
+<pre>FAIL missing-fixture: stderr 'unpacking
+  'https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst'
+  into the Git cache...' lacks 'no fixture: '
+FAIL usage: stderr '&lt;empty&gt;' lacks 'usage: shoot.sh'
+2 failed</pre>
+  After the fix:
+<pre>ok missing-fixture: no fixture: /home/fedro/.cache/
+  ferrispad-test-shoot-errors.o890c2/scen/fixtures/missing.txt
+ok usage: usage: shoot.sh &lt;binary&gt; &lt;outdir&gt; &lt;scenario.sh&gt;
+  [--theme light|dark] [--font N] [--size WxH]
+all ok</pre></div>
+  <h3>How to test T0163</h3>
+  <ol class="steps">
+    <li><code>.claude/skills/new-pr/test-shoot-errors.sh</code>
+      <span class="expect"><code>ok missing-fixture: no fixture: …</code>, <code>ok usage: usage: shoot.sh …</code>, <code>all ok</code>, exit 0.</span></li>
+    <li><code>.claude/skills/new-pr/shoot.sh --selftest ~/Code/personal/ferrispad-wt/uitest-T0163/selftest</code>
+      <span class="expect">exit 0, every line <code>ok</code>.</span></li>
+    <li><code>flatpak-spawn --host bash -c 'pgrep -af "zenity|Xvfb|dbus-daemon --config-file" | grep -v pgrep || echo clean'</code>
+      <span class="expect"><code>clean</code>.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only. The new-pr skill's tooling isn't part of FerrisPad.</li>
+    <li>No effect on <code>settings.json</code>, session files, plugins or themes. Scenarios keep working unchanged.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A person writing a scenario that names a missing fixture now reads the reason on the terminal.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In the worktree, <code>nix develop -c cargo build</code>
+      <span class="expect"><code>target/debug/FerrisPad</code> exists.</span></li>
+    <li><code>d=$(mktemp -d ~/.cache/t0163.XXXXXX); printf 'OPEN_FILES=(missing.txt)\nscenario() { :; }\n' &gt; $d/s.sh</code>
+      <span class="expect">a scenario with no <code>fixtures/</code> folder next to it.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad $d/out $d/s.sh; echo "exit $?"</code>
+      <span class="expect"><code>no fixture: …/fixtures/missing.txt</code>, then <code>exit 2</code>. No window opens. On master: <code>exit 2</code> alone.</span></li>
+    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad $d/out $d/s.sh --bogus; echo "exit $?"</code>
+      <span class="expect">the two usage lines, then <code>exit 2</code>.</span></li>
+    <li><code>rm -r "$d"</code>
+      <span class="expect">the scratch folder is gone.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"</code>
+      <span class="expect">fmt, clippy (<code>-D warnings</code>) and the tests on a private Xvfb: all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #336 · branch <code>ticket/T0163</code> · commits <code>7396c7c</code> → this page ·
+  ticket <code>docs/tickets/3-done/T0163-shoot-sh-keeps-scenario-errors.md</code> · issue #335.
+</footer>
+</div>
+</body>
+</html>

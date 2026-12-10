@@ -116,7 +116,10 @@ fi
 
 # ---- Inner half: on the host, inside Xvfb and a private D-Bus session. ------
 # The display reservation stays with xvfb-run and Xvfb; the app needs none.
-exec 9>&- 2>/dev/null || true
+# A bare `exec 9>&-`: exec with a `2>/dev/null` would keep that redirection
+# for the rest of the run and hide every message below (T0163). Closing an
+# fd that is already closed is no error.
+exec 9>&-
 usage() {
   echo "usage: shoot.sh <binary> <outdir> <scenario.sh> [--theme light|dark] [--font N] [--size WxH]" >&2
   echo "       shoot.sh --selftest <outdir>" >&2
