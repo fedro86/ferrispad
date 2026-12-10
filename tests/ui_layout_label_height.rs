@@ -10,11 +10,11 @@
 
 mod support;
 
-use fltk::enums::{Align, Font};
+use fltk::enums::{Align, Font, FrameType};
 use fltk::frame::Frame;
 use fltk::prelude::*;
 use fltk::window::Window;
-use support::ui_layout::{display_available, everything, layout_failures};
+use support::ui_layout::{display_available, everything, label_overflows, layout_failures};
 
 const WRAPPED: &str = "alpha bravo charlie";
 const MULTI_LINE: &str = "one\ntwo\nthree";
@@ -46,6 +46,106 @@ fn window(wrapped: (i32, i32), multi: (i32, i32)) -> Window {
     b.set_label_size(SIZE);
     win.end();
     win
+}
+
+/// One label in a frame of `w` x `h` with `frame` and `align`, at `SIZE`.
+fn one_label(text: &str, frame: FrameType, align: Align, w: i32, h: i32) -> Window {
+    let win = Window::new(0, 0, 600, 400, "boundary");
+    let mut f = Frame::new(10, 10, w, h, None);
+    f.set_label(text);
+    f.set_frame(frame);
+    f.set_align(align);
+    f.set_label_font(Font::Helvetica);
+    f.set_label_size(SIZE);
+    win.end();
+    win
+}
+
+/// Whether the label of a one-label window is reported at +0 pt.
+fn flagged(text: &str, frame: FrameType, align: Align, w: i32, h: i32) -> bool {
+    let win = one_label(text, frame, align, w, h);
+    !label_overflows(&win, "boundary", 0, everything).is_empty()
+}
+
+/// The exact boundaries of the height rule (T0162 review), at +0 pt, with
+/// the expected ink worked out here from the font, not from the helper:
+/// a centred label may spill the blank part of its line boxes,
+/// `fl_height - size`, a top-aligned one half of it, and a framed widget
+/// has its frame's `dh` less room.
+fn boundaries() {
+    let h = line_h(0);
+    let blank = h - SIZE;
+    assert!(blank >= 2, "the test font needs a blank band ({blank}px)");
+    let centred_ink = 3 * h - blank;
+    let top_ink = 3 * h - blank / 2;
+    let wide = 300;
+
+    // 1. Centred, no frame: fits at the ink height, overflows 1 px below.
+    let centred = Align::Inside;
+    assert!(
+        !flagged(MULTI_LINE, FrameType::NoBox, centred, wide, centred_ink),
+        "a centred 3-line label in {centred_ink}px (its ink) is reported"
+    );
+    assert!(
+        flagged(MULTI_LINE, FrameType::NoBox, centred, wide, centred_ink - 1),
+        "a centred 3-line label in {}px (1 px under its ink) is not reported",
+        centred_ink - 1
+    );
+
+    // 2. Top-aligned: it spills on one side only, so half the slack.
+    let top = Align::Inside | Align::Top;
+    assert!(
+        !flagged(MULTI_LINE, FrameType::NoBox, top, wide, top_ink),
+        "a top-aligned 3-line label in {top_ink}px is reported"
+    );
+    assert!(
+        flagged(MULTI_LINE, FrameType::NoBox, top, wide, top_ink - 1),
+        "a top-aligned 3-line label in {}px is not reported",
+        top_ink - 1
+    );
+
+    // 3. A frame with a border: the boundary moves by the frame's height.
+    let dh = FrameType::DownBox.dh();
+    assert!(dh > 0, "DownBox must have a border");
+    assert!(
+        !flagged(
+            MULTI_LINE,
+            FrameType::DownBox,
+            centred,
+            wide,
+            centred_ink + dh
+        ),
+        "a framed label in {}px (ink + {dh}px of frame) is reported",
+        centred_ink + dh
+    );
+    assert!(
+        flagged(
+            MULTI_LINE,
+            FrameType::DownBox,
+            centred,
+            wide,
+            centred_ink + dh - 1
+        ),
+        "a framed label in {}px is not reported: the frame is not subtracted",
+        centred_ink + dh - 1
+    );
+
+    // 4. A left-aligned wrapped label wraps 6 px inside the widget: two
+    //    words that would fit the widget on one line wrap onto two, which a
+    //    one-line frame cannot hold.
+    let two_words = "alpha bravo";
+    let w = text_w(two_words, 0) + 3;
+    let left_wrap = Align::Inside | Align::Left | Align::Wrap;
+    assert!(
+        flagged(two_words, FrameType::NoBox, left_wrap, w, h),
+        "\"{two_words}\" in a {w}px frame wraps at {}px onto two lines, \
+         but a one-line frame is not reported",
+        w - 6
+    );
+    assert!(
+        !flagged(two_words, FrameType::NoBox, left_wrap, w, h + SIZE),
+        "\"{two_words}\" on two lines in a two-line frame is reported"
+    );
 }
 
 fn reported(failures: &[String], label: &str) -> bool {
@@ -85,4 +185,6 @@ fn layout_check_reports_labels_taller_than_their_widget() {
         failures.is_empty(),
         "labels that fit are reported: {failures:#?}"
     );
+
+    boundaries();
 }

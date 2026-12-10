@@ -98,7 +98,25 @@ T0158's review:
   bottom spills on one side only and gets half that. The orchestrator
   accepted this rule on 2026-12-10. It still catches T0158's third line,
   the regression test and the four overflows below.
-- `tests/ui_layout_label_height.rs`: the regression test. A wrapped label
+  The rule is exact while the glyphs stay within the em. Descenders reach
+  a little further: in Noto Sans a 'g' or 'p' goes about 0.24 em below
+  the baseline. So at 16 px up to about 2 px of a descender may cross a
+  centred label's bottom edge unreported, and screenshots stay the check
+  for that (ferrispad-3a's review note).
+- `tests/ui_layout_label_height.rs`: the regression test, plus the rule's
+  exact boundaries at +0 pt (review round 1). Each expected height is
+  worked out in the test from `draw::height()` and the size:
+  - a centred three-line label fits at its ink height and is reported
+    1 px below it;
+  - the same label aligned top: half the slack;
+  - in a `DownBox`: the boundary moves by the frame's `dh`;
+  - a left-aligned wrapped label wraps 6 px inside its widget: two words
+    that would fit the widget on one line need two.
+
+  ferrispad-3a's five surviving mutants of `label_overflows` (top slack,
+  centred slack, the 6 px inset, the height boundary, the frame) are all
+  killed by it (`T0162.saved/mut-M1..M5.log`).
+- The regression test itself: A wrapped label
   needs three lines in a two-line frame, and a `\n` label is one line too
   tall. Both must be reported, and neither once the frames are tall
   enough.
