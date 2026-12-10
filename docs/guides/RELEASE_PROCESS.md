@@ -324,11 +324,21 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    (both done 2026-12-10).
 2. **Once, before the first submission:** the Store listing (description,
    screenshots, category, age rating) and a privacy policy URL. The Store
-   asks for one because FerrisPad connects to the internet (the update
-   check and the plugin registry).
-3. **Each stable release:** Apps and games → FerrisPad → Start an update
-   (or "Start your submission" the first time) → Packages → upload the
-   release's `.msix` from GitHub. Partner Center checks the identity and the
+   asks for one because FerrisPad connects to the internet (the plugin
+   registry; a Store install has no update check, T0158). Then check
+   Partner Center → Product identity: its Package Family Name must be
+   `FedericoConticello.FerrisPad_wbmbt0catp90t`, the family of the
+   installed test package. That proves the manifest's Publisher is
+   Partner Center's own.
+3. **Each stable release:** first check that the GitHub release lists
+   `FerrisPad-vX.Y.Z-windows-x64.msix`: `create-release` runs even when
+   the MSIX step failed, so a release can go out without it. Then Apps and
+   games → FerrisPad → Start an update (or "Start your submission" the
+   first time) → Packages → upload the release's `.msix` from GitHub.
+   On the first submission, Submission options → Restricted capabilities
+   asks why the app needs `runFullTrust`. An answer: "FerrisPad is a
+   desktop text editor; it reads and writes the files the user opens,
+   anywhere on disk, and runs as a classic Win32 app." Partner Center checks the identity and the
    version (it must be higher than the last one submitted). Submit for
    certification.
 4. **To try a release before the public sees it:** publish the submission
