@@ -194,7 +194,9 @@ impl AppState {
                 plugins.toggle_plugin(name, false);
             }
             plugins.call_hook(PluginHook::Init {
-                project_root: super::mcp::cwd_as_string(),
+                project_root: crate::app::plugins::security::hook_project_root(
+                    std::env::current_dir().ok().as_deref(),
+                ),
             });
         }
 
@@ -930,7 +932,9 @@ impl AppState {
         if should_quit {
             // Call plugin shutdown hook
             self.plugins.call_hook(PluginHook::Shutdown {
-                project_root: super::mcp::cwd_as_string(),
+                project_root: crate::app::plugins::security::hook_project_root(
+                    std::env::current_dir().ok().as_deref(),
+                ),
             });
 
             let _ = self

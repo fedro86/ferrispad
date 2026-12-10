@@ -334,6 +334,170 @@ fn is_format_char(c: char) -> bool {
     )
 }
 
+/// Where a plugin may never write (T0168). A plugin's write access is the
+/// project root, and a root can be far too broad: a file with no project
+/// marker makes its own directory the root (`~/todo.txt` gives the whole
+/// home). From the home, a write becomes code run outside the sandbox
+/// (`~/.bashrc`, `~/.config/autostart`) or a grant (FerrisPad's
+/// `settings.json`). All paths are physical (canonicalized).
+#[derive(Debug, Clone, Default)]
+pub struct HomeWritePolicy {
+    /// The user's home directory; `None` (unknown or untrusted) refuses
+    /// every write.
+    pub home: Option<PathBuf>,
+    /// Directories no plugin writes under, wherever the root is.
+    pub protected: Vec<PathBuf>,
+}
+
+impl HomeWritePolicy {
+    /// The policy for this user: the home from the environment (T0094's
+    /// trusted home), FerrisPad's config and data directories, and
+    /// `~/.local/share/applications`. Off Linux the home's settings live in
+    /// visible folders, so the platform's config and data directories
+    /// (Windows `AppData`, macOS `~/Library`) are protected whole.
+    pub fn from_env() -> Self {
+        Self::for_home(
+            trusted_home_from_env(),
+            [
+                dirs::config_dir(),
+                dirs::data_dir(),
+                dirs::data_local_dir(),
+                dirs::executable_dir(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        )
+    }
+
+    /// The policy for `home` with the platform's config and data
+    /// directories `bases` (tests pass a fake home).
+    ///
+    /// The bases are protected whole on every platform: on a default Linux
+    /// layout they sit under hidden entries of the home anyway, but a
+    /// dotfiles repository can fold `~/.config` into a project (T0168).
+    /// For the same reason, every hidden entry of the home that is a
+    /// symlink (`~/.bashrc` → `~/dotfiles/bashrc`) has its physical target
+    /// protected.
+    ///
+    /// GNU stow links one level deeper when `~/.config` already exists
+    /// (`~/.config/autostart` → `~/dotfiles/autostart`), and per file in the
+    /// startup folders: the physical targets of every symlinked direct child
+    /// of a base, and of `autostart/*` and `systemd/user/*` in it, are
+    /// protected too. Deeper per-file links are a documented residual.
+    pub fn for_home(home: Option<PathBuf>, bases: Vec<PathBuf>) -> Self {
+        let mut protected = bases.clone();
+        for base in &bases {
+            for dir in [
+                base.clone(),
+                base.join("autostart"),
+                base.join("systemd").join("user"),
+            ] {
+                protected.extend(symlinked_children(&dir, |_| true));
+            }
+        }
+        if let Some(home) = &home {
+            protected.push(home.join(".local").join("share").join("applications"));
+            if cfg!(target_os = "macos") {
+                protected.push(home.join("Library"));
+            }
+            protected.extend(symlinked_children(home, |name| name.starts_with('.')));
+        }
+        Self {
+            protected: protected.iter().map(|p| physical_path(p)).collect(),
+            home,
+        }
+    }
+}
+
+/// The entries of `dir` that are symlinks and whose name passes `keep`
+/// (their physical targets are taken later by [`physical_path`]). Nothing
+/// when `dir` cannot be read.
+fn symlinked_children(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| keep(&e.file_name().to_string_lossy()))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// `path` with its longest existing ancestor canonicalized and the rest
+/// appended, so it compares with the physical paths of the write checks
+/// even where it does not exist yet.
+pub fn physical_path(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(canonical) = std::fs::canonicalize(ancestor) {
+            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+            return canonical.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Why a plugin may not write `target` (physical) under `canonical_root`,
+/// by the T0168 rule, or `None`. It fails closed:
+/// - no write at all when the home is unknown, or when the root is the home
+///   or contains it;
+/// - never under a protected directory, nor a hidden entry directly in the
+///   home (`~/.bashrc`, `~/.config`, `~/.ssh`, …), whatever the root.
+pub fn home_write_refusal(
+    target: &Path,
+    canonical_root: &Path,
+    policy: &HomeWritePolicy,
+) -> Option<&'static str> {
+    let Some(home) = &policy.home else {
+        return Some("Plugins may not write: the home directory is unknown");
+    };
+    if path_starts_with(home, canonical_root) {
+        return Some(
+            "Plugins may not write when the project root is your home directory or contains it",
+        );
+    }
+    if policy.protected.iter().any(|p| path_starts_with(target, p)) {
+        return Some("Plugins may not write FerrisPad's or the desktop's settings");
+    }
+    if path_starts_with(target, home)
+        && target
+            .components()
+            .nth(home.components().count())
+            .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Some("Plugins may not write the home directory's hidden files");
+    }
+    None
+}
+
+/// Whether `path` is `prefix` or lies under it, comparing components, and
+/// without case where the file system ignores it (Windows, macOS).
+pub fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+    let mut path = path.components();
+    prefix.components().all(|p| {
+        path.next().is_some_and(|c| {
+            if CASE_INSENSITIVE_NAMES {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&p.as_os_str().to_string_lossy())
+            } else {
+                c == p
+            }
+        })
+    })
+}
+
+/// Whether removing or moving `target` would take a protected directory
+/// with it (T0168): `target` is one of its ancestors.
+pub fn modify_takes_protected(target: &Path, policy: &HomeWritePolicy) -> bool {
+    policy.protected.iter().any(|p| path_starts_with(p, target))
+        || policy
+            .home
+            .as_deref()
+            .is_some_and(|h| path_starts_with(h, target))
+}
+
 /// A program given by name only, which the OS looks up on `PATH`. Anything
 /// with a separator or a drive colon is a path.
 pub fn is_bare_program(cmd: &str) -> bool {
@@ -440,29 +604,18 @@ pub fn validate_command_arg(arg: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Get the project root from a file path.
-///
-/// Uses a two-pass approach to correctly handle workspaces:
-/// 1. First, walk up looking for `.git` — the authoritative VCS root
-/// 2. If no `.git` found, fall back to other project markers
-///
-/// This ensures that workspace subprojects (uv, npm, cargo) don't shadow
-/// the actual workspace root where `.git` lives.
-///
-/// Supported markers:
-/// - `.git` directory (preferred — always wins)
-/// - `Cargo.toml` (Rust)
-/// - `package.json` (Node.js)
-/// - `pyproject.toml` or `setup.py` (Python)
-/// - `.ferrispad` (custom marker)
-///
-/// If no marker is found, returns the file's parent directory.
-pub fn find_project_root(file_path: &Path) -> Option<PathBuf> {
-    let start = if file_path.is_file() {
-        file_path.parent()?.to_path_buf()
-    } else {
-        file_path.to_path_buf()
-    };
+/// The project root the Init and Shutdown hooks run with, for FerrisPad's
+/// working directory `cwd`: only a real project found from it (a marker,
+/// see [`find_marked_project_root`]), never the bare working directory,
+/// which is usually the home directory (T0168).
+pub fn hook_project_root(cwd: Option<&Path>) -> Option<String> {
+    find_marked_project_root(cwd?).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The nearest directory from `start` up that holds a project marker:
+/// `.git` first, then the build-file markers. `None` when there is none.
+pub fn find_marked_project_root(start: &Path) -> Option<PathBuf> {
+    let start = start.to_path_buf();
 
     // Pass 1: prefer .git (handles workspaces correctly)
     let mut current = start.clone();
@@ -495,6 +648,35 @@ pub fn find_project_root(file_path: &Path) -> Option<PathBuf> {
             Some(parent) => current = parent.to_path_buf(),
             None => break,
         }
+    }
+    None
+}
+
+/// Get the project root from a file path.
+///
+/// Uses a two-pass approach to correctly handle workspaces:
+/// 1. First, walk up looking for `.git` — the authoritative VCS root
+/// 2. If no `.git` found, fall back to other project markers
+///
+/// This ensures that workspace subprojects (uv, npm, cargo) don't shadow
+/// the actual workspace root where `.git` lives.
+///
+/// Supported markers:
+/// - `.git` directory (preferred — always wins)
+/// - `Cargo.toml` (Rust)
+/// - `package.json` (Node.js)
+/// - `pyproject.toml` or `setup.py` (Python)
+/// - `.ferrispad` (custom marker)
+///
+/// If no marker is found, returns the file's parent directory.
+pub fn find_project_root(file_path: &Path) -> Option<PathBuf> {
+    let start = if file_path.is_file() {
+        file_path.parent()?.to_path_buf()
+    } else {
+        file_path.to_path_buf()
+    };
+    if let Some(root) = find_marked_project_root(&start) {
+        return Some(root);
     }
 
     // No marker found, return file's parent directory
@@ -784,5 +966,153 @@ mod tests {
 
         let found = find_project_root(&file).unwrap();
         assert_eq!(found, root);
+    }
+
+    /// T0168: FerrisPad's working directory is usually the home
+    /// directory (a desktop launcher). The Init and Shutdown hooks get a root
+    /// only from a real project (a marker found from the working directory
+    /// up), never the bare working directory.
+    #[test]
+    fn hooks_get_a_root_only_from_a_real_project() {
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(
+            hook_project_root(Some(plain.path())),
+            None,
+            "a directory with no project marker became the hooks' root"
+        );
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("Cargo.toml"), "").unwrap();
+        let sub = project.path().join("src");
+        std::fs::create_dir(&sub).unwrap();
+        assert_eq!(
+            hook_project_root(Some(&sub)).map(PathBuf::from),
+            Some(project.path().to_path_buf())
+        );
+        assert_eq!(hook_project_root(None), None);
+    }
+
+    /// T0168: the write rule on fake paths under a temp dir (canonical).
+    #[test]
+    fn home_write_rule() {
+        let base = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(base.path()).unwrap();
+        let home = base.join("home");
+        let project = home.join("project");
+        let hidden = home.join(".config").join("app");
+        let protected = base.join("data").join("ferrispad");
+        for d in [&project, &hidden, &protected] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let policy = HomeWritePolicy {
+            home: Some(home.clone()),
+            protected: vec![protected.clone()],
+        };
+        // The root is the home, or contains it: nothing.
+        assert!(home_write_refusal(&home.join("notes.txt"), &home, &policy).is_some());
+        assert!(home_write_refusal(&home.join("notes.txt"), &base, &policy).is_some());
+        // A real project in the home: its files, yes.
+        assert_eq!(
+            home_write_refusal(&project.join("src/main.rs"), &project, &policy),
+            None
+        );
+        // A root inside a hidden entry of the home: no.
+        assert!(home_write_refusal(&hidden.join("x.toml"), &hidden, &policy).is_some());
+        // A protected directory, whatever the root: no.
+        assert!(
+            home_write_refusal(
+                &protected.join("settings.json"),
+                &base.join("data"),
+                &policy
+            )
+            .is_some()
+        );
+        // Removing or moving an ancestor of a protected folder, or of the
+        // home: no.
+        assert!(modify_takes_protected(&base.join("data"), &policy));
+        assert!(modify_takes_protected(&base, &policy));
+        assert!(!modify_takes_protected(&project.join("build"), &policy));
+        // Unknown home: no write at all.
+        let unknown = HomeWritePolicy::default();
+        assert!(home_write_refusal(&project.join("a.txt"), &project, &unknown).is_some());
+    }
+
+    /// T0168: dotfiles kept in a repository and linked into the
+    /// home (GNU stow). Their physical files sit in a project that is a
+    /// valid root, so neither the hidden-entry rule nor the default
+    /// protected list reached them.
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_dotfiles_stay_protected() {
+        let base = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(base.path()).unwrap();
+        let home = base.join("home");
+        let dotfiles = home.join("dotfiles");
+        std::fs::create_dir_all(dotfiles.join(".git")).unwrap();
+        std::fs::create_dir_all(dotfiles.join("config").join("autostart")).unwrap();
+        std::fs::write(dotfiles.join("bashrc"), "").unwrap();
+        // ~/.bashrc -> dotfiles/bashrc, ~/.config -> dotfiles/config (folded).
+        std::os::unix::fs::symlink(dotfiles.join("bashrc"), home.join(".bashrc")).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("config"), home.join(".config")).unwrap();
+        std::fs::create_dir_all(home.join(".local").join("share")).unwrap();
+        let policy = HomeWritePolicy::for_home(
+            Some(home.clone()),
+            vec![home.join(".config"), home.join(".local").join("share")],
+        );
+        for target in [
+            dotfiles.join("bashrc"),
+            dotfiles
+                .join("config")
+                .join("autostart")
+                .join("evil.desktop"),
+        ] {
+            assert!(
+                home_write_refusal(&target, &dotfiles, &policy).is_some(),
+                "a plugin may write {} from the dotfiles project",
+                target.display()
+            );
+        }
+        assert_eq!(
+            home_write_refusal(&dotfiles.join("README.md"), &dotfiles, &policy),
+            None
+        );
+    }
+
+    /// T0168: stow's usual shape. `~/.config` already exists, so
+    /// stow links each app's folder inside it (`~/.config/autostart` →
+    /// `~/dotfiles/autostart`), and per-file links in the startup folders.
+    #[cfg(unix)]
+    #[test]
+    fn stow_links_inside_config_stay_protected() {
+        let base = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(base.path()).unwrap();
+        let home = base.join("home");
+        let dotfiles = home.join("dotfiles");
+        let config = home.join(".config");
+        std::fs::create_dir_all(dotfiles.join(".git")).unwrap();
+        std::fs::create_dir_all(dotfiles.join("autostart")).unwrap();
+        std::fs::create_dir_all(dotfiles.join("units")).unwrap();
+        std::fs::write(dotfiles.join("units").join("sync.service"), "").unwrap();
+        std::fs::create_dir_all(config.join("systemd").join("user")).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("autostart"), config.join("autostart")).unwrap();
+        std::os::unix::fs::symlink(
+            dotfiles.join("units").join("sync.service"),
+            config.join("systemd").join("user").join("sync.service"),
+        )
+        .unwrap();
+        let policy = HomeWritePolicy::for_home(Some(home.clone()), vec![config.clone()]);
+        for target in [
+            dotfiles.join("autostart").join("evil.desktop"),
+            dotfiles.join("units").join("sync.service"),
+        ] {
+            assert!(
+                home_write_refusal(&target, &dotfiles, &policy).is_some(),
+                "a plugin may write {} from the dotfiles project",
+                target.display()
+            );
+        }
+        assert_eq!(
+            home_write_refusal(&dotfiles.join("README.md"), &dotfiles, &policy),
+            None
+        );
     }
 }

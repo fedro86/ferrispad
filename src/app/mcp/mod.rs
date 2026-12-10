@@ -23,13 +23,6 @@ pub(crate) fn port_file_path() -> Option<std::path::PathBuf> {
     dirs::config_dir().map(|d| d.join("ferrispad").join("mcp-port"))
 }
 
-/// Get the current working directory as an owned String (for hook project_root).
-pub(crate) fn cwd_as_string() -> Option<String> {
-    std::env::current_dir()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
 /// Shared response channels: request_id → SyncSender<String>
 pub type McpResponses = Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<String>>>>;
 
