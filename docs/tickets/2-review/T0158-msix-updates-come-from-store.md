@@ -98,12 +98,97 @@ names the Microsoft Store.
       Linux shots identical to master's).
 - [ ] Unit tests green; `scripts/gates.sh` green.
 
+## As built
+
+- **The rule** (`src/app/services/updater.rs`): `update_source(in_flatpak,
+  in_msix_package)` returns `UpdateSource::{BuiltIn, Flatpak,
+  MicrosoftStore}`. The Flatpak is checked first, though the two never
+  meet. `current_update_source()` feeds it `is_flatpak()` and
+  `is_msix_package()`. Each source carries its texts: `elsewhere_notice()`
+  for Help → Check for Updates, `settings_note()` for Settings; both are
+  `None` for the built-in updater.
+- **The detection:** `is_msix_package()` on Windows calls
+  `GetCurrentPackageFullName` with a zero-length length and a null buffer,
+  in one commented `unsafe` call. `package_status_is_packaged` reads the
+  answer:
+  - `ERROR_INSUFFICIENT_BUFFER` (122) means the process is in a package;
+    `ERROR_SUCCESS` also counts, though it can't occur with a zero length;
+  - `APPMODEL_ERROR_NO_PACKAGE` (15700) means no package;
+  - anything else also counts as no package, so the built-in updater
+    stays, as before.
+
+  The three codes are literals checked against the windows crate's
+  constants by a compile-time assert on Windows. Off Windows,
+  `is_msix_package()` is the "no package" answer. The feature
+  `Win32_Storage_Packaging_Appx` is added to the `cfg(windows)` windows
+  dependency only.
+- **The detection keys on the process's package identity, not its path.**
+  Starting the .exe by its path inside `WindowsApps` gives no identity;
+  the Start entry, the AUMID and the app execution alias do.
+- **The callers:**
+  - the start-up check in `src/main.rs` runs only when the source is
+    `BuiltIn`;
+  - `check_for_updates_ui` shows the source's notice and returns.
+
+  No `is_flatpak()` is left in the update paths. It stays in
+  `preview.rs`, which is about the preview folder, not updates.
+- **Settings** (`build_settings_dialog_for`, with `build_settings_dialog`
+  passing the current source):
+  - Today the Flatpak's Settings left the boxes active.
+  - Now, for the Flatpak and the Store, "Auto-check for updates" and
+    "Include pre-releases" are deactivated. They keep their values, which
+    Save writes back unchanged.
+  - The note under them reads "Updates come from Flatpak." or "Updates
+    come from the Microsoft Store.", then "Plugins: checked on GitHub once
+    per day."
+  - "Auto-check plugin updates" stays active.
+  - Outside both, the dialog is unchanged.
+
+## Verification
+
+Outputs in `~/Code/personal/ferrispad-wt/T0158.saved/`.
+
+- **Unit tests:** `nix develop -c cargo test update_source`, 4 passed:
+  - `update_source_table_is_complete`, the whole table, including the
+    (yes, yes) case;
+  - `update_source_notices_name_who_delivers`;
+  - `update_source_package_status_reads_the_query` (122 and 0 packaged;
+    15700, 87 and `u32::MAX` not);
+  - `update_source_no_package_for_a_plain_build`.
+- **The Settings UI test** `tests/settings_dialog_layout.rs`
+  (`settings_dialog_labels_fit`) builds the dialog for each source. It
+  checks that the two boxes are inactive exactly for Flatpak and Store,
+  that the plugin box stays active, that the note is there, and that the
+  layout fits. Green.
+- **Linux:** `compare.sh docs/pr/scenarios/settings.sh`, fonts 16 and 18,
+  light and dark. Master's and the branch's shots are byte-identical
+  (`cmp`).
+- **Windows outside a package** (winvm,
+  `docs/pr/scenarios/windows/check-updates.sh`):
+  - Builds: CI's build of the branch `04f2b4f`, against `5761918` for
+    master. `5761918` differs from master `eb849a4` only by a unit test,
+    and master's own run kept no Windows artifact.
+  - Both show "Update Check Failed": "Failed to connect to update server".
+  - The network error's detail differs between runs ("timeout: global"
+    against "No such host is known"). That comes from the VM's missing
+    network, not the code.
+  - Shots: `win-branch/`, `win-master/`.
+- **Windows inside a package:** T0159's test package (its winvm run). The
+  updates dialog names the Microsoft Store, the two Settings boxes are
+  disabled, and there is no start-up check.
+- **Gates:** `scripts/gates.sh` green (`gates-1.log`, and the pre-commit
+  hook). CI is green on `04f2b4f`, including `build (windows x64)`, which
+  fails on any warning.
+
 ## Affected files
 
 - `src/app/services/updater.rs` — the rule and the MSIX detection.
 - `src/main.rs` — the start-up check.
 - `src/ui/dialogs/update.rs`, `src/ui/dialogs/settings_dialog.rs` — the
   messages and the disabled check boxes.
+- `tests/settings_dialog_layout.rs` — the Settings dialog for each source.
+- `docs/pr/scenarios/windows/check-updates.sh` — Help → Check for Updates
+  in winvm.
 - `Cargo.toml` — the windows crate feature.
 
 ## Notes
