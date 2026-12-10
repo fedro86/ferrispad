@@ -80,6 +80,8 @@ pub enum Message {
     // Settings & Help
     OpenSettings,
     CheckForUpdates,
+    /// Open FerrisPad's GitHub page, to star it (T0160).
+    OpenStarPage,
     ShowAbout,
     ShowKeyShortcuts,
     /// Run the command bound to this normalized shortcut (e.g. "ctrl+z").

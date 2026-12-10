@@ -395,6 +395,10 @@ pub fn handle_settings(msg: Message, state: &mut AppState, lw: &mut LayoutWidget
             let theme_bg = state.highlight.highlighter().theme_background();
             check_for_updates_ui(&state.window, &state.settings, theme_bg);
         }
+        Message::OpenStarPage => {
+            // On the click only: nothing is fetched before (T0160).
+            let _ = open::that(crate::ui::start_page::FERRISPAD_REPO);
+        }
         Message::ShowAbout => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_about_dialog(theme_bg);
