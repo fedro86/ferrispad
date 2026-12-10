@@ -223,11 +223,14 @@ pub fn parse_plugin_toml_content(content: &str) -> Option<PluginMetadata> {
                         .and_then(|v| v.as_str())
                         .map(String::from);
 
-                    // Sanitize label: no '/' allowed (would create submenu)
-                    if label.contains('/') {
+                    // The label is one menu item: no menu syntax, no hidden
+                    // characters (T0171).
+                    if let Some(problem) =
+                        crate::app::plugins::security::plugin_text_problem(&label)
+                    {
                         eprintln!(
-                            "[plugins] Warning: menu item label '{}' contains '/', skipping",
-                            label
+                            "[plugins] Warning: menu item label {:?} {}, skipping",
+                            label, problem
                         );
                         return None;
                     }
@@ -469,5 +472,15 @@ action = "thing"
         );
         assert_eq!(execute.len(), MAX_REQUESTED_COMMANDS, "{execute:?}");
         assert_eq!(execute[0], "cmd0");
+    }
+
+    /// A menu item's label is one item of a menu path: menu syntax and
+    /// invisible characters in it are refused.
+    #[test]
+    fn unsafe_menu_item_labels_are_dropped() {
+        let toml = "name = \"P\"\n\n[[menu_items]]\nlabel = \"back\\\\slash\"\naction = \"a\"\n\n[[menu_items]]\nlabel = \"_Divider\"\naction = \"b\"\n\n[[menu_items]]\nlabel = \"tab\\tx\"\naction = \"c\"\n\n[[menu_items]]\nlabel = \"Run\\u200b\"\naction = \"d\"\n\n[[menu_items]]\nlabel = \"Run Lint\"\naction = \"e\"\n";
+        let meta = parse_plugin_toml_content(toml).expect("valid toml");
+        let labels: Vec<_> = meta.menu_items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, vec!["Run Lint"]);
     }
 }

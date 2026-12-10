@@ -133,6 +133,14 @@ pub(crate) fn review_refusal(review: &CommunityInstallReview) -> Option<String> 
             "The plugin name is longer than {MAX_PLUGIN_NAME_CHARS} characters."
         ));
     }
+    // The loader's own name rules (T0171), so a name it would refuse is refused
+    // here, before any file is written.
+    if let Some(problem) = crate::app::plugins::security::plugin_name_problem(&review.plugin_name) {
+        return Some(format!("The plugin name {problem}."));
+    }
+    if crate::app::plugins::security::is_reserved_plugin_name(&review.plugin_name) {
+        return Some("The plugin name is one of FerrisPad's own Plugins menus.".to_string());
+    }
     if chars(&review.version) > MAX_VERSION_CHARS {
         return Some(format!(
             "The version is longer than {MAX_VERSION_CHARS} characters."
@@ -691,6 +699,26 @@ mod tests {
                 review.source_url
             );
         }
+    }
+
+    /// T0170 + T0171: a name the loader would refuse
+    /// (outside T0171's ASCII-only set, or reserved) is refused in the review,
+    /// before any file is written, not after the install.
+    #[test]
+    fn review_refuses_names_the_loader_refuses() {
+        for name in [
+            "Pyth\u{00f6}n Lint",
+            "Gener\u{0430}l",
+            "my/plugin",
+            "General",
+        ] {
+            let review = CommunityInstallReview {
+                plugin_name: name.into(),
+                ..plain()
+            };
+            assert!(review_refusal(&review).is_some(), "accepted {name:?}");
+        }
+        assert_eq!(review_refusal(&plain()), None);
     }
 
     /// The tallest review that is not refused, with a wide fake font (16 px

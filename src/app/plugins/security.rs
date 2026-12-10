@@ -274,6 +274,61 @@ pub const MAX_REQUESTED_COMMANDS: usize = 8;
 /// The longest requested command accepted at load, in characters.
 pub const MAX_COMMAND_CHARS: usize = 96;
 
+/// Built-in Plugins submenus that no plugin may take as its name, compared
+/// without case on the name and on its display form.
+pub const RESERVED_PLUGIN_MENU_NAMES: &[&str] = &["General"];
+
+/// Why `text` cannot be a plugin's name or one of its menu item labels, or
+/// `None`. Both become one item of a Plugins menu path, and the name is the
+/// title of the approval prompt: no menu syntax (`/` a submenu, `\` the
+/// escape, a leading `_` a divider), and no control or invisible character
+/// that would make two names look alike: no space at either end, no two in
+/// a row, and no whitespace other than a plain space (a no-break space draws
+/// like one).
+pub fn plugin_text_problem(text: &str) -> Option<&'static str> {
+    if text.trim().is_empty() {
+        Some("is empty")
+    } else if text != text.trim() {
+        Some("starts or ends with whitespace")
+    } else if text.contains("  ") {
+        Some("has two spaces in a row")
+    } else if text.chars().any(|c| c.is_whitespace() && c != ' ') {
+        Some("contains whitespace other than a plain space")
+    } else if text.contains(['/', '\\']) {
+        Some("contains '/' or '\\' (menu path syntax)")
+    } else if text.starts_with('_') {
+        Some("starts with '_' (a menu divider)")
+    } else if text.chars().any(char::is_control) {
+        Some("contains a control character")
+    } else if text.chars().any(is_invisible_char) {
+        Some("contains an invisible character")
+    } else {
+        None
+    }
+}
+
+/// Why `name` cannot be a plugin's name, or `None`: the rules of
+/// [`plugin_text_problem`], and only ASCII letters, digits, space, `-`, `_`
+/// and `.` (the user's decision, 2026-11-28), so no look-alike character
+/// (a Cyrillic "а" in "Generаl") can pass for another plugin's name. A
+/// description stays free Unicode text.
+pub fn plugin_name_problem(name: &str) -> Option<&'static str> {
+    plugin_text_problem(name).or_else(|| {
+        (!name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')))
+        .then_some("may only use ASCII letters, digits, spaces, '-', '_' and '.'")
+    })
+}
+
+/// Whether `name` would take one of FerrisPad's own Plugins submenus.
+pub fn is_reserved_plugin_name(name: &str) -> bool {
+    let display = super::plugin_display_name(name);
+    RESERVED_PLUGIN_MENU_NAMES
+        .iter()
+        .any(|r| name.trim().eq_ignore_ascii_case(r) || display.trim().eq_ignore_ascii_case(r))
+}
+
 /// Whether a requested command reads exactly as the program that runs, so the
 /// approval prompt shows what is granted: not empty, and no whitespace,
 /// control characters or invisible format characters (bidi overrides,

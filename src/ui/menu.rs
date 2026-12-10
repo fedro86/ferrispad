@@ -196,9 +196,28 @@ pub fn command_for_shortcut<'a>(
     None
 }
 
-/// Menu path of a plugin's menu item: `Plugins/<Display Name>/<label>`.
+/// Menu path of a plugin's menu item: `Plugins/<Display Name>/<label>`,
+/// both parts escaped ([`escape_menu_item`]): they are manifest text.
 fn plugin_item_path(plugin_name: &str, label: &str) -> String {
-    format!("Plugins/{}/{}", plugin_display_name(plugin_name), label)
+    format!(
+        "{}/{}",
+        plugin_menu_base(plugin_name),
+        escape_menu_item(label)
+    )
+}
+
+/// Menu path of a plugin's flat toggle or submenu: `Plugins/<Display Name>`,
+/// escaped. The loader refuses names with menu syntax and FerrisPad's own
+/// submenu names; this escaping is the second line. FLTK stores a label with
+/// its `\` escapes removed and `find_index` matches the stored text, so an
+/// escaped `/`, `\` or leading `_` would never be found again: that is safe
+/// only because `plugin_text_problem` refuses them at load and
+/// `remove_plugin_menu_entries` returns early on them. Keep the rules together.
+fn plugin_menu_base(plugin_name: &str) -> String {
+    format!(
+        "Plugins/{}",
+        escape_menu_item(&plugin_display_name(plugin_name))
+    )
 }
 
 /// What a plugin menu item's shortcut resolves to.
@@ -658,11 +677,16 @@ pub fn rebuild_recent_menu(menu: &mut MenuBar, sender: &Sender<Message>, list: &
 /// Remove all menu entries for a plugin by name.
 /// This handles both flat toggles and submenu items.
 fn remove_plugin_menu_entries(menu: &mut MenuBar, name: &str) {
-    let display = plugin_display_name(name);
+    use crate::app::plugins::security::{is_reserved_plugin_name, plugin_text_problem};
+    // Such a name was never loaded, so it has no entries, and its path could
+    // name one of FerrisPad's own items (T0171).
+    if is_reserved_plugin_name(name) || plugin_text_problem(name).is_some() {
+        return;
+    }
+    let base = plugin_menu_base(name);
 
     // Remove flat toggle if exists (try both raw name and display name)
-    for label_name in [name, display.as_str()] {
-        let flat_label = format!("Plugins/{}", label_name);
+    for flat_label in [format!("Plugins/{}", escape_menu_item(name)), base.clone()] {
         loop {
             let idx = menu.find_index(&flat_label);
             if idx < 0 {
@@ -673,7 +697,7 @@ fn remove_plugin_menu_entries(menu: &mut MenuBar, name: &str) {
     }
 
     // Remove submenu items by trying common patterns (both raw and display name)
-    let submenu_prefix = format!("Plugins/{}/", display);
+    let submenu_prefix = format!("{base}/");
 
     // Remove known entries: Enable, Settings...
     for suffix in ["Enable", "Settings..."] {
@@ -777,8 +801,7 @@ pub fn rebuild_plugins_menu_with_orphans(
                         MenuFlag::Toggle
                     };
 
-                    let display = plugin_display_name(&plugin.name);
-                    let label = format!("Plugins/{}", display);
+                    let label = plugin_menu_base(&plugin.name);
                     let plugin_name = plugin.name.clone();
                     let s = *sender;
 
@@ -788,8 +811,7 @@ pub fn rebuild_plugins_menu_with_orphans(
                     insert_pos += 1;
                 } else {
                     // Plugin with menu items: create submenu
-                    let display = plugin_display_name(&plugin.name);
-                    let submenu_base = format!("Plugins/{}", display);
+                    let submenu_base = plugin_menu_base(&plugin.name);
 
                     // Enable toggle as first item in submenu, with divider below it
                     let enable_label = format!("{}/Enable", submenu_base);
@@ -1132,6 +1154,42 @@ pub mod main_thread_checks {
             .collect()
     }
 
+    /// A plugin's manifest name is untrusted. A plugin named like the
+    /// built-in "General" submenu must not remove it, nor its items: Enable
+    /// Plugins (the kill switch), Plugin Manager…, Settings…. Every plugin's
+    /// name goes through `remove_plugin_menu_entries` on a rebuild, loaded or
+    /// just uninstalled (`orphaned_names`), so the orphan path exercises it
+    /// without loading Lua.
+    pub fn plugin_named_general_keeps_builtin_menu() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut menu = built_menu(&[]);
+        let settings = AppSettings::default();
+        let registry = ShortcutRegistry::from_settings(&Default::default());
+        let plugins = crate::app::plugins::PluginManager::new(true);
+        for name in ["General", "general", "General/Plugin Manager..."] {
+            rebuild_plugins_menu_with_orphans(
+                &mut menu,
+                &sender,
+                &settings,
+                &plugins,
+                &[name.to_string()],
+                &registry,
+            );
+            for item in [
+                "Plugins/General/Enable Plugins",
+                "Plugins/General/Run All Checks",
+                "Plugins/General/Reload All",
+                "Plugins/General/Plugin Manager...",
+                "Plugins/General/Settings...",
+            ] {
+                assert!(
+                    menu.find_index(item) >= 0,
+                    "a plugin named {name:?} removed the built-in {item:?}"
+                );
+            }
+        }
+    }
+
     /// T0116 (a3's review): file names with FLTK specials show whole, one
     /// item per file, and a file named "Clear Recent" does not replace the
     /// Clear Recent item.
@@ -1247,6 +1305,44 @@ mod tests {
         assert_eq!(shortcut_label_text("R&&D"), "R&D");
         assert_eq!(shortcut_label_text("Help"), "Help");
         assert_eq!(shortcut_label_text("a&"), "a");
+    }
+
+    /// A plugin's menu item stays one item under its own submenu, shown as
+    /// written: the label and the name are untrusted manifest text.
+    #[test]
+    fn plugin_item_path_keeps_untrusted_text_literal() {
+        for (name, label) in [
+            ("lint", "Run/Check"),
+            ("lint", "_Divider"),
+            ("lint", "R&D@x"),
+            ("lint", "back\\slash"),
+            ("my/plugin", "Run"),
+        ] {
+            let path = super::plugin_item_path(name, label);
+            // Exactly three unescaped levels: Plugins / <name> / <label>.
+            let mut levels = 1;
+            let mut chars = path.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '/' => levels += 1,
+                    _ => {}
+                }
+            }
+            assert_eq!(levels, 3, "{path:?} for {name:?} / {label:?}");
+            let item = path.rsplit_once('/').map(|(_, i)| i).unwrap_or("");
+            assert!(
+                !item.starts_with('_'),
+                "{path:?}: a leading '_' makes a divider"
+            );
+            let no_pairs = item.replace("&&", "").replace("@@", "");
+            assert!(
+                !no_pairs.contains('&') && !no_pairs.contains('@'),
+                "{path:?}: an unescaped '&' or '@' changes what is drawn"
+            );
+        }
     }
 
     /// T0116 (a3's review): FLTK specials in a file name show as the name.
