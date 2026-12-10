@@ -76,10 +76,10 @@ pub fn build_file_too_large_dialog(
 ) -> FileTooLargeUi {
     // Built top-level even if another group is current (T0058).
     let top_level = super::TopLevelScope::new();
-    let mut dialog = Window::new(100, 100, 450, 280, "File Too Large");
+    let mut dialog = Window::new(100, 100, 450, 290, "File Too Large");
     dialog.set_color(theme.bg);
 
-    let mut main_flex = Flex::new(15, 15, 420, 250, None);
+    let mut main_flex = Flex::new(15, 15, 420, 260, None);
     main_flex.set_type(fltk::group::FlexType::Column);
     main_flex.set_spacing(10);
 
@@ -97,8 +97,9 @@ pub fn build_file_too_large_dialog(
     msg_frame.set_label_color(theme.text);
     msg_frame.set_frame(FrameType::FlatBox);
     msg_frame.set_color(theme.bg);
-    // Four lines, also with a 2 pt larger font (T0162).
-    main_flex.fixed(&msg_frame, 84);
+    // Room for five lines with a 2 pt larger font: with a wider font
+    // (DejaVu Sans, on CI) the first line wraps (T0162).
+    main_flex.fixed(&msg_frame, 96);
 
     // View Read-Only button
     let view_btn = theme

@@ -130,7 +130,7 @@ with no exemption list.
 |---|---|---|---|---|
 | Community plugin install | "⚠ This plugin monitors every keystroke…" (wrapped) | 32 px | 41 px at +0, 49 at +2 | 50 px |
 | Community plugin install, manual URL | "This plugin is not listed in the community index…" (wrapped) | 18 px | 26 px at +0, 31 at +2 | 32 px |
-| File Too Large | the four-line message | 80 px | 82 px at +2 | 84 px (the flex had 10 px spare) |
+| File Too Large | the four-line message | 80 px | 82 px at +2 (Noto Sans); with DejaVu Sans its first line wraps: 5 lines, 92 px on CI, 96 px with nixpkgs' DejaVu | 96 px; the window grows 280 → 290 px |
 | About | the seven-line info text | 120 px | 134 px at +2 | 136 px; the window grows 330 → 346 px and the buttons move down 16 px |
 
 - `community_install.rs` also raises its `content_height` estimate to
@@ -150,6 +150,17 @@ with no exemption list.
   Saved in `~/Code/personal/ferrispad-wt/T0162.saved/red-test-master.log`.
 - After the change: `ui_layout_label_height`, `settings_dialog_layout` and
   `ui_dialogs` are green.
+- **Fonts differ: CI caught one more line.** At `932f46b`, CI (Ubuntu,
+  DejaVu Sans) failed `new_dialog_windows_build`: the File Too Large
+  message's first line wraps there at +2 pt, so 5 lines need 92 px, more
+  than the first fix's 84. The host has only Noto Sans, so the local gates
+  could not see it. Reproduced locally with a fontconfig holding only
+  nixpkgs' `dejavu_fonts` (96 px there), then fixed with 96 px. The four
+  layout test binaries are green with both DejaVu and Noto
+  (`T0162.saved/dejavu-2.log`, `noto-2.log`).
+- `docs/pr/scenarios/dialogs-too-large.sh` clicks "View Read-Only" at
+  y = 130, inside the button on both builds (105–135 before, 117–147
+  after).
 
 ## Affected files
 
