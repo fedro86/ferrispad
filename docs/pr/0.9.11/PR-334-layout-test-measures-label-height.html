@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0162</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +316 / −16</span>
+    <span class="chip"><strong>7</strong> files · +436 / −16</span>
     <span class="chip warn">About window 16 px taller</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/334">PR #334 on GitHub</a></span>
@@ -109,8 +109,12 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">01a0b81</code></td>
       <td>The height check and the wrapped-label measure, the regression test, the four height fixes, the About scenario's click, and the ticket to <code>2-review/</code>.</td></tr>
-    <tr><td><code class="sha">the page commit</code></td>
+    <tr><td><code class="sha">932f46b</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">f42041f</code></td>
+      <td>Review fix (ferrispad-3a): the rule's exact boundaries pinned in the regression test, and the descender note in the ticket.</td></tr>
+    <tr><td><code class="sha">the page commit</code></td>
+      <td>Docs only: this page, updated.</td></tr>
   </table>
   </div>
 </section>
@@ -126,9 +130,17 @@
     <li><strong>Wrap width:</strong> <code>label_box</code> mirrors <code>Fl_Widget::draw_label</code>: the widget less its frame, and 6 px less when the label is aligned left or right. A wrapped label is too wide only when one word is longer than that.</li>
     <li><strong>Height:</strong> the label's lines, one <code>fl_height</code> each, must fit inside the widget's frame, less the blank part of the line boxes (<code>line_box_slack</code>, below).</li>
     <li><strong>Regression test</strong> <code>tests/ui_layout_label_height.rs</code>: a wrapped label that needs three lines in a two-line frame, and a <code>\n</code> label one line too tall. Both are reported, and neither once the frames are tall enough.</li>
+    <li><strong>The rule's boundaries</strong>, at +0 pt, with each expected height worked out in the test from <code>draw::height()</code> and the size:
+      <ul>
+        <li>a centred three-line label fits at its ink height, and is reported 1 px below it;</li>
+        <li>top-aligned: half the slack;</li>
+        <li>in a <code>DownBox</code>: the boundary moves by the frame's <code>dh</code>;</li>
+        <li>left-aligned and wrapped: it wraps 6 px inside the widget, so two words that would fit the widget on one line need two.</li>
+      </ul>
+      The reviewer's five surviving mutants of <code>label_overflows</code> (top slack, centred slack, the 6 px inset, the height boundary, the frame) all fail it now.</li>
   </ul>
   <div class="bad"><strong class="tag">The red test, on master <code>0b18ce9</code>.</strong> <code>layout_check_reports_labels_taller_than_their_widget</code> panicked: "a wrapped label needing 3 lines in a 40px widget is not reported: []". <code>layout_failures</code> returned nothing for either label.</div>
-  <div class="why"><strong>Why the ink, not the bare line boxes.</strong> Comparing line boxes with the frame flagged every 20 px section header at +2 pt in Settings, the plugin config, Themes and Preview: <code>fl_height</code> is 22 px at Noto Sans 16. Those labels are centred and FLTK does not clip them. The 2 extra px are the font's blank ascent and descent, and no glyph leaves the widget. So the check counts every line box but the last, plus the last line's em: the text height less <code>fl_height − size</code>. A label aligned to the top or bottom spills on one side only and gets half that. It still catches T0158's third line, the regression test and the four overflows below. The orchestrator accepted the rule on 2026-12-10; the reviewer may overturn it.</div>
+  <div class="why"><strong>Why the ink, not the bare line boxes.</strong> Comparing line boxes with the frame flagged every 20 px section header at +2 pt in Settings, the plugin config, Themes and Preview: <code>fl_height</code> is 22 px at Noto Sans 16. Those labels are centred and FLTK does not clip them. The 2 extra px are the font's blank ascent and descent, and no glyph leaves the widget. So the check counts every line box but the last, plus the last line's em: the text height less <code>fl_height − size</code>. A label aligned to the top or bottom spills on one side only and gets half that. It still catches T0158's third line, the regression test and the four overflows below. The orchestrator accepted the rule on 2026-12-10, and the reviewer accepted it. It is exact while the glyphs stay within the em. A descender ('g', 'p', about 0.24 em in Noto Sans) may cross a centred label's bottom edge by up to about 2 px at 16 px unreported; screenshots stay the check for that.</div>
   <h3>Overflows found and fixed (height only)</h3>
   <div class="scroll">
   <table>
@@ -161,7 +173,7 @@
   <h3>How to test T0162</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test ui_layout_label_height</code> (on a private Xvfb, through <code>scripts/gates.sh</code>)
-      <span class="expect">ok. On master: the panic above, "…is not reported: []".</span></li>
+      <span class="expect">ok, with the boundary cases. On master: the panic above, "…is not reported: []".</span></li>
     <li><code>nix develop -c cargo test --test ui_dialogs --test settings_dialog_layout</code>
       <span class="expect">ok. Without the four height fixes, <code>new_dialog_windows_build</code> lists the four overflows in the table.</span></li>
     <li>Help → About FerrisPad
