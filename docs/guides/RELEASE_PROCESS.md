@@ -338,8 +338,10 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    opens from Explorer.
 
 A Store install gets its updates from the Store; the app does not offer
-GitHub's (T0158). The package's settings live in the package's own folder
-under `%LOCALAPPDATA%\Packages\`, apart from a plain `.exe`'s.
+GitHub's (T0158). Windows redirects the package's settings to
+`%LOCALAPPDATA%\Packages\FedericoConticello.FerrisPad_wbmbt0catp90t\LocalCache\Roaming\ferrispad\`,
+so a Store install and a plain `.exe` on the same account keep separate
+settings. Uninstalling the package removes its settings.
 
 #### A test package for winvm
 
@@ -354,7 +356,9 @@ gh workflow run release.yml --ref <branch> -f msix_test_version=0.9.11
 ```
 
 Install it in winvm by trusting the `.cer` (`Cert:\LocalMachine\TrustedPeople`)
-then `Add-AppxPackage`; the ticket T0159 has the full recipe. A test package
+then `Add-AppxPackage` from the desktop session (`winvm launch`; over SSH
+it fails with "Failed to initialize PLM"). The ticket T0159 has the full
+recipe. A test package
 is never attached to a release.
 
 ## Manual Trigger
