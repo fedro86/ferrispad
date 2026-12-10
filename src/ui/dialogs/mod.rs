@@ -689,6 +689,21 @@ fn words_with_spaces(text: &str) -> Vec<&str> {
     tokens
 }
 
+/// Untrusted text with every control and invisible character shown as
+/// `<U+XXXX>`, so a line break cannot draw over the next row and nothing can
+/// hide inside a name or a command shown for consent.
+pub(crate) fn reveal_invisible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// `text` for an FLTK label that must show it literally: '@' starts a
 /// symbol in any label, so it is doubled. (In a button label, '&' also needs
 /// doubling: `crate::ui::menu::escape_label_text`.)

@@ -459,7 +459,38 @@ pub fn parse_github_url(url: &str) -> Result<(String, String), AppError> {
         )));
     }
 
+    // owner and repo go into the raw-file URL that is fetched, and the
+    // install review shows them: only GitHub's own charset passes.
+    if !is_github_name(parts[0]) || !is_github_name(parts[1]) {
+        return Err(AppError::Network(format!(
+            "Not a GitHub owner/repo name: {}",
+            url
+        )));
+    }
+
     Ok((parts[0].to_string(), parts[1].to_string()))
+}
+
+/// A GitHub owner or repository name: 1 to 100 of `A-Z a-z 0-9 . _ -`, and
+/// not `.` or `..`.
+pub(crate) fn is_github_name(name: &str) -> bool {
+    (1..=100).contains(&name.len())
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A git ref (branch or tag) fetched by name: 1 to 64 of
+/// `A-Z a-z 0-9 . _ / -`, with no `..`, not starting with `/` or `-`.
+pub(crate) fn is_git_ref_name(git_ref: &str) -> bool {
+    (1..=64).contains(&git_ref.len())
+        && !git_ref.contains("..")
+        && !git_ref.starts_with(['/', '-'])
+        && git_ref
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,6 +1039,24 @@ mod tests {
         };
         assert!(write_plugin_files(&other, toml, init_lua, Some(&wrong)).is_err());
         assert!(!other.exists(), "files were written despite a bad checksum");
+    }
+
+    /// owner and repo go into the raw-file URL that is fetched: only GitHub's
+    /// own charset passes.
+    #[test]
+    fn parse_github_url_rejects_names_outside_githubs_charset() {
+        for url in [
+            "https://github.com/a?b/c",
+            "https://github.com/a/c#x",
+            "https://github.com/%2e%2e/c",
+            "https://github.com/../c",
+            "https://github.com/a/./c",
+            "https://github.com/ä/c",
+            "https://github.com/a b/c",
+        ] {
+            assert!(parse_github_url(url).is_err(), "accepted {url}");
+        }
+        assert!(parse_github_url("https://github.com/fedro86/ferrispad-plugins.git").is_ok());
     }
 
     #[test]
