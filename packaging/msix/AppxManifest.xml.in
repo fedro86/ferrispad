@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSIX package's manifest (T0159), for the Microsoft Store. Fill it with
+  render-appx-manifest.sh; release.yml packs it with build-msix.ps1.
+  tests/msix_manifest.rs renders and checks it.
+
+  The Identity Name and Publisher and the PublisherDisplayName are the ones
+  Partner Center gave the reserved name "FerrisPad": the Store rejects a
+  package whose identity differs by one character. Copy, never retype.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop rescap">
+
+  <Identity
+    Name="FedericoConticello.FerrisPad"
+    Publisher="CN=406FBC67-0F1F-47C3-8A41-B5C10F8BBA84"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>FerrisPad</DisplayName>
+    <PublisherDisplayName>Federico Conticello</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="FerrisPad" Executable="FerrisPad.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="FerrisPad"
+        Description="A lightweight text editor"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- `FerrisPad file.txt` and `git config core.editor FerrisPad` from a terminal. -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="FerrisPad.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="FerrisPad.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+        <!--
+          Offered in Explorer's "Open with", as an alternative: a package never
+          takes a type's default app. The same extensions as the macOS app's
+          Info.plist (packaging/macos/Info.plist.in), checked by the test.
+        -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="text">
+            <uap:DisplayName>Text document</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.txt</uap:FileType>
+              <uap:FileType>.text</uap:FileType>
+              <uap:FileType>.log</uap:FileType>
+              <uap:FileType>.md</uap:FileType>
+              <uap:FileType>.markdown</uap:FileType>
+              <uap:FileType>.rs</uap:FileType>
+              <uap:FileType>.toml</uap:FileType>
+              <uap:FileType>.tml</uap:FileType>
+              <uap:FileType>.yml</uap:FileType>
+              <uap:FileType>.yaml</uap:FileType>
+              <uap:FileType>.json</uap:FileType>
+              <uap:FileType>.ini</uap:FileType>
+              <uap:FileType>.cfg</uap:FileType>
+              <uap:FileType>.conf</uap:FileType>
+              <uap:FileType>.lua</uap:FileType>
+              <uap:FileType>.ps1</uap:FileType>
+              <uap:FileType>.psm1</uap:FileType>
+              <uap:FileType>.psd1</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
