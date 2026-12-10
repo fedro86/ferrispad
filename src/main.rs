@@ -21,7 +21,7 @@ use crate::app::services::shortcut_registry::ShortcutRegistry;
 #[cfg(any(unix, windows))]
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
-    UpdateCheckResult, check_for_updates, is_flatpak, should_check_now,
+    UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, should_check_now,
 };
 use crate::app::services::window_geometry::{
     MaximizeOnMap, StartupMaximize, TITLE_BAR_ESTIMATE, WindowGeometryTracker, clamp_onto_screens,
@@ -688,7 +688,7 @@ fn main() {
         let skipped = settings_lock.skipped_versions.clone();
         drop(settings_lock);
 
-        if auto_check && should_check && !is_flatpak() {
+        if auto_check && should_check && current_update_source() == UpdateSource::BuiltIn {
             let s = sender;
             std::thread::spawn(move || {
                 let current_version = env!("CARGO_PKG_VERSION");
