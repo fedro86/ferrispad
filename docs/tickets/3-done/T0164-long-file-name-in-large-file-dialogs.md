@@ -1,7 +1,7 @@
 ---
 id: T0164
 title: The File Too Large and Loading File dialogs shorten a long file name to fit
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: minor
 area: ui
@@ -247,3 +247,16 @@ fails the long, wide and CJK entries of both dialogs, in both fonts.
   already on master before T0162; T0162 only made the test able to see it.
 - File names on Linux are at most 255 bytes (NAME_MAX). On Windows a name can
   be up to 255 UTF-16 units, so a 255-character name covers both.
+
+## Review
+
+ferrispad-3a requested changes at b99021a: a character limit did not bound
+the width, so "W…W" and CJK names still overflowed both dialogs. Fixed in
+a0f0c0b (the name is shortened until its measured width fits). 3a approved
+the head bf81d2f: gates 973 passed, 5/5 mutants killed in both Noto and
+DejaVu, CI 4/4 green.
+
+## User verification
+
+2026-12-10: the user approved the 104 px message frame (+8 px for ordinary
+names) and verified the PR ("ok 338").
