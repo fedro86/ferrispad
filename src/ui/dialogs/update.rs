@@ -22,17 +22,14 @@ pub fn check_for_updates_ui(
     theme_bg: (u8, u8, u8),
 ) {
     use crate::app::services::updater::{
-        UpdateCheckResult, check_for_updates, current_timestamp, is_flatpak,
+        UpdateCheckResult, check_for_updates, current_timestamp, current_update_source,
     };
 
     let current_version = env!("CARGO_PKG_VERSION");
 
-    if is_flatpak() {
-        super::show_themed_message(
-            theme_bg,
-            "Updates",
-            "FerrisPad was installed as a Flatpak.\n\nUpdates are delivered through Flatpak (your software store\nor `flatpak update`), not by the built-in updater.",
-        );
+    // The Flatpak and the Microsoft Store deliver their own updates (T0158)
+    if let Some(notice) = current_update_source().elsewhere_notice() {
+        super::show_themed_message(theme_bg, "Updates", notice);
         return;
     }
     let settings_borrowed = settings.borrow();

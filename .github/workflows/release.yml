@@ -11,6 +11,13 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
   workflow_dispatch:
+    inputs:
+      msix_test_version:
+        description: >-
+          X.Y.Z for a test MSIX package, signed with a throwaway certificate,
+          for winvm (T0159). Branch runs only; never attached to a release.
+        required: false
+        default: ''
 
 env:
   PROJECT_NAME: FerrisPad
@@ -114,6 +121,7 @@ jobs:
           path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-ubuntu-${{ matrix.arch }}.deb
 
   build-windows:
+    needs: [release-gate]
     runs-on: windows-latest
     steps:
       - name: Checkout code
@@ -167,6 +175,84 @@ jobs:
         with:
           name: windows-zip
           path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.zip
+
+      # The Microsoft Store package (T0159). A stable version tag (the same
+      # gate as the flatpark job) packs an unsigned .msix for the release:
+      # the Store signs it. A pre-release tag packs none: the Store wants an
+      # X.Y.Z.0 version. A manual run on a branch packs a test package only
+      # when msix_test_version is given, signed with a throwaway certificate
+      # for winvm, and uploads it as a workflow artifact, never to a release.
+      - name: MSIX mode
+        id: msix
+        shell: bash
+        env:
+          PUBLISH: ${{ needs.release-gate.outputs.publish }}
+          REF_NAME: ${{ github.ref_name }}
+          TEST_VERSION: ${{ inputs.msix_test_version }}
+        run: |
+          if [[ "$PUBLISH" == "true" ]]; then
+            if [[ "$REF_NAME" == *-* ]]; then
+              echo "mode=none" >> "$GITHUB_OUTPUT"
+              echo "::notice::pre-release $REF_NAME: no MSIX package."
+            else
+              echo "mode=release" >> "$GITHUB_OUTPUT"
+              echo "version=$REF_NAME" >> "$GITHUB_OUTPUT"
+              echo "file=${PROJECT_NAME}-v${REF_NAME}-windows-x64.msix" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ -n "$TEST_VERSION" ]]; then
+            if [[ ! "$TEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::msix_test_version must be X.Y.Z, got '$TEST_VERSION'"
+              exit 1
+            fi
+            echo "mode=test" >> "$GITHUB_OUTPUT"
+            echo "version=$TEST_VERSION" >> "$GITHUB_OUTPUT"
+            echo "file=${PROJECT_NAME}-v${TEST_VERSION}-test-${GITHUB_SHA::7}-windows-x64.msix" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Render the MSIX manifest
+        if: steps.msix.outputs.mode != 'none'
+        shell: bash
+        run: packaging/msix/render-appx-manifest.sh "${{ steps.msix.outputs.version }}" "$RUNNER_TEMP/AppxManifest.xml"
+
+      - name: Pack the MSIX package
+        if: steps.msix.outputs.mode != 'none'
+        shell: pwsh
+        run: >-
+          ./packaging/msix/build-msix.ps1
+          -Exe target/release/${{ env.PROJECT_NAME }}.exe
+          -Notices THIRD-PARTY-NOTICES.md
+          -Manifest "$env:RUNNER_TEMP/AppxManifest.xml"
+          -Out "${{ steps.msix.outputs.file }}"
+
+      - name: Sign the test package (throwaway certificate)
+        if: steps.msix.outputs.mode == 'test'
+        shell: pwsh
+        run: >-
+          ./packaging/msix/sign-test-msix.ps1
+          -Msix "${{ steps.msix.outputs.file }}"
+          -Manifest "$env:RUNNER_TEMP/AppxManifest.xml"
+          -Cer FerrisPad-msix-test.cer
+
+      - name: Upload artifact (msix)
+        if: steps.msix.outputs.mode == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msix
+          path: ${{ steps.msix.outputs.file }}
+          if-no-files-found: error
+
+      - name: Upload artifact (test msix)
+        if: steps.msix.outputs.mode == 'test'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msix-test
+          path: |
+            ${{ steps.msix.outputs.file }}
+            FerrisPad-msix-test.cer
+          retention-days: 7
+          if-no-files-found: error
 
   build-macos:
     runs-on: macos-latest
@@ -459,6 +545,7 @@ jobs:
             artifacts/linux-bin-*/*
             artifacts/windows-zip/*
             artifacts/windows-bin/*
+            artifacts/windows-msix/*
             artifacts/macos-dmg/*
             artifacts/macos-bin/*
             artifacts/signatures/*

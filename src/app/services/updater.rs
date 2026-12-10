@@ -74,6 +74,118 @@ pub fn is_flatpak() -> bool {
     std::path::Path::new("/.flatpak-info").exists()
 }
 
+/// Who delivers FerrisPad's own updates (T0158). Plugin updates are not
+/// concerned: they always come from the plugin registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateSource {
+    /// The .zip, the .exe, the .deb, the .dmg: the built-in updater checks
+    /// GitHub and replaces the binary.
+    BuiltIn,
+    /// Flatpak installs it: the binary is read-only, `flatpak update` and
+    /// the software stores deliver new versions.
+    Flatpak,
+    /// The Microsoft Store's MSIX package: its folder is read-only, the
+    /// Store's policies forbid self-updates, and GitHub's builds are not
+    /// the Store's.
+    MicrosoftStore,
+}
+
+impl UpdateSource {
+    /// Where updates come from, for Help → Check for Updates; `None` for
+    /// the built-in updater, which checks instead.
+    pub fn elsewhere_notice(self) -> Option<&'static str> {
+        match self {
+            UpdateSource::BuiltIn => None,
+            UpdateSource::Flatpak => Some(
+                "FerrisPad was installed as a Flatpak.\n\nUpdates are delivered through Flatpak (your software store\nor `flatpak update`), not by the built-in updater.",
+            ),
+            UpdateSource::MicrosoftStore => Some(
+                "FerrisPad was installed from the Microsoft Store.\n\nUpdates are delivered through the Microsoft Store,\nnot by the built-in updater.",
+            ),
+        }
+    }
+
+    /// The short reason Settings gives next to its disabled update boxes;
+    /// `None` for the built-in updater.
+    pub fn settings_note(self) -> Option<&'static str> {
+        match self {
+            UpdateSource::BuiltIn => None,
+            UpdateSource::Flatpak => Some("Updates come from Flatpak."),
+            UpdateSource::MicrosoftStore => Some("Updates come from the Microsoft Store."),
+        }
+    }
+}
+
+/// The one rule for who delivers updates, from how FerrisPad was installed.
+/// The two never meet (Flatpak is Linux, MSIX Windows); if they did, the
+/// Flatpak, checked first, would win.
+pub fn update_source(in_flatpak: bool, in_msix_package: bool) -> UpdateSource {
+    if in_flatpak {
+        UpdateSource::Flatpak
+    } else if in_msix_package {
+        UpdateSource::MicrosoftStore
+    } else {
+        UpdateSource::BuiltIn
+    }
+}
+
+/// Who delivers updates to this process.
+pub fn current_update_source() -> UpdateSource {
+    update_source(is_flatpak(), is_msix_package())
+}
+
+/// `ERROR_SUCCESS`, `ERROR_INSUFFICIENT_BUFFER` and
+/// `APPMODEL_ERROR_NO_PACKAGE`, as `GetCurrentPackageFullName` returns them.
+/// Checked against the windows crate's constants at compile time on Windows.
+const ERROR_SUCCESS_CODE: u32 = 0;
+const ERROR_INSUFFICIENT_BUFFER_CODE: u32 = 122;
+const APPMODEL_ERROR_NO_PACKAGE_CODE: u32 = 15700;
+
+#[cfg(windows)]
+const _: () = {
+    use windows::Win32::Foundation::{
+        APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
+    };
+    assert!(ERROR_SUCCESS.0 == ERROR_SUCCESS_CODE);
+    assert!(ERROR_INSUFFICIENT_BUFFER.0 == ERROR_INSUFFICIENT_BUFFER_CODE);
+    assert!(APPMODEL_ERROR_NO_PACKAGE.0 == APPMODEL_ERROR_NO_PACKAGE_CODE);
+};
+
+/// Whether `GetCurrentPackageFullName`, asked with a zero-length buffer,
+/// says the process runs from a package. Inside one it answers
+/// `ERROR_INSUFFICIENT_BUFFER` (the name does not fit in zero characters);
+/// outside, `APPMODEL_ERROR_NO_PACKAGE`. Any other answer is unexpected:
+/// it counts as no package, so FerrisPad keeps its built-in updater, as
+/// before T0158.
+fn package_status_is_packaged(status: u32) -> bool {
+    match status {
+        ERROR_SUCCESS_CODE | ERROR_INSUFFICIENT_BUFFER_CODE => true,
+        APPMODEL_ERROR_NO_PACKAGE_CODE => false,
+        _ => false,
+    }
+}
+
+/// True when the process runs from an MSIX package (the Microsoft Store's).
+#[cfg(windows)]
+pub fn is_msix_package() -> bool {
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    use windows::core::PWSTR;
+
+    let mut length: u32 = 0;
+    // SAFETY: `length` is a valid u32 for the call's duration, and with a
+    // length of 0 and a null buffer the function writes nothing but the
+    // length it would need (documented way to query it).
+    let status = unsafe { GetCurrentPackageFullName(&mut length, PWSTR::null()) };
+    package_status_is_packaged(status.0)
+}
+
+/// True when the process runs from an MSIX package: never, off Windows,
+/// where the answer is always the query's "no package".
+#[cfg(not(windows))]
+pub fn is_msix_package() -> bool {
+    package_status_is_packaged(APPMODEL_ERROR_NO_PACKAGE_CODE)
+}
+
 /// Check if enough time has passed since last check (24 hours)
 pub fn should_check_now(last_check_timestamp: i64) -> bool {
     let now = SystemTime::now()
@@ -403,6 +515,70 @@ pub fn current_timestamp() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// T0158: the rule's whole table.
+    #[test]
+    fn update_source_table_is_complete() {
+        use super::{UpdateSource, update_source};
+        assert_eq!(update_source(false, false), UpdateSource::BuiltIn);
+        assert_eq!(update_source(true, false), UpdateSource::Flatpak);
+        assert_eq!(update_source(false, true), UpdateSource::MicrosoftStore);
+        // Never met in practice; the Flatpak wins.
+        assert_eq!(update_source(true, true), UpdateSource::Flatpak);
+    }
+
+    /// T0158: only the built-in updater checks; the others say who delivers.
+    #[test]
+    fn update_source_notices_name_who_delivers() {
+        use super::UpdateSource;
+        assert_eq!(UpdateSource::BuiltIn.elsewhere_notice(), None);
+        assert_eq!(UpdateSource::BuiltIn.settings_note(), None);
+        let store = UpdateSource::MicrosoftStore;
+        assert!(
+            store
+                .elsewhere_notice()
+                .is_some_and(|t| t.contains("Microsoft Store"))
+        );
+        assert!(
+            store
+                .settings_note()
+                .is_some_and(|t| t.contains("Microsoft Store"))
+        );
+        let flatpak = UpdateSource::Flatpak;
+        assert!(
+            flatpak
+                .elsewhere_notice()
+                .is_some_and(|t| t.contains("Flatpak"))
+        );
+        assert!(
+            flatpak
+                .settings_note()
+                .is_some_and(|t| t.contains("Flatpak"))
+        );
+    }
+
+    /// T0158: inside a package the zero-length query answers "buffer too
+    /// small"; outside, "no package"; anything else keeps the built-in
+    /// updater.
+    #[test]
+    fn update_source_package_status_reads_the_query() {
+        use super::package_status_is_packaged;
+        assert!(package_status_is_packaged(122));
+        assert!(package_status_is_packaged(0));
+        assert!(!package_status_is_packaged(15700));
+        assert!(!package_status_is_packaged(87)); // ERROR_INVALID_PARAMETER
+        assert!(!package_status_is_packaged(u32::MAX));
+    }
+
+    /// T0158: off Windows there is no MSIX package, and on the test run's
+    /// Windows (a plain executable) there is none either.
+    #[test]
+    fn update_source_no_package_for_a_plain_build() {
+        assert!(!super::is_msix_package());
+        if !super::is_flatpak() {
+            assert_eq!(super::current_update_source(), super::UpdateSource::BuiltIn);
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -304,6 +304,73 @@ After signing and uploading:
 5. For pre-releases, ensure the "Pre-release" badge is visible
 6. If everything looks good, the release is ready!
 
+### 8. Submit the Microsoft Store Package (Stable Releases)
+
+A stable tag (no `-`) also attaches `FerrisPad-vX.Y.Z-windows-x64.msix`
+(T0159). It is **unsigned**: the Microsoft Store signs it after its review,
+so a Store install shows no SmartScreen warning. A pre-release tag attaches
+no package, because the Store needs a version `X.Y.Z.0`.
+
+The package's identity comes from Partner Center's reservation of the name
+"FerrisPad", in `packaging/msix/AppxManifest.xml.in`:
+`Name="FedericoConticello.FerrisPad"`,
+`Publisher="CN=406FBC67-0F1F-47C3-8A41-B5C10F8BBA84"`, publisher display
+name "Federico Conticello". The Store refuses a package whose identity
+differs by one character; `tests/msix_manifest.rs` checks it.
+
+In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
+
+1. **Once:** the free individual developer account and the reserved name
+   (both done 2026-12-10).
+2. **Once, before the first submission:** the Store listing (description,
+   screenshots, category, age rating) and a privacy policy URL. The Store
+   asks for one because FerrisPad connects to the internet (the plugin
+   registry; a Store install has no update check, T0158). Then check
+   Partner Center → Product identity: its Package Family Name must be
+   `FedericoConticello.FerrisPad_wbmbt0catp90t`, the family of the
+   installed test package. That proves the manifest's Publisher is
+   Partner Center's own.
+3. **Each stable release:** first check that the GitHub release lists
+   `FerrisPad-vX.Y.Z-windows-x64.msix`: `create-release` runs even when
+   the MSIX step failed, so a release can go out without it. Then Apps and
+   games → FerrisPad → Start an update (or "Start your submission" the
+   first time) → Packages → upload the release's `.msix` from GitHub.
+   On the first submission, Submission options → Restricted capabilities
+   asks why the app needs `runFullTrust`. An answer: "FerrisPad is a
+   desktop text editor; it reads and writes the files the user opens,
+   anywhere on disk, and runs as a classic Win32 app." Partner Center checks the identity and the
+   version (it must be higher than the last one submitted). Submit for
+   certification.
+4. **To try a release before the public sees it:** publish the submission
+   to a private audience (a hidden listing, or a package flight), install it
+   from the Store on a real Windows, and check that there is no SmartScreen
+   warning, that the publisher shows "Federico Conticello", and that a file
+   opens from Explorer.
+
+A Store install gets its updates from the Store; the app does not offer
+GitHub's (T0158). Windows redirects the package's settings to
+`%LOCALAPPDATA%\Packages\FedericoConticello.FerrisPad_wbmbt0catp90t\LocalCache\Roaming\ferrispad\`,
+so a Store install and a plain `.exe` on the same account keep separate
+settings. Uninstalling the package removes its settings.
+
+#### A test package for winvm
+
+A manual run on a branch with the `msix_test_version` input (an `X.Y.Z`)
+also packs a test package and signs it with a **throwaway** self-signed
+certificate made in the job (its subject is the manifest's Publisher; the
+private key never leaves the job). The workflow artifact
+`windows-msix-test` holds the `.msix` and the certificate's public `.cer`:
+
+```bash
+gh workflow run release.yml --ref <branch> -f msix_test_version=0.9.11
+```
+
+Install it in winvm by trusting the `.cer` (`Cert:\LocalMachine\TrustedPeople`)
+then `Add-AppxPackage` from the desktop session (`winvm launch`; over SSH
+it fails with "Failed to initialize PLM"). The ticket T0159 has the full
+recipe. A test package
+is never attached to a release.
+
 ## Manual Trigger
 
 You can also start the workflow by hand, for a test build of every

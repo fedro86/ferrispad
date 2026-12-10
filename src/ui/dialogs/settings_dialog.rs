@@ -13,6 +13,7 @@ use std::rc::Rc;
 use crate::app::domain::settings::{
     FONT_SIZE_RANGE, FileState, TAB_FONT_SIZE_RANGE, default_syntax_theme,
 };
+use crate::app::services::updater::{UpdateSource, current_update_source};
 use crate::app::{AppSettings, SessionRestore, SyntaxTheme, ThemeMode, ThemeRef, UpdateChannel};
 
 use super::DialogTheme;
@@ -229,6 +230,24 @@ pub fn build_settings_dialog(
     current_settings: &AppSettings,
     theme_bg: (u8, u8, u8),
     custom_themes: &[(ThemeRef, String)],
+) -> SettingsUi {
+    build_settings_dialog_for(
+        current_settings,
+        theme_bg,
+        custom_themes,
+        current_update_source(),
+    )
+}
+
+/// [`build_settings_dialog`] for a given source of FerrisPad's updates
+/// (T0158): with the Flatpak or the Microsoft Store, the two update boxes
+/// are disabled and the note says who delivers updates. The UI tests build
+/// every source.
+pub fn build_settings_dialog_for(
+    current_settings: &AppSettings,
+    theme_bg: (u8, u8, u8),
+    custom_themes: &[(ThemeRef, String)],
+    update_source: UpdateSource,
 ) -> SettingsUi {
     let light_choices = theme_choices(&current_settings.syntax_theme_light, custom_themes);
     let dark_choices = theme_choices(&current_settings.syntax_theme_dark, custom_themes);
@@ -663,6 +682,13 @@ pub fn build_settings_dialog(
         .with_label("Include pre-releases");
     check_prerelease.set_value(current_settings.update_channel == UpdateChannel::Beta);
     y += ITEM_HEIGHT;
+    // Another installer delivers updates (T0158): the boxes keep their
+    // values, which Save writes back unchanged, but can't be changed.
+    let elsewhere = update_source.settings_note();
+    if elsewhere.is_some() {
+        check_auto_update.deactivate();
+        check_prerelease.deactivate();
+    }
 
     let mut check_plugin_updates = theme
         .check_button()
@@ -676,7 +702,12 @@ pub fn build_settings_dialog(
     let mut info_frame = Frame::default()
         .with_pos(m.right_x + 10, y)
         .with_size(m.right_w - 20, 35);
-    info_frame.set_label("Checks GitHub once per day.\nNo personal data is sent.");
+    match elsewhere {
+        Some(note) => {
+            info_frame.set_label(&format!("{note}\nPlugins: checked on GitHub once per day."))
+        }
+        None => info_frame.set_label("Checks GitHub once per day.\nNo personal data is sent."),
+    }
     info_frame.set_label_size(11);
     info_frame.set_label_color(theme.text_dim);
     info_frame.set_align(
