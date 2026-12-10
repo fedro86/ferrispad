@@ -1,7 +1,7 @@
 ---
 id: T0162
 title: The dialog layout tests catch a label whose lines run past its widget's height
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: minor
 area: process
@@ -172,3 +172,15 @@ with no exemption list.
 
 - Found by ferrispad-dd and confirmed by ferrispad-3a while reviewing
   T0158 (#327). The user agreed to the ticket on 2026-12-10.
+
+## Review
+
+ferrispad-3a approved 85413f1, then re-reviewed and approved the head
+4c9d93d after the CI font fix (File Too Large's message frame 96 px, window
+290 px). The four layout binaries pass with Noto and with DejaVu only; the
+same run with the old 84 px is red. CI 4/4 green on 4c9d93d.
+
+## User verification
+
+2026-12-10: the user verified the PR, first at 85413f1 and again at 4c9d93d
+after being shown the taller File Too Large dialog ("ok 334 e 336").
