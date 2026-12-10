@@ -90,6 +90,25 @@ pub struct LoadedPlugin {
     pub(crate) table: Table,
 }
 
+/// The settings key for the command approvals of the plugin installed in
+/// directory `dir` (its name under the plugins directory).
+pub fn approval_key_for_dir(dir: &str) -> String {
+    format!("dir:{dir}")
+}
+
+impl LoadedPlugin {
+    /// The key this plugin's command approvals are saved under in settings:
+    /// its install directory, never its self-chosen manifest name, so another
+    /// plugin cannot inherit them by taking the name.
+    ///
+    /// `None` when the directory name is not UTF-8: such a plugin's approvals
+    /// are never saved or applied (they would all share one key).
+    pub fn approval_key(&self) -> Option<String> {
+        let dir = self.path.file_name()?.to_str()?;
+        Some(approval_key_for_dir(dir))
+    }
+}
+
 /// Plugin manager - coordinates plugin loading and hook dispatch
 pub struct PluginManager {
     /// Lua runtime (None if plugins are globally disabled)
@@ -152,6 +171,15 @@ impl PluginManager {
 
         for plugin_path in plugin_dirs {
             match self.load_single_plugin(runtime, &plugin_path) {
+                Ok(plugin) if self.plugins.iter().any(|p| p.name == plugin.name) => {
+                    // Plugins are found by name at run time (approvals for hook
+                    // results, toggles), so two must never share one.
+                    eprintln!(
+                        "[plugins] Not loading {}: the name {:?} is already used by another plugin",
+                        plugin_path.display(),
+                        plugin.name
+                    );
+                }
                 Ok(plugin) => {
                     eprintln!("[plugins] Loaded: {} v{}", plugin.name, plugin.version);
                     self.plugins.push(plugin);
@@ -205,6 +233,14 @@ impl PluginManager {
         } else {
             get_lua_string(&table, "name").unwrap_or_else(|| dir_name(plugin_path))
         };
+        // The approval prompt shows the name whole: bound its height.
+        if name.chars().count() > security::MAX_PLUGIN_NAME_CHARS {
+            return Err(format!(
+                "the plugin name has {} characters (at most {})",
+                name.chars().count(),
+                security::MAX_PLUGIN_NAME_CHARS
+            ));
+        }
 
         // Get version
         let version = if let Some(ref meta) = toml_meta {
@@ -315,6 +351,18 @@ impl PluginManager {
             .collect()
     }
 
+    /// Apply the approvals saved in settings to the loaded plugins.
+    pub fn apply_saved_approvals(
+        &mut self,
+        saved: &HashMap<String, crate::app::domain::settings::PluginApprovals>,
+    ) {
+        for plugin in &mut self.plugins {
+            if let Some(approvals) = plugin.approval_key().and_then(|key| saved.get(&key)) {
+                plugin.approved_commands = approvals.approved_commands.clone();
+            }
+        }
+    }
+
     /// Set configuration parameters for a plugin by name.
     /// Called from AppState when loading settings.
     pub fn set_plugin_config(&mut self, name: &str, params: HashMap<String, String>) {
@@ -348,11 +396,12 @@ impl PluginManager {
     pub fn reload_all(&mut self, dir: &std::path::Path) {
         // Remember which plugins were disabled
         let disabled: Vec<String> = self.disabled_plugin_names();
-        // Remember approved commands for each plugin
-        let approved: Vec<(String, Vec<String>)> = self
+        // Remember approved commands for each plugin, by its directory: a
+        // plugin that takes the name after the reload must not inherit them.
+        let approved: Vec<(PathBuf, Vec<String>)> = self
             .plugins
             .iter()
-            .map(|p| (p.name.clone(), p.approved_commands.clone()))
+            .map(|p| (p.path.clone(), p.approved_commands.clone()))
             .collect();
         // Remember config params for each plugin
         let configs: Vec<(String, HashMap<String, String>)> = self
@@ -374,9 +423,9 @@ impl PluginManager {
         }
 
         // Restore approved commands
-        for (name, commands) in approved {
+        for (path, commands) in approved {
             for plugin in &mut self.plugins {
-                if plugin.name == name {
+                if plugin.path == path {
                     plugin.approved_commands = commands;
                     break;
                 }
@@ -538,5 +587,125 @@ mod tests {
             before,
             after
         );
+    }
+
+    /// A plugin directory `dir/<sub>` named `name` that asks to run `ruff`.
+    fn write_plugin(dir: &std::path::Path, sub: &str, name: &str) {
+        let plugin_dir = dir.join(sub);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+        std::fs::write(
+            plugin_dir.join("plugin.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"1.0.0\"\n\n[permissions]\nexecute = [\"ruff\"]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn approvals(
+        key: &str,
+        commands: &[&str],
+    ) -> HashMap<String, crate::app::domain::settings::PluginApprovals> {
+        let mut saved = HashMap::new();
+        saved.insert(
+            key.to_string(),
+            crate::app::domain::settings::PluginApprovals {
+                approved_commands: commands.iter().map(|c| c.to_string()).collect(),
+                denied_commands: Vec::new(),
+            },
+        );
+        saved
+    }
+
+    #[test]
+    fn approvals_bind_to_the_install_dir_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "evil", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+
+        // Saved for the real "Python Lint", in another directory.
+        pm.apply_saved_approvals(&approvals("Python Lint", &["ruff"]));
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "a plugin in evil/ inherited the approvals saved under its name: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
+
+        // Saved for this very directory: applied.
+        let key = pm.list_plugins()[0].approval_key().unwrap();
+        pm.apply_saved_approvals(&approvals(&key, &["ruff"]));
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()]
+        );
+    }
+
+    #[test]
+    fn approvals_survive_a_reload_only_in_the_same_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.plugins_mut()[0].approved_commands = vec!["ruff".to_string()];
+
+        // Same directory: the approval is kept.
+        pm.reload_all(dir.path());
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()]
+        );
+
+        // Another directory takes the name: it gets nothing.
+        std::fs::remove_dir_all(dir.path().join("python-lint")).unwrap();
+        write_plugin(dir.path(), "other", "Python Lint");
+        pm.reload_all(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "other/ inherited python-lint/'s approvals on reload: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
+    }
+
+    #[test]
+    fn duplicate_plugin_name_is_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "a", "Same");
+        write_plugin(dir.path(), "b", "Same");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let paths: Vec<_> = pm.list_plugins().iter().map(|p| p.path.clone()).collect();
+        assert_eq!(
+            paths,
+            vec![dir.path().join("a")],
+            "two plugins were loaded under one name"
+        );
+    }
+
+    #[test]
+    fn an_overlong_plugin_name_is_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "n".repeat(crate::app::plugins::security::MAX_PLUGIN_NAME_CHARS + 1);
+        write_plugin(dir.path(), "long", &long);
+        write_plugin(dir.path(), "short", "Short");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, vec!["Short".to_string()]);
+    }
+
+    /// 0.9.10 and earlier saved approvals under the manifest name. Such an
+    /// entry is never applied, even when the name equals the directory.
+    #[test]
+    fn a_legacy_name_keyed_approval_is_not_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "python-lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.apply_saved_approvals(&approvals("python-lint", &["ruff"]));
+        assert!(pm.list_plugins()[0].approved_commands.is_empty());
     }
 }
