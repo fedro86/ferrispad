@@ -26,7 +26,7 @@ use crate::app::services::plugin_registry::{
     AvailablePluginInfo, CommunityPluginInfo, PluginTier, determine_plugin_tier,
     fetch_community_init_lua, fetch_community_plugin_toml, fetch_community_registry_cached,
     fetch_plugin_registry_cached, install_community_plugin, install_plugin, is_plugin_installed,
-    is_update_available, parse_github_url,
+    is_update_available, migrate_official_proofs, parse_github_url,
 };
 use crate::app::services::plugin_verify::{
     LuaScanResult, detects_text_change_hook, scan_lua_source,
@@ -622,6 +622,13 @@ pub fn show_plugin_manager_dialog(
 ) -> PluginManagerResult {
     let theme = DialogTheme::from_theme_bg(theme_bg);
 
+    // The signed registry, fetched once (cached). Official installs from
+    // before 0.9.11 get their proof from it before the tiers are read (T0174).
+    let registry = fetch_plugin_registry_cached();
+    if let Ok(registry) = &registry {
+        migrate_official_proofs(&registry.plugins);
+    }
+
     // Installed plugins, with the trust tier recorded at install time
     let plugin_list = plugins.list_plugins();
     let installed_plugins: Vec<InstalledPluginEntry> = plugin_list
@@ -641,7 +648,7 @@ pub fn show_plugin_manager_dialog(
         .collect();
 
     // Fetch available plugins
-    let official: Result<Vec<OfficialPluginEntry>, String> = match fetch_plugin_registry_cached() {
+    let official: Result<Vec<OfficialPluginEntry>, String> = match registry {
         Ok(registry) => {
             // Get installed plugin versions for update detection
             let installed_versions: Vec<(String, String)> = plugin_list
