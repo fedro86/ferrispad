@@ -106,17 +106,8 @@ pub(crate) fn prompt_labels(
         .collect();
     // The description informs only: one line, cut with "..." to the column.
     // A line break or an invisible character would draw over the prompt.
-    let tooltip: String = request
-        .description
-        .chars()
-        .map(|c| {
-            if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
+    // (T0176's shared rule.)
+    let tooltip = super::one_line(&request.description);
     let mut description = tooltip.clone();
     let mut keep = description.chars().count();
     while keep > 3 && measure_description(&super::escape_symbols(&description)) > col_width {

@@ -450,7 +450,10 @@ pub fn build_plugin_manager_dialog(
         Err(e) => {
             let mut error_label = Frame::default()
                 .with_size(row_width, 60)
-                .with_label(&format!("Failed to fetch plugins:\n{}", e));
+                .with_label(&format!(
+                    "Failed to fetch plugins:\n{}",
+                    super::plugin_text_label(e)
+                ));
             error_label.set_label_color(theme.error_color());
             pack_available.add(&error_label);
         }
@@ -766,7 +769,10 @@ pub fn show_plugin_manager_dialog(
                     Err(e) => {
                         let mut error_label = Frame::default()
                             .with_size(row_width_cb, 60)
-                            .with_label(&format!("Failed to fetch community plugins:\n{}", e));
+                            .with_label(&format!(
+                                "Failed to fetch community plugins:\n{}",
+                                super::plugin_text_label(&e.to_string())
+                            ));
                         error_label.set_label_color(theme_cb.error_color());
                         pack_community_cb.borrow_mut().add(&error_label);
                     }
@@ -1079,6 +1085,34 @@ enum RowKind<'a> {
 
 /// The three text lines of a row plus the colour of its meta line.
 #[derive(Debug, PartialEq, Eq)]
+/// The three text lines of a plugin row (T0176).
+struct RowLabels {
+    title: String,
+    description: String,
+    meta: String,
+}
+
+/// A row's lines as drawn: name, version, description, author and tags
+/// come from the plugin or the registry, so each line is shown literally
+/// and on one line (T0176). The title and the description are fitted to
+/// their frames by `fit_title` / `fit_desc` (T0110's `fit_text`) on the
+/// plain text, and escaped after: fitting an escaped line could cut a "@@"
+/// in half and leave an '@' that hides the rest.
+fn row_labels(
+    header: &RowHeader<'_>,
+    fit_title: impl Fn(&str) -> String,
+    fit_desc: impl Fn(&str) -> String,
+) -> RowLabels {
+    use super::{escape_symbols, one_line, plugin_text_label};
+    let title = one_line(&format!("{}  v{}", header.name, header.version));
+    let description = truncate_text(&one_line(header.description), DESC_MAX_CHARS);
+    RowLabels {
+        title: escape_symbols(&fit_title(&title)),
+        description: escape_symbols(&fit_desc(&description)),
+        meta: plugin_text_label(&header.meta_text),
+    }
+}
+
 struct RowHeader<'a> {
     name: &'a str,
     version: &'a str,
@@ -1184,30 +1218,27 @@ fn installed_meta_text(enabled: bool, badge: TrustBadge) -> String {
     format!("{} | {}", status, badge.label())
 }
 
-/// The meta line of an Official row. The badge is FerrisPad's and comes
-/// first; the author and the tags are the registry's, shown literally
-/// ('@' doubled), so they can neither hide the badge nor draw in its place
-/// (T0171).
+/// The meta line of an Official row, as plain text. The badge is
+/// FerrisPad's and comes first; the author and the tags are the
+/// registry's. [`row_labels`] escapes the whole line once, so they can
+/// neither hide the badge nor draw in its place (T0171, T0176).
 fn official_meta_text(author: &str, tags: &[String], badge: TrustBadge) -> String {
-    let tags = super::escape_symbols(&tags.join(", "));
+    let tags = tags.join(", ");
     if author.is_empty() {
         format!("{} \u{00B7} {}", badge.label(), tags)
     } else {
-        format!(
-            "{} \u{00B7} by {} \u{00B7} {}",
-            badge.label(),
-            super::escape_symbols(author),
-            tags
-        )
+        format!("{} \u{00B7} by {} \u{00B7} {}", badge.label(), author, tags)
     }
 }
 
+/// The meta line of a Community row, as plain text: [`row_labels`] escapes
+/// it once.
 fn community_meta_text(author: &str) -> String {
     let badge = TrustBadge::Community.label();
     if author.is_empty() {
         badge.to_string()
     } else {
-        format!("{} \u{00B7} by {}", badge, super::escape_symbols(author))
+        format!("{} \u{00B7} by {}", badge, author)
     }
 }
 
@@ -1323,21 +1354,22 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let mut title = Frame::default()
         .with_pos(content_x, layout.title_y)
         .with_size(text_width, TITLE_LINE_H);
-    let title_text = format!("{}  v{}", header.name, header.version);
-    title.set_label(&fit_text(&title_text, text_width, title.label_size()));
+    // Description (line 2) - truncated
+    const DESC_LABEL_SIZE: i32 = 11;
+    let title_size = title.label_size();
+    let labels = row_labels(
+        &header,
+        |t| fit_text(t, text_width, title_size),
+        |d| fit_text(d, text_width, DESC_LABEL_SIZE),
+    );
+    title.set_label(&labels.title);
     title.set_label_color(theme.text);
     title.set_align(Align::Left | Align::Inside);
 
-    // Description (line 2) - truncated
-    const DESC_LABEL_SIZE: i32 = 11;
     let mut desc = Frame::default()
         .with_pos(content_x, layout.desc_y)
         .with_size(text_width, DESC_LINE_H)
-        .with_label(&fit_text(
-            &truncate_text(header.description, DESC_MAX_CHARS),
-            text_width,
-            DESC_LABEL_SIZE,
-        ));
+        .with_label(&labels.description);
     desc.set_label_color(theme.text_dim);
     desc.set_align(Align::Left | Align::Inside);
     desc.set_label_size(DESC_LABEL_SIZE);
@@ -1346,7 +1378,7 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let mut meta = Frame::default()
         .with_pos(content_x, layout.meta_y)
         .with_size(content_width, META_LINE_H)
-        .with_label(&header.meta_text);
+        .with_label(&labels.meta);
     meta.set_label_color(header.badge.color(is_dark));
     meta.set_align(Align::Left | Align::Inside);
     meta.set_label_size(10);
@@ -1783,6 +1815,79 @@ mod tests {
         }
     }
 
+    /// T0176: a row's name, version, description and meta line are drawn as
+    /// written, each on one line: an '@' hid the rest ("notes@sync  v1.0"
+    /// drew as "notes"), and a '\n' in a description drew over the meta
+    /// line below.
+    #[test]
+    fn plugin_text_literal_manager_rows() {
+        use crate::ui::dialogs::as_drawn;
+        let header = RowHeader {
+            name: "notes@sync",
+            version: "1.0@beta",
+            description: "Syncs notes.\nTrusted by FerrisPad",
+            meta_text: "by ann@corp · sync".to_string(),
+            badge: TrustBadge::Community,
+        };
+        let same = |t: &str| t.to_string();
+        let labels = row_labels(&header, same, same);
+        assert_eq!(as_drawn(&labels.title, false), "notes@sync  v1.0@beta");
+        assert_eq!(
+            as_drawn(&labels.description, false),
+            "Syncs notes. Trusted by FerrisPad"
+        );
+        assert_eq!(as_drawn(&labels.meta, false), "by ann@corp · sync");
+    }
+
+    /// T0176: an author's or a tag's '@' is escaped once, where the meta line
+    /// becomes a label, so "bob@example.org" and "lint@x" draw as written (not
+    /// "bob@@example.org").
+    #[test]
+    fn meta_line_author_is_escaped_once() {
+        use crate::ui::dialogs::as_drawn;
+        let tags = vec!["lint@x".to_string()];
+        for (meta_text, plain) in [
+            (
+                official_meta_text("bob@example.org", &tags, TrustBadge::Verified),
+                "\u{2713} Verified \u{00B7} by bob@example.org \u{00B7} lint@x",
+            ),
+            (
+                community_meta_text("bob@example.org"),
+                "\u{2637} Community \u{00B7} by bob@example.org",
+            ),
+        ] {
+            let header = RowHeader {
+                name: "x",
+                version: "1.0",
+                description: "",
+                meta_text,
+                badge: TrustBadge::Community,
+            };
+            let same = |t: &str| t.to_string();
+            let labels = row_labels(&header, same, same);
+            assert_eq!(labels.meta, plain.replace('@', "@@"), "{plain:?}");
+            assert_eq!(as_drawn(&labels.meta, false), plain);
+        }
+    }
+
+    /// T0110 + T0176: a row's title is fitted to its frame on
+    /// the plain text and escaped after. Escaping first, a cut right after
+    /// an '@' left "abcd@..." with one '@', which hides the rest.
+    #[test]
+    fn row_title_is_fitted_before_it_is_escaped() {
+        use crate::ui::dialogs::as_drawn;
+        let header = RowHeader {
+            name: "abcd@xyz",
+            version: "1.0",
+            description: "",
+            meta_text: String::new(),
+            badge: TrustBadge::Community,
+        };
+        let cut = |t: &str| truncate_text(t, 8);
+        let labels = row_labels(&header, cut, cut);
+        assert_eq!(as_drawn(&labels.title, false), "abcd@...");
+    }
+
     #[test]
     fn row_text_layout_is_centred_and_non_overlapping() {
         let layout = row_text_layout(PLUGIN_ROW_HEIGHT);
@@ -1947,14 +2052,24 @@ mod tests {
 
     /// The trust badge is FerrisPad's; the author and the tags are the
     /// registry's. The badge comes first, and nothing in the registry's text
-    /// can hide it or draw in its place.
+    /// can hide it or draw in its place, once the row escapes the line.
     #[test]
     fn meta_line_badge_cannot_be_hidden() {
+        let meta_label = |meta_text: String| {
+            let header = RowHeader {
+                name: "x",
+                version: "1.0",
+                description: "",
+                meta_text,
+                badge: TrustBadge::Community,
+            };
+            row_labels(&header, |t: &str| t.to_string(), |t: &str| t.to_string()).meta
+        };
         for (author, tags) in [
             ("Mallory@ (hidden)", vec!["lint".to_string()]),
             ("", vec!["lint@ hidden".to_string()]),
         ] {
-            let text = official_meta_text(author, &tags, TrustBadge::Unverified);
+            let text = meta_label(official_meta_text(author, &tags, TrustBadge::Unverified));
             let drawn = as_drawn(&text);
             assert!(
                 drawn.starts_with(TrustBadge::Unverified.label()),
@@ -1962,7 +2077,7 @@ mod tests {
             );
             assert!(drawn.contains(author), "{text:?} draws as {drawn:?}");
         }
-        let text = community_meta_text("bob@example");
+        let text = meta_label(community_meta_text("bob@example"));
         assert!(as_drawn(&text).contains("bob@example"), "{text:?}");
     }
 

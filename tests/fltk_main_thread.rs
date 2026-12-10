@@ -28,6 +28,7 @@ use ferris_pad::app::controllers::session::main_thread_checks as session;
 use ferris_pad::app::controllers::tabs::main_thread_checks as tabs;
 use ferris_pad::app::domain::document::main_thread_checks as document;
 use ferris_pad::ui::dialogs::main_thread_checks as dialogs;
+use ferris_pad::ui::dialogs::plugin_config::main_thread_checks as plugin_config;
 use ferris_pad::ui::main_window::main_thread_checks as main_window;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
@@ -43,6 +44,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "tree_context_menu_items_are_literal",
         tree_panel::tree_context_menu_items_are_literal,
+    ),
+    (
+        "choice_options_are_literal",
+        plugin_config::choice_options_are_literal,
     ),
     (
         "live_resize_relayouts_without_the_main_loop",

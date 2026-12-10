@@ -147,16 +147,7 @@ impl Themeable for Toast {
 /// and invisible characters become spaces) and every character as written
 /// ('@' doubled). A toast often carries a plugin's text (T0173).
 fn toast_label(message: &str) -> String {
-    let one_line: String = message
-        .chars()
-        .map(|c| {
-            if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
+    let one_line = crate::ui::dialogs::one_line(message);
     format!("  {}", crate::ui::dialogs::escape_symbols(&one_line))
 }
 

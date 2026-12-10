@@ -742,6 +742,36 @@ pub(crate) fn popup_button_label(label: &str) -> String {
     crate::ui::menu::escape_label_text(label)
 }
 
+/// `text` on one line: '\n', other control characters and invisible ones
+/// ([`crate::app::plugins::security::is_invisible_char`]) become spaces.
+/// Text FerrisPad did not write (a plugin's, the registry's) is drawn in
+/// one-line places, where a line break would draw over its neighbours.
+pub(crate) fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// A frame label showing plugin or registry text literally, on one line
+/// (T0176: titles, rows, messages that quote it): [`one_line`], then '@'
+/// doubled, so an '@' cannot hide the rest of the label.
+pub(crate) fn plugin_text_label(text: &str) -> String {
+    escape_symbols(&one_line(text))
+}
+
+/// A button or check-button label showing plugin text literally, on one
+/// line: [`one_line`], then '&' and '@' as written
+/// ([`crate::ui::menu::escape_label_text`]).
+pub(crate) fn plugin_button_text(text: &str) -> String {
+    crate::ui::menu::escape_label_text(&one_line(text))
+}
+
 pub(crate) fn popup_button_width(label: &str) -> i32 {
     (label.chars().count() as i32 * 8 + 24).max(80)
 }
@@ -990,6 +1020,31 @@ pub fn show_themed_input(
         (Some(1), text) => Some(text),
         _ => None,
     }
+}
+
+#[cfg(test)]
+/// A label as FLTK draws it: "@@" is '@' and an undoubled '@' followed
+/// by another character ends the drawn text; in a button, "&&" is '&'
+/// and a single '&' is hidden (it underlines the next character).
+pub(crate) fn as_drawn(label: &str, button: bool) -> String {
+    let mut out = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('@', Some('@')) => {
+                chars.next();
+                out.push('@');
+            }
+            ('@', Some(_)) => break,
+            ('&', Some('&')) if button => {
+                chars.next();
+                out.push('&');
+            }
+            ('&', _) if button => {}
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// FLTK widget checks that must run on the process main thread: on macOS,
@@ -1304,28 +1359,23 @@ mod tests {
         );
     }
 
-    /// A label as FLTK draws it: "@@" is '@' and an undoubled '@' followed
-    /// by another character ends the drawn text; in a button, "&&" is '&'
-    /// and a single '&' is hidden (it underlines the next character).
-    fn as_drawn(label: &str, button: bool) -> String {
-        let mut out = String::new();
-        let mut chars = label.chars().peekable();
-        while let Some(c) = chars.next() {
-            match (c, chars.peek()) {
-                ('@', Some('@')) => {
-                    chars.next();
-                    out.push('@');
-                }
-                ('@', Some(_)) => break,
-                ('&', Some('&')) if button => {
-                    chars.next();
-                    out.push('&');
-                }
-                ('&', _) if button => {}
-                _ => out.push(c),
-            }
+    /// T0176: plugin or registry text in a frame or a button is drawn as
+    /// written and on one line: an '@' hid the rest, a '&' in a button
+    /// vanished, a '\n' drew over the next widget.
+    #[test]
+    fn plugin_text_literal_labels() {
+        for text in [
+            "Keep mine@",
+            "R&D",
+            "two\nlines",
+            "tab\there",
+            "x\u{202e}y",
+            "a@b&c",
+        ] {
+            let want = one_line(text);
+            assert_eq!(as_drawn(&plugin_text_label(text), false), want, "{text:?}");
+            assert_eq!(as_drawn(&plugin_button_text(text), true), want, "{text:?}");
         }
-        out
     }
 
     /// T0173: popup messages and buttons carry text FerrisPad did not
