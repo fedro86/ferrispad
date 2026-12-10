@@ -138,3 +138,16 @@ untouched.
     `uitest-T0161/sources-<theme>.png`.
   - Built-in: `compare.sh`, master against the branch. The shots are
     identical, 0 pixels differ in both themes (`compare -metric AE`).
+- **Shots with "Auto-check for updates" saved on** (asked by the
+  orchestrator: it is the box the user saw ticked), scenario
+  `docs/pr/scenarios/settings-update-source-auto-on.sh`, on the same
+  four forced builds. Before, both update boxes are greyed and ticked;
+  after, greyed and empty. Montage: `uitest-T0161/sources-auto-<theme>.png`.
+  - `shoot.sh` writes `"auto_check_updates": false`; the scenario
+    repeats the key with `true`. The parser rejects the duplicate, and
+    its per-key fallback (T0100) keeps the last value (the run log's
+    `settings:` line shows the file).
+  - Safe only in the forced builds, whose start-up check needs
+    `UpdateSource::BuiltIn`. The scenario refuses any other binary: run
+    on `target/debug/FerrisPad`, it exits 2 before the app starts.
+    `shoot.sh` is unchanged.
