@@ -9,7 +9,8 @@
 mod support;
 
 use ferris_pad::app::AppSettings;
-use ferris_pad::ui::dialogs::settings_dialog::build_settings_dialog;
+use ferris_pad::app::services::updater::UpdateSource;
+use ferris_pad::ui::dialogs::settings_dialog::{build_settings_dialog, build_settings_dialog_for};
 use fltk::prelude::*;
 use support::ui_layout::*;
 
@@ -55,6 +56,37 @@ fn settings_dialog_labels_fit() {
         let title = format!("settings{bg:?}");
         failures.extend(layout_failures(&ui.dialog, &title, everything));
         failures.extend(buttons_reachable(&ui.dialog, &title));
+    }
+    // T0158: with the Flatpak or the Microsoft Store delivering updates,
+    // the two update boxes are disabled and the note names who delivers;
+    // the plugin box stays active, and the layout still fits.
+    for source in [
+        UpdateSource::BuiltIn,
+        UpdateSource::Flatpak,
+        UpdateSource::MicrosoftStore,
+    ] {
+        let ui = build_settings_dialog_for(&AppSettings::default(), (239, 241, 245), &[], source);
+        let title = format!("settings {source:?}");
+        failures.extend(layout_failures(&ui.dialog, &title, everything));
+        let elsewhere = source != UpdateSource::BuiltIn;
+        for label in ["Auto-check for updates", "Include pre-releases"] {
+            let inactive = count_matching(&ui.dialog, |w| w.label() == label && !w.active());
+            if inactive != usize::from(elsewhere) {
+                failures.push(format!("{title}: {label:?} inactive {inactive} times"));
+            }
+        }
+        let plugin_inactive = count_matching(&ui.dialog, |w| {
+            w.label() == "Auto-check plugin updates" && !w.active()
+        });
+        if plugin_inactive != 0 {
+            failures.push(format!("{title}: the plugin box is disabled"));
+        }
+        let note = source
+            .settings_note()
+            .unwrap_or("Checks GitHub once per day.");
+        if count_matching(&ui.dialog, |w| w.label().starts_with(note)) != 1 {
+            failures.push(format!("{title}: no note starting {note:?}"));
+        }
     }
     assert!(
         failures.is_empty(),
