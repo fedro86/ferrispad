@@ -163,6 +163,13 @@ Outputs in `~/Code/personal/ferrispad-wt/T0158.saved/`.
 - **Linux:** `compare.sh docs/pr/scenarios/settings.sh`, fonts 16 and 18,
   light and dark. Master's and the branch's shots are byte-identical
   (`cmp`).
+- **Linux, Settings as the Flatpak and the Store** (font 18, light and
+  dark): two throwaway builds of the branch whose `current_update_source()`
+  returns `Flatpak` or `MicrosoftStore`, shot with `shoot.sh` and
+  `settings.sh`, never committed. Both boxes are greyed, and the note fits
+  its two lines. A longer note that kept "no personal data is sent" wrapped
+  to a third line outside its frame, so the note stays as it is. Montage:
+  `uitest-T0158/settings18/settings-sources-<theme>.png`.
 - **Windows outside a package** (winvm,
   `docs/pr/scenarios/windows/check-updates.sh`):
   - Builds: CI's build of the branch `04f2b4f`, against `5761918` for

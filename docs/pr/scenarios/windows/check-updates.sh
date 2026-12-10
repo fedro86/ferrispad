@@ -30,6 +30,8 @@ scenario() {
  "window": {"x": 40, "y": 40, "width": 1100, "height": 600, "maximized": false}}
 EOF
   put "$dir/settings.json" "$appdata\\ferrispad\\settings.json"
+  rm -f "$dir/settings.json"
+  rmdir "$dir"
 
   launch "$APP"
   wait_window 'FerrisPad' 60
