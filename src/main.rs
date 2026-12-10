@@ -782,6 +782,7 @@ fn main() {
                 // Settings & Help
                 Message::OpenSettings
                 | Message::CheckForUpdates
+                | Message::OpenStarPage
                 | Message::ShowAbout
                 | Message::ShowKeyShortcuts
                 | Message::RunShortcut(_)

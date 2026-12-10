@@ -533,6 +533,7 @@ pub fn builtin_menu_entries(
         // Help
         normal("Help/About FerrisPad", Message::ShowAbout),
         normal("Help/Check for Updates...", Message::CheckForUpdates),
+        normal("Help/Star FerrisPad on GitHub...", Message::OpenStarPage),
     ]);
     entries
 }

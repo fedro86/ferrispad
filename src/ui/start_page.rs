@@ -31,6 +31,12 @@ use crate::ui::dialogs::DialogTheme;
 const WIKI_FERRISPAD: &str = "https://github.com/fedro86/ferrispad/wiki";
 const WIKI_PLUGINS: &str = "https://github.com/fedro86/ferrispad-plugins/wiki";
 const CHANGELOG_URL: &str = "https://github.com/fedro86/ferrispad/blob/master/CHANGELOG.md";
+/// The repository's page, where a visitor can star FerrisPad (T0160). The
+/// start page's link and Help → Star FerrisPad on GitHub open it, on a
+/// click only.
+pub const FERRISPAD_REPO: &str = "https://github.com/fedro86/ferrispad";
+/// The star link's text (T0160).
+const STAR_LABEL: &str = "\u{2605} Star FerrisPad on GitHub";
 
 /// Recent changelog entries: (description, version_tag).
 const CHANGELOG_ENTRIES: &[&str] = &[
@@ -58,6 +64,10 @@ const PAGE_MARGIN: i32 = 24;
 /// Title block ("FerrisPad" + version) and the gap below it.
 const TITLE_H: i32 = 75;
 const TITLE_GAP: i32 = 10;
+/// The star link's row below the cards (T0160), and the gap above it. The
+/// row is as tall as the changelog's "more..." link.
+const STAR_GAP: i32 = 14;
+const STAR_H: i32 = 25;
 /// The labels of the 2x2 button grid (they share one width).
 const GRID_LABELS: [&str; 4] = ["New File", "Open File", "New Session", "Sessions..."];
 
@@ -101,8 +111,14 @@ pub fn page_columns(page_w: i32, page_h: i32, column_w: i32, two_h: i32, bar_w: 
     columns_for(page_w - bar, column_w)
 }
 
-/// The shortest page: the title and the first button rows; the rest
-/// scrolls.
+/// Everything around the body: the margins, the title block and its gap,
+/// and the star link's row with its gap (T0160).
+pub fn page_frame_h() -> i32 {
+    PAGE_MARGIN + TITLE_H + TITLE_GAP + STAR_GAP + STAR_H + PAGE_MARGIN
+}
+
+/// The shortest page: the title and the first button rows; the rest,
+/// down to the star link, scrolls.
 pub fn min_page_height() -> i32 {
     PAGE_MARGIN + TITLE_H + TITLE_GAP + 2 * BTN_H + BTN_GAP + PAGE_MARGIN
 }
@@ -119,6 +135,16 @@ fn grid_button_width() -> i32 {
         .unwrap_or(0);
     draw::set_font(old_font, old_size);
     BTN_W.max(widest + BTN_LABEL_PAD)
+}
+
+/// Width of the star link: its label in bold at the link size, the hover
+/// look, plus room on each side (measuring needs the display).
+fn star_link_width() -> i32 {
+    let (old_font, old_size) = (draw::font(), draw::size());
+    draw::set_font(Font::HelveticaBold, 14);
+    let w = draw::width(STAR_LABEL).ceil() as i32;
+    draw::set_font(old_font, old_size);
+    w + BTN_LABEL_PAD
 }
 
 pub struct StartPage {
@@ -340,7 +366,7 @@ fn build(
     let changelog_two = changelog_h(Columns::Two, card_items_h, CHANGELOG_ENTRIES.len());
     let changelog_one = changelog_h(Columns::One, card_items_h, CHANGELOG_ENTRIES.len());
     let right_h = |changelog_h: i32| 2 * BTN_H + 4 + changelog_h + 3 * BTN_GAP;
-    let frame_h = PAGE_MARGIN + TITLE_H + TITLE_GAP + PAGE_MARGIN;
+    let frame_h = page_frame_h();
     let two_h = frame_h + left_h.max(right_h(changelog_two));
     let one_h = frame_h + left_h + COL_GAP + right_h(changelog_one);
 
@@ -578,6 +604,23 @@ fn build(
     spacer(bg); // right centering
     body.end();
     content.fixed(&body, body_h);
+
+    // ── Star link, centred below the cards (T0160) ──
+    fspacer(&mut content, STAR_GAP, bg);
+    let mut star_row = Flex::default().row();
+    star_row.set_pad(0);
+    star_row.set_color(bg);
+    spacer(bg);
+    let mut star = hoverable_item(STAR_LABEL, FERRISPAD_REPO, &theme, bg, true);
+    star.set_align(Align::Center | Align::Inside);
+    // As wide as the label in bold, its hover look, so hovering never clips it.
+    star_row.fixed(&star, star_link_width().min(column_w));
+    star.set_callback(|_| {
+        let _ = open::that(FERRISPAD_REPO);
+    });
+    spacer(bg);
+    star_row.end();
+    content.fixed(&star_row, STAR_H);
 
     fspacer(&mut content, PAGE_MARGIN, bg);
     spacer(bg); // bottom centering
@@ -917,6 +960,27 @@ mod start_page_layout_tests {
         assert_eq!(
             min_page_height(),
             2 * PAGE_MARGIN + TITLE_H + TITLE_GAP + 2 * BTN_H + BTN_GAP
+        );
+    }
+
+    /// T0160: the page's frame, which the content height and so the column
+    /// choice are built from, holds the star link's row and its gap.
+    #[test]
+    fn start_page_layout_frame_holds_the_star_row() {
+        assert_eq!(
+            page_frame_h(),
+            2 * PAGE_MARGIN + TITLE_H + TITLE_GAP + STAR_GAP + STAR_H
+        );
+        // The row is as tall as the "more..." link.
+        const { assert!(STAR_H >= 25) };
+        // A page exactly as tall as the two-column content, the star row
+        // included, needs no bar; one pixel less does.
+        let two = two_columns_min_width(COL);
+        let content = page_frame_h() + 400;
+        assert_eq!(page_columns(two, content, COL, content, 16), Columns::Two);
+        assert_eq!(
+            page_columns(two, content - 1, COL, content, 16),
+            Columns::One
         );
     }
 }
