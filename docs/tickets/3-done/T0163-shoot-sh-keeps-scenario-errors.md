@@ -1,7 +1,7 @@
 ---
 id: T0163
 title: shoot.sh shows why a scenario failed instead of exiting silently
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: minor
 area: process
@@ -72,13 +72,13 @@ message to stderr goes to `/dev/null`.
 
 ## Acceptance criteria
 
-- [ ] A scenario with a missing fixture prints `no fixture: ...` and exits 2.
-- [ ] A `usage` error in the inner half is printed too.
-- [ ] `test-shoot-errors.sh` failed before the fix and passes after it.
-- [ ] `shoot.sh --selftest <outdir>` passes.
-- [ ] A normal shot (one existing scenario in `docs/pr/scenarios/`, through
+- [x] A scenario with a missing fixture prints `no fixture: ...` and exits 2.
+- [x] A `usage` error in the inner half is printed too.
+- [x] `test-shoot-errors.sh` failed before the fix and passes after it.
+- [x] `shoot.sh --selftest <outdir>` passes.
+- [x] A normal shot (one existing scenario in `docs/pr/scenarios/`, through
       `compare.sh`) still produces the same montage.
-- [ ] `scripts/gates.sh` is green.
+- [x] `scripts/gates.sh` is green.
 
 ## Affected files
 
@@ -142,3 +142,13 @@ message to stderr goes to `/dev/null`.
   (`compare -metric AE` = 0, `../T0163.saved/pixel-diff.txt`).
 - After every run the host sweep is clean: no Xvfb, private dbus-daemon or
   zenity left.
+
+## Review
+
+ferrispad-3a approved the head 16f445d with no nits: test-shoot-errors.sh
+passes on the branch and fails with empty stderr against master's shoot.sh;
+`--selftest` exits 0 and the host sweep is clean. CI 4/4 green on 16f445d.
+
+## User verification
+
+2026-12-10: the user verified the PR ("ok 334 e 336").
