@@ -33,12 +33,12 @@ pub fn build_about_dialog(theme: &DialogTheme, theme_bg: (u8, u8, u8)) -> AboutU
     // Built top-level even if another group is current (T0058).
     let top_level = super::TopLevelScope::new();
     let mut dialog = Window::default()
-        .with_size(450, 330)
+        .with_size(450, 346)
         .with_label("About FerrisPad")
         .center_screen();
     dialog.set_color(dialog_bg);
 
-    let mut flex = Flex::new(10, 10, 430, 310, None);
+    let mut flex = Flex::new(10, 10, 430, 326, None);
     flex.set_type(fltk::group::FlexType::Column);
     flex.set_spacing(10);
     flex.set_color(dialog_bg);
@@ -92,7 +92,8 @@ pub fn build_about_dialog(theme: &DialogTheme, theme_bg: (u8, u8, u8)) -> AboutU
     info_frame.set_align(fltk::enums::Align::Center | fltk::enums::Align::Inside);
     info_frame.set_frame(FrameType::FlatBox);
     info_frame.set_color(dialog_bg);
-    flex.fixed(&info_frame, 120);
+    // Seven lines, also with a 2 pt larger font (T0162).
+    flex.fixed(&info_frame, 136);
 
     // Third-party licenses and Close, side by side and centered (T0133).
     let label_w = |label: &str| {

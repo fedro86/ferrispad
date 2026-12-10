@@ -70,7 +70,7 @@ pub fn build_community_install_dialog(
 
     // Text change hook warning
     if review.has_text_change_hook {
-        content_height += 4 + 32;
+        content_height += 4 + 50;
     }
 
     // Scan warnings
@@ -84,7 +84,7 @@ pub fn build_community_install_dialog(
 
     // Manual extra warning
     if review.is_manual {
-        content_height += 18;
+        content_height += 32;
     }
 
     // Pack spacing (approximate)
@@ -204,8 +204,9 @@ pub fn build_community_install_dialog(
     // ── Text change hook warning ──
     if review.has_text_change_hook {
         Frame::default().with_size(content_width, 4);
+        // Three wrapped lines (T0162).
         let mut hook_warn = Frame::default()
-            .with_size(content_width, 32)
+            .with_size(content_width, 50)
             .with_label(concat!(
                 "\u{26A0} This plugin monitors every keystroke (on_text_changed).\n",
                 "This may affect editor performance and gives the plugin access to all typed content."
@@ -256,7 +257,8 @@ pub fn build_community_install_dialog(
     disclaimer.set_label_size(11);
 
     if review.is_manual {
-        let mut manual_warn = Frame::default().with_size(content_width, 18).with_label(
+        // Two wrapped lines (T0162).
+        let mut manual_warn = Frame::default().with_size(content_width, 32).with_label(
             "This plugin is not listed in the community index. No integrity checks are available.",
         );
         manual_warn.set_label_color(warning_color);

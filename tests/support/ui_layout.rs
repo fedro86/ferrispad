@@ -209,11 +209,49 @@ fn lay_out_pack(pack: &fltk::group::Pack) {
     }
 }
 
+/// The text box FLTK draws an inside label in (`Fl_Widget::draw_label`):
+/// the widget less its frame, and 3 px more on each side when the label
+/// is aligned left or right. A wrapped label wraps at this width.
+fn label_box(w: &Widget) -> (i32, i32) {
+    let frame = w.frame();
+    let mut width = w.w() - frame.dw();
+    if width > 11 && w.align().bits() & (ALIGN_LEFT | ALIGN_RIGHT) != 0 {
+        width -= 6;
+    }
+    (width, w.h() - frame.dh())
+}
+
+/// How much of a label's line boxes may lie outside its widget with no
+/// glyph leaving it, for the font last set (`size` px). A line box
+/// (`fl_height`) is taller than the glyphs: the font's ascent and descent
+/// leave `fl_height - size` px of it blank (6 px of 22 at Noto Sans 16).
+/// FLTK centres the lines in the widget, so that blank part may spill
+/// half above and half below; a label aligned to the top or bottom spills
+/// on one side only, so it gets half.
+fn line_box_slack(size: i32, align: i32) -> i32 {
+    let blank = (fltk::draw::height() - size).max(0);
+    if align & (ALIGN_TOP | ALIGN_BOTTOM) != 0 {
+        blank / 2
+    } else {
+        blank
+    }
+}
+
 /// Labels drawn inside their widget that do not fit, measured with the
 /// widget's label font at its size + `bump_pt` points (+2 approximates a
-/// wider desktop font). Only widgets passing `only` are checked. Labels
-/// drawn outside the widget, wrapped (`Align::Wrap`) or deliberately
-/// clipped (`Align::Clip`) are skipped.
+/// wider desktop font). Only widgets passing `only` are checked.
+///
+/// - Width: the longest line, plus [`LABEL_PAD`] on each side (and a check
+///   button's box), must fit the widget.
+/// - Height (T0162): the label's lines, one font height each, must fit
+///   inside the widget's frame, less the blank part of the line boxes that
+///   may spill with no glyph leaving the widget ([`line_box_slack`]). A
+///   wrapped label (`Align::Wrap`) is measured wrapped at the width FLTK
+///   wraps it at ([`label_box`]), so a third line in a two-line widget is
+///   caught, as is a `\n` label one line too tall.
+///
+/// Labels drawn outside the widget, or deliberately clipped
+/// (`Align::Clip`), are skipped.
 pub fn label_overflows(
     window: &Window,
     title: &str,
@@ -233,22 +271,43 @@ pub fn label_overflows(
         let align = w.align().bits();
         let outside = align & (ALIGN_TOP | ALIGN_BOTTOM | ALIGN_LEFT | ALIGN_RIGHT) != 0
             && align & ALIGN_INSIDE == 0;
-        if label.is_empty() || outside || align & (ALIGN_WRAP | ALIGN_CLIP) != 0 {
+        if label.is_empty() || outside || align & ALIGN_CLIP != 0 {
             continue;
         }
-        fltk::draw::set_font(w.label_font(), w.label_size() + bump_pt);
-        let (text_w, _) = fltk::draw::measure(&label, LABEL_SYMBOLS);
         // Check and radio buttons draw their box left of the label.
         let box_w = if LightButton::from_dyn_widget(&w).is_some() {
             w.label_size() + 8
         } else {
             0
         };
+        let (room_w, room_h) = label_box(&w);
+        fltk::draw::set_font(w.label_font(), w.label_size() + bump_pt);
+        let (text_w, text_h) = if align & ALIGN_WRAP != 0 {
+            // fl_measure wraps at the width it is given (at least 1 px:
+            // 0 would measure unwrapped).
+            fltk::draw::wrap_measure(&label, (room_w - box_w).max(1), LABEL_SYMBOLS)
+        } else {
+            fltk::draw::measure(&label, LABEL_SYMBOLS)
+        };
+        // A wrapped label's lines are at most the wrap width, unless one
+        // word is longer: that word is what runs past the widget.
+        let too_wide = if align & ALIGN_WRAP != 0 {
+            text_w + box_w > room_w
+        } else {
+            text_w + 2 * LABEL_PAD + box_w > w.w()
+        };
         let needed = text_w + 2 * LABEL_PAD + box_w;
-        if needed > w.w() {
+        if too_wide {
             failures.push(format!(
                 "{path}: label needs {needed}px at +{bump_pt}pt, widget is {}px",
                 w.w()
+            ));
+        }
+        let ink_h = text_h - line_box_slack(w.label_size() + bump_pt, align);
+        if ink_h > room_h {
+            failures.push(format!(
+                "{path}: label's {} line(s) need {ink_h}px at +{bump_pt}pt, widget has {room_h}px inside its frame",
+                text_h / fltk::draw::height().max(1)
             ));
         }
     }
