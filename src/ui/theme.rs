@@ -35,6 +35,17 @@ pub struct PanelTheme {
     pub bg: (u8, u8, u8),
 }
 
+impl Default for PanelTheme {
+    /// The default syntax theme, in dark mode: what a panel shows until the
+    /// app's theme reaches it (T0179).
+    fn default() -> Self {
+        Self {
+            is_dark: true,
+            bg: crate::app::domain::settings::SyntaxTheme::default().background(),
+        }
+    }
+}
+
 /// How far the file tree's selected row stands out from the tree on a
 /// *dark* theme (WCAG ratio, T0104). Master's band measured 1.34–1.37:1 there
 /// and was hard to see; the dialog lists' 3:1 (T0097) would hide the

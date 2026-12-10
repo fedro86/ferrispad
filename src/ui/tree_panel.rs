@@ -79,6 +79,10 @@ pub struct TreePanel {
     double_click: bool,
     /// Item text color for per-item styling
     item_fg: Color,
+    /// The search box's text colors in the current theme, (typed text,
+    /// placeholder): its focus handler reads them, so a theme change while
+    /// it is focused is right too (T0179).
+    search_colors: Rc<Cell<(Color, Color)>>,
     /// Project root path from plugin (for Copy Path and context menu)
     context_path: Option<String>,
     /// Plugin-defined context menu items
@@ -131,28 +135,20 @@ impl TreePanel {
         header_row.set_frame(FrameType::FlatBox);
         header_row.set_margin(0);
         header_row.set_pad(0);
-        header_row.set_color(fltk_rgb(60, 60, 60));
 
+        // Colors come from the theme, in `apply_theme` (T0179).
         let mut header = Frame::default();
         header.set_frame(FrameType::FlatBox);
-        header.set_color(fltk_rgb(60, 60, 60));
-        header.set_label_color(Color::White);
         header.set_label_font(Font::HelveticaBold);
         header.set_label_size(12);
         header.set_align(Align::Left | Align::Inside);
         header.set_label("  Tree View");
 
         let mut refresh_btn = Button::default().with_size(24, 24).with_label("\u{21BB}");
-        refresh_btn.set_frame(FrameType::FlatBox);
-        refresh_btn.set_color(fltk_rgb(60, 60, 60));
-        refresh_btn.set_label_color(fltk_rgb(180, 180, 180));
         refresh_btn.set_label_size(14);
         refresh_btn.set_tooltip("Refresh");
 
         let mut close_btn = Button::default().with_size(24, 24).with_label("X");
-        close_btn.set_frame(FrameType::FlatBox);
-        close_btn.set_color(fltk_rgb(60, 60, 60));
-        close_btn.set_label_color(fltk_rgb(180, 180, 180));
         close_btn.set_label_size(11);
 
         // Title takes remaining space; only buttons are fixed
@@ -166,12 +162,8 @@ impl TreePanel {
         search_row.set_frame(FrameType::FlatBox);
         search_row.set_margin(0);
         search_row.set_pad(0);
-        search_row.set_color(fltk_rgb(50, 50, 50));
 
         let mut search_input = Input::default();
-        search_input.set_frame(FrameType::FlatBox);
-        search_input.set_color(fltk_rgb(50, 50, 50));
-        search_input.set_text_color(fltk_rgb(160, 160, 160));
         search_input.set_text_size(13);
         search_input.set_value(SEARCH_PLACEHOLDER);
         search_input.set_tooltip("Search tree...");
@@ -182,10 +174,6 @@ impl TreePanel {
         // Tree widget
         let mut tree = Tree::default();
         tree.set_frame(FrameType::FlatBox);
-        tree.set_color(fltk_rgb(40, 40, 40));
-        tree.set_selection_color(fltk_rgb(70, 100, 130));
-        tree.set_item_label_fgcolor(fltk_rgb(220, 220, 220));
-        tree.set_connector_color(fltk_rgb(100, 100, 100));
         tree.set_margin_left(10);
         tree.set_item_draw_mode(fltk::tree::TreeItemDrawMode::LabelAndWidget);
         tree.set_item_reselect_mode(fltk::tree::TreeItemReselectMode::Always);
@@ -202,15 +190,15 @@ impl TreePanel {
 
         // Search input callback — placeholder text + search on each key press
         let search_sender = sender;
-        let active_text_color = fltk_rgb(220, 220, 220);
-        let dim_color = fltk_rgb(160, 160, 160);
+        let search_colors = Rc::new(Cell::new((Color::Foreground, Color::Inactive)));
+        let colors = Rc::clone(&search_colors);
         search_input.handle(move |input, ev| {
             match ev {
                 Event::Focus => {
                     // Clear placeholder on focus
                     if input.value() == SEARCH_PLACEHOLDER {
                         input.set_value("");
-                        input.set_text_color(active_text_color);
+                        input.set_text_color(colors.get().0);
                     }
                     false // let FLTK handle focus
                 }
@@ -218,7 +206,7 @@ impl TreePanel {
                     // Restore placeholder if empty
                     if input.value().is_empty() {
                         input.set_value(SEARCH_PLACEHOLDER);
-                        input.set_text_color(dim_color);
+                        input.set_text_color(colors.get().1);
                     }
                     false
                 }
@@ -234,7 +222,7 @@ impl TreePanel {
             }
         });
 
-        Self {
+        let mut panel = Self {
             container,
             header,
             header_row: header_row.clone(),
@@ -248,20 +236,24 @@ impl TreePanel {
             visible: false,
             on_click_action: None,
             double_click: true,
-            item_fg: fltk_rgb(220, 220, 220),
+            item_fg: Color::Foreground,
+            search_colors,
             context_path: None,
             context_menu: Vec::new(),
             ctx_menu,
             divider: None,
             current_nodes: None,
             current_expand_depth: 2,
-            is_dark: true,
-            theme_bg: Rc::new(Cell::new((30, 30, 30))),
+            is_dark: PanelTheme::default().is_dark,
+            theme_bg: Rc::new(Cell::new(PanelTheme::default().bg)),
             drag_source_path: Rc::new(RefCell::new(None)),
             dragging: Rc::new(Cell::new(false)),
             expanded_paths: Rc::new(RefCell::new(HashSet::new())),
             expander_icons: None,
-        }
+        };
+        // Every color from a theme, until the app's own reaches the panel.
+        panel.apply_theme(PanelTheme::default());
+        panel
     }
 
     /// Create the draggable divider widget. Must be called within the parent
@@ -303,8 +295,7 @@ impl TreePanel {
         // Store root node for search/filter rebuilds
         self.current_nodes = request.root.clone();
         self.current_expand_depth = request.expand_depth;
-        self.search_input.set_value(SEARCH_PLACEHOLDER);
-        self.search_input.set_text_color(fltk_rgb(160, 160, 160));
+        self.reset_search();
 
         // Update header title
         if !request.title.is_empty() {
@@ -780,6 +771,12 @@ impl TreePanel {
         }
     }
 
+    /// Put the placeholder back in the search box, dimmed.
+    fn reset_search(&mut self) {
+        self.search_input.set_value(SEARCH_PLACEHOLDER);
+        self.search_input.set_text_color(self.search_colors.get().1);
+    }
+
     /// Hide the tree panel
     pub fn hide(&mut self) {
         self.container.hide();
@@ -791,8 +788,7 @@ impl TreePanel {
         self.context_path = None;
         self.context_menu.clear();
         self.current_nodes = None;
-        self.search_input.set_value(SEARCH_PLACEHOLDER);
-        self.search_input.set_text_color(fltk_rgb(160, 160, 160));
+        self.reset_search();
         *self.drag_source_path.borrow_mut() = None;
         self.dragging.set(false);
         self.expanded_paths.borrow_mut().clear();
@@ -988,30 +984,22 @@ impl Themeable for TreePanel {
         self.tree.set_color(editor.to_fltk());
 
         // Header uses the dialog background (a slightly muted editor background)
+        self.header_row.set_color(theme.bg);
         self.header.set_color(theme.bg);
         self.header.set_label_color(theme.text);
-        self.refresh_btn.set_color(theme.bg);
-        self.refresh_btn.set_label_color(theme.text_dim);
-        self.close_btn.set_color(theme.bg);
-        self.close_btn.set_label_color(theme.text_dim);
+        theme.style_icon_button(&mut self.refresh_btn);
+        theme.style_icon_button(&mut self.close_btn);
 
         // Search row background matches header
         self.search_row.set_color(theme.bg);
 
-        // Search input styling
-        let search_bg = if theme.is_dark() {
-            editor.lighten(0.05)
-        } else {
-            editor.darken(0.95)
-        }
-        .to_fltk();
-        self.search_input.set_color(search_bg);
-        self.search_input.set_frame(FrameType::FlatBox);
-        // Update text color: dim for placeholder, normal for active search
+        // The search box is a dialog text field: the theme's input colors,
+        // frame, cursor and selection (T0179). Its text is dim while it
+        // shows the placeholder.
+        theme.style_text_field(&mut self.search_input);
+        self.search_colors.set((theme.text, theme.text_dim));
         if self.search_input.value() == SEARCH_PLACEHOLDER {
             self.search_input.set_text_color(theme.text_dim);
-        } else {
-            self.search_input.set_text_color(theme.text);
         }
 
         // Selected row: a soft band (1.5:1) on which a file's name keeps its

@@ -3,11 +3,12 @@
 //! Shows a collapsible panel below the editor with colored diagnostics
 //! sorted by severity (errors first, then warnings, then info).
 
-use crate::ui::color::fltk_rgb;
+use crate::ui::dialogs::DialogTheme;
+use crate::ui::dialogs::widgets::Status;
 use fltk::{
     app::Sender,
     browser::HoldBrowser,
-    enums::{Align, Color, Event, Font, FrameType},
+    enums::{Align, Event, Font, FrameType},
     frame::Frame,
     group::Flex,
     misc::Tooltip,
@@ -42,6 +43,9 @@ pub struct DiagnosticPanel {
     sender: Sender<Message>,
     /// Shared diagnostics for hover handler
     shared_diagnostics: Option<Rc<RefCell<Vec<Diagnostic>>>>,
+    /// The current theme: the header's status colors and the entries'
+    /// colors come from it (T0179).
+    theme: DialogTheme,
 }
 
 impl DiagnosticPanel {
@@ -53,8 +57,6 @@ impl DiagnosticPanel {
         // Header bar with summary
         let mut header = Frame::default().with_size(0, HEADER_HEIGHT);
         header.set_frame(FrameType::FlatBox);
-        header.set_color(fltk_rgb(60, 60, 60));
-        header.set_label_color(Color::White);
         header.set_label_font(Font::HelveticaBold);
         header.set_label_size(12);
         header.set_align(Align::Left | Align::Inside);
@@ -63,16 +65,13 @@ impl DiagnosticPanel {
 
         // Browser for listing diagnostics
         let mut browser = HoldBrowser::default();
-        browser.set_frame(FrameType::FlatBox);
-        browser.set_color(fltk_rgb(40, 40, 40));
-        browser.set_selection_color(fltk_rgb(80, 80, 80));
         browser.set_text_size(12);
         browser.hide();
 
         container.end();
         container.hide();
 
-        Self {
+        let mut panel = Self {
             container,
             header,
             browser,
@@ -80,7 +79,11 @@ impl DiagnosticPanel {
             expanded: false,
             sender,
             shared_diagnostics: None,
-        }
+            theme: DialogTheme::from_theme_bg(PanelTheme::default().bg),
+        };
+        // Every color from a theme, until the app's own reaches the panel.
+        panel.apply_theme(PanelTheme::default());
+        panel
     }
 
     /// Get a reference to the container widget for layout
@@ -119,7 +122,7 @@ impl DiagnosticPanel {
 
         if self.diagnostics.is_empty() {
             // All good - show green success state
-            self.header.set_color(fltk_rgb(46, 125, 50)); // Green
+            self.color_header();
             self.header.set_label("  \u{2714} All checks passed");
             self.browser.hide();
             self.expanded = false;
@@ -142,14 +145,8 @@ impl DiagnosticPanel {
                 .filter(|d| d.level == DiagnosticLevel::Info || d.level == DiagnosticLevel::Hint)
                 .count();
 
-            // Set header color based on most severe
-            if error_count > 0 {
-                self.header.set_color(fltk_rgb(198, 40, 40)); // Red
-            } else if warning_count > 0 {
-                self.header.set_color(fltk_rgb(245, 124, 0)); // Orange
-            } else {
-                self.header.set_color(fltk_rgb(25, 118, 210)); // Blue
-            }
+            // Header color from the most severe
+            self.color_header();
 
             // Build header label
             let mut parts = Vec::new();
@@ -173,28 +170,7 @@ impl DiagnosticPanel {
             self.header
                 .set_label(&format!("  \u{26A0} {}", parts.join(", ")));
 
-            // Populate browser with diagnostic entries
-            for diag in &self.diagnostics {
-                let (icon, color) = match diag.level {
-                    DiagnosticLevel::Error => ("\u{2718}", "@C88"), // Red X
-                    DiagnosticLevel::Warning => ("\u{26A0}", "@C94"), // Orange warning
-                    DiagnosticLevel::Info => ("\u{2139}", "@C12"),  // Blue info
-                    DiagnosticLevel::Hint => ("\u{2022}", "@C8"),   // Gray dot
-                };
-
-                let col_info = if let Some(col) = diag.column {
-                    format!(":{}", col)
-                } else {
-                    String::new()
-                };
-
-                // Format: @C<color> icon Line N:col - message (source)
-                let line = format!(
-                    "{} {} Line {}{}: {} [{}]",
-                    color, icon, diag.line, col_info, diag.message, diag.source
-                );
-                self.browser.add(&line);
-            }
+            self.fill_browser();
 
             self.browser.show();
             self.expanded = true;
@@ -202,6 +178,61 @@ impl DiagnosticPanel {
         }
 
         self.container.redraw();
+    }
+
+    /// The status the header shows: the most severe diagnostic's, or
+    /// success when there is none.
+    fn header_status(&self) -> Status {
+        let has = |level: DiagnosticLevel| self.diagnostics.iter().any(|d| d.level == level);
+        if self.diagnostics.is_empty() {
+            Status::Success
+        } else if has(DiagnosticLevel::Error) {
+            Status::Error
+        } else if has(DiagnosticLevel::Warning) {
+            Status::Warning
+        } else {
+            Status::Info
+        }
+    }
+
+    /// The header in its status's colors.
+    fn color_header(&mut self) {
+        let (bg, text) = self.theme.status_bar(self.header_status());
+        self.header.set_color(bg);
+        self.header.set_label_color(text);
+    }
+
+    /// One browser line per diagnostic, in its level's color for the
+    /// current theme (`@C` takes a full FLTK color). The selected line stays
+    /// selected.
+    fn fill_browser(&mut self) {
+        let selected = self.browser.value();
+        self.browser.clear();
+        for diag in &self.diagnostics {
+            let (icon, status) = match diag.level {
+                DiagnosticLevel::Error => ("\u{2718}", Status::Error), // X
+                DiagnosticLevel::Warning => ("\u{26A0}", Status::Warning), // warning sign
+                DiagnosticLevel::Info => ("\u{2139}", Status::Info),   // info
+                DiagnosticLevel::Hint => ("\u{2022}", Status::Hint),   // dot
+            };
+            let color = self.theme.status_text(status, self.browser.color()).bits();
+
+            let col_info = if let Some(col) = diag.column {
+                format!(":{}", col)
+            } else {
+                String::new()
+            };
+
+            // Format: @C<color> icon Line N:col - message (source)
+            let line = format!(
+                "@C{} {} Line {}{}: {} [{}]",
+                color, icon, diag.line, col_info, diag.message, diag.source
+            );
+            self.browser.add(&line);
+        }
+        if selected > 0 && selected <= self.browser.size() {
+            self.browser.select(selected);
+        }
     }
 
     /// Show the panel
@@ -370,11 +401,19 @@ impl DiagnosticPanel {
 }
 
 impl Themeable for DiagnosticPanel {
+    /// The list as a dialog list (frame, the shared selection) on the
+    /// editor's background, as the tree panel's: it lists code positions in
+    /// the editor's font. The header and the entries in the theme's status
+    /// colors (T0179). What is shown, and whether, stays as it is.
     fn apply_theme(&mut self, theme: PanelTheme) {
-        if theme.is_dark {
-            self.browser.set_color(fltk_rgb(40, 40, 40));
-        } else {
-            self.browser.set_color(fltk_rgb(250, 250, 250));
+        self.theme = DialogTheme::from_theme_bg(theme.bg);
+        self.theme.style_framed_list(&mut self.browser);
+        self.browser
+            .set_color(crate::ui::color::ThemeRgb::from_tuple(theme.bg).to_fltk());
+        self.color_header();
+        if self.browser.size() > 0 {
+            self.fill_browser();
         }
+        self.container.redraw();
     }
 }
