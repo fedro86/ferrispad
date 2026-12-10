@@ -159,8 +159,9 @@ the details):
   at the end, and a leftover process fails the run.
 
 **`shoot.sh --selftest <outdir>`** checks every barrier without starting
-FerrisPad. Run it after any change to `shoot.sh`. After a run, confirm on
-the host that nothing is left over:
+FerrisPad. Run it after any change to `shoot.sh`, together with
+`test-shoot-errors.sh`, which checks that a refused run says why (T0163).
+After a run, confirm on the host that nothing is left over:
 
 ```bash
 flatpak-spawn --host bash -c 'pgrep -af "zenity|Xvfb|dbus-daemon --config-file" | grep -v pgrep || echo clean'
