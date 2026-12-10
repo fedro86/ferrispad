@@ -1,7 +1,7 @@
 ---
 id: T0161
 title: When the Store or Flatpak delivers updates, Settings shows the update boxes greyed and unchecked
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: minor
 area: ui
@@ -68,12 +68,12 @@ untouched.
 
 ## Acceptance criteria
 
-- [ ] Store and Flatpak: both update boxes greyed and unchecked, whatever
+- [x] Store and Flatpak: both update boxes greyed and unchecked, whatever
       the saved values are.
-- [ ] Save in those states keeps `auto_check_updates` and `update_channel`
+- [x] Save in those states keeps `auto_check_updates` and `update_channel`
       as they were (unit test).
-- [ ] Built-in: no change (shots identical to master).
-- [ ] `scripts/gates.sh` green.
+- [x] Built-in: no change (shots identical to master).
+- [x] `scripts/gates.sh` green.
 
 ## Affected files
 
@@ -151,3 +151,11 @@ untouched.
     `UpdateSource::BuiltIn`. The scenario refuses any other binary: run
     on `target/debug/FerrisPad`, it exits 2 before the app starts.
     `shoot.sh` is unchanged.
+
+## Review
+
+- ferrispad-3a approved the branch at 030ae89 (5/5 mutants killed), CI 4/4 green.
+
+## User verification
+
+- 2026-12-10: the user verified the PR ("ok 333 e 334").
