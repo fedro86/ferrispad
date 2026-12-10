@@ -1,7 +1,7 @@
 ---
 id: T0158
 title: Run from the Microsoft Store's package, FerrisPad leaves updates to the Store
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-01
 severity: ~
 area: process
@@ -92,11 +92,11 @@ names the Microsoft Store.
 
 ## Acceptance criteria
 
-- [ ] One function decides who delivers updates; both callers use it, and
+- [x] One function decides who delivers updates; both callers use it, and
       no `is_flatpak()` call is left in the update paths.
-- [ ] Outside a package, on every platform, nothing changes (winvm and
+- [x] Outside a package, on every platform, nothing changes (winvm and
       Linux shots identical to master's).
-- [ ] Unit tests green; `scripts/gates.sh` green.
+- [x] Unit tests green; `scripts/gates.sh` green.
 
 ## As built
 
@@ -203,3 +203,11 @@ Outputs in `~/Code/personal/ferrispad-wt/T0158.saved/`.
 - The user, 2026-12-01, after SignPath declined: publish on the Microsoft
   Store from 0.9.11. The Store signs an MSIX package itself, so Store users
   get no SmartScreen warning, and the account is free for individuals.
+
+## Review
+
+- ferrispad-3a approved the branch at 0853969 and again at b285e2f (docs only: the Settings montage for each update source, the scenario's temp-file cleanup). CI 5/5 green on b285e2f. The in-package behaviour was shot in T0159's test package (PR #330).
+
+## User verification
+
+- 2026-12-10: the user verified the PR ("ok 327, 329 e 330").
