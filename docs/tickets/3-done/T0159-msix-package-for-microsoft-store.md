@@ -1,7 +1,7 @@
 ---
 id: T0159
 title: Each stable release builds an MSIX package for the Microsoft Store
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-01
 severity: ~
 area: process
@@ -226,3 +226,12 @@ Also:
   the VM test.
 - Depends on T0158: without it, the Store build would offer GitHub's
   updates.
+
+## Review
+
+- ferrispad-3a approved the branch at d09fef1 and again at 76325dd (docs only: the four nits in RELEASE_PROCESS.md step 8). CI 5/5 green on 76325dd.
+
+## User verification
+
+- 2026-12-10: the user verified the PR ("ok 327, 329 e 330").
+- Still open: the first stable tag (0.9.11) must show the unsigned `.msix` on the release page; that box is ticked then.
