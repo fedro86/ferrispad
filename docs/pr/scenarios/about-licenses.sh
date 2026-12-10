@@ -16,7 +16,11 @@ scenario() {
   # Help → About FerrisPad
   click 280 14; click 316 41
   shot about '^About FerrisPad$'
-  click_in '^About FerrisPad$' "$LICENSES_X" 297
+  # The buttons sit 33 px above the window's bottom edge (297 in the 330 px
+  # window before T0162, 313 in the 346 px one after).
+  local about_h
+  about_h=$(xdotool getwindowgeometry --shell "$(window_of '^About FerrisPad$')" | sed -n 's/^HEIGHT=//p')
+  click_in '^About FerrisPad$' "$LICENSES_X" $((about_h - 33))
   # Before T0133 the About dialog has no such button: the click lands on its
   # full-width Close, which closes About, and no viewer opens.
   if xdotool search --all --onlyvisible --pid "$pid" --name '^Third-party licenses$' >/dev/null; then

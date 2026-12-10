@@ -97,7 +97,8 @@ pub fn build_file_too_large_dialog(
     msg_frame.set_label_color(theme.text);
     msg_frame.set_frame(FrameType::FlatBox);
     msg_frame.set_color(theme.bg);
-    main_flex.fixed(&msg_frame, 80);
+    // Four lines, also with a 2 pt larger font (T0162).
+    main_flex.fixed(&msg_frame, 84);
 
     // View Read-Only button
     let view_btn = theme
