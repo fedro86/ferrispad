@@ -134,6 +134,14 @@ pub struct SettingsUi {
     pub font_size_input: IntInput,
 }
 
+impl SettingsUi {
+    /// What Save (or Cancel) left behind: the settings to write, or `None`
+    /// (a seam for the Save tests, T0161).
+    pub fn saved_settings(&self) -> Option<AppSettings> {
+        self.result.borrow().clone()
+    }
+}
+
 /// Widths measured from the labels with the installed fonts (T0083):
 /// `max_label_width` measures at the label size + 2 pt plus padding, so a
 /// wider desktop font still fits.
@@ -682,12 +690,16 @@ pub fn build_settings_dialog_for(
         .with_label("Include pre-releases");
     check_prerelease.set_value(current_settings.update_channel == UpdateChannel::Beta);
     y += ITEM_HEIGHT;
-    // Another installer delivers updates (T0158): the boxes keep their
-    // values, which Save writes back unchanged, but can't be changed.
+    // Another installer delivers updates (T0158): the boxes are greyed and
+    // shown empty, since FerrisPad's own updater doesn't run (T0161). Save
+    // keeps the saved values, for a later install that does use it.
     let elsewhere = update_source.settings_note();
-    if elsewhere.is_some() {
-        check_auto_update.deactivate();
-        check_prerelease.deactivate();
+    let updates_managed = elsewhere.is_some();
+    if updates_managed {
+        for b in [&mut check_auto_update, &mut check_prerelease] {
+            b.deactivate();
+            b.set_value(false);
+        }
     }
 
     let mut check_plugin_updates = theme
@@ -846,8 +858,16 @@ pub fn build_settings_dialog_for(
             line_numbers_enabled: check_line_numbers.value(),
             word_wrap_enabled: check_word_wrap.value(),
             highlighting_enabled: check_highlighting.value(),
-            auto_check_updates: check_auto_update.value(),
-            update_channel: if check_prerelease.value() {
+            // The boxes are empty placeholders while another installer
+            // delivers updates (T0161): keep the saved values then.
+            auto_check_updates: if updates_managed {
+                current.auto_check_updates
+            } else {
+                check_auto_update.value()
+            },
+            update_channel: if updates_managed {
+                current.update_channel
+            } else if check_prerelease.value() {
                 UpdateChannel::Beta
             } else {
                 UpdateChannel::Stable
