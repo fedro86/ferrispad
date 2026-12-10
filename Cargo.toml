@@ -46,6 +46,8 @@ hex = "0.4"
 similar = "3"
 portable-pty = "0.9"
 vte = "0.15"
+# Already in the tree through ring (rustls): the MCP connection token
+getrandom = "0.2"
 # Already in the tree through syntect (dump-load): inflates the embedded
 # third-party notices (T0133)
 flate2 = "1.1"

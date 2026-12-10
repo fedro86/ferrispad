@@ -114,11 +114,15 @@ pub fn get_config_bool(_: &mlua::Lua, this: &EditorApi, key: String) -> mlua::Re
 }
 
 /// Get the MCP server port (read from ~/.config/ferrispad/mcp-port).
-/// Returns nil if the port file doesn't exist or is invalid.
+/// Returns nil if the port file doesn't exist or is invalid. Only the port:
+/// the file's connection token is never handed to Lua.
 pub fn get_mcp_port(_: &mlua::Lua, _this: &EditorApi, _: ()) -> mlua::Result<Option<u16>> {
-    Ok(crate::app::mcp::port_file_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.trim().parse().ok()))
+    Ok(mcp_port_from(crate::app::mcp::port_file_path()))
+}
+
+/// The port in the port file at `port_file`, if any.
+pub(super) fn mcp_port_from(port_file: Option<std::path::PathBuf>) -> Option<u16> {
+    port_file.and_then(|p| crate::app::mcp::read_port_at(&p))
 }
 
 /// Write `.mcp.json` to a project root directory.
@@ -131,6 +135,15 @@ pub fn setup_mcp_config(
     this: &EditorApi,
     root: String,
 ) -> mlua::Result<(bool, String)> {
+    setup_mcp_config_with(this, root, crate::app::mcp::port_file_path())
+}
+
+/// [`setup_mcp_config`] with the port file at `port_file`.
+pub(super) fn setup_mcp_config_with(
+    this: &EditorApi,
+    root: String,
+    port_file: Option<std::path::PathBuf>,
+) -> mlua::Result<(bool, String)> {
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
@@ -142,10 +155,7 @@ pub fn setup_mcp_config(
     };
 
     // Read MCP port
-    let port = match crate::app::mcp::port_file_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.trim().parse::<u16>().ok())
-    {
+    let port = match mcp_port_from(port_file) {
         Some(p) => p,
         None => return Ok((false, "MCP port not available".to_string())),
     };
