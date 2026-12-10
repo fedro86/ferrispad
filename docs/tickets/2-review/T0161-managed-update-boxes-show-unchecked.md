@@ -125,3 +125,16 @@ untouched.
   MicrosoftStore: Save wrote auto_check_updates = false, update_channel = Stable; want true, Beta
   ```
 - **Gates** green on the fix (`../T0161.saved/gates-1.log`).
+- **Shots** (font 18, light and dark), scenario
+  `docs/pr/scenarios/settings-update-source.sh`, which saves the
+  pre-release channel. `shoot.sh` keeps `auto_check_updates` false, so
+  "Auto-check for updates" is empty in every shot; the test covers it
+  saved on.
+  - Flatpak and Store: four throwaway debug builds, master `0b18ce9` and
+    the branch `f672711`, whose `current_update_source()` returns
+    `Flatpak` or `MicrosoftStore` (never committed). Before, "Include
+    pre-releases" is greyed and ticked. After, it is greyed and empty.
+    The plugin box stays active, and the note is unchanged. Montage:
+    `uitest-T0161/sources-<theme>.png`.
+  - Built-in: `compare.sh`, master against the branch. The shots are
+    identical, 0 pixels differ in both themes (`compare -metric AE`).
