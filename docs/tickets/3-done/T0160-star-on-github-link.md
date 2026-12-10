@@ -1,7 +1,7 @@
 ---
 id: T0160
 title: The start page and the Help menu offer a link to star FerrisPad on GitHub
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: ~
 area: ui
@@ -86,12 +86,12 @@ browser only when the link is clicked, as the start page's other links
 
 ## Acceptance criteria
 
-- [ ] The start page shows the link as in mock A, light and dark, with no
+- [x] The start page shows the link as in mock A, light and dark, with no
       clipping in any layout (montages, the user's OK).
-- [ ] Help → "Star FerrisPad on GitHub..." opens the same URL.
-- [ ] Nothing reaches the network until the user clicks (shoot.sh stub
+- [x] Help → "Star FerrisPad on GitHub..." opens the same URL.
+- [x] Nothing reaches the network until the user clicks (shoot.sh stub
       log).
-- [ ] `scripts/gates.sh` green.
+- [x] `scripts/gates.sh` green.
 
 ## As built
 
@@ -170,3 +170,11 @@ Outputs in `~/Code/personal/ferrispad-wt/T0160.saved/`, shots in
 - The Microsoft Store build (T0158/T0159) shows the same link. Store
   policies allow external links that don't lead to payments outside the
   Store.
+
+## Review
+
+- ferrispad-3a approved the branch at c4ba073, CI 4/4 green. The user accepted the smaller star glyph on Windows and the scroll bar of the one-column page at 600x900.
+
+## User verification
+
+- 2026-12-10: the user verified the PR ("ok 327, 329 e 330").
