@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0159</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>27</strong> files · +841 / −0 (own)</span>
+    <span class="chip"><strong>27</strong> files · +851 / −0 (own)</span>
     <span class="chip">depends on #327 (T0158)</span>
     <span class="chip warn">new release asset: .msix</span>
     <span class="chip green">gates green at every commit</span>
@@ -114,9 +114,13 @@
       <td>Merge of <code>ticket/T0158</code> at <code>b285e2f</code> (PR #327, approved by its reviewer): the package's update behaviour. Its commits are <code>04f2b4f</code>, <code>a7ceb7d</code>, <code>0853969</code> and <code>b285e2f</code>.</td></tr>
     <tr><td><code class="sha">fb9ebae</code></td>
       <td>Docs only: the ticket to <code>2-review/</code>, with the winvm verification and where settings live.</td></tr>
+    <tr><td><code class="sha">d09fef1</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">ab86168</code></td>
+      <td>Review fix, docs only (ferrispad-3a's nits): the <code>runFullTrust</code> justification, the Package Family Name cross-check, checking that the release lists the <code>.msix</code>, and the privacy reason without the update check.</td></tr>
   </table>
   </div>
-  <p>With T0158 the diff against <code>master</code> is 35 files, +1344 / −11. T0159's own part, against <code>ticket/T0158</code>, is 27 files, +841. #327 lands first; then this PR's diff is T0159's alone.</p>
+  <p>With T0158 the diff against <code>master</code> is 35 files, +1354 / −11. T0159's own part, against <code>ticket/T0158</code>, is 27 files, +851. #327 lands first; then this PR's diff is T0159's alone.</p>
 </section>
 
 <section class="card">
@@ -200,7 +204,8 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The user, in Partner Center:</strong> the listing (description, screenshots, category, age rating), a privacy policy URL, then the upload of 0.9.11's <code>.msix</code> (<code>RELEASE_PROCESS.md</code> step 8).</li>
+    <li><strong>The user, in Partner Center:</strong> the listing (description, screenshots, category, age rating), a privacy policy URL, then the upload of 0.9.11's <code>.msix</code> (<code>RELEASE_PROCESS.md</code> step 8). The first submission asks why the app needs <code>runFullTrust</code>; step 8 has an answer.</li>
+    <li><strong>A cross-check for the user:</strong> Partner Center → Product identity shows the Package Family Name. It must be <code>FedericoConticello.FerrisPad_wbmbt0catp90t</code>, the family of the test package installed in winvm. That proves the manifest's Publisher matches Partner Center itself, not only the ticket.</li>
     <li><strong>The real Store install:</strong> publish the first submission to a private audience, install it on a real Windows, and check that there is no SmartScreen warning and that the publisher reads "Federico Conticello".</li>
     <li><strong>Not in this ticket:</strong> Authenticode for the <code>.exe</code> and <code>.zip</code>; submitting from CI; winget and Scoop.</li>
   </ul>
@@ -241,7 +246,7 @@
 </section>
 
 <footer>
-  Presentation of PR #330 · branch <code>ticket/T0159</code> · commits <code>ceecc46</code> → <code>fb9ebae</code> ·
+  Presentation of PR #330 · branch <code>ticket/T0159</code> · commits <code>ceecc46</code> → <code>ab86168</code> ·
   ticket <code>docs/tickets/2-review/T0159-msix-package-for-microsoft-store.md</code> · issue #325.
 </footer>
 </div>
