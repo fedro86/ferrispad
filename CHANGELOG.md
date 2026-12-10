@@ -5,6 +5,46 @@ All notable changes to FerrisPad will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.11] - 2026-12-10
+
+FerrisPad 0.9.11 opens files in the window that is already running, adds a recent files list, PowerShell highlighting and a redesigned tab bar with an adjustable text size, and is built as a package for the Microsoft Store. It fixes dialog text that was cut off, unsaved text lost between two windows, and a crash on long file paths with accented characters, along with the other fixes below.
+
+### Added
+- **Files Open in the Running Window** (Linux, macOS and Windows): A file opened while FerrisPad is already running, from a file manager or another program, opens as a new tab in the running window, which comes to the front where the desktop allows it (on Wayland it may only be highlighted), instead of in a second FerrisPad. A launch typed in a terminal, or one that a program waits for as its editor (such as `git commit`), still opens its own window. `--new-window` always opens a separate window, `--new` adds an empty tab, and `--line N` jumps to a line. File → Settings → Opening Files → "Open files in the running window" turns it off, at once.
+- **Finder on macOS**: Files opened from Finder (a double-click, Open With, a drop on the Dock icon) open in FerrisPad, as tabs in the running window, and FerrisPad is offered in Finder's Open With for text files.
+- **Recent Files**: File → Open Recent lists the last 10 files you opened or saved as, most recent first, with Clear Recent at the end. The start page's Recent Files card shows the first four. Picking a file that no longer exists removes it from the list. On the first start after the upgrade, the list begins with the files of your saved sessions.
+- **PowerShell Highlighting**: PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) open with syntax highlighting.
+- **Microsoft Store Package**: Each stable release is also built as an MSIX package for the Microsoft Store. When FerrisPad runs from the Store's package, it leaves updates to the Store: it does not check GitHub at start-up, and Help → Check for Updates says that updates come from the Microsoft Store. The .zip and the .exe keep the built-in updater.
+- **Star on GitHub**: The start page and Help → Star FerrisPad on GitHub... open the project's GitHub page in your browser, where you can star it. FerrisPad opens the page only when you click; it sends nothing on its own.
+- **Third-Party Licenses**: Help → About FerrisPad → Third-party licenses shows the licenses of the components FerrisPad is built from, and `FerrisPad --licenses` prints them. The Windows .zip and the macOS app carry them as `THIRD-PARTY-NOTICES.md`, and the .deb package as its copyright file.
+
+### Changed
+- **Tab Bar**: The tab bar follows the editor preview on ferrispad.com. Tabs are as wide as their name, with a thinner close mark, and tab groups and the new-tab button are more compact. When the tabs don't fit, the longest names are shortened first. The tab, close mark or button under the pointer is now highlighted. Before, the tab bar showed no hover at all.
+- **Tab Bar Text Size**: The tab bar's text is larger by default, 13 pt instead of 11, and File → Settings → Tab Bar Text Size sets it from 10 to 20. The tabs, group labels, close marks, the new-tab button and the bar's height all scale with it, and a change applies as soon as you save the settings. To get the previous size back, set it to 11.
+- **Unsaved-Changes Dot**: A tab with unsaved changes shows its dot where the close mark (×) is, instead of before its name. With the pointer on the dot, the close mark comes back, and a click closes the tab, asking about the unsaved changes as before. A tab keeps the same width while you edit, so the tabs next to it no longer shift.
+- **Start Page**: In a narrow window the start page shows one column, and in a short window it scrolls, instead of cutting off its content. While it is shown, the window can't be made smaller than that one column.
+- **File Tree**: The selected row is clearly visible on every theme and keeps its git-status color. The git-status colors (modified, added, conflict, ignored) are readable on every built-in theme. On dark themes, the boxes that open and close folders show their + and −. Before, they were plain white squares.
+- **Large Files**: Syntax highlighting repaints only the part of the editor it changed. Typing in an 8 MB one-line file takes about 40% less work per key, and opening an 8 MB file with many lines about 45% less.
+- **Update Settings in the Flatpak and the Store**: When Flatpak or the Microsoft Store delivers updates, File → Settings → Updates shows "Auto-check for updates" and "Include pre-releases" greyed and unchecked, with a note saying where updates come from. Before, in the Flatpak, the two boxes could be changed but had no effect. Your saved choices are kept.
+
+### Fixed
+- **Unsaved Text With Two Windows**: With session restore on and two FerrisPad windows on one session, a window's unsaved text is no longer lost when the other window saves the session. This resolves 0.9.10's known issue "Unsaved Text After Closing One of Two Windows".
+- **Windows Without the Visual C++ Runtime**: FerrisPad starts on a Windows PC that does not have the Visual C++ runtime installed, such as a fresh Windows 11. Before, it closed at once, or Windows reported that `VCRUNTIME140.dll` was not found. The runtime is now built into `FerrisPad.exe`.
+- **Status Bar Crash**: A long file path with accented or other non-ASCII characters (é, ß, 日本) no longer crashes FerrisPad when the status bar shortens it.
+- **Dialog Text**: Labels and messages in the dialogs are sized from the actual font, so they are no longer cut off or run into their fields, also with a larger desktop font. This fixes, for example, "Session name:" in New Session, "Skip This Version" in the update dialog, the text of Help → About FerrisPad, the File Too Large message and the warnings in the community plugin install.
+- **Long File Names**: The File Too Large and Loading File dialogs shorten a long file name in the middle with "…", keeping its extension, so the name no longer runs out of the window.
+- **Window Minimum Size**: The window can no longer be made so small that the tab bar's buttons overlap or the menus are cut off. It stops at the size where the menu bar up to Help, the tab bar, the status bar and a few lines of text fit.
+- **Live Resize**: While the window is being resized, the tab bar, the terminal, the split view and the start page follow at once. Before, on macOS, they kept their old place until the mouse was released.
+- **Active Tab After Restore**: Restoring a session reopens the tab that was active when FerrisPad was closed. Before, the last tab was always active.
+- **Unsaved Text With Tabs Off**: With tabs turned off, File → New and File → Open ask before discarding unsaved changes. Before, the text was replaced without a prompt.
+- **Unreadable Settings**: When `settings.json` cannot be read (for example, it is not valid UTF-8, or not readable), FerrisPad no longer replaces it with the defaults. It starts from the defaults, Settings says so, and saving asks before replacing the file.
+- **Markdown Preview in Flatpak**: View → Preview in Browser (Ctrl+M) opens the page in your browser in the Flatpak too. Before, nothing happened.
+- **Tab Labels**: Two open documents never share a tab label. A file named "Untitled" next to a new untitled document, or a file saved under the name of another open file, shows its folder, as in "Untitled (notes)".
+- **Tab Group Names**: A tab group's name shows as typed in the tab's right-click menu, also when it contains `/`, `&` or starts with `_`. Before, a `/` split it into submenus.
+- **Tab Bar Corners on Windows**: The tab bar's tabs and group labels have corners as round as on Linux, with no pale dots where they meet the straight edges.
+- **Typing a Font Size**: In Settings and in the font picker, a font size can be typed digit by digit: typing 18 gives 18. Before, the first digit was corrected at once, so sizes from 10 to 59 could not be typed in order.
+- **Ctrl+Tab While Typing**: Ctrl+Tab and Ctrl+Shift+Tab (File → Next Tab and Previous Tab) switch tabs while the cursor is in the text. Before, they typed a tab character into the document instead.
+
 ## [0.9.11-rc.2] - 2026-11-30
 
 Release candidate: it is published as a GitHub pre-release only. The website, FlatPark and the in-app updater on the stable channel stay on 0.9.10.

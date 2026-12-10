@@ -41,11 +41,11 @@ const STAR_LABEL: &str = "\u{2605} Star FerrisPad on GitHub";
 /// Recent changelog entries: (description, version_tag).
 const CHANGELOG_ENTRIES: &[&str] = &[
     "Files open in one window",
+    "File → Open Recent",
+    "New compact tab bar",
     "Tab bar text size setting",
     "PowerShell highlighting",
-    "New compact tab bar",
-    "File → Open Recent",
-    "Responsive start page",
+    "Microsoft Store package",
 ];
 
 const BTN_W: i32 = 150;
