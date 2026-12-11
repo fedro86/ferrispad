@@ -329,6 +329,32 @@ jobs:
           -Manifest "$env:RUNNER_TEMP/AppxManifest-x64.xml"
           -Cer FerrisPad-msix-test.cer
 
+      # The Windows App Certification Kit, the checks the Store runs on a
+      # submission (T0191): on the bundle and on each package, whatever was
+      # packed. A failed required test fails the job, and the bundle is not
+      # uploaded; a failed optional test is a warning. It runs even when the
+      # ARM64 package or the bundle is missing, to check the x64 package.
+      - name: Windows App Certification Kit
+        if: ${{ !cancelled() && steps.msix.outputs.mode != 'none' }}
+        shell: pwsh
+        env:
+          STEM: ${{ steps.msix.outputs.stem }}
+        run: |
+          $packages = @("$env:STEM-windows.msixbundle",
+                        "packages/$env:STEM-windows-x64.msix",
+                        "packages/$env:STEM-windows-arm64.msix") | Where-Object { Test-Path $_ }
+          if (-not $packages) { throw 'no MSIX package to test' }
+          ./packaging/msix/run-wack.ps1 -Package $packages -OutDir wack
+
+      - name: Upload the WACK reports
+        if: ${{ !cancelled() && steps.msix.outputs.mode != 'none' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msix-wack
+          path: wack/
+          retention-days: 30
+          if-no-files-found: warn
+
       # The bundle for Partner Center.
       - name: Upload artifact (bundle)
         if: steps.msix.outputs.mode == 'release'
@@ -348,60 +374,6 @@ jobs:
             FerrisPad-msix-test.cer
           retention-days: 7
           if-no-files-found: error
-
-      # T0191 PROBE (temporary): can this runner run the App Certification Kit?
-      - name: WACK probe
-        if: steps.msix.outputs.mode == 'test'
-        continue-on-error: true
-        timeout-minutes: 45
-        shell: pwsh
-        env:
-          STEM: ${{ steps.msix.outputs.stem }}
-        run: |
-          $os = Get-CimInstance Win32_OperatingSystem
-          "OS: $($os.Caption) $($os.Version) build $($os.BuildNumber)"
-          "Session id: $([System.Diagnostics.Process]::GetCurrentProcess().SessionId)"
-          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-          "User: $($id.Name); admin: $(([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
-          "Interactive: $([Environment]::UserInteractive)"
-          query session 2>&1 | Out-String
-          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
-          $kit = 'C:\Program Files (x86)\Windows Kits\10\App Certification Kit'
-          Get-ChildItem $kit -ErrorAction SilentlyContinue | Select-Object -First 40 -ExpandProperty Name
-          $appcert = Join-Path $kit 'appcert.exe'
-          if (-not (Test-Path $appcert)) {
-            $found = Get-ChildItem 'C:\Program Files (x86)\Windows Kits' -Recurse -Filter appcert.exe -ErrorAction SilentlyContinue
-            "appcert.exe search: $($found.FullName -join ', ')"
-            throw 'appcert.exe not found'
-          }
-          "appcert.exe: $appcert, version $((Get-Item $appcert).VersionInfo.FileVersion)"
-          & $appcert /? 2>&1 | Out-String
-          Import-Certificate -FilePath FerrisPad-msix-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-          New-Item -ItemType Directory -Path wack | Out-Null
-          & $appcert reset 2>&1 | Out-String
-          "reset exit: $LASTEXITCODE"
-          foreach ($p in @("$env:STEM-windows.msixbundle", "$env:STEM-windows-x64.msix")) {
-            $name = [IO.Path]::GetFileNameWithoutExtension($p)
-            $xml = Join-Path (Resolve-Path wack) "$name.xml"
-            "=== appcert test $p"
-            $t = Get-Date
-            & $appcert test -appxpackagepath (Resolve-Path $p) -reportoutputpath $xml 2>&1 | Out-String
-            "exit: $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds) s"
-            if (Test-Path $xml) { Get-Content -Raw $xml } else { "no report at $xml" }
-            & $appcert reset 2>&1 | Out-Null
-          }
-          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\AppCertKit" -Recurse -ErrorAction SilentlyContinue |
-            Select-Object -First 50 -ExpandProperty FullName
-          Copy-Item -Recurse -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\Microsoft\AppCertKit" wack/AppCertKit
-
-      - name: Upload the WACK probe output
-        if: always() && steps.msix.outputs.mode == 'test'
-        uses: actions/upload-artifact@v7
-        with:
-          name: wack-probe
-          path: wack/
-          retention-days: 7
-          if-no-files-found: warn
 
   build-macos:
     runs-on: macos-latest
