@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security reporting channel</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #387 · ticket/T0189 → master · process</div>
+  <h1>SECURITY.md tells a reporter how to reach us privately</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · a reporter read "Do NOT open a public issue", then "Email: [security contact to be added]". There was no private way to report a vulnerability.</div>
+    <div><strong>After</strong> · the section points to GitHub's private vulnerability reporting, the repository's <strong>Security</strong> tab → <strong>Report a vulnerability</strong>, with the direct link.</div>
+  </div>
+  <p>The gap was found on 2026-12-11 while writing the 0.9.11 blog post: the post could not point security reporters anywhere. GitHub's private reporting is already on for the repository, so the fix is text only.</p>
+  <ul>
+    <li>the email placeholder is replaced by the GitHub private reporting link;</li>
+    <li>the 48-hour promise is replaced by "we do our best to answer quickly";</li>
+    <li>the section says what happens next: a private fix, disclosed with the release that ships it, and credit on request.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0189</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>2</strong> files · +116 / −5</span>
+    <span class="chip warn">no more 48-hour reply promise</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/387">PR #387 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/386">issue #386</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">86b687d</code></td>
+      <td>Docs only. The "Reporting Vulnerabilities" section of <code>SECURITY.md</code>, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. This page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0189: a private reporting channel in SECURITY.md</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the section forbade the public channel and gave no private one.</div>
+    <div><strong>After</strong> · it names one channel that works today, and promises only what the project does.</div>
+  </div>
+  <p>The user decided both points on 2026-12-11: GitHub's private reporting is the only channel, with no email, and there is no fixed reply time. The orchestrator wrote them into the ticket.</p>
+  <ul>
+    <li><strong>The channel:</strong> the <strong>Security</strong> tab → <strong>Report a vulnerability</strong>, or <code>https://github.com/fedro86/ferrispad/security/advisories/new</code>. Only the reporter and the maintainer see the report.</li>
+    <li><strong>What to include:</strong> description, reproduction steps, potential impact (unchanged).</li>
+    <li><strong>What happens next:</strong> a best-effort quick answer; the fix is made in private and disclosed with the release that ships it, in the release notes' Security section and in the file's Changelog table (linked as <code>#changelog</code>); credit if the reporter asks for it.</li>
+    <li><strong>Unchanged:</strong> the rest of <code>SECURITY.md</code>.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a documentation file only; the editor is not touched.</p>
+  <div class="why"><strong>Why only what the project does.</strong> The old text promised a 48-hour reply that a one-maintainer project cannot guarantee. The new text describes the process the project already follows for every security fix: private work, disclosure with the release.</div>
+  <div class="followup"><strong class="tag">Not in this PR.</strong> The rest of <code>SECURITY.md</code> (the plugin roadmap, the guidelines) needs a review of its own, as another ticket. Publishing GitHub Security Advisories for past fixes is the user's call, "not for now".</div>
+  <h3>How to test T0189</h3>
+  <ol class="steps">
+    <li><code>grep -n "to be added" SECURITY.md</code>
+      <span class="expect">no output.</span></li>
+    <li><code>grep -n "security/advisories/new" SECURITY.md</code>
+      <span class="expect">line 103, the new link.</span></li>
+    <li><code>gh api repos/fedro86/ferrispad/private-vulnerability-reporting</code>
+      <span class="expect"><code>{"enabled":true}</code>.</span></li>
+    <li><code>curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://github.com/fedro86/ferrispad/security/advisories/new</code>
+      <span class="expect"><code>302</code> to GitHub's login page with <code>return_to</code> the advisory form: the form exists and needs an account.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>None: no settings, session, plugin or theme file is touched.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>The form as a reporter sees it:</strong> opened from an account other than the maintainer's; for the user, below.</li>
+    <li><strong>A review of the rest of SECURITY.md:</strong> a later ticket.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A reporter reads the policy on GitHub and reaches the private form. Nothing runs locally: the change is a Markdown file.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>Open <a href="https://github.com/fedro86/ferrispad/blob/ticket/T0189/SECURITY.md#reporting-vulnerabilities">SECURITY.md on the branch</a>.
+      <span class="expect">GitHub renders the file; the "Reporting Vulnerabilities" section shows the two numbered steps and the paragraph after them, with no placeholder and no 48-hour line.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Click the <code>…/security/advisories/new</code> link in step 1, in a private window.
+      <span class="expect">GitHub asks you to log in; after logging in with an account other than the maintainer's, the "Report a vulnerability" form opens.</span></li>
+    <li>Back on the file, click <strong>Changelog</strong> in the paragraph.
+      <span class="expect">The page jumps to the Changelog table at the end of the file.</span></li>
+    <li>On the repository's <strong>Security</strong> tab, logged in as that other account.
+      <span class="expect">A <strong>Report a vulnerability</strong> button is shown.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (the pre-commit hook ran it on every commit)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #387 · branch <code>ticket/T0189</code> · commits <code>86b687d</code> → this page's commit ·
+  ticket <code>docs/tickets/2-review/T0189-security-reporting-contact.md</code> · issue #386.
+</footer>
+</div>
+</body>
+</html>
