@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0184</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>20</strong> files · +655 / −3</span>
+    <span class="chip"><strong>20</strong> files · +662 / −3</span>
     <span class="chip">no change to the app</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/380">PR #380 on GitHub</a></span>
@@ -113,6 +113,10 @@
       <td>Docs only: this page (later commits on the branch update it).</td></tr>
     <tr><td><code class="sha">a3c1d99</code></td>
       <td>Merge of master: #375 (T0183, the privacy policy) and #377 (T0185). <code>RELEASE_PROCESS.md</code> §8 conflicted; master's privacy-policy text is kept, with the screenshots sentence after it.</td></tr>
+    <tr><td><code class="sha">9aaddf9</code></td>
+      <td>Docs only: the Base16 note follows T0185's outcome (no defect).</td></tr>
+    <tr><td><code class="sha">623188c</code></td>
+      <td>Review fix (f5): <code>vgamem_mb</code> is sized from <code>WINVM_SCREEN</code>, at least 32 MiB and a power of two. It stays 32 at 1920×1080, so the shots' command line is unchanged.</td></tr>
   </table>
   </div>
 </section>
@@ -157,7 +161,7 @@
     <li>there is no dialog, tooltip, pointer or Widgets spinner;</li>
     <li>nothing from the host shows.</li>
   </ul>
-  <div class="why"><strong>Why the VM's screen changed.</strong> winvm always booted at OVMF's 1280×800, and the ticket asks for 1920×1080. <code>WINVM_SCREEN</code> gives the VGA its <code>xres</code>/<code>yres</code>. OVMF takes that as its mode. Windows' basic display driver then still draws the base image's 1280×800 desktop, scaled with black bars. The desktop script fixes that with <code>ChangeDisplaySettings</code> in the session. Without the variable, the QEMU command line is unchanged and <code>--selftest</code> passes. Upscaling a 1280×800 shot was turned down: the text would be blurred.</div>
+  <div class="why"><strong>Why the VM's screen changed.</strong> winvm always booted at OVMF's 1280×800, and the ticket asks for 1920×1080. <code>WINVM_SCREEN</code> gives the VGA its <code>xres</code>/<code>yres</code>. OVMF takes that as its mode; the VGA memory is sized to hold one frame. Windows' basic display driver then still draws the base image's 1280×800 desktop, scaled with black bars. The desktop script fixes that with <code>ChangeDisplaySettings</code> in the session. Without the variable, the QEMU command line is unchanged and <code>--selftest</code> passes. Upscaling a 1280×800 shot was turned down: the text would be blurred.</div>
   <div class="why"><strong>Why a blank pointer.</strong> QEMU's screendump contains Windows' software cursor. Parking it off the screen left a sliver at the edge, and the bottom-right corner shows the "Show desktop" tooltip. A blank arrow cursor leaves no trace.</div>
   <div class="followup"><strong class="tag">Three shots, not four.</strong> The optional fourth shot (a Markdown preview) was skipped, with the orchestrator's agreement. In 0.9.11 the preview opens in the browser, and the VM has no network and no browser set up.</div>
   <div class="followup"><strong class="tag">The Widgets button.</strong> Windows refuses the setting that hides it (<code>TaskbarDa</code>, "unauthorized"). Without a network it can show a spinner at the taskbar's left end. It is absent from the three final shots. The README tells whoever makes the next set to check for it.</div>
@@ -215,7 +219,7 @@
 </section>
 
 <footer>
-  Presentation of PR #380 · branch <code>ticket/T0184</code> · commits <code>e6a702b</code> → <code>a3c1d99</code> ·
+  Presentation of PR #380 · branch <code>ticket/T0184</code> · commits <code>e6a702b</code> → <code>623188c</code> ·
   ticket <code>docs/tickets/2-review/T0184-store-screenshots.md</code> · issue #373.
 </footer>
 </div>
