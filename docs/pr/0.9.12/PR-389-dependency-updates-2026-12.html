@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dependency updates, December</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #389 · ticket/T0190 → master · process</div>
+  <h1>Five dependency updates land together, with the licence notices regenerated</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · Dependabot's five PRs of 2026-12-03 (#320–#324) waited. Four were red: each bumped a crate in <code>Cargo.lock</code> that <code>THIRD-PARTY-NOTICES.md</code> did not list, and Dependabot cannot run <code>scripts/gen-notices.sh</code>. Merged one by one, each would need its own regeneration and would conflict with the next.</div>
+    <div><strong>After</strong> · one reviewed change carries all five: <code>flate2</code>, <code>ureq</code>, <code>libc</code>, <code>plist</code> and <code>base64</code>, with their transitive bumps. The notices match the lock again, and the supply-chain review is in the ticket.</div>
+  </div>
+  <p>The user found the five open PRs on 2026-12-11, and the orchestrator opened T0190 to land them as one change, as T0076 did for #144–#148. Two of the updates carry security fixes upstream: <code>plist 1.10.0</code> moves to <code>quick-xml 0.41.0</code> for RUSTSEC-2026-0194, and <code>ureq 3.4.3</code> updated its TLS dependencies. FerrisPad's code needed no change.</p>
+  <ul>
+    <li><code>flate2</code> 1.1.9 → 1.1.11 (with <code>miniz_oxide</code> 0.8.9 → 0.9.1): the embedded licence notices and syntect's syntax dumps;</li>
+    <li><code>ureq</code> 3.4.2 → 3.5.2 (with <code>ureq-proto</code> 0.7.1 and <code>webpki-roots</code> 1.0.12, the bundled root certificates): the update check and plugin downloads;</li>
+    <li><code>libc</code> 0.2.182 → 0.2.191;</li>
+    <li><code>plist</code> 1.8.0 → 1.10.0 (with <code>quick-xml</code> 0.38.4 → 0.41.0): <code>.tmTheme</code> import;</li>
+    <li><code>base64</code> 0.22.1 → 0.23.1: the update and plugin signatures. Taken without its new <code>simd-unsafe</code> default feature;</li>
+    <li><code>THIRD-PARTY-NOTICES.md</code>, regenerated.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0190</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>4</strong> files · +240 / −34</span>
+    <span class="chip green">gates green: 1081 passed</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/389">PR #389 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/388">issue #388</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">adf95ca</code></td>
+      <td>The five Dependabot commits (<code>git cherry-pick -n</code>), <code>base64</code> without <code>simd-unsafe</code>, the regenerated notices, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: this page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0190: the five updates, reviewed and landed as one change</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · #320–#323 failed CI on one test, <code>notices_cover_every_crate_in_cargo_lock</code>. #324 was green, because <code>base64 0.23.1</code> was already in the lock through <code>ureq</code>.</div>
+    <div><strong>After</strong> · <code>Cargo.lock</code> resolves the five new versions, the notices list them, and every test passes.</div>
+  </div>
+  <p>The five Dependabot commits were applied in PR order with <code>git cherry-pick -n</code>, on <code>master</code> 09796df. <code>Cargo.lock</code> merged without a conflict. Then <code>scripts/gen-notices.sh</code> regenerated the notices: the diff is the version bumps below, plus <code>zlib-rs 0.6.9</code> in the list of crates that the lock names but no target compiles.</p>
+  <div class="bad"><strong class="tag">Why #320–#323 were red.</strong> Dependabot's #320 on CI (run 48762312988, <code>fmt + clippy + test</code>): every test passes but one.
+  <div class="scroll"><pre>thread 'notices_cover_every_crate_in_cargo_lock' panicked at
+  tests/third_party_notices.rs:70:5:
+crates in Cargo.lock with no entry in THIRD-PARTY-NOTICES.md (run scripts/gen-notices.sh):
+["flate2 1.1.11", "miniz_oxide 0.9.1", "zlib-rs 0.6.9"]
+test result: FAILED. 4 passed; 1 failed</pre></div></div>
+  <h3>The supply-chain review</h3>
+  <div class="scroll">
+  <table>
+    <tr><th>Crate</th><th>From → to</th><th>Pulled by</th><th>Checksum (index.crates.io)</th></tr>
+    <tr><td><strong><code>flate2</code></strong></td><td>1.1.9 → 1.1.11</td><td>FerrisPad, syntect</td><td><code class="sha">626d4928</code> match</td></tr>
+    <tr><td><code>miniz_oxide</code></td><td>0.8.9 → 0.9.1</td><td>flate2</td><td><code class="sha">b63fbc4a</code> match</td></tr>
+    <tr><td><strong><code>ureq</code></strong></td><td>3.4.2 → 3.5.2</td><td>FerrisPad</td><td><code class="sha">3ac5cecf</code> match</td></tr>
+    <tr><td><code>ureq-proto</code></td><td>0.6.5 → 0.7.1</td><td>ureq</td><td><code class="sha">622dce33</code> match</td></tr>
+    <tr><td><code>webpki-roots</code></td><td>1.0.9 → 1.0.12</td><td>ureq</td><td><code class="sha">7265c930</code> match</td></tr>
+    <tr><td><strong><code>libc</code></strong></td><td>0.2.182 → 0.2.191</td><td>FerrisPad and about 20 crates</td><td><code class="sha">65cd87c9</code> match</td></tr>
+    <tr><td><strong><code>plist</code></strong></td><td>1.8.0 → 1.10.0</td><td>FerrisPad, syntect</td><td><code class="sha">7da1d65d</code> match</td></tr>
+    <tr><td><code>quick-xml</code></td><td>0.38.4 → 0.41.0</td><td>plist</td><td><code class="sha">e660451e</code> match</td></tr>
+    <tr><td><strong><code>base64</code></strong></td><td>0.22.1 → 0.23.1</td><td>FerrisPad (0.22.1 stays for plist)</td><td><code class="sha">ac07cdec</code> match</td></tr>
+    <tr><td><code>zlib-rs</code></td><td>new, 0.6.9</td><td>listed by flate2, never compiled</td><td><code class="sha">aa769189</code> match</td></tr>
+  </table>
+  </div>
+  <ul>
+    <li><strong>Sources:</strong> all 231 <code>[[package]]</code> entries with a source are the crates.io registry. No git, path or other registry.</li>
+    <li><strong>Checksums:</strong> each new one matches its <code>index.crates.io</code> entry, and none is yanked. <code>cargo fetch --locked</code> downloaded and verified the new crates.</li>
+    <li><strong>Added:</strong> <code>zlib-rs 0.6.9</code>, in <code>Cargo.lock</code> only. <code>flate2 1.1.11</code>'s default feature <code>runtime_detection</code> names it as a weak dependency (<code>"zlib-rs?/std"</code>), so Cargo records it. Nothing enables it: <code>cargo tree --locked --target all -i zlib-rs</code> prints nothing. <strong>Removed:</strong> none.</li>
+    <li><strong>Build scripts:</strong> only <code>libc</code> has one among the ten. Between 0.2.182 and 0.2.191 its cfg list became a documented enum. It still reads only <code>CARGO_CFG_*</code> and <code>RUST_LIBC_*</code> variables and runs <code>rustc --version</code>, as before. No network, no file written. The others declare <code>build = false</code>.</li>
+    <li><strong>MSRV:</strong> the highest <code>rust-version</code> among them is <code>plist</code>'s 1.88, the floor the tree already had (<code>time 0.3.47</code>, <code>sha2 0.11.1</code>).</li>
+    <li><strong>API:</strong> FerrisPad's two <code>base64</code> calls (<code>Engine::decode</code> with <code>general_purpose::STANDARD</code>) and its <code>ureq</code> calls (<code>https_only</code>, <code>timeout_global</code>, <code>max_response_header_size</code>, the body limit, <code>into_reader</code>) are unchanged. <code>ureq</code> 3.5.2 applies body limits after decoding; FerrisPad enables no decoding feature, so its limits mean what they meant.</li>
+  </ul>
+  <div class="followup"><strong class="tag">One step beyond #324, the implementer's call.</strong> #324 wrote <code>base64 = "0.23"</code>. That turns on <code>simd-unsafe</code>, a default feature new in 0.23 that adds unsafe SIMD engines. FerrisPad decodes with the scalar <code>STANDARD</code> engine only, and <code>ureq</code> and <code>ureq-proto</code> take <code>base64 0.23.1</code> with <code>default-features = false, features = ["std"]</code>. With #324's line, feature unification would compile that SIMD code into the whole tree for nothing. So <code>Cargo.toml</code> takes the same features as <code>ureq</code>, with a comment. <code>Cargo.lock</code> is the same either way. The reviewer or the user may keep #324's plain line instead.</div>
+  <p><strong>No visible change:</strong> dependency versions and the licence notices only. The notices window (Help → About → Third-party licenses) shows the new version numbers.</p>
+  <h3>How to test T0190</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --test third_party_notices</code>
+      <span class="expect">5 passed. On #320–#323: <code>notices_cover_every_crate_in_cargo_lock</code> fails, naming the bumped crates.</span></li>
+    <li><code>grep -E '^name = "(flate2|ureq|libc|plist|base64)"' -A1 Cargo.lock</code>
+      <span class="expect"><code>base64</code> 0.22.1 and 0.23.1, <code>flate2</code> 1.1.11, <code>libc</code> 0.2.191, <code>plist</code> 1.10.0, <code>ureq</code> 3.5.2.</span></li>
+    <li><code>nix develop -c cargo tree --locked -e features -i base64@0.23.1 | grep simd</code>
+      <span class="expect">nothing: no crate turns <code>simd-unsafe</code> on.</span></li>
+    <li><code>nix develop -c cargo tree --locked --target all -i zlib-rs</code>
+      <span class="expect">"nothing to print": <code>zlib-rs</code> is in the lock but never compiled.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> one line under 0.9.12, for example "Dependencies updated: flate2, ureq, libc, plist, base64 (with quick-xml 0.41 for RUSTSEC-2026-0194)". It is not in this PR: the release-prep ticket writes the 0.9.12 entry.</li>
+    <li>None: no setting, session file, plugin or theme changes. <code>.tmTheme</code> import goes through the new <code>plist</code>; its tests pass unchanged.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>CI on all four platforms:</strong> <code>libc</code> is platform code, different on each target. The PR's checks run on Linux x64 and arm64, Windows x64 and macOS.</li>
+    <li><strong>Dependabot #320–#324:</strong> they stay open until this PR merges. The orchestrator then closes them with a pointer here.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From a throwaway configuration to the three places a user meets these crates: the licence notices (<code>flate2</code>), the update check and plugin list over HTTPS (<code>ureq</code>, <code>base64</code> for signatures), and a highlighted file (<code>flate2</code> and <code>plist</code> through syntect). Your own settings are not touched.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In the branch's worktree: <code>export T=$(mktemp -d) XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache</code>
+      <span class="expect">an empty configuration: FerrisPad starts as on a fresh install.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo run -- --licenses | grep -E '^## (flate2|ureq|libc|plist|base64|quick-xml) '</code>
+      <span class="expect"><code>## base64 0.22.1</code>, <code>## base64 0.23.1</code>, <code>## flate2 1.1.11</code>, <code>## libc 0.2.191</code>, <code>## plist 1.10.0</code>, <code>## quick-xml 0.41.0</code>, <code>## ureq 3.5.2</code>. The notices are inflated by <code>flate2</code>.</span></li>
+    <li><code>nix develop -c cargo run -- src/main.rs</code>
+      <span class="expect">the window opens with <code>main.rs</code> highlighted: syntect's dumps load through <code>flate2</code>.</span></li>
+    <li>Help → Check for Updates...
+      <span class="expect">"You're up to date! FerrisPad 0.9.11 is the latest version." The GitHub API call went through <code>ureq</code> 3.5.2 and its root certificates.</span></li>
+    <li>Plugins → General → Plugin Manager...
+      <span class="expect">the manager opens with the official plugins listed: the signed registry was fetched over HTTPS, with no network error.</span></li>
+    <li>Help → About FerrisPad → Third-party licenses
+      <span class="expect">the window lists <code>ureq 3.5.2</code> (scroll to the <code>u</code> entries).</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, tests on a private Xvfb)
+      <span class="expect">all green, zero warnings: 1081 passed, 0 failed, 4 ignored.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #389 · branch <code>ticket/T0190</code> · commit <code>adf95ca</code> ·
+  ticket <code>docs/tickets/2-review/T0190-dependency-updates-2026-12.md</code> · issue #388.
+</footer>
+</div>
+</body>
+</html>
