@@ -327,8 +327,9 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    `https://github.com/fedro86/ferrispad/blob/master/PRIVACY.md` (T0183).
    The Store asks for one because FerrisPad connects to the internet. A
    Store install has no update check (T0158), but at startup, at most once
-   a day while plugins are on, it downloads the plugin lists from GitHub to
-   check for plugin updates. The Plugin Manager and plugin installs connect
+   a day while plugins are on and at least one plugin is installed
+   (T0186), it downloads the plugin lists from GitHub to check for plugin
+   updates. The Plugin Manager and plugin installs connect
    too. The screenshots are `docs/assets/store/*.png`; that folder's
    `README.md` says how they are made. Then check
    Partner Center → Product identity: its Package Family Name must be

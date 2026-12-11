@@ -232,6 +232,12 @@ impl PluginManager {
         self.enabled && self.runtime.is_some()
     }
 
+    /// The plugin folders found by the last load: loaded ones (enabled or
+    /// not) plus refused ones (T0186).
+    pub fn installed_count(&self) -> usize {
+        self.plugins.len() + self.refused.len()
+    }
+
     /// The plugin directories found but not loaded, with why.
     pub fn refused_plugins(&self) -> &[RefusedPlugin] {
         &self.refused
@@ -994,6 +1000,27 @@ mod tests {
         );
         pm.reload_all(dir.path());
         assert_eq!(pm.refused_plugins().len(), 2, "a reload listed them twice");
+    }
+
+    /// T0186: the startup update check counts every plugin folder found,
+    /// loaded (enabled or not) or refused: an update may be what fixes a
+    /// refused one. An empty folder counts none.
+    #[test]
+    fn installed_count_counts_loaded_disabled_and_refused_plugins() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(pm.installed_count(), 0);
+
+        write_plugin(dir.path(), "good", "Good");
+        write_plugin(dir.path(), "other", "Other");
+        write_plugin(dir.path(), "accented", "Pyth\u{00f6}n Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.toggle_plugin("Other", false);
+        assert_eq!(pm.list_plugins().len(), 2);
+        assert_eq!(pm.refused_plugins().len(), 1);
+        assert_eq!(pm.installed_count(), 3);
     }
 
     /// T0177: a directory whose name is not valid text has no name to

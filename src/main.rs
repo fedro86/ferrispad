@@ -664,17 +664,20 @@ fn main() {
     // Check plugin permissions now that UI is ready (dialog needs event loop)
     sender.send(Message::CheckPluginPermissions);
 
-    // Background plugin update check
+    // Background plugin update check, only with a plugin installed (T0186)
     {
-        use crate::app::services::plugin_update_checker::should_check_plugin_updates;
+        use crate::app::services::plugin_update_checker::startup_plugin_check_due;
 
         let settings_lock = app_settings.borrow();
-        let plugins_enabled = settings_lock.plugins_enabled;
-        let auto_check_plugin_updates = settings_lock.auto_check_plugin_updates;
-        let should_check = should_check_plugin_updates(settings_lock.last_plugin_update_check);
+        let due = startup_plugin_check_due(
+            settings_lock.plugins_enabled,
+            settings_lock.auto_check_plugin_updates,
+            state.plugins.installed_count(),
+            settings_lock.last_plugin_update_check,
+        );
         drop(settings_lock);
 
-        if plugins_enabled && auto_check_plugin_updates && should_check {
+        if due {
             state.sender.send(Message::CheckPluginUpdates);
         }
     }
