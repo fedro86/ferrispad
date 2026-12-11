@@ -1,7 +1,7 @@
 ---
 id: T0187
 title: Build, sign and package FerrisPad natively for Windows on ARM64
-status: review
+status: done
 created: 2026-12-11
 severity: ~
 area: process
@@ -203,6 +203,15 @@ Notes was not needed.
   and platform identifier.
 - Not changed: `README.md`, which describes the latest published
   release. It gets the ARM64 download when 0.9.12 is released.
+
+## User verification
+
+2026-12-11: the user approved PR #385 at `761ca09` ("ok 385"). The
+reviewer (f5) approved the same head; CI 4/4, gates 1081 passed, test
+release run 48809168385 green (x64 `.msix`, then arm64 and the bundle).
+The user knows two things are not verified yet: the ARM64 UI on real ARM
+hardware, and `windows-arm64.exe.sig`, which only a tag produces (first
+check at the 0.9.12 release).
 
 ## Notes
 
