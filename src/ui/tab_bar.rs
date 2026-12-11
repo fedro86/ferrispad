@@ -1204,9 +1204,16 @@ pub fn theme_colors_from_bg(theme_bg: &ThemeRgb) -> ThemeColors {
     let inactive_bg_rgb = theme_bg.blend(&bar_bg_rgb, 0.5);
     let inactive_bg = inactive_bg_rgb.to_fltk();
 
-    // Text colors based on brightness
+    // Text colors based on brightness. An inactive tab's dim title reads
+    // (4.5:1) on its tab, lightened just enough on a dark theme (T0179).
     let (active_text, inactive_text) = if is_dark {
-        (fltk_rgb(230, 230, 230), fltk_rgb(140, 140, 140))
+        let dim = crate::ui::color::push_to_contrast(
+            ThemeRgb::new(140, 140, 140),
+            inactive_bg_rgb,
+            4.5,
+            true,
+        );
+        (fltk_rgb(230, 230, 230), dim.to_fltk())
     } else {
         (fltk_rgb(0, 0, 0), fltk_rgb(80, 80, 80))
     };
@@ -1295,12 +1302,41 @@ fn draw_rounded_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color, under
 }
 
 fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
+    group_fill(gc, is_dark, false)
+}
+
+/// The fill of a group's pill, its collapsed chip and its tabs' underline,
+/// under the group name's white text (T0180). The group's own color, as
+/// it always was: the user chose to keep the original colors, so some
+/// (yellow, orange) stay below 4.5:1 for the white name. Under the pointer
+/// it is a slightly deeper tone of it (×0.85); it used to be +30 lighter,
+/// which made the white name harder to read.
+pub fn group_fill(gc: GroupColor, is_dark: bool, hovered: bool) -> Color {
     let (r, g, b) = if is_dark {
         gc.to_rgb_dark()
     } else {
         gc.to_rgb()
     };
-    fltk_rgb(r, g, b)
+    let fill = ThemeRgb::new(r, g, b);
+    if hovered { fill.darken(0.85) } else { fill }.to_fltk()
+}
+
+/// The color of a tab's × (T0180): the tab's own text color while the
+/// pointer is on the tab, the dim inactive text otherwise, and the full
+/// text color on the hover square when the pointer is on the × itself.
+pub fn close_mark_color(
+    colors: &ThemeColors,
+    tab_text: Color,
+    tab_hovered: bool,
+    mark_hovered: bool,
+) -> Color {
+    if mark_hovered {
+        colors.active_text
+    } else if tab_hovered {
+        tab_text
+    } else {
+        colors.inactive_text
+    }
 }
 
 /// Draw a tab's background: 1 px below the bar's top down to its bottom,
@@ -1535,11 +1571,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     _ => (false, false),
                 };
                 // The mark is dim, as in the mock, until the pointer is on its tab
-                let close_color = if is_hovered_tab {
-                    text_color
-                } else {
-                    colors.inactive_text
-                };
+                let close_color =
+                    close_mark_color(&colors, text_color, is_hovered_tab, close_hovered);
                 match close_slot(tab.is_dirty, close_hovered) {
                     CloseSlot::DirtyDot => {
                         draw_dirty_dot(&st.metrics, tx, wy, tab_width, text_color);
@@ -1559,25 +1592,11 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 let lx = wx + *x;
                 let is_hover = st.hover == HitResult::GroupLabel(*group_id);
                 if let Some(ginfo) = st.groups.iter().find(|g| g.id == *group_id) {
-                    let gc = group_color_to_fltk(ginfo.color, st.is_dark);
                     let pill_h = st.metrics.pill_height;
                     let pill_y = wy + wh - st.metrics.pill_bottom_gap - st.metrics.pill_height;
 
-                    // Pill background (slightly brighter on hover)
-                    let bg = if is_hover {
-                        let (r, g, b) = if st.is_dark {
-                            ginfo.color.to_rgb_dark()
-                        } else {
-                            ginfo.color.to_rgb()
-                        };
-                        fltk_rgb(
-                            r.saturating_add(30),
-                            g.saturating_add(30),
-                            b.saturating_add(30),
-                        )
-                    } else {
-                        gc
-                    };
+                    // Pill background (a deeper tone on hover)
+                    let bg = group_fill(ginfo.color, st.is_dark, is_hover);
                     draw_rounded_rect(
                         lx,
                         pill_y,
@@ -1626,21 +1645,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 let chip_y = wy + st.metrics.bar_top_gap;
                 let is_hover = st.hover == HitResult::CollapsedChip(*group_id);
 
-                let gc = group_color_to_fltk(*color, st.is_dark);
-                let bg = if is_hover {
-                    let (r, g, b) = if st.is_dark {
-                        color.to_rgb_dark()
-                    } else {
-                        color.to_rgb()
-                    };
-                    fltk_rgb(
-                        r.saturating_add(30),
-                        g.saturating_add(30),
-                        b.saturating_add(30),
-                    )
-                } else {
-                    gc
-                };
+                let bg = group_fill(*color, st.is_dark, is_hover);
                 draw_rounded_top_rect(
                     cx,
                     chip_y,
@@ -2476,6 +2481,40 @@ mod tests {
 
     /// The bar at T0127's size, which the layout tests were written for.
     const M11: TabBarMetrics = metrics(11);
+
+    /// T0180, the user's decision: at rest a group keeps its own color,
+    /// exactly as before, and under the pointer it turns a deeper tone of
+    /// it (×0.85), which gives the white name more contrast, never less.
+    #[test]
+    fn group_fill_keeps_the_group_color_and_darkens_under_the_pointer() {
+        let white = (255, 255, 255);
+        for is_dark in [false, true] {
+            for gc in GroupColor::ALL {
+                let (r, g, b) = if is_dark {
+                    gc.to_rgb_dark()
+                } else {
+                    gc.to_rgb()
+                };
+                let rest = group_fill(gc, is_dark, false);
+                assert_eq!(
+                    rest.to_rgb(),
+                    (r, g, b),
+                    "{gc:?} (dark: {is_dark}) at rest is not the group's own color"
+                );
+                let hover = group_fill(gc, is_dark, true);
+                assert_eq!(
+                    hover,
+                    ThemeRgb::new(r, g, b).darken(0.85).to_fltk(),
+                    "{gc:?} (dark: {is_dark}) under the pointer is not its ×0.85 tone"
+                );
+                assert!(
+                    crate::ui::color::wcag_contrast(white, hover.to_rgb())
+                        > crate::ui::color::wcag_contrast(white, rest.to_rgb()),
+                    "{gc:?} (dark: {is_dark}): white reads worse under the pointer"
+                );
+            }
+        }
+    }
 
     /// T0147: at 11 pt the metrics are T0127's constants, so the bar looks
     /// as it did at that size.

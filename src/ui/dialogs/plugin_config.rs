@@ -112,6 +112,16 @@ pub struct ParamWidgetInfo {
     pub validate: Option<String>,
 }
 
+/// The dialog's heading: the plugin's name as written (T0176).
+fn config_title(plugin_name: &str) -> String {
+    super::plugin_text_label(&format!("Configure {plugin_name}"))
+}
+
+/// A parameter's label, as the plugin wrote it (T0176).
+fn param_label(label: &str) -> String {
+    super::plugin_text_label(&format!("{label}:"))
+}
+
 /// Parse an option string into (value, display_label)
 /// Supports format: "value" or "value|Display Label"
 fn parse_option(opt: &str) -> (String, String) {
@@ -144,7 +154,7 @@ pub fn build_plugin_config_dialog(
     // Theme colors from DialogTheme
     let bg_color = theme.bg;
     let text_color = theme.text;
-    let text_dim = theme.text_dim;
+    let placeholder_color = theme.placeholder();
     let error_color = theme.error_color();
 
     // Calculate dialog height based on number of params
@@ -166,7 +176,7 @@ pub fn build_plugin_config_dialog(
     let mut title = frame::Frame::default()
         .with_pos(20, y)
         .with_size(DIALOG_WIDTH - 40, 25)
-        .with_label(&format!("Configure {}", plugin_name));
+        .with_label(&config_title(plugin_name));
     title.set_label_size(14);
     title.set_label_color(text_color);
     y += ROW_HEIGHT + SPACING;
@@ -179,7 +189,7 @@ pub fn build_plugin_config_dialog(
         let mut label = frame::Frame::default()
             .with_pos(20, y)
             .with_size(FIELD_WIDTH, LABEL_HEIGHT)
-            .with_label(&format!("{}:", def.label));
+            .with_label(&param_label(&def.label));
         label.set_label_color(text_color);
         label.set_align(enums::Align::Left | enums::Align::Inside);
 
@@ -215,17 +225,22 @@ pub fn build_plugin_config_dialog(
                     .with_pos(FIELD_X, field_y)
                     .with_size(FIELD_WIDTH, 25);
 
-                // Parse options and add to choice widget
+                // One literal item per option label FLTK tells apart, and
+                // the n-th item saves the n-th kept value (T0176):
+                // `add_choice` split labels on '|' and '/', and a merged
+                // label shifted every later value.
+                let parsed: Vec<(String, String)> =
+                    def.options.iter().map(|opt| parse_option(opt)).collect();
+                let labels: Vec<&str> = parsed.iter().map(|(_, label)| label.as_str()).collect();
                 let mut option_values: Vec<String> = Vec::new();
                 let mut selected_idx: i32 = 0;
 
-                for (idx, opt) in def.options.iter().enumerate() {
-                    let (value, display_label) = parse_option(opt);
-                    choice.add_choice(&display_label);
-                    if value == current_value {
-                        selected_idx = idx as i32;
+                for i in crate::ui::menu::add_literal_items(&mut choice, &labels) {
+                    let value = &parsed[i].0;
+                    if *value == current_value {
+                        selected_idx = option_values.len() as i32;
                     }
-                    option_values.push(value);
+                    option_values.push(value.clone());
                 }
 
                 // Set current selection
@@ -255,7 +270,7 @@ pub fn build_plugin_config_dialog(
                     && let Some(ref placeholder) = def.placeholder
                 {
                     inp.set_value(placeholder);
-                    inp.set_text_color(text_dim);
+                    inp.set_text_color(placeholder_color);
                     // Clear placeholder on focus (simple approach)
                     let placeholder_clone = placeholder.clone();
                     let text_color_clone = text_color;
@@ -367,7 +382,10 @@ pub fn show_plugin_config_dialog(
                 // Allow empty (will use default)
                 if !value.is_empty() && value.parse::<f64>().is_err() {
                     let mut err = error_label_save.borrow_mut();
-                    err.set_label(&format!("'{}' must be a valid number", info.label));
+                    err.set_label(&super::plugin_text_label(&format!(
+                        "'{}' must be a valid number",
+                        info.label
+                    )));
                     err.show();
                     err.redraw();
                     return;
@@ -381,7 +399,7 @@ pub fn show_plugin_config_dialog(
                 let value = inp.value();
                 if let Err(error_msg) = validate_param_value(&value, validate_rule, &info.label) {
                     let mut err = error_label_save.borrow_mut();
-                    err.set_label(&error_msg);
+                    err.set_label(&super::plugin_text_label(&error_msg));
                     err.show();
                     err.redraw();
                     return;
@@ -429,4 +447,71 @@ pub fn show_plugin_config_dialog(
     super::run_dialog(&dialog);
 
     result.borrow_mut().take()
+}
+
+/// FLTK widget checks that must run on the process main thread (T0089):
+/// called by `tests/fltk_main_thread.rs`; not part of the public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+
+    /// T0176: a Choice parameter shows one item per option, as written, and
+    /// saves the value of the item picked. `add_choice` split a label on
+    /// '|', made a submenu of '/', hid a '&', and replaced an item added
+    /// again under the same label, so the n-th item no longer matched the
+    /// n-th value: picking one option saved another.
+    pub fn choice_options_are_literal() {
+        let options = [
+            "a|One",
+            "b|Two/Three",
+            "c|R&D",
+            "d|One",
+            "e|x|y",
+            "f|_under",
+        ];
+        let defs = [ConfigParamDef {
+            key: "k".to_string(),
+            label: "Mode".to_string(),
+            param_type: "choice".to_string(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+            ..ConfigParamDef::default()
+        }];
+        let theme = DialogTheme::from_theme_bg((40, 44, 52));
+        let ui = build_plugin_config_dialog(&theme, "Demo", &defs, &PluginConfig::default());
+        let info = &ui.param_widgets[0];
+        let ParamWidget::Choice(choice) = &info.widget else {
+            panic!("a choice parameter builds a Choice");
+        };
+        let items: Vec<String> = (0..choice.size())
+            .filter_map(|i| choice.at(i))
+            .filter_map(|item| item.label())
+            .collect();
+        // "d|One" repeats a label already shown: one item per label.
+        let want_labels: Vec<String> = ["One", "Two/Three", "R&D", "x|y", "_under"]
+            .iter()
+            .map(|l| crate::ui::menu::escape_label_text(l))
+            .collect();
+        assert_eq!(items, want_labels, "one literal item per option label");
+        assert_eq!(
+            info.option_values,
+            ["a", "b", "c", "e", "f"],
+            "the n-th item saves the n-th value"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::dialogs::as_drawn;
+
+    /// T0176: the plugin's name and its parameter labels are drawn as written.
+    #[test]
+    fn plugin_text_literal_config_labels() {
+        assert_eq!(
+            as_drawn(&config_title("Lint@home"), false),
+            "Configure Lint@home"
+        );
+        assert_eq!(as_drawn(&param_label("Max@len"), false), "Max@len:");
+    }
 }

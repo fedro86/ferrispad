@@ -1,0 +1,10 @@
+name = "terminal-demo"
+version = "0.1.0"
+description = "Screenshot fixture: shows the opened file's colored output in the terminal panel"
+
+[permissions]
+execute = ["cat"]
+
+[[menu_items]]
+label = "Show Colors"
+action = "colors"

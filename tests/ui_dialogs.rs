@@ -202,7 +202,53 @@ fn new_dialog_windows_build() {
             failures.extend(unthemed_inputs(&window, &name, theme));
         }
     }
+    // T0167: the permission prompt's description is cut at the
+    // size it is drawn in.
+    failures.extend(permission_description_failures(&dark));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The permission prompt's description is cut to the column at the size it
+/// is drawn in (11 pt), not at the dialog's font size: a description that
+/// fits at 11 pt is shown whole.
+fn permission_description_failures(theme: &DialogTheme) -> Vec<String> {
+    use ferris_pad::ui::dialogs::plugin_permissions::{PermissionRequest, build_permission_dialog};
+    // Measured as the dialogs measure a label: 2 pt of slack, 4 px a side.
+    let width_at = |text: &str, size: i32| {
+        fltk::draw::set_font(fltk::enums::Font::Helvetica, size + 2);
+        fltk::draw::measure(text, false).0 + 8
+    };
+    // About 340 px at 11 pt: inside the 370 px column, but past it at the
+    // 14 pt dialog font.
+    let mut description = String::new();
+    for c in "Lints Python files and reports each problem "
+        .chars()
+        .cycle()
+    {
+        description.push(c);
+        if width_at(&description, 11) > 340 {
+            description.pop();
+            break;
+        }
+    }
+    let description = description.trim_end().to_string();
+    let request = PermissionRequest {
+        plugin_name: "Python Lint".into(),
+        description: description.clone(),
+        commands: vec!["ruff".into()],
+    };
+    let window = build_permission_dialog(theme, &request).dialog;
+    let shown = count_matching(&window, |w| {
+        w.tooltip().as_deref() == Some(description.as_str()) && w.label() == description
+    });
+    if shown == 1 {
+        Vec::new()
+    } else {
+        vec![format!(
+            "permissions: the description {description:?} ({} px at 11 pt) is cut",
+            width_at(&description, 11)
+        )]
+    }
 }
 
 /// The dialogs that build and run in one `show_*` call, built through their
@@ -458,6 +504,7 @@ fn plugin_dialogs(theme: &DialogTheme) -> Vec<(&'static str, Window)> {
         version: "1.0.0".into(),
         author: if manual { String::new() } else { "ann".into() },
         source_url: "https://github.com/u/demo".into(),
+        git_ref: "main".into(),
         permissions: if manual { vec!["git".into()] } else { vec![] },
         is_manual: manual,
         has_text_change_hook: manual,
@@ -467,13 +514,27 @@ fn plugin_dialogs(theme: &DialogTheme) -> Vec<(&'static str, Window)> {
             vec![]
         },
     };
-    let installed = vec![InstalledPluginEntry {
-        name: "Python Lint".into(),
-        version: "1.2.0".into(),
-        description: "Lints Python".into(),
-        enabled: true,
-        tier: PluginTier::Official,
-    }];
+    let installed = vec![
+        InstalledPluginEntry {
+            dir: "python-lint".into(),
+            refused: None,
+            name: "Python Lint".into(),
+            version: "1.2.0".into(),
+            description: "Lints Python".into(),
+            enabled: true,
+            tier: PluginTier::Official,
+        },
+        // A plugin FerrisPad did not load (T0177): Uninstall only.
+        InstalledPluginEntry {
+            dir: "a-refused-plugin-with-a-long-directory-name".into(),
+            refused: Some("It could not be loaded (details in the log)".into()),
+            name: "a-refused-plugin-with-a-long-directory-name".into(),
+            version: String::new(),
+            description: String::new(),
+            enabled: false,
+            tier: PluginTier::Manual,
+        },
+    ];
     let official = vec![OfficialPluginEntry {
         info: AvailablePluginInfo {
             name: "python-lint".into(),

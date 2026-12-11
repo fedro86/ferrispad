@@ -11,6 +11,14 @@ use fltk::enums::Color;
 /// Maximum scrollback lines
 const MAX_SCROLLBACK: usize = 10_000;
 
+/// The foreground of a cell no program colored: SGR 39, SGR 0 and blank
+/// cells. The panel draws it in the theme's terminal text color, so the
+/// default text keeps its look; every color a program sets is drawn at a
+/// readable contrast instead (T0181). Never drawn as it is: its bits are
+/// no FLTK color the palette or an RGB code produces (those end in `00`,
+/// or are palette indexes with the top bytes clear).
+pub const DEFAULT_FG: Color = Color::from_rgbi(0xFFFF_FFFE);
+
 /// A single cell in the terminal grid
 #[derive(Debug, Clone, Copy)]
 pub struct Cell {
@@ -24,7 +32,7 @@ impl Default for Cell {
     fn default() -> Self {
         Self {
             ch: ' ',
-            fg: Color::XtermWhite,
+            fg: DEFAULT_FG,
             bg: Color::TransparentBg,
             bold: false,
         }
@@ -80,7 +88,7 @@ impl TerminalGrid {
             cursor_col: 0,
             cols,
             rows,
-            current_fg: Color::XtermWhite,
+            current_fg: DEFAULT_FG,
             current_bg: Color::TransparentBg,
             current_bold: false,
             scrollback: VecDeque::new(),
@@ -108,7 +116,13 @@ impl TerminalGrid {
                 } else {
                     self.current_bg
                 };
-                (visual_bg, self.current_fg)
+                // The default foreground fills as ANSI 7, as it always has.
+                let visual_fg = if self.current_fg == DEFAULT_FG {
+                    Color::XtermWhite
+                } else {
+                    self.current_fg
+                };
+                (visual_bg, visual_fg)
             } else {
                 (self.current_fg, self.current_bg)
             };
@@ -397,7 +411,7 @@ impl TerminalGrid {
 
     /// Reset all attributes to defaults
     pub fn reset_attrs(&mut self) {
-        self.current_fg = Color::XtermWhite;
+        self.current_fg = DEFAULT_FG;
         self.current_bg = Color::TransparentBg;
         self.current_bold = false;
         self.current_reverse = false;

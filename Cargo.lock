@@ -12,6 +12,7 @@ dependencies = [
  "flate2",
  "fltk",
  "fltk-sys",
+ "getrandom 0.2.16",
  "hex",
  "libc",
  "memmap2",

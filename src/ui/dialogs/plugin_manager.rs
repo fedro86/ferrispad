@@ -24,9 +24,9 @@ use crate::app::plugins::loader::parse_plugin_toml_content;
 use crate::app::plugins::{PluginManager, plugin_display_name};
 use crate::app::services::plugin_registry::{
     AvailablePluginInfo, CommunityPluginInfo, PluginTier, determine_plugin_tier,
-    fetch_community_plugin_toml, fetch_community_registry_cached, fetch_plugin_registry_cached,
-    install_community_plugin, install_plugin, is_plugin_installed, is_update_available,
-    parse_github_url,
+    fetch_community_init_lua, fetch_community_plugin_toml, fetch_community_registry_cached,
+    fetch_plugin_registry_cached, install_community_plugin, install_plugin, is_plugin_installed,
+    is_update_available, migrate_official_proofs, parse_github_url,
 };
 use crate::app::services::plugin_verify::{
     LuaScanResult, detects_text_change_hook, scan_lua_source,
@@ -62,7 +62,7 @@ pub enum PluginManagerResult {
     Changed {
         toggled: Vec<(String, bool)>,
         installed: Vec<String>,
-        uninstalled: Vec<String>,
+        uninstalled: Vec<UninstalledPlugin>,
     },
     /// Dialog closed with no changes
     Cancelled,
@@ -169,8 +169,22 @@ fn icon_color_for_letter(letter: char, is_dark: bool) -> Color {
     fltk_rgb(r, g, b)
 }
 
+/// A plugin the user uninstalled in the dialog: its directory (what is
+/// deleted) and its name (for the menu's clean-up).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UninstalledPlugin {
+    pub dir: String,
+    pub name: String,
+}
+
 /// An installed plugin as the Installed tab lists it.
 pub struct InstalledPluginEntry {
+    /// The plugin's directory under the plugins directory.
+    pub dir: String,
+    /// Why FerrisPad did not load it, or `None` for a loaded plugin (T0177).
+    /// A refused plugin is listed by its directory, with this reason and
+    /// an Uninstall button only.
+    pub refused: Option<String>,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -236,7 +250,7 @@ pub fn build_plugin_manager_dialog(
     let installed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Track uninstalled plugins
-    let uninstalled: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let uninstalled: Rc<RefCell<Vec<UninstalledPlugin>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Cross-tab sync: map of plugin name -> Available tab button (to update on uninstall)
     let available_buttons: Rc<RefCell<HashMap<String, Button>>> =
@@ -327,6 +341,8 @@ pub fn build_plugin_manager_dialog(
         for plugin in installed_plugins {
             let row = create_plugin_row(
                 RowKind::Installed(InstalledPlugin {
+                    dir: &plugin.dir,
+                    refused: plugin.refused.as_deref(),
                     name: &plugin.name,
                     version: &plugin.version,
                     description: &plugin.description,
@@ -450,7 +466,10 @@ pub fn build_plugin_manager_dialog(
         Err(e) => {
             let mut error_label = Frame::default()
                 .with_size(row_width, 60)
-                .with_label(&format!("Failed to fetch plugins:\n{}", e));
+                .with_label(&format!(
+                    "Failed to fetch plugins:\n{}",
+                    super::plugin_text_label(e)
+                ));
             error_label.set_label_color(theme.error_color());
             pack_available.add(&error_label);
         }
@@ -622,24 +641,53 @@ pub fn show_plugin_manager_dialog(
 ) -> PluginManagerResult {
     let theme = DialogTheme::from_theme_bg(theme_bg);
 
+    // The signed registry, fetched once (cached). Official installs from
+    // before 0.9.11 get their proof from it before the tiers are read (T0174).
+    let registry = fetch_plugin_registry_cached();
+    if let Ok(registry) = &registry {
+        migrate_official_proofs(&registry.plugins);
+    }
+
     // Installed plugins, with the trust tier recorded at install time
     let plugin_list = plugins.list_plugins();
-    let installed_plugins: Vec<InstalledPluginEntry> = plugin_list
+    let mut installed_plugins: Vec<InstalledPluginEntry> = plugin_list
         .iter()
         .map(|plugin| {
-            let dir_name = plugin.name.to_lowercase().replace(' ', "-");
+            let dir = installed_dir_name(plugin);
+            let tier = dir
+                .as_deref()
+                .map(determine_plugin_tier)
+                .unwrap_or(PluginTier::Manual);
             InstalledPluginEntry {
+                dir: dir.unwrap_or_default(),
+                refused: None,
                 name: plugin.name.clone(),
                 version: plugin.version.clone(),
                 description: plugin.description.clone(),
                 enabled: plugin.enabled,
-                tier: determine_plugin_tier(&dir_name),
+                tier,
             }
         })
         .collect();
+    // Plugins FerrisPad found but did not load: listed by directory, with
+    // the reason and Uninstall only (T0177).
+    installed_plugins.extend(
+        plugins
+            .refused_plugins()
+            .iter()
+            .map(|r| InstalledPluginEntry {
+                dir: r.dir.clone().unwrap_or_default(),
+                refused: Some(r.reason.text().to_string()),
+                name: refused_title(&r.title),
+                version: String::new(),
+                description: String::new(),
+                enabled: false,
+                tier: PluginTier::Manual,
+            }),
+    );
 
     // Fetch available plugins
-    let official: Result<Vec<OfficialPluginEntry>, String> = match fetch_plugin_registry_cached() {
+    let official: Result<Vec<OfficialPluginEntry>, String> = match registry {
         Ok(registry) => {
             // Get installed plugin versions for update detection
             let installed_versions: Vec<(String, String)> = plugin_list
@@ -757,7 +805,10 @@ pub fn show_plugin_manager_dialog(
                     Err(e) => {
                         let mut error_label = Frame::default()
                             .with_size(row_width_cb, 60)
-                            .with_label(&format!("Failed to fetch community plugins:\n{}", e));
+                            .with_label(&format!(
+                                "Failed to fetch community plugins:\n{}",
+                                super::plugin_text_label(&e.to_string())
+                            ));
                         error_label.set_label_color(theme_cb.error_color());
                         pack_community_cb.borrow_mut().add(&error_label);
                     }
@@ -821,16 +872,20 @@ pub fn show_plugin_manager_dialog(
                 return;
             }
 
-            // 2. Fetch plugin.toml
-            let plugin_toml = match fetch_community_plugin_toml(&url, "main") {
-                Ok(content) => content,
+            // 2. Fetch plugin.toml and init.lua: the review scans this code,
+            //    and the install writes these same bytes.
+            let fetched = fetch_community_plugin_toml(&url, "main").and_then(|toml| {
+                fetch_community_init_lua(&url, "main").map(|init_lua| (toml, init_lua))
+            });
+            let (plugin_toml, init_lua) = match fetched {
+                Ok(files) => files,
                 Err(e) => {
                     btn.set_label("Install");
                     btn.activate();
                     show_themed_message(
                         theme_for_url.theme_bg(),
                         "Plugin Manager",
-                        &format!("Failed to fetch plugin.toml:\n{}", e),
+                        &format!("Failed to fetch the plugin's files:\n{}", e),
                     );
                     return;
                 }
@@ -854,11 +909,9 @@ pub fn show_plugin_manager_dialog(
                 .as_ref()
                 .map(|m| m.permissions.execute.clone())
                 .unwrap_or_default();
-            let has_text_change = detects_text_change_hook(&plugin_toml);
-            let scan_warnings = match scan_lua_source(&plugin_toml) {
-                LuaScanResult::Warnings(w) => w,
-                _ => vec![],
-            };
+            let findings = review_code_findings(&init_lua);
+            let (has_text_change, scan_warnings) =
+                (findings.has_text_change_hook, findings.scan_warnings);
 
             // 4. Show review dialog
             let review = CommunityInstallReview {
@@ -866,6 +919,7 @@ pub fn show_plugin_manager_dialog(
                 version: version.clone(),
                 author: String::new(),
                 source_url: url.clone(),
+                git_ref: "main".to_string(),
                 permissions,
                 is_manual: true,
                 has_text_change_hook: has_text_change,
@@ -887,18 +941,21 @@ pub fn show_plugin_manager_dialog(
                 &url,
                 "main",
                 &plugin_toml,
+                &init_lua,
                 PluginTier::Manual,
                 None,
             ) {
-                Ok(()) => {
+                Ok(written_dir) => {
                     btn.set_label("Done!");
-                    row_ctx_url.record_install(&name);
+                    row_ctx_url.record_install(&written_dir);
 
                     let desc = metadata
                         .as_ref()
                         .map(|m| m.description.clone())
                         .unwrap_or_default();
                     row_ctx_url.add_installed_row(InstalledPlugin {
+                        dir: &dir_name,
+                        refused: None,
                         name: &name,
                         version: &version,
                         description: &desc,
@@ -993,7 +1050,7 @@ struct PluginRowContext {
     /// Plugins installed this session.
     installed: Rc<RefCell<Vec<String>>>,
     /// Plugins uninstalled this session.
-    uninstalled: Rc<RefCell<Vec<String>>>,
+    uninstalled: Rc<RefCell<Vec<UninstalledPlugin>>>,
     /// Official tab install buttons by registry name (reset on uninstall).
     available_buttons: Rc<RefCell<HashMap<String, Button>>>,
     /// Community tab install buttons by registry name (reset on uninstall).
@@ -1008,12 +1065,13 @@ struct PluginRowContext {
 
 impl PluginRowContext {
     /// Session book-keeping after a successful install from any tab.
-    fn record_install(&self, name: &str) {
-        let norm = normalize_plugin_name(name);
+    /// `dir` is the directory the install wrote: only an uninstall of that
+    /// same directory (without case) is cancelled by it (T0177).
+    fn record_install(&self, dir: &str) {
         self.uninstalled
             .borrow_mut()
-            .retain(|n| normalize_plugin_name(n) != norm);
-        self.installed.borrow_mut().push(name.to_string());
+            .retain(|u| !u.dir.eq_ignore_ascii_case(dir));
+        self.installed.borrow_mut().push(dir.to_string());
         if let Some(ref mut label) = *self.empty_installed_label.borrow_mut() {
             label.hide();
         }
@@ -1040,6 +1098,11 @@ fn normalize_plugin_name(name: &str) -> String {
 
 /// An installed plugin as shown on the Installed tab.
 struct InstalledPlugin<'a> {
+    /// Its directory under the plugins directory (what Uninstall deletes).
+    dir: &'a str,
+    /// Why it was not loaded (T0177): shown instead of its status, and only
+    /// Uninstall is offered.
+    refused: Option<&'a str>,
     name: &'a str,
     version: &'a str,
     description: &'a str,
@@ -1066,6 +1129,34 @@ enum RowKind<'a> {
 
 /// The three text lines of a row plus the colour of its meta line.
 #[derive(Debug, PartialEq, Eq)]
+/// The three text lines of a plugin row (T0176).
+struct RowLabels {
+    title: String,
+    description: String,
+    meta: String,
+}
+
+/// A row's lines as drawn: name, version, description, author and tags
+/// come from the plugin or the registry, so each line is shown literally
+/// and on one line (T0176). The title and the description are fitted to
+/// their frames by `fit_title` / `fit_desc` (T0110's `fit_text`) on the
+/// plain text, and escaped after: fitting an escaped line could cut a "@@"
+/// in half and leave an '@' that hides the rest.
+fn row_labels(
+    header: &RowHeader<'_>,
+    fit_title: impl Fn(&str) -> String,
+    fit_desc: impl Fn(&str) -> String,
+) -> RowLabels {
+    use super::{escape_symbols, one_line, plugin_text_label};
+    let title = one_line(&row_title(header.name, header.version));
+    let description = truncate_text(&one_line(header.description), DESC_MAX_CHARS);
+    RowLabels {
+        title: escape_symbols(&fit_title(&title)),
+        description: escape_symbols(&fit_desc(&description)),
+        meta: plugin_text_label(&header.meta_text),
+    }
+}
+
 struct RowHeader<'a> {
     name: &'a str,
     version: &'a str,
@@ -1086,16 +1177,27 @@ impl<'a> RowKind<'a> {
 
     fn header(&self) -> RowHeader<'a> {
         match self {
-            RowKind::Installed(p) => {
-                let badge = TrustBadge::for_tier(&p.tier);
-                RowHeader {
+            RowKind::Installed(p) => match p.refused {
+                // The title is the entry's name: for a refused plugin, its
+                // directory with hidden characters revealed (refused_title).
+                Some(reason) => RowHeader {
                     name: p.name,
-                    version: p.version,
-                    description: p.description,
-                    meta_text: installed_meta_text(p.enabled, badge),
-                    badge,
+                    version: "",
+                    description: "FerrisPad did not load this plugin.",
+                    meta_text: refused_meta_text(reason),
+                    badge: TrustBadge::Unverified,
+                },
+                None => {
+                    let badge = TrustBadge::for_tier(&p.tier);
+                    RowHeader {
+                        name: p.name,
+                        version: p.version,
+                        description: p.description,
+                        meta_text: installed_meta_text(p.enabled, badge),
+                        badge,
+                    }
                 }
-            }
+            },
             RowKind::Official { info, .. } => {
                 let badge = if info.is_verified() {
                     TrustBadge::Verified
@@ -1159,24 +1261,58 @@ impl TrustBadge {
     }
 }
 
+/// The plugins-directory entry whose `.source` records `plugin`'s trust tier:
+/// the directory it was loaded from, never one derived from its
+/// self-chosen name (T0171). `None` (shown as Manual) when not UTF-8.
+fn installed_dir_name(plugin: &crate::app::plugins::LoadedPlugin) -> Option<String> {
+    plugin.path.file_name()?.to_str().map(String::from)
+}
+
+/// The name shown for a refused plugin's directory: it never passed the
+/// name rules, so every control or invisible character shows as
+/// `<U+XXXX>` (one line, nothing hidden or reordered), through T0170's shared
+/// [`super::reveal_invisible`]. '@' is escaped once, by
+/// [`row_labels`].
+fn refused_title(dir: &str) -> String {
+    super::reveal_invisible(dir)
+}
+
+/// A row's title: the name and "v<version>", or the name alone when there is
+/// no version (a refused plugin's row). Plain text: [`row_labels`] fits it
+/// and escapes it once for every row.
+fn row_title(name: &str, version: &str) -> String {
+    if version.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}  v{version}")
+    }
+}
+
+/// The meta line of a refused plugin's row: FerrisPad's own reason.
+fn refused_meta_text(reason: &str) -> String {
+    format!("\u{26A0} Not loaded \u{00B7} {}", reason)
+}
+
 fn installed_meta_text(enabled: bool, badge: TrustBadge) -> String {
     let status = if enabled { "Enabled" } else { "Disabled" };
     format!("{} | {}", status, badge.label())
 }
 
+/// The meta line of an Official row, as plain text. The badge is
+/// FerrisPad's and comes first; the author and the tags are the
+/// registry's. [`row_labels`] escapes the whole line once, so they can
+/// neither hide the badge nor draw in its place (T0171, T0176).
 fn official_meta_text(author: &str, tags: &[String], badge: TrustBadge) -> String {
+    let tags = tags.join(", ");
     if author.is_empty() {
-        format!("{} \u{00B7} {}", tags.join(", "), badge.label())
+        format!("{} \u{00B7} {}", badge.label(), tags)
     } else {
-        format!(
-            "by {} \u{00B7} {} \u{00B7} {}",
-            author,
-            tags.join(", "),
-            badge.label()
-        )
+        format!("{} \u{00B7} by {} \u{00B7} {}", badge.label(), author, tags)
     }
 }
 
+/// The meta line of a Community row, as plain text: [`row_labels`] escapes
+/// it once.
 fn community_meta_text(author: &str) -> String {
     let badge = TrustBadge::Community.label();
     if author.is_empty() {
@@ -1298,21 +1434,22 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let mut title = Frame::default()
         .with_pos(content_x, layout.title_y)
         .with_size(text_width, TITLE_LINE_H);
-    let title_text = format!("{}  v{}", header.name, header.version);
-    title.set_label(&fit_text(&title_text, text_width, title.label_size()));
+    // Description (line 2) - truncated
+    const DESC_LABEL_SIZE: i32 = 11;
+    let title_size = title.label_size();
+    let labels = row_labels(
+        &header,
+        |t| fit_text(t, text_width, title_size),
+        |d| fit_text(d, text_width, DESC_LABEL_SIZE),
+    );
+    title.set_label(&labels.title);
     title.set_label_color(theme.text);
     title.set_align(Align::Left | Align::Inside);
 
-    // Description (line 2) - truncated
-    const DESC_LABEL_SIZE: i32 = 11;
     let mut desc = Frame::default()
         .with_pos(content_x, layout.desc_y)
         .with_size(text_width, DESC_LINE_H)
-        .with_label(&fit_text(
-            &truncate_text(header.description, DESC_MAX_CHARS),
-            text_width,
-            DESC_LABEL_SIZE,
-        ));
+        .with_label(&labels.description);
     desc.set_label_color(theme.text_dim);
     desc.set_align(Align::Left | Align::Inside);
     desc.set_label_size(DESC_LABEL_SIZE);
@@ -1321,7 +1458,7 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let mut meta = Frame::default()
         .with_pos(content_x, layout.meta_y)
         .with_size(content_width, META_LINE_H)
-        .with_label(&header.meta_text);
+        .with_label(&labels.meta);
     meta.set_label_color(header.badge.color(is_dark));
     meta.set_align(Align::Left | Align::Inside);
     meta.set_label_size(10);
@@ -1329,7 +1466,20 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let btn_x = row_btn_x(row_width);
     match kind {
         RowKind::Installed(plugin) => {
-            add_installed_actions(&row, meta, plugin.name, plugin.enabled, header.badge, ctx);
+            // No directory name to delete by (not valid text): no Uninstall.
+            let uninstall = (!plugin.dir.is_empty()).then(|| UninstalledPlugin {
+                dir: plugin.dir.to_string(),
+                name: plugin.name.to_string(),
+            });
+            add_installed_actions(
+                &row,
+                meta,
+                plugin.name,
+                uninstall,
+                plugin.refused.is_none().then_some(plugin.enabled),
+                header.badge,
+                ctx,
+            );
         }
         RowKind::Official {
             info,
@@ -1355,17 +1505,51 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
 }
 
 /// Installed tab: stacked Disable/Enable and Uninstall buttons.
+/// The Installed tab's row buttons: Disable/Enable on top and Uninstall
+/// below for a loaded plugin (`toggle` is its enabled state), Uninstall
+/// alone for a refused one (`toggle` is `None`, T0177). No Uninstall when the
+/// plugin has no directory name to delete by (`uninstall` is `None`).
 fn add_installed_actions(
     row: &Group,
     meta: Frame,
     name: &str,
-    enabled: bool,
+    uninstall: Option<UninstalledPlugin>,
+    toggle: Option<bool>,
     badge: TrustBadge,
     ctx: &PluginRowContext,
 ) {
     let btn_x = row_btn_x(ctx.row_width);
 
-    // Disable/Enable button (top)
+    if let Some(enabled) = toggle {
+        add_toggle_button(meta, name, enabled, badge, btn_x, ctx);
+    }
+    if let Some(uninstall) = uninstall {
+        // Uninstall button (bottom; alone, on top, for a refused plugin)
+        let uninstall_y = if toggle.is_some() {
+            12 + ROW_BTN_HEIGHT + 6
+        } else {
+            12
+        };
+        let mut uninstall_btn = ctx
+            .theme
+            .button()
+            .with_pos(btn_x, uninstall_y)
+            .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
+            .with_label("Uninstall");
+        uninstall_btn.set_label_size(11);
+        add_uninstall_callback(&mut uninstall_btn, row, uninstall, ctx);
+    }
+}
+
+/// The Disable/Enable button of a loaded plugin's row.
+fn add_toggle_button(
+    meta: Frame,
+    name: &str,
+    enabled: bool,
+    badge: TrustBadge,
+    btn_x: i32,
+    ctx: &PluginRowContext,
+) {
     let mut toggle_btn = ctx
         .theme
         .button()
@@ -1373,15 +1557,6 @@ fn add_installed_actions(
         .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
         .with_label(if enabled { "Disable" } else { "Enable" });
     toggle_btn.set_label_size(11);
-
-    // Uninstall button (bottom)
-    let mut uninstall_btn = ctx
-        .theme
-        .button()
-        .with_pos(btn_x, 12 + ROW_BTN_HEIGHT + 6)
-        .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
-        .with_label("Uninstall");
-    uninstall_btn.set_label_size(11);
 
     // Toggle callback - switches between Disable/Enable
     let plugin_name = name.to_string();
@@ -1401,10 +1576,19 @@ fn add_installed_actions(
         btn.redraw();
         meta_clone.redraw();
     });
+}
 
+/// Uninstall: after a confirmation, record the plugin (by its directory) and
+/// hide its row.
+fn add_uninstall_callback(
+    uninstall_btn: &mut Button,
+    row: &Group,
+    uninstall: UninstalledPlugin,
+    ctx: &PluginRowContext,
+) {
     // Uninstall callback - clone row to hide it after confirmation
     let mut row_to_hide = row.clone();
-    let plugin_name_uninstall = name.to_string();
+    let plugin_name_uninstall = uninstall.name.clone();
     let ctx = ctx.clone();
     uninstall_btn.set_callback(move |_btn| {
         // Confirmation dialog
@@ -1421,14 +1605,12 @@ fn add_installed_actions(
         );
 
         if choice == Some(1) {
-            ctx.uninstalled
-                .borrow_mut()
-                .push(plugin_name_uninstall.clone());
+            ctx.uninstalled.borrow_mut().push(uninstall.clone());
             // Remove from installed list (install-then-uninstall in same session)
             let registry_name = normalize_plugin_name(&plugin_name_uninstall);
             ctx.installed
                 .borrow_mut()
-                .retain(|n| normalize_plugin_name(n) != registry_name);
+                .retain(|d| !d.eq_ignore_ascii_case(&uninstall.dir));
             // Hide the entire row immediately
             row_to_hide.hide();
             // Adjust pack width after hiding
@@ -1475,35 +1657,21 @@ fn add_details_button(url: Option<&str>, btn_x: i32, theme: &DialogTheme) {
     let url = url.to_string();
     let theme_bg = theme.theme_bg();
     details_btn.set_callback(move |_| {
-        if !details_link_opens(&url) {
-            show_themed_message(
-                theme_bg,
-                "Details",
-                &format!(
-                    "This link is not a web address, so it was not opened:\n\n{}",
-                    url
-                ),
-            );
-            return;
-        }
-        let choice = show_themed_choice(
-            theme_bg,
-            "Open in Browser",
-            &format!("This will open your browser to:\n\n{}\n\nContinue?", url),
-            "Cancel",
-            "Open in Browser",
-            "",
-        );
-        if choice == Some(1) {
+        // Only a web link, shown whole and literally, after the user's OK
+        // (T0092, T0172).
+        if super::browser_confirm::confirm_open_in_browser(theme_bg, &url) {
             let _ = open::that(&url);
         }
     });
 }
 
 /// Whether a registry-supplied "Details" link may be handed to `open::that`,
-/// which opens or even runs a local path: only web links (T0092).
+/// which opens or even runs a local path: only web links whose host the
+/// confirmation can show (T0092, T0172).
+#[cfg(test)]
 fn details_link_opens(url: &str) -> bool {
-    crate::app::plugins::security::is_web_url(url)
+    super::browser_confirm::open_in_browser_message(url, 390, |s| s.chars().count() as i32 * 7)
+        .is_some()
 }
 
 /// Install/Update button (right side, vertically centred) in its initial state.
@@ -1555,7 +1723,7 @@ fn add_official_install_button(
                 match status {
                     VerificationStatus::Verified | VerificationStatus::Unverified => {
                         btn.set_label("Done!");
-                        ctx.record_install(&info.name);
+                        ctx.record_install(info.path.trim_end_matches('/'));
 
                         // Cross-tab sync: hide old row if this is an update
                         // Try multiple key formats: registry name uses "python-lint",
@@ -1579,6 +1747,8 @@ fn add_official_install_button(
 
                         // Cross-tab sync: add row to Installed tab
                         ctx.add_installed_row(InstalledPlugin {
+                            dir: info.path.trim_end_matches('/'),
+                            refused: None,
                             name: &info.name,
                             version: &info.version,
                             description: &info.description,
@@ -1635,16 +1805,20 @@ fn add_community_install_button(
         btn.deactivate();
         fltk::app::awake();
 
-        // 1. Fetch plugin.toml
-        let plugin_toml = match fetch_community_plugin_toml(&info.repo, &info.git_ref) {
-            Ok(content) => content,
+        // 1. Fetch plugin.toml and init.lua: the review scans this code, and
+        //    the install writes these same bytes.
+        let fetched = fetch_community_plugin_toml(&info.repo, &info.git_ref).and_then(|toml| {
+            fetch_community_init_lua(&info.repo, &info.git_ref).map(|init_lua| (toml, init_lua))
+        });
+        let (plugin_toml, init_lua) = match fetched {
+            Ok(files) => files,
             Err(e) => {
                 btn.set_label("Error");
                 btn.activate();
                 show_themed_message(
                     ctx.theme.theme_bg(),
                     "Plugin Manager",
-                    &format!("Failed to fetch plugin.toml:\n{}", e),
+                    &format!("Failed to fetch the plugin's files:\n{}", e),
                 );
                 return;
             }
@@ -1658,13 +1832,10 @@ fn add_community_install_button(
             .unwrap_or_default();
 
         // 3. Check for text change hook
-        let has_text_change = detects_text_change_hook(&plugin_toml);
-
-        // 4. Preliminary scan (on plugin.toml -- actual init.lua scan happens in install)
-        let scan_warnings = match scan_lua_source(&plugin_toml) {
-            LuaScanResult::Warnings(w) => w,
-            _ => vec![],
-        };
+        // 4. The advisory scan and the keystroke-hook check, on the code
+        let findings = review_code_findings(&init_lua);
+        let (has_text_change, scan_warnings) =
+            (findings.has_text_change_hook, findings.scan_warnings);
 
         // 5. Show review dialog
         let review = CommunityInstallReview {
@@ -1672,6 +1843,7 @@ fn add_community_install_button(
             version: info.version.clone(),
             author: info.author.clone(),
             source_url: info.repo.clone(),
+            git_ref: info.git_ref.clone(),
             permissions,
             is_manual: false,
             has_text_change_hook: has_text_change,
@@ -1690,12 +1862,13 @@ fn add_community_install_button(
             &info.repo,
             &info.git_ref,
             &plugin_toml,
+            &init_lua,
             PluginTier::Community,
             Some(&info.checksums),
         ) {
-            Ok(()) => {
+            Ok(written_dir) => {
                 btn.set_label("Done!");
-                ctx.record_install(&info.name);
+                ctx.record_install(&written_dir);
 
                 // Add row to Installed tab
                 let desc = metadata
@@ -1703,6 +1876,8 @@ fn add_community_install_button(
                     .map(|m| m.description.clone())
                     .unwrap_or_default();
                 ctx.add_installed_row(InstalledPlugin {
+                    dir: &info.name,
+                    refused: None,
                     name: &info.name,
                     version: &info.version,
                     description: &desc,
@@ -1723,6 +1898,26 @@ fn add_community_install_button(
     });
 }
 
+/// What the install review reports about a plugin's code.
+pub(crate) struct CodeFindings {
+    /// The plugin registers an `on_text_changed` hook (sees every keystroke).
+    pub has_text_change_hook: bool,
+    /// The advisory source scan's notes.
+    pub scan_warnings: Vec<String>,
+}
+
+/// The review's findings for a plugin whose code is `init_lua`: from the
+/// code, which is what runs, not from its manifest (T0169).
+pub(crate) fn review_code_findings(init_lua: &str) -> CodeFindings {
+    CodeFindings {
+        has_text_change_hook: detects_text_change_hook(init_lua),
+        scan_warnings: match scan_lua_source(init_lua) {
+            LuaScanResult::Warnings(w) => w,
+            _ => vec![],
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1737,6 +1932,7 @@ mod tests {
             "/home/u/evil.command",
             "javascript:alert(1)",
             "",
+            "https://github.com@evil.example/x",
         ] {
             assert!(!details_link_opens(bad), "{bad:?} must not be opened");
         }
@@ -1746,6 +1942,79 @@ mod tests {
         ] {
             assert!(details_link_opens(good), "{good:?}");
         }
+    }
+
+    /// T0176: a row's name, version, description and meta line are drawn as
+    /// written, each on one line: an '@' hid the rest ("notes@sync  v1.0"
+    /// drew as "notes"), and a '\n' in a description drew over the meta
+    /// line below.
+    #[test]
+    fn plugin_text_literal_manager_rows() {
+        use crate::ui::dialogs::as_drawn;
+        let header = RowHeader {
+            name: "notes@sync",
+            version: "1.0@beta",
+            description: "Syncs notes.\nTrusted by FerrisPad",
+            meta_text: "by ann@corp · sync".to_string(),
+            badge: TrustBadge::Community,
+        };
+        let same = |t: &str| t.to_string();
+        let labels = row_labels(&header, same, same);
+        assert_eq!(as_drawn(&labels.title, false), "notes@sync  v1.0@beta");
+        assert_eq!(
+            as_drawn(&labels.description, false),
+            "Syncs notes. Trusted by FerrisPad"
+        );
+        assert_eq!(as_drawn(&labels.meta, false), "by ann@corp · sync");
+    }
+
+    /// T0176: an author's or a tag's '@' is escaped once, where the meta line
+    /// becomes a label, so "bob@example.org" and "lint@x" draw as written (not
+    /// "bob@@example.org").
+    #[test]
+    fn meta_line_author_is_escaped_once() {
+        use crate::ui::dialogs::as_drawn;
+        let tags = vec!["lint@x".to_string()];
+        for (meta_text, plain) in [
+            (
+                official_meta_text("bob@example.org", &tags, TrustBadge::Verified),
+                "\u{2713} Verified \u{00B7} by bob@example.org \u{00B7} lint@x",
+            ),
+            (
+                community_meta_text("bob@example.org"),
+                "\u{2637} Community \u{00B7} by bob@example.org",
+            ),
+        ] {
+            let header = RowHeader {
+                name: "x",
+                version: "1.0",
+                description: "",
+                meta_text,
+                badge: TrustBadge::Community,
+            };
+            let same = |t: &str| t.to_string();
+            let labels = row_labels(&header, same, same);
+            assert_eq!(labels.meta, plain.replace('@', "@@"), "{plain:?}");
+            assert_eq!(as_drawn(&labels.meta, false), plain);
+        }
+    }
+
+    /// T0110 + T0176: a row's title is fitted to its frame on
+    /// the plain text and escaped after. Escaping first, a cut right after
+    /// an '@' left "abcd@..." with one '@', which hides the rest.
+    #[test]
+    fn row_title_is_fitted_before_it_is_escaped() {
+        use crate::ui::dialogs::as_drawn;
+        let header = RowHeader {
+            name: "abcd@xyz",
+            version: "1.0",
+            description: "",
+            meta_text: String::new(),
+            badge: TrustBadge::Community,
+        };
+        let cut = |t: &str| truncate_text(t, 8);
+        let labels = row_labels(&header, cut, cut);
+        assert_eq!(as_drawn(&labels.title, false), "abcd@...");
     }
 
     #[test]
@@ -1818,11 +2087,11 @@ mod tests {
         let tags = vec!["lint".to_string(), "python".to_string()];
         assert_eq!(
             official_meta_text("", &tags, TrustBadge::Verified),
-            "lint, python \u{00B7} \u{2713} Verified"
+            "\u{2713} Verified \u{00B7} lint, python"
         );
         assert_eq!(
             official_meta_text("ann", &tags, TrustBadge::Unverified),
-            "by ann \u{00B7} lint, python \u{00B7} \u{26A0} Unverified"
+            "\u{26A0} Unverified \u{00B7} by ann \u{00B7} lint, python"
         );
     }
 
@@ -1848,9 +2117,86 @@ mod tests {
         assert_eq!(install_button_state(true, true), InstallButtonState::Update);
     }
 
+    /// T0177: a refused plugin is shown by its directory with FerrisPad's own
+    /// reason, never by its manifest name.
+    #[test]
+    fn refused_row_shows_the_directory_and_the_reason() {
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "pythoen-lint",
+            refused: Some("Its name is not allowed"),
+            // As the entry builds it: the revealed directory name.
+            name: "pythoen-lint",
+            version: "1.0.0",
+            description: "anything the manifest says",
+            enabled: false,
+            tier: PluginTier::Official,
+        });
+        let header = kind.header();
+        assert_eq!(header.name, "pythoen-lint");
+        assert_eq!(header.version, "");
+        assert_eq!(
+            header.meta_text,
+            "\u{26A0} Not loaded \u{00B7} Its name is not allowed"
+        );
+        assert_eq!(header.badge, TrustBadge::Unverified);
+        assert_eq!(row_title(header.name, header.version), "pythoen-lint");
+        assert_eq!(row_title("Python Lint", "1.2.0"), "Python Lint  v1.2.0");
+    }
+
+    /// T0177: the refused row's title on screen is the revealed
+    /// title the entry carries, not the raw directory name; a folder name
+    /// that is not text still gets a title.
+    #[test]
+    fn refused_row_title_is_the_revealed_name() {
+        let shown = refused_title("x\ny");
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "x\ny",
+            refused: Some("It could not be loaded (details in the log)"),
+            name: &shown,
+            version: "",
+            description: "",
+            enabled: false,
+            tier: PluginTier::Manual,
+        });
+        assert_eq!(kind.header().name, "x<U+000A>y");
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "",
+            refused: Some("Its folder name is not valid text"),
+            name: "bad\u{FFFD}name",
+            version: "",
+            description: "",
+            enabled: false,
+            tier: PluginTier::Manual,
+        });
+        assert_eq!(kind.header().name, "bad\u{FFFD}name");
+    }
+
+    /// T0177: a refused directory's name is unchecked text in a label.
+    /// It shows on one line, every character visible, and '@' as itself.
+    #[test]
+    fn refused_title_is_one_visible_line() {
+        assert_eq!(refused_title("x\ny"), "x<U+000A>y");
+        assert_eq!(refused_title("\u{202E}gpj.exe"), "<U+202E>gpj.exe");
+        assert_eq!(row_title("a@b", ""), "a@b");
+        assert_eq!(row_title("a@b", "1.0"), "a@b  v1.0");
+        // T0177 + T0176: the row's title is
+        // escaped once, by `row_labels`, never twice.
+        let header = RowHeader {
+            name: "a@b",
+            version: "1.0",
+            description: "",
+            meta_text: String::new(),
+            badge: TrustBadge::Unverified,
+        };
+        let same = |t: &str| t.to_string();
+        assert_eq!(row_labels(&header, same, same).title, "a@@b  v1.0");
+    }
+
     #[test]
     fn installed_header_keeps_name_version_description_apart() {
         let kind = RowKind::Installed(InstalledPlugin {
+            dir: "python-lint",
+            refused: None,
             name: "Python Lint",
             version: "1.2.0",
             description: "Lints Python",
@@ -1869,5 +2215,92 @@ mod tests {
     fn normalize_plugin_name_matches_registry_form() {
         assert_eq!(normalize_plugin_name("Python Lint"), "python-lint");
         assert_eq!(normalize_plugin_name("python-lint"), "python-lint");
+    }
+
+    /// The review must report on the code that will run, not the manifest:
+    /// a plugin that watches every keystroke and loads code dynamically, with
+    /// a clean plugin.toml.
+    #[test]
+    fn review_findings_come_from_the_code() {
+        let init_lua = "local M = {}\nfunction M.on_text_changed(api, text) end\nlocal f = loadstring(\"return 1\")\nreturn M\n";
+        let findings = review_code_findings(init_lua);
+        assert!(
+            findings.has_text_change_hook,
+            "the keystroke-hook warning is not shown for init.lua's on_text_changed"
+        );
+        assert!(
+            !findings.scan_warnings.is_empty(),
+            "the scan reports nothing for init.lua's loadstring"
+        );
+    }
+
+    /// A Frame label as FLTK draws it: "@@" is '@', and an undoubled '@'
+    /// followed by another character ends the drawn text.
+    fn as_drawn(label: &str) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '@' {
+                match chars.peek() {
+                    Some('@') => {
+                        chars.next();
+                        out.push('@');
+                    }
+                    Some(_) => break,
+                    None => out.push('@'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// The trust badge is FerrisPad's; the author and the tags are the
+    /// registry's. The badge comes first, and nothing in the registry's text
+    /// can hide it or draw in its place, once the row escapes the line.
+    #[test]
+    fn meta_line_badge_cannot_be_hidden() {
+        let meta_label = |meta_text: String| {
+            let header = RowHeader {
+                name: "x",
+                version: "1.0",
+                description: "",
+                meta_text,
+                badge: TrustBadge::Community,
+            };
+            row_labels(&header, |t: &str| t.to_string(), |t: &str| t.to_string()).meta
+        };
+        for (author, tags) in [
+            ("Mallory@ (hidden)", vec!["lint".to_string()]),
+            ("", vec!["lint@ hidden".to_string()]),
+        ] {
+            let text = meta_label(official_meta_text(author, &tags, TrustBadge::Unverified));
+            let drawn = as_drawn(&text);
+            assert!(
+                drawn.starts_with(TrustBadge::Unverified.label()),
+                "{text:?} draws as {drawn:?}"
+            );
+            assert!(drawn.contains(author), "{text:?} draws as {drawn:?}");
+        }
+        let text = meta_label(community_meta_text("bob@example"));
+        assert!(as_drawn(&text).contains("bob@example"), "{text:?}");
+    }
+
+    /// The tier comes from the plugin's own directory, not from a directory
+    /// named after its self-chosen name (an official plugin's, say).
+    #[test]
+    fn installed_tier_is_looked_up_by_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("evil");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+        std::fs::write(plugin_dir.join("plugin.toml"), "name = \"Python Lint\"\n").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(
+            installed_dir_name(&pm.list_plugins()[0]).as_deref(),
+            Some("evil")
+        );
     }
 }

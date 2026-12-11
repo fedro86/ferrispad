@@ -104,6 +104,11 @@ Coordinates are relative to the main window.
 | `single-instance-live-toggle.sh` | "Open files in the running window" switched off and on again in Settings, with no restart: the sockets and a later launch after each Save, in the log (T0135) | clicks inside a dialog (`click_in`), a result read from the log |
 | `settings-invalid-utf8.sh` | a `settings.json` with one byte that is not UTF-8: whether the run's settings hold and the file is left alone (T0144) | a raw byte in `SETTINGS_EXTRA` (`$'…'`), a check logged by the scenario |
 | `settings-unreadable.sh` | a `settings.json` made `0000`, then a second FerrisPad (`--new-window`): its toast, its Settings dialog with the notice, the Save's confirm answered Keep, a graceful quit, and whether the file survived (T0144) | driving a second instance's windows (`win_of_p`, `click_p`, `shot_p`), a checksum in the log |
+| `tree-search.sh` | the tree panel's search box idle, with "mod" typed, then selected, with the fixture plugin `plugins/tree-demo` (T0179) | typing into a panel's field (`click`, `type`, `key ctrl+a`) |
+| `diagnostics-warning.sh` | the diagnostics panel with warnings only, its orange header bar (T0179) | a fixture plugin edited at source time (`sed` on its copy) |
+| `surfaces.sh` | a Warning toast from the fixture plugin `plugins/surfaces-demo`, an inactive tab, then the Find dialog with its dim hint (T0179) | a short-lived toast, shot at the first idle |
+| `tab-group-colors.sh` | every tab group color, four groups expanded and three collapsed, then the pointer on a pill, a chip and an inactive tab's × (T0180) | a saved session with groups, hover shots at `--size 1400x400` |
+| `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

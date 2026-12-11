@@ -32,7 +32,7 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::DialogTheme;
-use crate::ui::color::{ThemeRgb, fltk_rgb, push_to_contrast};
+use crate::ui::color::{ThemeRgb, fill_under_white, fltk_rgb, push_to_contrast};
 
 /// FLTK box type of every themed text field, text view and list (T0105): a
 /// flat fill in the widget's color with a 1 px border in its theme's
@@ -132,7 +132,8 @@ fn install_input_frame() {
 impl DialogTheme {
     /// The colors every text field shares: input background, text and cursor
     /// in the text color, and the shared, contrast-registered selection.
-    fn style_text_field<I: InputExt>(&self, field: &mut I) {
+    /// Panels restyle their own fields with it on a theme change (T0179).
+    pub fn style_text_field<I: InputExt>(&self, field: &mut I) {
         field.set_color(self.input_bg);
         field.set_text_color(self.text);
         field.set_cursor_color(self.text);
@@ -399,10 +400,83 @@ impl DialogTheme {
     /// A single-selection list (see [`DialogTheme::style_list`]).
     pub fn list(&self) -> HoldBrowser {
         let mut list = HoldBrowser::default();
-        self.style_list(&mut list);
-        self.set_input_frame(&mut list);
+        self.style_framed_list(&mut list);
         list
     }
+
+    /// [`Self::style_list`] plus the input frame: the look of
+    /// [`Self::list`], for a list a panel built before it knew its theme
+    /// (T0179).
+    pub fn style_framed_list<B: WidgetExt>(&self, list: &mut B) {
+        self.style_list(list);
+        self.set_input_frame(list);
+    }
+
+    /// A small icon button in a panel's header bar (refresh, close): flat on
+    /// the dialog background, its glyph in the text color (T0179).
+    pub fn style_icon_button<B: ButtonExt>(&self, button: &mut B) {
+        button.set_frame(FrameType::RFlatBox);
+        button.set_color(self.bg);
+        button.set_label_color(self.text);
+    }
+
+    /// A status bar's colors (the diagnostics panel's header): white text on
+    /// the status's color, darkened just enough for the white to read
+    /// (4.5:1). The hue stays; only a color too light for white (the
+    /// warning's orange) gets a deeper tone (T0179, the user's choice).
+    pub fn status_bar(&self, status: Status) -> (Color, Color) {
+        let bg = status_bar_bg(status);
+        (fltk_rgb(bg.0, bg.1, bg.2), Color::White)
+    }
+
+    /// Text in a status's color that reads (4.5:1) on `on`, such as a
+    /// diagnostic's line in the diagnostics panel: the status color,
+    /// lightened on a dark background or darkened on a light one until it
+    /// reaches the contrast (T0179).
+    pub fn status_text(&self, status: Status, on: Color) -> Color {
+        let base = match status {
+            Status::Hint => ThemeRgb::from_fltk(self.text_dim),
+            _ => ThemeRgb::from_tuple(status.color()),
+        };
+        let on = ThemeRgb::from_fltk(on);
+        push_to_contrast(base, on, 4.5, on.brightness() < 128).to_fltk()
+    }
+}
+
+/// What a status shows (T0179): the diagnostics panel's header and its
+/// entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Everything passed.
+    Success,
+    /// At least one error.
+    Error,
+    /// A warning.
+    Warning,
+    /// Information.
+    Info,
+    /// A hint, the least of them: drawn in the dimmed text color.
+    Hint,
+}
+
+impl Status {
+    /// The status's own color: green, red, orange, blue. A hint has none of
+    /// its own (grey).
+    fn color(self) -> (u8, u8, u8) {
+        match self {
+            Status::Success => (46, 125, 50),
+            Status::Error => (198, 40, 40),
+            Status::Warning => (245, 124, 0),
+            Status::Info => (25, 118, 210),
+            Status::Hint => (117, 117, 117),
+        }
+    }
+}
+
+/// The background of a status bar under white text: the status's color,
+/// darkened just enough for white ([`fill_under_white`]).
+fn status_bar_bg(status: Status) -> (u8, u8, u8) {
+    fill_under_white(ThemeRgb::from_tuple(status.color()), 4.5).to_tuple()
 }
 
 /// The value a ranged number field stands for (T0145): its text, clamped to
@@ -490,7 +564,50 @@ impl RangedIntInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{committed_number, preview_number};
+    use super::{Status, committed_number, preview_number, status_bar_bg};
+    use crate::ui::color::wcag_contrast;
+
+    /// T0179: a status bar keeps white text. Its color reads under white
+    /// (4.5:1), keeps its own color when that already reads, and a color
+    /// that did not (the warning's orange) is darkened only just enough.
+    #[test]
+    fn status_bar_keeps_white_text_on_a_just_deep_enough_color() {
+        const WHITE: (u8, u8, u8) = (255, 255, 255);
+        for status in [
+            Status::Success,
+            Status::Error,
+            Status::Warning,
+            Status::Info,
+            Status::Hint,
+        ] {
+            let own = status.color();
+            let bg = status_bar_bg(status);
+            let contrast = wcag_contrast(bg, WHITE);
+            assert!(
+                contrast >= 4.5,
+                "{status:?}: white on {bg:?} is {contrast:.2}:1"
+            );
+            if wcag_contrast(own, WHITE) >= 4.5 {
+                assert_eq!(bg, own, "{status:?} already reads: unchanged");
+            } else {
+                // One shade lighter no longer reads: no deeper than needed.
+                let lighter = (
+                    bg.0.saturating_add(2),
+                    bg.1.saturating_add(2),
+                    bg.2.saturating_add(2),
+                );
+                assert!(
+                    wcag_contrast(lighter, WHITE) < 4.5,
+                    "{status:?}: {bg:?} is darker than needed"
+                );
+                // Same hue: the channels keep their order.
+                assert!(
+                    bg.0 > bg.1 && bg.1 >= bg.2,
+                    "{status:?}: {bg:?} lost its hue"
+                );
+            }
+        }
+    }
 
     /// T0145: a live preview keeps the last value while the typed text is
     /// below the range, the prefix of a longer number.

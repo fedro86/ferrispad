@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::app::plugins::security::{MAX_COMMAND_CHARS, MAX_REQUESTED_COMMANDS};
+
 /// Permissions requested by a plugin in its manifest.
 /// These must be approved by the user before the plugin can use them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -167,9 +169,39 @@ pub fn parse_plugin_toml_content(content: &str) -> Option<PluginMetadata> {
             .get("execute")
             .and_then(|v| v.as_array())
             .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
+                let mut commands: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|cmd| {
+                        let plain = crate::app::plugins::security::is_plain_command_text(cmd);
+                        if !plain {
+                            eprintln!(
+                                "[plugins] Ignoring requested command {:?}: empty, or it has spaces, control or invisible characters",
+                                cmd
+                            );
+                        }
+                        let short = cmd.chars().count() <= MAX_COMMAND_CHARS;
+                        if plain && !short {
+                            eprintln!(
+                                "[plugins] Ignoring a requested command of {} characters (at most {})",
+                                cmd.chars().count(),
+                                MAX_COMMAND_CHARS
+                            );
+                        }
+                        plain && short
+                    })
+                    .map(String::from)
+                    .collect();
+                // The approval prompt lists every command: bound its height.
+                if commands.len() > MAX_REQUESTED_COMMANDS {
+                    eprintln!(
+                        "[plugins] Ignoring {} requested commands past the first {}",
+                        commands.len() - MAX_REQUESTED_COMMANDS,
+                        MAX_REQUESTED_COMMANDS
+                    );
+                    commands.truncate(MAX_REQUESTED_COMMANDS);
+                }
+                commands
             })
             .unwrap_or_default();
         PluginPermissions { execute }
@@ -191,11 +223,14 @@ pub fn parse_plugin_toml_content(content: &str) -> Option<PluginMetadata> {
                         .and_then(|v| v.as_str())
                         .map(String::from);
 
-                    // Sanitize label: no '/' allowed (would create submenu)
-                    if label.contains('/') {
+                    // The label is one menu item: no menu syntax, no hidden
+                    // characters (T0171).
+                    if let Some(problem) =
+                        crate::app::plugins::security::plugin_text_problem(&label)
+                    {
                         eprintln!(
-                            "[plugins] Warning: menu item label '{}' contains '/', skipping",
-                            label
+                            "[plugins] Warning: menu item label {:?} {}, skipping",
+                            label, problem
                         );
                         return None;
                     }
@@ -403,5 +438,49 @@ action = "thing"
     #[test]
     fn test_parse_plugin_toml_content_invalid() {
         assert!(parse_plugin_toml_content("not valid toml {{{").is_none());
+    }
+
+    #[test]
+    fn command_text_is_what_runs() {
+        let toml = "name = \"P\"\n\n[permissions]\nexecute = [\"ruff\", \"ru\\u200bff\", \"\\u202emr\", \"rm -rf\", \" ruff\", \"a\\tb\", \"x\\u0007\", \"\"]\n";
+        let meta = parse_plugin_toml_content(toml).expect("valid toml");
+        assert_eq!(
+            meta.permissions.execute,
+            vec!["ruff".to_string()],
+            "commands that do not read as what runs were kept"
+        );
+    }
+
+    #[test]
+    fn requested_commands_are_capped_at_load() {
+        use crate::app::plugins::security::{MAX_COMMAND_CHARS, MAX_REQUESTED_COMMANDS};
+        let long = "y".repeat(MAX_COMMAND_CHARS + 1);
+        let mut cmds: Vec<String> = vec![long.clone()];
+        cmds.extend((0..20).map(|i| format!("cmd{i}")));
+        let list = cmds
+            .iter()
+            .map(|c| format!("\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let toml = format!("name = \"P\"\n\n[permissions]\nexecute = [{list}]\n");
+        let meta = parse_plugin_toml_content(&toml).expect("valid toml");
+        let execute = &meta.permissions.execute;
+        assert!(
+            !execute.contains(&long),
+            "a {}-char command was kept",
+            long.len()
+        );
+        assert_eq!(execute.len(), MAX_REQUESTED_COMMANDS, "{execute:?}");
+        assert_eq!(execute[0], "cmd0");
+    }
+
+    /// A menu item's label is one item of a menu path: menu syntax and
+    /// invisible characters in it are refused.
+    #[test]
+    fn unsafe_menu_item_labels_are_dropped() {
+        let toml = "name = \"P\"\n\n[[menu_items]]\nlabel = \"back\\\\slash\"\naction = \"a\"\n\n[[menu_items]]\nlabel = \"_Divider\"\naction = \"b\"\n\n[[menu_items]]\nlabel = \"tab\\tx\"\naction = \"c\"\n\n[[menu_items]]\nlabel = \"Run\\u200b\"\naction = \"d\"\n\n[[menu_items]]\nlabel = \"Run Lint\"\naction = \"e\"\n";
+        let meta = parse_plugin_toml_content(toml).expect("valid toml");
+        let labels: Vec<_> = meta.menu_items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, vec!["Run Lint"]);
     }
 }

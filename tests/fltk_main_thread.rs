@@ -28,14 +28,27 @@ use ferris_pad::app::controllers::session::main_thread_checks as session;
 use ferris_pad::app::controllers::tabs::main_thread_checks as tabs;
 use ferris_pad::app::domain::document::main_thread_checks as document;
 use ferris_pad::ui::dialogs::main_thread_checks as dialogs;
+use ferris_pad::ui::dialogs::plugin_config::main_thread_checks as plugin_config;
 use ferris_pad::ui::main_window::main_thread_checks as main_window;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
-use ferris_pad::ui::tree_panel::main_thread_checks as tree;
+use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
 
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
+    (
+        "tree_node_labels_are_literal",
+        tree_panel::tree_node_labels_are_literal,
+    ),
+    (
+        "tree_context_menu_items_are_literal",
+        tree_panel::tree_context_menu_items_are_literal,
+    ),
+    (
+        "choice_options_are_literal",
+        plugin_config::choice_options_are_literal,
+    ),
     (
         "live_resize_relayouts_without_the_main_loop",
         main_window::live_resize_relayouts_without_the_main_loop,
@@ -153,8 +166,12 @@ const CHECKS: &[(&str, fn())] = &[
         menu::recent_files_open_recent_labels_are_whole,
     ),
     (
+        "plugin_named_general_keeps_builtin_menu",
+        menu::plugin_named_general_keeps_builtin_menu,
+    ),
+    (
         "tree_expanders_read_on_every_theme",
-        tree::tree_expanders_read_on_every_theme,
+        tree_panel::tree_expanders_read_on_every_theme,
     ),
     (
         "tab_bar_accepts_the_pointer",

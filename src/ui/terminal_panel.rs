@@ -4,8 +4,9 @@
 //! Lazy-loaded: zero PTY/grid/parser until first show().
 //! Plugin-driven via the Widget API.
 
-use crate::ui::color::fltk_rgb;
+use crate::ui::color::{ThemeRgb, fltk_rgb, nearest_with_contrast, wcag_contrast};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -24,7 +25,7 @@ use super::divider::{self, DragAxis};
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
 use crate::app::plugins::widgets::TerminalViewRequest;
-use crate::app::services::terminal::grid::{Cell, TerminalGrid};
+use crate::app::services::terminal::grid::{Cell, DEFAULT_FG, TerminalGrid};
 use crate::app::services::terminal::pty::PtySession;
 
 /// Height of the terminal panel header
@@ -50,10 +51,11 @@ struct TerminalTheme {
 }
 
 impl TerminalTheme {
-    /// Readable text on dark backgrounds
-    const TEXT_ON_DARK: Color = fltk_rgb(220, 220, 220);
-    /// Readable text on light backgrounds
-    const TEXT_ON_LIGHT: Color = fltk_rgb(30, 30, 30);
+    /// The default text on a dark terminal background: ANSI 7, as before
+    /// T0181.
+    const TEXT_ON_DARK: ThemeRgb = ThemeRgb::new(208, 208, 208);
+    /// The default text on a light terminal background.
+    const TEXT_ON_LIGHT: ThemeRgb = ThemeRgb::new(30, 30, 30);
 
     fn from_theme(is_dark: bool, theme_bg: (u8, u8, u8)) -> Self {
         let (r, g, b) = theme_bg;
@@ -72,28 +74,63 @@ impl TerminalTheme {
         };
         Self { bg }
     }
+}
 
-    /// Compute the effective fg color for a cell, applying contrast adjustment.
-    /// Used for both text rendering and cursor block color.
-    fn effective_fg(cell_fg: Color, cell_bg: Color, terminal_bg: Color) -> Color {
-        let effective_bg = if cell_bg != Color::TransparentBg {
-            cell_bg
-        } else {
-            terminal_bg
-        };
-        let (br, bg_g, bb) = effective_bg.to_rgb();
-        let bg_bright = (br as u32 + bg_g as u32 + bb as u32) / 3;
-        let (fr, fg_g, fb) = cell_fg.to_rgb();
-        let fg_bright = (fr as u32 + fg_g as u32 + fb as u32) / 3;
+/// The terminal's background on a theme whose editor background is
+/// `theme_bg`: a little darker than the editor's.
+pub fn terminal_background(is_dark: bool, theme_bg: (u8, u8, u8)) -> Color {
+    TerminalTheme::from_theme(is_dark, theme_bg).bg
+}
 
-        if bg_bright < 100 && fg_bright < 80 {
-            Self::TEXT_ON_DARK
-        } else if bg_bright > 160 && fg_bright > 180 {
-            Self::TEXT_ON_LIGHT
-        } else {
-            cell_fg
-        }
+/// The minimum WCAG contrast of every glyph the terminal draws (T0181).
+pub const TERMINAL_MIN_CONTRAST: f64 = 4.5;
+
+/// The background a cell's glyph is drawn on: the cell's own, or the
+/// terminal's when the cell has none.
+fn drawn_on(cell_bg: Color, terminal_bg: Color) -> Color {
+    if cell_bg == Color::TransparentBg {
+        terminal_bg
+    } else {
+        cell_bg
     }
+}
+
+/// The color a cell's glyph is drawn in (T0181).
+///
+/// The default text ([`DEFAULT_FG`]) is the theme's terminal text: ANSI 7
+/// on a dark background, near-black on a light one, its look before T0181.
+/// Any color a program sets (the 16 ANSI colors, the 256-color palette,
+/// 24-bit RGB) is drawn as it is when it reaches [`TERMINAL_MIN_CONTRAST`]
+/// on what it is drawn on, and otherwise moved there in its own hue,
+/// lighter on a dark background and darker on a light one
+/// ([`nearest_with_contrast`]). Always on. Colors are compared by their
+/// resolved RGB, so ANSI 0 (`XtermBlack`, FLTK's foreground index) follows
+/// the theme.
+pub fn effective_fg(cell_fg: Color, cell_bg: Color, terminal_bg: Color) -> Color {
+    let bg = ThemeRgb::from_fltk(drawn_on(cell_bg, terminal_bg));
+    let (fg, cell_fg) = if cell_fg == DEFAULT_FG {
+        let white_reads_better = wcag_contrast((255, 255, 255), bg.to_tuple())
+            >= wcag_contrast((0, 0, 0), bg.to_tuple());
+        let text = if white_reads_better {
+            TerminalTheme::TEXT_ON_DARK
+        } else {
+            TerminalTheme::TEXT_ON_LIGHT
+        };
+        (text, text.to_fltk())
+    } else {
+        (ThemeRgb::from_fltk(cell_fg), cell_fg)
+    };
+    if wcag_contrast(fg.to_tuple(), bg.to_tuple()) >= TERMINAL_MIN_CONTRAST {
+        return cell_fg;
+    }
+    nearest_with_contrast(fg, bg, TERMINAL_MIN_CONTRAST).to_fltk()
+}
+
+/// The color the glyph under the cursor block is drawn in: the background
+/// the glyph sits on, so the block (the glyph's [`effective_fg`]) and the
+/// glyph keep the cell's contrast.
+pub fn cursor_glyph_color(cell_bg: Color, terminal_bg: Color) -> Color {
+    drawn_on(cell_bg, terminal_bg)
 }
 
 /// Snapshot of grid state for the draw callback (avoids lifetime issues)
@@ -115,7 +152,7 @@ pub struct TerminalPanel {
     /// Header frame showing title
     header: Frame,
     /// Close button in header
-    _close_btn: Button,
+    close_btn: Button,
     /// Canvas frame for custom-drawn terminal surface
     canvas: Frame,
     /// Message sender
@@ -222,7 +259,7 @@ impl TerminalPanel {
         Self {
             container,
             header,
-            _close_btn: close_btn,
+            close_btn,
             canvas,
             sender,
             session_id: None,
@@ -257,7 +294,8 @@ impl TerminalPanel {
         self.session_id = Some(session_id);
 
         // Update header
-        self.header.set_label(&request.title);
+        self.header
+            .set_label(&crate::ui::dialogs::plugin_text_label(&request.title));
 
         // If we already have a live terminal state, just show the container
         if self.state.borrow().is_some() {
@@ -321,7 +359,10 @@ impl TerminalPanel {
             }
             Err(e) => {
                 eprintln!("[terminal] Failed to spawn PTY: {}", e);
-                self.header.set_label(&format!("{} (error)", request.title));
+                self.header.set_label(&format!(
+                    "{} (error)",
+                    crate::ui::dialogs::plugin_text_label(&request.title)
+                ));
                 self.container.show();
                 self.visible = true;
             }
@@ -436,6 +477,10 @@ impl TerminalPanel {
             let ox = x + TERM_PAD;
             let oy = y + TERM_PAD;
 
+            // The pushed glyph color per (fg, bg) pair, for this draw: most
+            // cells share a handful of pairs (T0181).
+            let mut fg_cache: HashMap<(u32, u32), Color> = HashMap::new();
+
             for screen_row in 0..grid.rows {
                 let py = oy + (screen_row as i32) * char_h;
                 if py + char_h < y || py > y + h {
@@ -472,7 +517,9 @@ impl TerminalPanel {
                     }
 
                     if cell.ch != ' ' {
-                        let fg = TerminalTheme::effective_fg(cell.fg, cell.bg, bg_color);
+                        let fg = *fg_cache
+                            .entry((cell.fg.bits(), cell.bg.bits()))
+                            .or_insert_with(|| effective_fg(cell.fg, cell.bg, bg_color));
                         fltk::draw::set_draw_color(fg);
                         // Bold cells are rendered in regular weight: FLTK only has
                         // bold variants for its 16 built-in fonts, and we now allow
@@ -504,12 +551,12 @@ impl TerminalPanel {
                 let cx = ox + (grid.cursor_col as i32) * char_w;
                 let cy = oy + (grid.cursor_row as i32) * char_h;
                 let cell = &grid.cells[grid.cursor_row][grid.cursor_col];
-                let cursor_color = TerminalTheme::effective_fg(cell.fg, cell.bg, bg_color);
+                let cursor_color = effective_fg(cell.fg, cell.bg, bg_color);
                 fltk::draw::set_draw_color(cursor_color);
                 fltk::draw::draw_rectf(cx, cy, char_w, char_h);
 
                 if cell.ch != ' ' {
-                    fltk::draw::set_draw_color(bg_color);
+                    fltk::draw::set_draw_color(cursor_glyph_color(cell.bg, bg_color));
                     let mut buf = [0u8; 4];
                     let s = cell.ch.encode_utf8(&mut buf);
                     fltk::draw::draw_text2(s, cx, cy, char_w, char_h, Align::Left | Align::Inside);
@@ -641,6 +688,8 @@ impl Themeable for TerminalPanel {
 
         self.header.set_color(theme.bg);
         self.header.set_label_color(theme.text);
+        // The header's ✕, as the tree panel's (T0179).
+        theme.style_icon_button(&mut self.close_btn);
 
         if let Some(ref mut div) = self.divider {
             div.set_color(super::theme::divider_color_from_bg(theme_bg));
@@ -943,5 +992,177 @@ mod tests {
             "after the PTY state is dropped the handle must not reach freed memory"
         );
         handle.write(b"must not deref freed memory");
+    }
+}
+
+/// T0181: every color the terminal draws reads at 4.5:1 on what it is drawn
+/// on, keeping its hue; a color that already reads is drawn as it is.
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use crate::app::services::terminal::vte_handler::ansi_to_color;
+    use crate::ui::color::{theme_test_backgrounds, wcag_contrast};
+
+    const MIN: f64 = 4.5;
+
+    /// The 256-color palette plus a sweep of 24-bit colors.
+    fn sample_colors() -> Vec<Color> {
+        let mut colors: Vec<Color> = (0..=255u8).map(ansi_to_color).collect();
+        for r in (0..=255u8).step_by(51) {
+            for g in (0..=255u8).step_by(85) {
+                for b in (0..=255u8).step_by(51) {
+                    colors.push(fltk_rgb(r, g, b));
+                }
+            }
+        }
+        colors
+    }
+
+    /// HSV hue in degrees, or `None` for a near-gray color.
+    fn hue(c: (u8, u8, u8)) -> Option<f64> {
+        let (r, g, b) = (c.0 as f64, c.1 as f64, c.2 as f64);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        if d < 24.0 {
+            return None;
+        }
+        let h = if max == r {
+            60.0 * (((g - b) / d) % 6.0)
+        } else if max == g {
+            60.0 * ((b - r) / d + 2.0)
+        } else {
+            60.0 * ((r - g) / d + 4.0)
+        };
+        Some(if h < 0.0 { h + 360.0 } else { h })
+    }
+
+    fn check(cell_bg: Color, terminal_bg: Color, label: &str, failures: &mut Vec<String>) {
+        let drawn_on = if cell_bg == Color::TransparentBg {
+            terminal_bg
+        } else {
+            cell_bg
+        }
+        .to_rgb();
+        for fg in sample_colors() {
+            let want = fg.to_rgb();
+            let got = effective_fg(fg, cell_bg, terminal_bg).to_rgb();
+            let ratio = wcag_contrast(got, drawn_on);
+            if ratio < MIN {
+                failures.push(format!(
+                    "{label}: {want:?} drawn as {got:?} on {drawn_on:?} is {ratio:.2}:1"
+                ));
+            }
+            if wcag_contrast(want, drawn_on) >= MIN && got != want {
+                failures.push(format!(
+                    "{label}: {want:?} already reads on {drawn_on:?} but is drawn as {got:?}"
+                ));
+            }
+            if let (Some(a), Some(b)) = (hue(want), hue(got)) {
+                let turn = (a - b).abs().min(360.0 - (a - b).abs());
+                if turn > 12.0 {
+                    failures.push(format!(
+                        "{label}: {want:?} drawn as {got:?} turns its hue by {turn:.0}°"
+                    ));
+                }
+            }
+        }
+    }
+
+    fn report(failures: Vec<String>) {
+        assert!(
+            failures.is_empty(),
+            "{} terminal colors do not read:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(40)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn every_terminal_color_reads_on_the_terminal_background() {
+        let mut failures = Vec::new();
+        for (name, bg) in theme_test_backgrounds() {
+            let terminal_bg = fltk_rgb(bg.0, bg.1, bg.2);
+            check(Color::TransparentBg, terminal_bg, &name, &mut failures);
+        }
+        report(failures);
+    }
+
+    #[test]
+    fn every_terminal_color_reads_on_a_colored_cell_background() {
+        // Reverse video and SGR 40-47 / 100-107 give a cell its own background.
+        let mut failures = Vec::new();
+        let terminal_bg = fltk_rgb(40, 44, 52);
+        for idx in 0..16u8 {
+            let cell_bg = ansi_to_color(idx);
+            check(
+                cell_bg,
+                terminal_bg,
+                &format!("cell bg {idx}"),
+                &mut failures,
+            );
+        }
+        report(failures);
+    }
+
+    /// The default text keeps its look before T0181 on every built-in
+    /// theme: ANSI 7 swapped to near-black on a light background only.
+    #[test]
+    fn default_text_keeps_its_look_on_every_theme() {
+        use crate::app::domain::settings::SyntaxTheme;
+        // The pre-T0181 rule, applied to the default foreground (ANSI 7).
+        let before = |bg: (u8, u8, u8)| {
+            let bright = (bg.0 as u32 + bg.1 as u32 + bg.2 as u32) / 3;
+            if bright > 160 {
+                (30, 30, 30)
+            } else {
+                (208, 208, 208)
+            }
+        };
+        for theme in SyntaxTheme::all() {
+            for is_dark in [false, true] {
+                let bg = terminal_background(is_dark, theme.background());
+                let got = effective_fg(DEFAULT_FG, Color::TransparentBg, bg).to_rgb();
+                assert_eq!(got, before(bg.to_rgb()), "{theme:?} (dark: {is_dark})");
+            }
+        }
+    }
+
+    /// An explicit SGR 37 or 30 is a color the program set: it goes
+    /// through the contrast rule, unlike the default text.
+    #[test]
+    fn explicit_white_and_black_go_through_the_rule() {
+        let light = fltk_rgb(224, 226, 230);
+        let white = effective_fg(Color::XtermWhite, Color::TransparentBg, light).to_rgb();
+        assert_ne!(white, (30, 30, 30), "SGR 37 is not the default text");
+        assert!(wcag_contrast(white, light.to_rgb()) >= MIN);
+        assert_eq!(hue(white), None, "white stays a gray: {white:?}");
+        let dark = fltk_rgb(33, 36, 43);
+        let black = fltk_rgb(0, 0, 0);
+        let drawn = effective_fg(black, Color::TransparentBg, dark).to_rgb();
+        assert_ne!(drawn, (208, 208, 208), "SGR 30 is not the default text");
+        assert!(wcag_contrast(drawn, dark.to_rgb()) >= MIN);
+    }
+
+    #[test]
+    fn the_cursor_block_reads_under_its_glyph() {
+        // The cursor is a block in the glyph's color with the glyph drawn in
+        // the cell's background: the same pair, so the same contrast.
+        let terminal_bg = fltk_rgb(224, 226, 230);
+        for fg in sample_colors() {
+            for cell_bg in [Color::TransparentBg, ansi_to_color(4)] {
+                let block = effective_fg(fg, cell_bg, terminal_bg).to_rgb();
+                let glyph = cursor_glyph_color(cell_bg, terminal_bg).to_rgb();
+                assert!(
+                    wcag_contrast(block, glyph) >= MIN,
+                    "{:?} cursor block {block:?} under glyph {glyph:?}",
+                    fg.to_rgb()
+                );
+            }
+        }
     }
 }

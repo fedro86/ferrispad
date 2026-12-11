@@ -1,4 +1,5 @@
 pub mod about;
+pub mod browser_confirm;
 pub mod color_picker;
 pub mod community_install;
 pub mod find;
@@ -338,9 +339,22 @@ impl DialogTheme {
             fltk_rgb(rr, rg, rb)
         };
 
-        // Text colors based on brightness
+        // Text colors based on brightness. The dimmed text is drawn on the
+        // dialog, on cards (rows) and on the editor background (the start
+        // page): it reads (4.5:1) on the lightest of them, lightened just
+        // enough from its grey on a dark theme (T0179).
         let (text, text_dim) = if is_dark {
-            (fltk_rgb(230, 230, 230), fltk_rgb(140, 140, 140))
+            let row = ThemeRgb::from_fltk(row_bg);
+            let lightest = [bg_rgb, row, editor]
+                .into_iter()
+                .max_by(|a, b| {
+                    let l = |c: &ThemeRgb| super::color::wcag_luminance((c.r, c.g, c.b));
+                    l(a).total_cmp(&l(b))
+                })
+                .unwrap_or(bg_rgb);
+            let dim =
+                super::color::push_to_contrast(ThemeRgb::new(140, 140, 140), lightest, 4.5, true);
+            (fltk_rgb(230, 230, 230), dim.to_fltk())
         } else {
             (fltk_rgb(0, 0, 0), fltk_rgb(80, 80, 80))
         };
@@ -354,15 +368,16 @@ impl DialogTheme {
             is_dark,
         );
 
-        // Accent color: complementary hue from theme bg
-        let accent_rgb = ThemeRgb::from_tuple(accent_from_bg(r, g, b, is_dark));
+        // Accent color: complementary hue from theme bg. It is a fill under
+        // white text (the start page's buttons), so it is darkened just
+        // enough for white to read; under the pointer it is a deeper tone,
+        // in both modes, so white reads there too (T0179).
+        let accent_rgb = super::color::fill_under_white(
+            ThemeRgb::from_tuple(accent_from_bg(r, g, b, is_dark)),
+            4.5,
+        );
         let accent = accent_rgb.to_fltk();
-        // Accent hover: slightly lighter/darker
-        let accent_hover = if is_dark {
-            accent_rgb.lighten(0.15).to_fltk()
-        } else {
-            accent_rgb.darken(0.85).to_fltk()
-        };
+        let accent_hover = accent_rgb.darken(0.85).to_fltk();
 
         Self {
             bg,
@@ -400,6 +415,19 @@ impl DialogTheme {
     /// themed popups ([`show_themed_message`] & co.) take.
     pub fn theme_bg(&self) -> (u8, u8, u8) {
         self.theme_bg
+    }
+
+    /// A text field's placeholder (the tree panel's "Search tree..."):
+    /// the dimmed text, pushed until it reads (4.5:1) on the field's fill,
+    /// which on a dark theme is lighter than the dialog (T0179).
+    pub fn placeholder(&self) -> Color {
+        super::color::push_to_contrast(
+            ThemeRgb::from_fltk(self.text_dim),
+            ThemeRgb::from_fltk(self.input_bg),
+            4.5,
+            self.is_dark,
+        )
+        .to_fltk()
     }
 
     /// Check if the theme is dark mode
@@ -629,6 +657,95 @@ pub(crate) fn fit_text(text: &str, width: i32, size: i32) -> String {
     }
 }
 
+/// `text` split into lines that each measure at most `width` with
+/// `measure`, breaking after a space when it can and inside a word only when
+/// the word alone is too wide. Concatenating the lines gives `text` back
+/// exactly: nothing is dropped or replaced, so text a dialog grants (a
+/// command, a plugin's name) is always shown whole.
+pub(crate) fn wrap_lines(text: &str, width: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    let fits = |s: &str| measure(s.trim_end()) <= width;
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for token in words_with_spaces(text) {
+        let candidate = format!("{line}{token}");
+        if line.is_empty() || fits(&candidate) {
+            line = candidate;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line = token.to_string();
+        }
+        // A word too wide alone: break it at the longest prefix that fits
+        // (at least one character), found by bisection.
+        while !fits(&line) && line.chars().count() > 1 {
+            let chars: Vec<char> = line.chars().collect();
+            let (mut lo, mut hi) = (1, chars.len() - 1);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if fits(&chars[..mid].iter().collect::<String>()) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            lines.push(chars[..lo].iter().collect());
+            line = chars[lo..].iter().collect();
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// `text` as runs of non-space characters, each with the spaces after it.
+fn words_with_spaces(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    let mut in_space = false;
+    for (i, c) in text.char_indices() {
+        if c == ' ' {
+            in_space = true;
+        } else if in_space {
+            tokens.push(&text[start..i]);
+            start = i;
+            in_space = false;
+        }
+    }
+    if start < text.len() {
+        tokens.push(&text[start..]);
+    }
+    tokens
+}
+
+/// Untrusted text with every control and invisible character shown as
+/// `<U+XXXX>`, so a line break cannot draw over the next row and nothing can
+/// hide inside a name or a command shown for consent.
+pub(crate) fn reveal_invisible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `text` for an FLTK label that must show it literally: '@' starts a
+/// symbol in any label, so it is doubled. (In a button label, '&' also needs
+/// doubling: `crate::ui::menu::escape_label_text`.)
+pub(crate) fn escape_symbols(text: &str) -> String {
+    text.replace('@', "@@")
+}
+
+/// The height of one line of FLTK's default label font at `size`.
+pub(crate) fn line_height(size: i32) -> i32 {
+    let _ = app::screen_size();
+    fltk::draw::set_font(fltk::enums::Font::Helvetica, size);
+    fltk::draw::height()
+}
+
 /// The widest [`label_width`] of `labels`.
 pub(crate) fn max_label_width(labels: &[&str], size: i32) -> i32 {
     labels
@@ -636,6 +753,50 @@ pub(crate) fn max_label_width(labels: &[&str], size: i32) -> i32 {
         .map(|label| label_width(label, size))
         .max()
         .unwrap_or(0)
+}
+
+/// The label a themed popup's message frame shows for `message`: every
+/// character as written ('@' doubled). Messages carry text FerrisPad did not
+/// write (a plugin's name or action, a file name), and an '@' would hide the
+/// rest, warnings included (T0173).
+pub(crate) fn popup_message_label(message: &str) -> String {
+    escape_symbols(message)
+}
+
+/// The label a themed popup's button shows for `label`, '&' and '@' shown as
+/// written ([`crate::ui::menu::escape_label_text`]).
+pub(crate) fn popup_button_label(label: &str) -> String {
+    crate::ui::menu::escape_label_text(label)
+}
+
+/// `text` on one line: '\n', other control characters and invisible ones
+/// ([`crate::app::plugins::security::is_invisible_char`]) become spaces.
+/// Text FerrisPad did not write (a plugin's, the registry's) is drawn in
+/// one-line places, where a line break would draw over its neighbours.
+pub(crate) fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || crate::app::plugins::security::is_invisible_char(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// A frame label showing plugin or registry text literally, on one line
+/// (T0176: titles, rows, messages that quote it): [`one_line`], then '@'
+/// doubled, so an '@' cannot hide the rest of the label.
+pub(crate) fn plugin_text_label(text: &str) -> String {
+    escape_symbols(&one_line(text))
+}
+
+/// A button or check-button label showing plugin text literally, on one
+/// line: [`one_line`], then '&' and '@' as written
+/// ([`crate::ui::menu::escape_label_text`]).
+pub(crate) fn plugin_button_text(text: &str) -> String {
+    crate::ui::menu::escape_label_text(&one_line(text))
 }
 
 pub(crate) fn popup_button_width(label: &str) -> i32 {
@@ -692,7 +853,7 @@ fn build_themed_popup(
     column.set_spacing(POPUP_SPACING);
 
     let mut msg_frame = Frame::default();
-    msg_frame.set_label(message);
+    msg_frame.set_label(&popup_message_label(message));
     msg_frame.set_label_size(13);
     msg_frame.set_label_color(theme.text);
     msg_frame.set_align(Align::Left | Align::Inside | Align::Wrap | Align::Clip);
@@ -718,7 +879,7 @@ fn build_themed_popup(
         } else {
             theme.secondary_button()
         }
-        .with_label(label);
+        .with_label(&popup_button_label(label));
         row.fixed(&btn, popup_button_width(label));
         let result_btn = result.clone();
         let mut dialog_btn = dialog.clone();
@@ -888,6 +1049,31 @@ pub fn show_themed_input(
     }
 }
 
+#[cfg(test)]
+/// A label as FLTK draws it: "@@" is '@' and an undoubled '@' followed
+/// by another character ends the drawn text; in a button, "&&" is '&'
+/// and a single '&' is hidden (it underlines the next character).
+pub(crate) fn as_drawn(label: &str, button: bool) -> String {
+    let mut out = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('@', Some('@')) => {
+                chars.next();
+                out.push('@');
+            }
+            ('@', Some(_)) => break,
+            ('&', Some('&')) if button => {
+                chars.next();
+                out.push('&');
+            }
+            ('&', _) if button => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// FLTK widget checks that must run on the process main thread: on macOS,
 /// AppKit aborts when FLTK opens the display from another thread, which is
 /// where libtest runs unit tests. Called by the `harness = false` test binary
@@ -949,6 +1135,46 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Text a prompt grants is wrapped, never cut. A fake measure (7 px a
+    // character) keeps these free of FLTK.
+    fn seven(s: &str) -> i32 {
+        s.chars().count() as i32 * 7
+    }
+
+    #[test]
+    fn wrap_lines_drops_nothing_and_fits() {
+        let long = "y".repeat(200);
+        let cases = [
+            "ruff",
+            "/opt/some vendor/tools with spaces/bin/program --flag",
+            long.as_str(),
+            "a  b   c",
+            "",
+            "R&D@x ünïcødé wörds",
+        ];
+        for text in cases {
+            let lines = wrap_lines(text, 70, seven);
+            assert_eq!(
+                lines.concat(),
+                text,
+                "lines {lines:?} lose text of {text:?}"
+            );
+            for line in &lines {
+                assert!(seven(line.trim_end()) <= 70, "{line:?} wider than 70 px");
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_lines_breaks_after_spaces_then_inside_long_words() {
+        assert_eq!(
+            wrap_lines("aaa bbb ccc", 48, seven),
+            ["aaa ", "bbb ", "ccc"]
+        );
+        assert_eq!(wrap_lines("abcdefghij", 28, seven), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap_lines("short", 700, seven), ["short"]);
+    }
 
     /// T0105: the user-chosen field border reads at >= 3:1 against the
     /// dialog background (WCAG 1.4.11) on every theme.
@@ -1158,5 +1384,44 @@ mod tests {
                 + 3 * POPUP_SPACING
                 <= POPUP_WIDTH - 2 * POPUP_PADDING
         );
+    }
+
+    /// T0176: plugin or registry text in a frame or a button is drawn as
+    /// written and on one line: an '@' hid the rest, a '&' in a button
+    /// vanished, a '\n' drew over the next widget.
+    #[test]
+    fn plugin_text_literal_labels() {
+        for text in [
+            "Keep mine@",
+            "R&D",
+            "two\nlines",
+            "tab\there",
+            "x\u{202e}y",
+            "a@b&c",
+        ] {
+            let want = one_line(text);
+            assert_eq!(as_drawn(&plugin_text_label(text), false), want, "{text:?}");
+            assert_eq!(as_drawn(&plugin_button_text(text), true), want, "{text:?}");
+        }
+    }
+
+    /// T0173: popup messages and buttons carry text FerrisPad did not
+    /// write: a plugin's name or action label, a file name. Every character
+    /// of it is shown, and nothing after it is hidden ("cannot be undone",
+    /// "This will delete the plugin files").
+    #[test]
+    fn popup_text_is_drawn_whole() {
+        for message in [
+            "Are you sure you want to \"Keep mine@\"?\n\nThis will replace the current editor content and cannot be undone.",
+            "Uninstall \"notes@sync\"?\n\nThis will delete the plugin files.",
+            "Could not open notes@home.md: permission denied",
+        ] {
+            let label = popup_message_label(message);
+            assert_eq!(as_drawn(&label, false), message, "{label:?}");
+        }
+        for button in ["Keep mine@", "R&D", "Revert to HEAD"] {
+            let label = popup_button_label(button);
+            assert_eq!(as_drawn(&label, true), button, "{label:?}");
+        }
     }
 }

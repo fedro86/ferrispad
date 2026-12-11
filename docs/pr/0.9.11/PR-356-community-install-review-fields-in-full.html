@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #356 · Install review shows fields whole</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #356 · ticket/T0170 → master · security</div>
+  <h1>The community install review shows the plugin's name, version, author, source and commands in full</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the review before a community or manual install drew its fields (name, version, author, source, the commands to run) as FLTK labels. Some characters, or a long value, could hide part of a field, including the source's owner and repository, so the user consented to text they could not fully read.</div>
+    <div><strong>After</strong> · every field is shown whole and exactly as written, hidden characters show as codes such as <code>&lt;U+202E&gt;</code>, and the source line shows the GitHub repository and ref that will be downloaded. A plugin with an over-long field, too many commands or a source that is not a GitHub repository is refused before anything is installed.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. It affects 0.9.10 and earlier. The review is the user's one look at a plugin before it runs; this ticket makes it show what will be installed.</p>
+  <ul>
+    <li>the requested commands come first, right under the header, then Plugin, Author and Source;</li>
+    <li>the dialog grows up to 640 × 640 px (from a fixed 460 px wide and 550 tall), the content still scrolls, the buttons stay pinned below;</li>
+    <li>the source reads <code>github.com/{owner}/{repo} @ {ref}</code>;</li>
+    <li>limits, checked before the dialog: name 64 characters, version 32, author 64, at most 8 commands of at most 96 characters, a GitHub owner/repository and a plain ref.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0170</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>5</strong> files · +547 / −87</span>
+    <span class="chip warn">commands first, up to 640 × 640 px</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/356">PR #356 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/344">issue #344</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td><code>review_labels</code>, <code>review_refusal</code>, <code>review_layout</code>, the shared <code>reveal_invisible</code>, the GitHub name checks, and the tests, with the ticket in <code>3-done/</code> and this page.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the fourth of the twelve 0.9.11 security fixes in landing order. It builds on T0169 (both paths fetch the code before the review) and T0167 (the shared wrapping and escaping helpers).</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0170: every field of the install review, whole and literal</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · a field could lose part of its text to FLTK's label symbols or to the dialog's edge, and the source line showed the raw string from the registry.</div>
+    <div><strong>After</strong> · each field wraps whole, hidden characters are spelled out, and the source line shows the repository and ref that are fetched.</div>
+  </div>
+  <p>Reviewed before disclosure in two rounds. Round 1 asked for the refusal before the dialog, so the commands cannot be pushed out of view, and for the source line to show the repository fetched. Rendering the reviews offscreen (a typical review, a manual one, eight long commands, wrapped fields; light and dark) found one more fix: one-line rows had grown 3 px taller. They keep their old height now, and every render was read edge by edge with no clipping or overlap.</p>
+  <ul>
+    <li><strong>Labels:</strong> <code>review_labels(review, measure)</code>: control and invisible characters become <code>&lt;U+XXXX&gt;</code> (<code>dialogs::reveal_invisible</code>, new and shared), FLTK label symbols are escaped (T0167's <code>escape_symbols</code>), and the text wraps with T0167's <code>wrap_lines</code>. Nothing is cut.</li>
+    <li><strong>Refusal:</strong> <code>review_refusal(review)</code> runs before any dialog, with a message, and fails closed.</li>
+    <li><strong>Source:</strong> built with <code>parse_github_url</code>, which accepts only GitHub's charset for owner and repository (<code>is_github_name</code>); a ref must pass <code>is_git_ref_name</code>. The URL install path's ref is "main".</li>
+    <li><strong>Layout:</strong> the pure <code>review_layout</code>. A command's bullet is joined to it with no-break spaces, so it never takes a line of its own. One-line rows keep their old height; only wrapped text grows.</li>
+  </ul>
+  <p><strong>Not shot with <code>compare.sh</code>:</strong> the review opens only after FerrisPad downloads the plugin's files, and the screenshot runs have no network on purpose. The layout is checked offline by <code>tests/ui_dialogs.rs</code>, which builds the review through its build function and measures every label, and by <code>worst_accepted_review_keeps_the_commands_in_view</code>. Pending user on a run with the network: open a review (recipe below) and look at every edge.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>community_install::tests::review_shows_every_untrusted_field_whole</code></li><li><code>community_install::tests::review_lines_fit_the_column</code></li><li><code>community_install::tests::review_reveals_hidden_characters</code></li><li><code>community_install::tests::review_shows_the_repository_fetched</code></li><li><code>plugin_registry::tests::parse_github_url_rejects_names_outside_githubs_charset</code></li><li><code>community_install::tests::worst_accepted_review_keeps_the_commands_in_view</code></li></ul> The last one: for the worst accepted review at 16 px a character, the last command ends inside the visible scroll area.</div>
+  <div class="why"><strong>Why the limits.</strong> A field that could grow without end could push the commands out of view. With the limits checked before the dialog, the worst accepted review still fits, and the test above measures it.</div>
+  <div class="followup"><strong class="tag">The look changed.</strong> Commands first and a dialog up to 640 × 640 px; the user approved the look on 2026-11-28, before disclosure. A plugin over a limit can no longer be installed.</div>
+  <h3>How to test T0170</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- community_install parse_github_url_rejects_names_outside_githubs_charset</code>
+      <span class="expect">all ok; each named regression test failed before the fix.</span></li>
+    <li><code>nix develop -c cargo test --test ui_dialogs</code>, on an Xvfb display of its own as <code>scripts/gates.sh</code> runs it
+      <span class="expect">ok: every review label fits its widget at +2 pt.</span></li>
+    <li>With the network, open the review for a plugin with two commands, and for one with eight long commands
+      <span class="expect">the commands first, the source as <code>github.com/&lt;owner&gt;/&lt;repo&gt; @ &lt;ref&gt;</code>, every field whole, nothing clipped or under the fold.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>Community Plugin Review, Shown in Full</strong>: The review shows the plugin's name, version, author, source and commands whole and exactly as written. Hidden characters are shown as codes such as <code>&lt;U+202E&gt;</code>. The source line shows the GitHub repository and ref that will be downloaded. Before, some characters or a long value could hide part of a field. A plugin with an over-long field, more than 8 commands, a source that is not a GitHub repository, or a name FerrisPad would not load is refused before anything is installed."</li>
+    <li><strong>CHANGELOG, Changed</strong> (part of "Community Install Review"): "The requested commands come first, right under the header, and the dialog grows up to 640 × 640 px to show each field on one line."</li>
+    <li><strong>Existing files:</strong> none change. Installed plugins are not affected.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Which plugins need a review, and signatures:</strong> unchanged.</li>
+    <li><strong>The Plugin Manager rows and its trust badge:</strong> T0176 and T0171.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Open the install review for a community plugin and read every field. This one needs the network.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d); mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins; echo '{"plugins_enabled": true, "session_restore": "Off"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code>
+      <span class="expect">the settings file exists and the plugins folder is empty.</span></li>
+    <li><code>nix develop -c cargo run</code>
+      <span class="expect">FerrisPad opens on the start page.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Plugins → General → Plugin Manager…, then install a community plugin, from the Community tab or from its GitHub URL
+      <span class="expect">the review opens: "Permissions requested" and the commands right under the header, then Plugin, Author and Source; the source reads <code>github.com/&lt;owner&gt;/&lt;repo&gt; @ &lt;ref&gt;</code>; no field is cut, and nothing touches an edge.</span></li>
+    <li>Click Cancel
+      <span class="expect">nothing is installed: the plugins folder is still empty.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #356 · branch <code>ticket/T0170</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0170-community-install-review-fields-in-full.md</code> · issue #344.
+</footer>
+</div>
+</body>
+</html>
