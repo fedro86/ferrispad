@@ -6,7 +6,7 @@ version = 4
 name = "FerrisPad"
 version = "0.9.11"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "dirs",
  "ed25519-dalek",
  "flate2",
