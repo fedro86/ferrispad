@@ -7,7 +7,7 @@ severity: ~
 area: process
 release: 0.9.11
 depends-on: []
-issue: ~
+issue: 369
 ---
 
 ## Goal
@@ -79,9 +79,8 @@ changelog entry, the version, and the start page's changelog card.
 
 ## What was done (2026-12-10)
 
-Local only, on `ticket/T0166` in `ferrispad-wt/T0166`. The branch has no
-upstream and is not pushed. No issue or PR yet: the orchestrator decides
-when it goes out. `issue:` stays `~` until then.
+First local only, on `ticket/T0166` in `ferrispad-wt/T0166`, until the
+orchestrator let it go out on 2026-12-11 (see *Going out* below).
 
 - `CHANGELOG.md` `## [0.9.11] - 2026-12-10` (8609d3c), above
   `## [0.9.11-rc.2]`. The rc sections below are unchanged.
@@ -129,6 +128,35 @@ when it goes out. `issue:` stays `~` until then.
 - `scripts/gates.sh` is green on 9f849ab's tree with `Cargo.lock`. The
   pre-commit hook ran the gates on 8609d3c and 60640c1. The script's own
   commit skips the hook, and 60640c1 is its tree plus `Cargo.lock`.
+
+## Going out (2026-12-11)
+
+- **The orchestrator's sections** (a356681, 1488219), outside this
+  ticket's own scope as it says above:
+  - `### Security`, with the eleven plugin and AI-agent fixes that
+    landed since rc.2 (T0167–T0176, T0178);
+  - `SECURITY.md`'s Changelog table, with 0.9.10's and 0.9.11's rows;
+  - the Added, Changed and Fixed items for T0177 and T0179–T0181, and the
+    summary paragraph extended for them;
+  - the section's date, `2026-12-11`.
+- **Master merged** (8fc5be5), with everything that ships in 0.9.11
+  (through #367). No conflict. `git diff origin/master HEAD` lists only
+  this ticket's files: the CHANGELOG, the version files, `SECURITY.md`,
+  the start page card, the ticket and its page.
+- **The version, checked again after the merge:**
+  - `Cargo.toml`, `Cargo.lock`'s FerrisPad package and
+    `scripts/build-releases.sh` all say `0.9.11`;
+  - `README.md` has no versioned link for `bump-version.sh` to change;
+  - the Flatpak manifest and metainfo still name 0.9.10's release. They
+    need the published binaries' checksums, so they change with FlatPark
+    after the tag (out of scope).
+- **Third-party notices** (c22b845): `THIRD-PARTY-NOTICES.md`, which ships
+  inside the binary and in the archives, still said "Used by: FerrisPad
+  0.9.11-rc.1". `scripts/gen-notices.sh` regenerated it, and that line is
+  its only change, so the crate list is current with `Cargo.lock`.
+- **Every user-visible ticket since rc.2 is in the section:**
+  T0157–T0162, T0164, T0167–T0181. T0163 (a skill) is left out.
+- Issue #369 opened, and the branch is pushed with its draft PR.
 
 ## Affected files
 
