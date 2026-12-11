@@ -1,7 +1,7 @@
 ---
 id: T0182
 title: The FlatPark files name 0.9.11, and the FlatPark page lists the Markdown preview
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-11
 severity: minor
 area: process
@@ -167,6 +167,10 @@ editor themes. Upstream's mirror is
 - `packaging/flatpark/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.yml`
 - `packaging/flatpark/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.metainfo.xml`
 - `docs/tickets/3-done/T0159-msix-package-for-microsoft-store.md`
+
+## User verification
+
+2026-12-11: the user verified PR #372 ("ok 372") from its page, and gave the OK to open the prepared FlatPark registry PR (%F, the Markdown line, the themes line).
 
 ## Notes
 
