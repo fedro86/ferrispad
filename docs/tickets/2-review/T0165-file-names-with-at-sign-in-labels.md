@@ -133,6 +133,13 @@ garbled or shows symbols. After: the name appears exactly as written.
   before, and the whole path with `Ln 1, Col 1` after. The Large File
   Warning is the same before and after. Loading File is too short-lived
   to shoot; the test covers it.
+- **The fit measures the line as drawn** (review, f5): `at_sign_fit_failures`
+  builds both dialogs for the longest name of `@` whose line fits when each
+  `@` counts once (28 `@` for File Too Large, 20 for Loading File with the
+  host fonts), and checks it is shown whole, with no "…". Against a
+  `fit_name` that measures the escaped line it failed: "file too large: the
+  28-'@' name fits as drawn but is shortened" and the same for Loading
+  (`red-M4-fit.log`); green on the fix (`green-fit.log`).
 - **Width:** the same test runs the layout check (`layout_failures`, label
   2 pt larger) on both dialogs for `AT_NAME` and for the 255-character
   name that is half `@`: it fits. T0164's long-name dialogs are unchanged

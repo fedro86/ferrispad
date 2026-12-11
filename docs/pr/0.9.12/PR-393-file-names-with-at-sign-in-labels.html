@@ -97,7 +97,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0165</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +406 / −17</span>
+    <span class="chip"><strong>7</strong> files · +469 / −17</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/393">PR #393 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/392">issue #392</a></span>
@@ -111,8 +111,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">44f1e10</code></td>
       <td>The fix. <code>large_file.rs</code> and <code>status_bar.rs</code> escape <code>@</code>; the red tests in <code>tests/ui_dialogs.rs</code> and <code>status_bar.rs</code>; a <code>labels</code> walker in <code>tests/support/ui_layout.rs</code>; the scenario; the ticket in <code>2-review/</code>.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">9df3729</code></td>
       <td>Docs only. This page and the CHANGELOG line.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix (f5). A test pins the width fit: <code>at_sign_fit_failures</code> in <code>tests/ui_dialogs.rs</code>. <code>compose_label</code>'s doc comment moves back above it in <code>status_bar.rs</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -173,7 +175,7 @@ test new_dialog_windows_build ... FAILED
 test ui::status_bar::tests::path_with_at_sign_shows_as_written ... FAILED</pre>
   The 255-character name <code>@a@a…</code> failed the same way. The Large File Warning passed already.</div>
   <div class="why"><strong>Why the test is stricter than FLTK.</strong> FLTK reads a lone <code>@</code> at the start of a label, or the last lone one, as a symbol. The test passes a label only when every <code>@</code> is doubled, the one form that always shows as written. The name <code>@a @-&gt; b@@c @d.log</code> has a leading <code>@</code>, an arrow code <code>@-&gt;</code>, a doubled <code>@@</code> and a last lone <code>@</code>.</div>
-  <div class="followup"><strong class="tag">Implementer's decision.</strong> The orchestrator's brief said that T0164's <code>fit_name</code> must measure the escaped text. It measures the plain line instead. <code>label_width</code> measures without symbols, so the plain line is exactly the width FLTK draws for the escaped label (<code>@@</code> draws one <code>@</code>). A first version measured the escaped text: it counted every <code>@</code> twice and shortened <code>Loading "@menu notes …"</code> for no reason, and the pre-commit gates caught it. The layout check still runs on both dialogs for <code>@a @-&gt; b@@c @d.log</code> and for a 255-character name that is half <code>@</code>.</div>
+  <div class="followup"><strong class="tag">Implementer's decision.</strong> The orchestrator's brief said that T0164's <code>fit_name</code> must measure the escaped text. It measures the plain line instead. <code>label_width</code> measures without symbols, so the plain line is exactly the width FLTK draws for the escaped label (<code>@@</code> draws one <code>@</code>). A first version measured the escaped text: it counted every <code>@</code> twice and shortened <code>Loading "@menu notes …"</code> for no reason, and the pre-commit gates caught it. The layout check still runs on both dialogs for <code>@a @-&gt; b@@c @d.log</code> and for a 255-character name that is half <code>@</code>. After a shorter test name no longer told the two apart, f5's review asked for a test that does: <code>at_sign_fit_failures</code> builds both dialogs for the longest name of <code>@</code> that fits when each <code>@</code> counts once, and checks it is shown whole. Against the escaped measure it fails: <code>file too large: the 28-'@' name fits as drawn but is shortened</code>, and the same for Loading.</div>
 
   <h3>How to test T0165</h3>
   <ol class="steps">
@@ -225,7 +227,7 @@ test ui::status_bar::tests::path_with_at_sign_shows_as_written ... FAILED</pre>
 </section>
 
 <footer>
-  Presentation of PR #393 · branch <code>ticket/T0165</code> · commits <code>44f1e10</code> → this page ·
+  Presentation of PR #393 · branch <code>ticket/T0165</code> · commits <code>44f1e10</code> → the review fix ·
   ticket <code>docs/tickets/2-review/T0165-file-names-with-at-sign-in-labels.md</code> · issue #392.
 </footer>
 </div>

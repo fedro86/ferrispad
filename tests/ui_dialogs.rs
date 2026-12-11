@@ -316,6 +316,62 @@ fn at_sign_name_failures(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<String> {
             ));
         }
     }
+    failures.extend(at_sign_fit_failures(theme));
+    failures
+}
+
+/// The name fit measures the line as drawn, where "@@" is one '@', not the
+/// escaped label: a name of '@' that fits only when each '@' counts once is
+/// shown whole, with no "…" (T0165). The widths are the dialogs' own: the
+/// File Too Large message column (420 px) and the Loading line (380 px),
+/// both at 14 pt.
+fn at_sign_fit_failures(theme: &DialogTheme) -> Vec<String> {
+    use ferris_pad::ui::dialogs::large_file::{build_file_too_large_dialog, build_loading_dialog};
+    // Measured as the dialogs measure a label: 2 pt of slack, 4 px a side.
+    let width_at = |text: &str| {
+        fltk::draw::set_font(fltk::enums::Font::Helvetica, 14 + 2);
+        fltk::draw::measure(text, false).0 + 8
+    };
+    let size = 200 * 1024 * 1024;
+    let quoted = |name: &str| format!("\"{name}\"");
+    let loading = |name: &str| format!("Loading \"{name}\"...");
+    let too_large = |name: &str| build_file_too_large_dialog(theme, name, size, 150).dialog;
+    let loading_dialog = |name: &str| build_loading_dialog(theme, name, size).dialog;
+    type Case<'a> = (
+        &'a str,
+        i32,
+        &'a dyn Fn(&str) -> String,
+        &'a dyn Fn(&str) -> Window,
+    );
+    let cases: [Case; 2] = [
+        ("file too large", 420, &quoted, &too_large),
+        ("loading", 380, &loading, &loading_dialog),
+    ];
+    let mut failures = Vec::new();
+    for (name, width, line, build) in cases {
+        // The longest name of '@' whose line, as drawn, fits the width.
+        let mut at_name = String::from("@");
+        while width_at(&line(&format!("{at_name}@"))) <= width {
+            at_name.push('@');
+        }
+        if width_at(&line(&at_name.replace('@', "@@"))) <= width {
+            failures.push(format!(
+                "{name}: {at_name:?} fits even with each '@' counted twice; use a longer name"
+            ));
+            continue;
+        }
+        let labels = labels(&build(&at_name));
+        let whole = labels.iter().any(|(_, label)| {
+            drawn_label_text(label).is_some_and(|text| text.contains(&line(&at_name)))
+        });
+        if !whole {
+            failures.push(format!(
+                "{name}: the {}-'@' name fits as drawn but is shortened; labels: {:?}",
+                at_name.len(),
+                labels.iter().map(|(_, l)| l).collect::<Vec<_>>()
+            ));
+        }
+    }
     failures
 }
 

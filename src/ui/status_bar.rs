@@ -227,9 +227,6 @@ fn columns(text: &str) -> usize {
     text.chars().map(char_columns).sum()
 }
 
-/// The status bar's label for a bar `total` columns wide: the path on the
-/// left, "Ln X, Col Y" (`pos`) on the right, spaces between. Measured in
-/// columns ([`columns`]), so a CJK path cannot push `pos` off the bar.
 /// The status bar frame's label for `path` and `pos` in `total` columns.
 /// Composed as plain text, so the columns counted are the columns drawn,
 /// then '@' doubled: the path is the user's own text, and FLTK reads a lone
@@ -239,6 +236,9 @@ fn frame_label(path: &str, pos: &str, total: usize) -> String {
     crate::ui::dialogs::escape_symbols(&compose_label(path, pos, total))
 }
 
+/// The status bar's label for a bar `total` columns wide: the path on the
+/// left, "Ln X, Col Y" (`pos`) on the right, spaces between. Measured in
+/// columns ([`columns`]), so a CJK path cannot push `pos` off the bar.
 fn compose_label(path: &str, pos: &str, total: usize) -> String {
     let pos_len = columns(pos);
     let margin = 6; // 2 chars left + 4 chars right padding
