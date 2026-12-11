@@ -104,6 +104,9 @@ contrast script are kept outside the repository, in
 
 ## In scope
 
+Superseded: closed as not a defect, see *Outcome*. Only the first bullet
+was done; the list below is the original plan, kept for the history.
+
 - Find where the colour is lost: syntect's scopes for these keywords in
   the bundled Rust syntax, the theme's matching rules,
   `services/syntax/style_map.rs` (the style table and its limits), or the
@@ -124,24 +127,17 @@ contrast script are kept outside the repository, in
 
 ## How to test
 
-### Regression test
+No code changed, so there is no regression test. The check is the manual
+one below; the four probes in *Outcome* are the full evidence.
 
-```bash
-nix develop -c cargo test base16_rust_keywords_are_coloured
-```
-
-- Before the fix: it fails, and the keywords come out in the plain
-  foreground colour.
-- After the fix: it passes, and the full suite stays green.
-
-### Manual repro
-
-1. `nix develop -c cargo run -- <T0184's editor.rs fixture>` (or any Rust
-   file with `use`, `pub struct`, `let`).
-2. File → Settings, choose Base16 Ocean Dark, Save.
-3. Expect `use`, `pub`, `struct` and `let` in purple (#b48ead). Before the
-   fix they are in the plain grey text colour.
-4. Shoot before|after with the new-pr skill's compare.sh, light and dark.
+1. `export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)`, then
+   `nix develop -c cargo run -- docs/pr/scenarios/fixtures/editor.rs`.
+2. File → Settings: set *Theme* to Dark and *Syntax Theme (Dark)* to
+   Base16 Ocean Dark (its default), then Save.
+3. Expect `use`, `pub`, `struct`, `impl`, `fn` and `let` in a muted
+   lavender (#b48ead), and plain identifiers such as `Editor` in light grey
+   (#c0c5ce). The two are close: that closeness is what was reported. A
+   screenshot's glyph pixels measure these exact values (probe 3).
 
 ## Acceptance criteria
 
