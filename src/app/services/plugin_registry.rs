@@ -137,6 +137,22 @@ pub struct PluginSource {
     pub installed_version: String,
     /// ISO-8601 date when the plugin was installed
     pub installed_date: String,
+    /// The proof behind an Official tier (T0174): the signed registry path, the
+    /// checksums of `init.lua` and `plugin.toml`, and the release signature,
+    /// recorded by a verified official install. Without it, or when it no
+    /// longer matches the files on disk, the plugin is not shown as
+    /// verified. Empty (and absent from the file) otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<OfficialProof>,
+}
+
+/// See [`PluginSource::proof`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfficialProof {
+    pub path: String,
+    pub init_lua: String,
+    pub plugin_toml: String,
+    pub signature: String,
 }
 
 /// The community plugin registry
@@ -205,9 +221,133 @@ pub fn write_plugin_source(plugin_name: &str, source: &PluginSource) -> Result<(
 ///
 /// Falls back to `Manual` if the file is missing or unreadable.
 pub fn determine_plugin_tier(plugin_name: &str) -> PluginTier {
-    read_plugin_source(plugin_name)
-        .map(|s| s.tier)
-        .unwrap_or(PluginTier::Manual)
+    tier_of_plugin_dir(&get_plugin_dir().join(plugin_name))
+}
+
+/// The trust tier shown for the plugin installed in `plugin_dir`. Official
+/// only when `.source` carries the proof of a verified install and that
+/// proof still verifies against the files on disk (T0174): `.source` is a plain
+/// file anyone with write access to the directory can write.
+fn tier_of_plugin_dir(plugin_dir: &std::path::Path) -> PluginTier {
+    tier_with_proof(plugin_dir, |source, proof, init_lua, plugin_toml| {
+        matches!(
+            verify_plugin(
+                &proof.path,
+                &source.installed_version,
+                init_lua,
+                plugin_toml,
+                Some(&proof.init_lua),
+                Some(&proof.plugin_toml),
+                Some(&proof.signature),
+            ),
+            Ok(VerificationStatus::Verified)
+        )
+    })
+}
+
+/// The migration for Official installs from before 0.9.11, which have no
+/// proof (T0174, the user's decision): run with the signed registry the Plugin
+/// Manager has already fetched, no extra network.
+pub fn migrate_official_proofs(registry: &[AvailablePluginInfo]) {
+    for entry in registry {
+        let Ok((_, plugin_dir)) = sanitize_install_dir(&entry.path) else {
+            continue;
+        };
+        migrate_proof_with(&plugin_dir, entry, |entry, init_lua, plugin_toml| {
+            let (Some(checksums), Some(signature)) = (&entry.checksums, &entry.signature) else {
+                return false;
+            };
+            matches!(
+                verify_plugin(
+                    &entry.path,
+                    &entry.version,
+                    init_lua,
+                    plugin_toml,
+                    Some(&checksums.init_lua),
+                    Some(&checksums.plugin_toml),
+                    Some(signature),
+                ),
+                Ok(VerificationStatus::Verified)
+            )
+        });
+    }
+}
+
+/// Give the Official install in `plugin_dir` the proof of registry `entry`
+/// when its files verify against it (`verified`; tests have no signing
+/// key). Only an Official `.source` with no proof and the entry's version
+/// is touched. Returns whether the proof was written.
+fn migrate_proof_with(
+    plugin_dir: &std::path::Path,
+    entry: &AvailablePluginInfo,
+    verified: impl Fn(&AvailablePluginInfo, &[u8], &[u8]) -> bool,
+) -> bool {
+    let Some(mut source) = std::fs::read_to_string(plugin_dir.join(".source"))
+        .ok()
+        .and_then(|content| toml::from_str::<PluginSource>(&content).ok())
+    else {
+        return false;
+    };
+    if source.tier != PluginTier::Official
+        || source.proof.is_some()
+        || source.installed_version != entry.version
+    {
+        return false;
+    }
+    let (Some(checksums), Some(signature)) = (&entry.checksums, &entry.signature) else {
+        return false;
+    };
+    let (Ok(init_lua), Ok(plugin_toml)) = (
+        std::fs::read(plugin_dir.join("init.lua")),
+        std::fs::read(plugin_dir.join("plugin.toml")),
+    ) else {
+        return false;
+    };
+    if !verified(entry, &init_lua, &plugin_toml) {
+        return false;
+    }
+    source.proof = Some(OfficialProof {
+        path: entry.path.clone(),
+        init_lua: checksums.init_lua.clone(),
+        plugin_toml: checksums.plugin_toml.clone(),
+        signature: signature.clone(),
+    });
+    let Ok(content) = toml::to_string(&source) else {
+        return false;
+    };
+    std::fs::write(plugin_dir.join(".source"), content).is_ok()
+}
+
+/// [`tier_of_plugin_dir`] with the proof check passed in (tests have no
+/// signing key). Fails closed: an Official claim that cannot be proven is
+/// shown as Manual.
+fn tier_with_proof(
+    plugin_dir: &std::path::Path,
+    verified: impl Fn(&PluginSource, &OfficialProof, &[u8], &[u8]) -> bool,
+) -> PluginTier {
+    let Some(source) = std::fs::read_to_string(plugin_dir.join(".source"))
+        .ok()
+        .and_then(|content| toml::from_str::<PluginSource>(&content).ok())
+    else {
+        return PluginTier::Manual;
+    };
+    if source.tier != PluginTier::Official {
+        return source.tier;
+    }
+    let proven = source.proof.as_ref().is_some_and(|proof| {
+        match (
+            std::fs::read(plugin_dir.join("init.lua")),
+            std::fs::read(plugin_dir.join("plugin.toml")),
+        ) {
+            (Ok(init_lua), Ok(plugin_toml)) => verified(&source, proof, &init_lua, &plugin_toml),
+            _ => false,
+        }
+    });
+    if proven {
+        PluginTier::Official
+    } else {
+        PluginTier::Manual
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -677,12 +817,27 @@ pub fn install_plugin(plugin_info: &AvailablePluginInfo) -> Result<VerificationS
         let _ = std::fs::write(&readme_path, &readme);
     }
 
-    // Write .source provenance file
+    // Write .source provenance file, with the proof of a verified install
+    // (T0174): the badge re-checks it against the files on disk.
+    let proof = match (
+        &verification_status,
+        &plugin_info.checksums,
+        &plugin_info.signature,
+    ) {
+        (VerificationStatus::Verified, Some(checksums), Some(signature)) => Some(OfficialProof {
+            path: plugin_info.path.clone(),
+            init_lua: checksums.init_lua.clone(),
+            plugin_toml: checksums.plugin_toml.clone(),
+            signature: signature.clone(),
+        }),
+        _ => None,
+    };
     let source = PluginSource {
         tier: PluginTier::Official,
         repo: "https://github.com/fedro86/ferrispad-plugins".to_string(),
         installed_version: plugin_info.version.clone(),
         installed_date: today_date_string(),
+        proof,
     };
     let _ = write_plugin_source(&dir_name, &source);
 
@@ -754,6 +909,7 @@ pub fn install_community_plugin(
         repo: repo_url.to_string(),
         installed_version: version.clone(),
         installed_date: today_date_string(),
+        proof: None,
     };
     write_plugin_source(&safe_name, &source)?;
 
@@ -1059,6 +1215,151 @@ mod tests {
         assert!(parse_github_url("https://github.com/fedro86/ferrispad-plugins.git").is_ok());
     }
 
+    /// T0174: `.source` is a plain file in the plugin's directory.
+    /// One written by hand (or by anything that can write there) must not
+    /// earn the "✓ Verified" badge: Official needs proof that the files on
+    /// disk are the signed official ones.
+    #[test]
+    fn a_hand_written_source_file_is_not_official() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("python-lint");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(
+            plugin_dir.join("init.lua"),
+            "-- not the official code\nreturn {}",
+        )
+        .unwrap();
+        std::fs::write(plugin_dir.join("plugin.toml"), "name = \"python-lint\"\n").unwrap();
+        std::fs::write(
+            plugin_dir.join(".source"),
+            "tier = \"official\"\nrepo = \"https://github.com/fedro86/ferrispad-plugins\"\ninstalled_version = \"9.9.9\"\ninstalled_date = \"2026-11-28\"\n",
+        )
+        .unwrap();
+        assert_ne!(
+            tier_of_plugin_dir(&plugin_dir),
+            PluginTier::Official,
+            "a hand-written .source made the plugin Official (\u{2713} Verified)"
+        );
+    }
+
+    /// The proof is checked against the files on disk: the right files pass,
+    /// a modified file fails. A fake verifier stands in for the signature
+    /// (tests have no signing key); it checks the checksums.
+    #[test]
+    fn official_needs_a_proof_that_still_matches() {
+        use crate::app::services::plugin_verify::compute_checksum;
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("python-lint");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let init = "return {}";
+        let toml_text = "name = \"python-lint\"\n";
+        std::fs::write(plugin_dir.join("init.lua"), init).unwrap();
+        std::fs::write(plugin_dir.join("plugin.toml"), toml_text).unwrap();
+        let source = PluginSource {
+            tier: PluginTier::Official,
+            repo: String::new(),
+            installed_version: "1.0.0".into(),
+            installed_date: "2026-11-28".into(),
+            proof: Some(OfficialProof {
+                path: "python-lint/".into(),
+                init_lua: compute_checksum(init.as_bytes()),
+                plugin_toml: compute_checksum(toml_text.as_bytes()),
+                signature: "sig".into(),
+            }),
+        };
+        std::fs::write(
+            plugin_dir.join(".source"),
+            toml::to_string(&source).unwrap(),
+        )
+        .unwrap();
+        let checksums_match = |_: &PluginSource, p: &OfficialProof, i: &[u8], t: &[u8]| {
+            compute_checksum(i) == p.init_lua && compute_checksum(t) == p.plugin_toml
+        };
+        assert_eq!(
+            tier_with_proof(&plugin_dir, checksums_match),
+            PluginTier::Official
+        );
+        std::fs::write(plugin_dir.join("init.lua"), "-- modified\nreturn {}").unwrap();
+        assert_eq!(
+            tier_with_proof(&plugin_dir, checksums_match),
+            PluginTier::Manual
+        );
+    }
+
+    /// The user's migration (T0174): an Official install from before 0.9.11
+    /// (no proof) gets the proof of its registry entry when its files verify
+    /// against it, and stays unproven when they don't or the version differs.
+    #[test]
+    fn migration_proves_genuine_old_official_installs() {
+        use crate::app::services::plugin_verify::compute_checksum;
+        let checksums_match = |e: &AvailablePluginInfo, i: &[u8], t: &[u8]| {
+            e.checksums.as_ref().is_some_and(|c| {
+                compute_checksum(i) == c.init_lua && compute_checksum(t) == c.plugin_toml
+            })
+        };
+        let proof_check = |_: &PluginSource, p: &OfficialProof, i: &[u8], t: &[u8]| {
+            compute_checksum(i) == p.init_lua && compute_checksum(t) == p.plugin_toml
+        };
+        let init = "return {}";
+        let toml_text = "name = \"python-lint\"\n";
+        let entry = |version: &str| AvailablePluginInfo {
+            name: "python-lint".into(),
+            version: version.into(),
+            description: String::new(),
+            path: "python-lint/".into(),
+            author: String::new(),
+            _license: String::new(),
+            tags: Vec::new(),
+            _min_ferrispad_version: String::new(),
+            checksums: Some(PluginChecksums {
+                init_lua: compute_checksum(init.as_bytes()),
+                plugin_toml: compute_checksum(toml_text.as_bytes()),
+            }),
+            signature: Some("sig".into()),
+            readme_url: None,
+        };
+        let old_install = |init_lua: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let plugin_dir = dir.path().join("python-lint");
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("init.lua"), init_lua).unwrap();
+            std::fs::write(plugin_dir.join("plugin.toml"), toml_text).unwrap();
+            std::fs::write(
+                plugin_dir.join(".source"),
+                "tier = \"official\"\nrepo = \"r\"\ninstalled_version = \"1.0.0\"\ninstalled_date = \"2026-01-01\"\n",
+            )
+            .unwrap();
+            (dir, plugin_dir)
+        };
+
+        let (_keep, genuine) = old_install(init);
+        assert!(migrate_proof_with(
+            &genuine,
+            &entry("1.0.0"),
+            checksums_match
+        ));
+        assert_eq!(tier_with_proof(&genuine, proof_check), PluginTier::Official);
+
+        let (_keep, modified) = old_install("-- modified\nreturn {}");
+        assert!(!migrate_proof_with(
+            &modified,
+            &entry("1.0.0"),
+            checksums_match
+        ));
+        assert_eq!(tier_with_proof(&modified, proof_check), PluginTier::Manual);
+
+        let (_keep, other_version) = old_install(init);
+        assert!(!migrate_proof_with(
+            &other_version,
+            &entry("2.0.0"),
+            checksums_match
+        ));
+        assert_eq!(
+            tier_with_proof(&other_version, proof_check),
+            PluginTier::Manual
+        );
+    }
+
     #[test]
     fn test_parse_github_url_basic() {
         let (owner, repo) = parse_github_url("https://github.com/someuser/somerepo").unwrap();
@@ -1093,6 +1394,7 @@ mod tests {
             repo: "https://github.com/test/repo".to_string(),
             installed_version: "1.0.0".to_string(),
             installed_date: "2026-03-17".to_string(),
+            proof: None,
         };
         let toml_str = toml::to_string(&source).unwrap();
         let parsed: PluginSource = toml::from_str(&toml_str).unwrap();
@@ -1128,6 +1430,7 @@ mod tests {
             repo: String::new(),
             installed_version: "1.0.0".to_string(),
             installed_date: "2026-01-01".to_string(),
+            proof: None,
         };
         let toml_str = toml::to_string(&source).unwrap();
         assert!(
