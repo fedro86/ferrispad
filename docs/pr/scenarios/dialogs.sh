@@ -6,7 +6,7 @@
 # fetches) go into the run's throwaway config at source time. Helpers:
 # _dialog-helpers.sh.
 
-SETTINGS_EXTRA='"plugins_enabled": true, "session_restore": "Off", "plugin_approvals": {"dialogs-demo": {"approved_commands": ["ruff"]}}'
+SETTINGS_EXTRA='"plugins_enabled": true, "session_restore": "Off", "plugin_approvals": {"dir:dialogs-demo": {"approved_commands": ["ruff"]}}'
 OPEN_FILES=(hello.rs)
 
 scenario_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

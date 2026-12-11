@@ -5,18 +5,18 @@
 
 use crate::ui::color::fltk_rgb;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use fltk::{
     app::Sender,
     button::Button,
-    enums::{Align, Color, ColorDepth, Event, Font, FrameType, Key, Shortcut},
+    enums::{Align, Color, ColorDepth, Event, Font, FrameType, Key},
     frame::Frame,
     group::Flex,
     image::RgbImage,
     input::Input,
-    menu::{MenuButton, MenuFlag},
+    menu::MenuButton,
     prelude::*,
     tree::{Tree, TreeItem, TreeReason},
 };
@@ -109,11 +109,44 @@ pub struct TreePanel {
     /// Maintained via TreeReason::Opened/Closed callbacks. Used to preserve
     /// expansion state across tree rebuilds (refresh, move, rename, etc.).
     expanded_paths: Rc<RefCell<HashSet<String>>>,
+    /// The plugin node each tree item stands for (T0175). Actions get the
+    /// node's own labels from here, never a path parsed back from the drawn
+    /// labels.
+    node_refs: NodeRefs,
     /// The tree's open and close icons, in the theme's colors (T0126).
     /// `Fl_Tree` keeps only pointers to them, and a fltk-rs image deletes
     /// its `Fl_Image` with its last handle, so the panel holds them for as
     /// long as the tree draws them.
     expander_icons: Option<(RgbImage, RgbImage)>,
+}
+
+/// What a tree item stands for (T0175): the plugin node's path (its labels
+/// below the project root, which is `[]`), its own label, and whether it is
+/// a folder.
+#[derive(Clone)]
+struct NodeRef {
+    path: Vec<String>,
+    name: String,
+    is_folder: bool,
+}
+
+/// [`NodeRef`]s by tree item address. An item is only looked up while the
+/// tree holds it: the map is emptied with the tree (`reset_tree`).
+type NodeRefs = Rc<RefCell<HashMap<usize, NodeRef>>>;
+
+fn item_key(item: &TreeItem) -> usize {
+    item.as_ptr() as usize
+}
+
+/// What the right-click context menu needs, captured when the callbacks are
+/// set up for a request.
+struct ContextMenuCtx {
+    session_id: u32,
+    sender: Sender<Message>,
+    context_path: Option<String>,
+    context_menu: Vec<ContextMenuItem>,
+    ctx_menu_ptr: fltk::app::WidgetPtr,
+    node_refs: NodeRefs,
 }
 
 impl TreePanel {
@@ -249,6 +282,7 @@ impl TreePanel {
             drag_source_path: Rc::new(RefCell::new(None)),
             dragging: Rc::new(Cell::new(false)),
             expanded_paths: Rc::new(RefCell::new(HashSet::new())),
+            node_refs: Rc::new(RefCell::new(HashMap::new())),
             expander_icons: None,
         };
         // Every color from a theme, until the app's own reaches the panel.
@@ -299,17 +333,20 @@ impl TreePanel {
 
         // Update header title
         if !request.title.is_empty() {
-            self.header.set_label(&format!("  {}", request.title));
+            self.header.set_label(&format!(
+                "  {}",
+                super::dialogs::plugin_text_label(&request.title)
+            ));
         } else {
             self.header.set_label("  Tree View");
         }
 
         // Clear existing tree and color tracking
-        self.tree.clear();
+        self.reset_tree();
 
         // Populate tree from root node
         if let Some(ref root) = request.root {
-            self.add_tree_node(None, root, request.expand_depth, 0);
+            self.add_tree_node(None, &[], root, request.expand_depth, 0);
         }
 
         // Set up callbacks
@@ -325,7 +362,7 @@ impl TreePanel {
     /// Keeps the panel visible (no hide/show flash) while new content is being prepared.
     pub fn show_loading(&mut self) {
         self.header.set_label("  Loading...");
-        self.tree.clear();
+        self.reset_tree();
         self.container.redraw();
     }
 
@@ -335,127 +372,127 @@ impl TreePanel {
             .map(|(r, g, b)| fltk_rgb(r, g, b))
     }
 
-    /// Add a node to the tree recursively.
-    /// `parent_path` is the full FLTK tree path of the parent node (used for
-    /// `tree.add()` which interprets `/` as a hierarchy separator).
+    /// Empty the tree, keeping FLTK's hidden root item, so every node can be
+    /// inserted under its parent item with its literal label (T0175).
+    /// `Tree::clear` deletes the root too, and only the path-parsing
+    /// `Tree::add` recreates it. Deleting an item resets the tree's focus if
+    /// it was that item; `_lastselect` is only read in multi-select mode,
+    /// and this tree is single-select.
+    fn reset_tree(&mut self) {
+        if let Some(root) = self.tree.root() {
+            self.tree.clear_children(&root);
+        }
+        self.node_refs.borrow_mut().clear();
+    }
+
+    /// Insert `node`'s item, with its literal label, as the last child of
+    /// `parent` (`None`: the tree's root, for the project root node), and
+    /// record what it stands for. `parent_path` is the parent node's path.
+    /// `Tree::add` is never used for a node: it reads its argument as a path,
+    /// so `/` would split a label and a backslash would be dropped (T0175).
+    fn insert_node(
+        &mut self,
+        parent: Option<&TreeItem>,
+        parent_path: &[String],
+        node: &TreeNode,
+    ) -> Option<(TreeItem, Vec<String>)> {
+        let parent = match parent {
+            Some(item) => item.clone(),
+            None => self.tree.root()?,
+        };
+        let label = format!("{}{}", icon_prefix(node), node.label);
+        let mut item = self.tree.insert(&parent, &label, parent.children())?;
+        let custom_color = node
+            .label_color
+            .as_deref()
+            .and_then(|name| self.resolve_label_color(name));
+        item.set_label_fgcolor(custom_color.unwrap_or(self.item_fg));
+        // The project root node is `[]`; below it, each node adds its label.
+        let path = if parent.is_root() {
+            Vec::new()
+        } else {
+            let mut path = parent_path.to_vec();
+            path.push(node.label.clone());
+            path
+        };
+        self.node_refs.borrow_mut().insert(
+            item_key(&item),
+            NodeRef {
+                path: path.clone(),
+                name: node.label.clone(),
+                is_folder: icon_prefix(node) == FOLDER_ICON || node.has_children() || node.lazy,
+            },
+        );
+        Some((item, path))
+    }
+
+    /// Add a node to the tree recursively, under `parent` (see
+    /// [`Self::insert_node`]).
     fn add_tree_node(
         &mut self,
-        parent_path: Option<&str>,
+        parent: Option<&TreeItem>,
+        parent_path: &[String],
         node: &TreeNode,
         expand_depth: i32,
         current_depth: i32,
     ) {
-        let label = format!("{}{}", icon_prefix(node), node.label);
+        let Some((mut item, path)) = self.insert_node(parent, parent_path, node) else {
+            return;
+        };
+        let semantic_key = Self::node_path_key(&path);
 
-        // Build full FLTK tree path from root to this node
-        let item_path = if let Some(pp) = parent_path {
-            format!("{}/{}", pp, label)
+        // Decide expansion: if expanded_paths is populated (refresh),
+        // use it; otherwise fall back to expand_depth (first show).
+        let has_saved_state = !self.expanded_paths.borrow().is_empty();
+        let should_expand = if !node.has_children() {
+            false
+        } else if has_saved_state {
+            self.expanded_paths.borrow().contains(&semantic_key)
+        } else if expand_depth < 0 {
+            true // -1 means expand all
         } else {
-            label.clone()
+            current_depth < expand_depth
         };
 
-        if let Some(mut item) = self.tree.add(&item_path) {
-            // Set text color: use semantic label_color if set, else default item_fg
-            let custom_color = node
-                .label_color
-                .as_deref()
-                .and_then(|name| self.resolve_label_color(name));
-            let fg = custom_color.unwrap_or(self.item_fg);
-            item.set_label_fgcolor(fg);
+        if should_expand {
+            item.open();
+            self.expanded_paths.borrow_mut().insert(semantic_key);
+        } else {
+            item.close();
+        }
 
-            // Build semantic node path for this item (e.g., "src/ui/dialogs")
-            // by stripping icons from the FLTK path components and skipping root
-            let semantic_path: Vec<String> = item_path
-                .split('/')
-                .skip(1) // skip project root label
-                .map(Self::strip_icon)
-                .collect();
-            let semantic_key = semantic_path.join("/");
-
-            // Decide expansion: if expanded_paths is populated (refresh),
-            // use it; otherwise fall back to expand_depth (first show).
-            let has_saved_state = !self.expanded_paths.borrow().is_empty();
-            let should_expand = if !node.has_children() {
-                false
-            } else if has_saved_state {
-                self.expanded_paths.borrow().contains(&semantic_key)
-            } else if expand_depth < 0 {
-                true // -1 means expand all
-            } else {
-                current_depth < expand_depth
-            };
-
-            if should_expand {
-                item.open();
-                self.expanded_paths.borrow_mut().insert(semantic_key);
-            } else {
-                item.close();
+        // Add children recursively, or a placeholder for lazy nodes
+        if node.lazy && node.children.is_empty() {
+            // Lazy node: a placeholder child (not in `node_refs`) so FLTK
+            // shows the expand arrow.
+            self.tree.insert(&item, LAZY_PLACEHOLDER_LABEL, 0);
+        } else {
+            for child in &node.children {
+                self.add_tree_node(Some(&item), &path, child, expand_depth, current_depth + 1);
             }
+        }
 
-            // Add children recursively, or a placeholder for lazy nodes
-            if node.lazy && node.children.is_empty() {
-                // Lazy node: add a placeholder child so FLTK shows expand arrow
-                self.tree
-                    .add(&format!("{}/{}", item_path, LAZY_PLACEHOLDER_LABEL));
-            } else {
-                for child in &node.children {
-                    self.add_tree_node(Some(&item_path), child, expand_depth, current_depth + 1);
-                }
-            }
-
-            // Re-apply open state after children are added (FLTK may reset
-            // the state when children are added to a closed node via add())
-            if should_expand && node.has_children() {
-                item.open();
-            }
+        // Re-apply open state after children are added (FLTK may reset
+        // the state when children are added to a closed node)
+        if should_expand && node.has_children() {
+            item.open();
         }
     }
 
-    /// Build the node path from the currently selected tree item.
-    /// Returns the path segments (excluding the root label and FLTK ROOT).
-    fn selected_node_path(tree: &Tree) -> Option<Vec<String>> {
+    /// The node path of the currently selected tree item (see
+    /// [`Self::node_path_for_item`]).
+    fn selected_node_path(node_refs: &NodeRefs, tree: &Tree) -> Option<Vec<String>> {
         let item = tree.first_selected_item()?;
-        Self::node_path_for_item(&item)
+        Self::node_path_for_item(node_refs, &item)
     }
 
-    /// Build the node path from any tree item (not just selected).
-    /// Returns the path segments (excluding the root label and FLTK ROOT).
-    fn node_path_for_item(item: &TreeItem) -> Option<Vec<String>> {
-        let mut path = Vec::new();
-        let mut current = Some(item.clone());
-        while let Some(it) = current {
-            if let Some(label) = it.label() {
-                let clean_label = Self::strip_icon(&label);
-                if clean_label != "ROOT" {
-                    path.push(clean_label);
-                }
-            }
-            current = it.parent();
-        }
-        path.reverse();
-        // Skip the first element (project root node label).
-        // When clicking the root itself, this produces an empty vec,
-        // which means "root directory" to the plugin/clipboard logic.
-        if !path.is_empty() {
-            path.remove(0);
-        }
-        Some(path)
-    }
-
-    /// Strip icon emoji prefixes from a tree item label
-    fn strip_icon(label: &str) -> String {
-        ICON_PREFIXES
-            .iter()
-            .fold(label, |l, (_, prefix)| l.trim_start_matches(prefix))
-            .to_string()
-    }
-
-    /// Check if a tree item represents a folder/container (has folder icon or has children)
-    fn is_folder_item(item: &TreeItem) -> bool {
-        item.label()
-            .map(|l| l.starts_with(FOLDER_ICON.trim_end()))
-            .unwrap_or(false)
-            || item.children() > 0
+    /// The path of the plugin node `item` stands for (`[]` for the project
+    /// root), or `None` for an item that is no node (a lazy placeholder).
+    fn node_path_for_item(node_refs: &NodeRefs, item: &TreeItem) -> Option<Vec<String>> {
+        node_refs
+            .borrow()
+            .get(&item_key(item))
+            .map(|node| node.path.clone())
     }
 
     /// Set up tree callbacks
@@ -466,21 +503,26 @@ impl TreePanel {
 
         // Tree callback — activate on click + track expand/collapse
         let expanded_paths = self.expanded_paths.clone();
+        let node_refs = self.node_refs.clone();
         self.tree.set_callback(move |tree| {
             let reason = tree.callback_reason();
 
             // Track user-initiated expand/collapse for state preservation
             if reason == TreeReason::Opened || reason == TreeReason::Closed {
                 if let Some(item) = tree.callback_item()
-                    && let Some(node_path) = Self::node_path_for_item(&item)
+                    && let Some(node_path) = Self::node_path_for_item(&node_refs, &item)
                 {
                     let key = Self::node_path_key(&node_path);
                     if reason == TreeReason::Opened {
                         expanded_paths.borrow_mut().insert(key.clone());
                         // Check if this node has a lazy placeholder child
-                        if let Some(first_child) = item.next() {
-                            let child_label = first_child.label().unwrap_or_default();
-                            if child_label.contains(LAZY_PLACEHOLDER_LABEL) {
+                        // (the placeholder is the one child that is no node)
+                        if let Some(first_child) = item.next()
+                            && first_child.parent().as_ref() == Some(&item)
+                        {
+                            let placeholder =
+                                !node_refs.borrow().contains_key(&item_key(&first_child));
+                            if placeholder {
                                 sender.send(Message::TreeViewNodeExpanded {
                                     session_id,
                                     node_path,
@@ -500,7 +542,7 @@ impl TreePanel {
                 reason == TreeReason::Selected
             };
             if activate
-                && let Some(path) = Self::selected_node_path(tree)
+                && let Some(path) = Self::selected_node_path(&node_refs, tree)
                 && on_click_action.is_some()
             {
                 sender.send(Message::TreeViewNodeClicked {
@@ -513,12 +555,18 @@ impl TreePanel {
         // Drag-and-drop + Enter key + right-click context menu + color re-apply
         let sender2 = self.sender;
         let on_click_action2 = self.on_click_action.clone();
-        let context_path = self.context_path.clone();
-        let context_menu = self.context_menu.clone();
-        let ctx_menu_ptr = self.ctx_menu.as_widget_ptr();
+        let ctx = ContextMenuCtx {
+            session_id,
+            sender: self.sender,
+            context_path: self.context_path.clone(),
+            context_menu: self.context_menu.clone(),
+            ctx_menu_ptr: self.ctx_menu.as_widget_ptr(),
+            node_refs: self.node_refs.clone(),
+        };
         let drag_source = self.drag_source_path.clone();
         let dragging = self.dragging.clone();
         let theme_bg = self.theme_bg.clone();
+        let node_refs2 = self.node_refs.clone();
         self.tree.handle(move |tree, ev| {
             match ev {
                 // Left-click: record potential drag source BEFORE FLTK processes
@@ -526,7 +574,7 @@ impl TreePanel {
                     // Capture the item under the mouse as potential drag source
                     let item = tree.find_clicked(true);
                     if let Some(ref it) = item {
-                        *drag_source.borrow_mut() = Self::node_path_for_item(it);
+                        *drag_source.borrow_mut() = Self::node_path_for_item(&node_refs2, it);
                     } else {
                         *drag_source.borrow_mut() = None;
                     }
@@ -537,15 +585,7 @@ impl TreePanel {
 
                 // Right-click context menu
                 Event::Push if fltk::app::event_button() == 3 => {
-                    Self::show_context_menu(
-                        tree,
-                        session_id,
-                        sender2,
-                        &context_path,
-                        &context_menu,
-                        ctx_menu_ptr,
-                        theme_bg.get(),
-                    );
+                    Self::show_context_menu(tree, &ctx, theme_bg.get());
                     true
                 }
 
@@ -567,7 +607,11 @@ impl TreePanel {
                     {
                         // Find the item under the mouse at drop time
                         let target_node_path = match tree.find_clicked(true) {
-                            Some(ref item) => Self::node_path_for_item(item).unwrap_or_default(),
+                            Some(ref item) => match Self::node_path_for_item(&node_refs2, item) {
+                                Some(path) => path,
+                                // A placeholder is no node: nothing to drop on.
+                                None => return false,
+                            },
                             None => vec![], // Dropped on empty area → project root
                         };
 
@@ -594,7 +638,7 @@ impl TreePanel {
 
                 // Enter key — open selected file
                 Event::KeyDown if fltk::app::event_key() == Key::Enter => {
-                    if let Some(path) = Self::selected_node_path(tree)
+                    if let Some(path) = Self::selected_node_path(&node_refs2, tree)
                         && on_click_action2.is_some()
                     {
                         sender2.send(Message::TreeViewNodeClicked {
@@ -629,18 +673,35 @@ impl TreePanel {
         });
     }
 
+    /// Fill the context menu with one flat item per definition, its label
+    /// drawn literally (no submenu from a '/', no divider from a leading
+    /// '_', no shortcut from a '&'), and return the definitions in menu
+    /// order: the n-th item is the n-th returned (T0175). A definition FLTK
+    /// merges into an earlier item gets none ([`crate::ui::menu::add_literal_items`]).
+    fn fill_context_menu<'a>(
+        menu: &mut MenuButton,
+        items: &[&'a ContextMenuItem],
+    ) -> Vec<&'a ContextMenuItem> {
+        let labels: Vec<&str> = items.iter().map(|d| d.label.as_str()).collect();
+        crate::ui::menu::add_literal_items(menu, &labels)
+            .into_iter()
+            .map(|i| items[i])
+            .collect()
+    }
+
     /// Show the right-click context menu built from plugin-defined items.
     /// Uses a pre-created MenuButton (parented to the container) for reliable
     /// Wayland popup positioning via xdg_positioner.
-    fn show_context_menu(
-        tree: &mut Tree,
-        session_id: u32,
-        sender: Sender<Message>,
-        context_path: &Option<String>,
-        context_menu: &[ContextMenuItem],
-        ctx_menu_ptr: fltk::app::WidgetPtr,
-        theme_bg: (u8, u8, u8),
-    ) {
+    fn show_context_menu(tree: &mut Tree, ctx: &ContextMenuCtx, theme_bg: (u8, u8, u8)) {
+        let ContextMenuCtx {
+            session_id,
+            sender,
+            context_path,
+            context_menu,
+            ctx_menu_ptr,
+            node_refs,
+        } = ctx;
+        let (session_id, sender, ctx_menu_ptr) = (*session_id, *sender, *ctx_menu_ptr);
         // No menu items defined by plugin — do nothing
         if context_menu.is_empty() {
             return;
@@ -657,21 +718,18 @@ impl TreePanel {
             let _ = tree.select_only(item, false);
         }
 
-        // Extract info from clicked item
-        let (node_path, item_name, is_folder) = if let Some(ref item) = clicked_item {
-            let np = Self::node_path_for_item(item).unwrap_or_default();
-            let name = item
-                .label()
-                .map(|l| Self::strip_icon(&l))
-                .unwrap_or_default();
-            let folder = Self::is_folder_item(item);
-            (np, name, folder)
-        } else {
-            (vec![], String::new(), false)
+        // What the clicked item stands for: a node, or (placeholder, empty
+        // area) nothing.
+        let clicked_node = clicked_item
+            .as_ref()
+            .and_then(|item| node_refs.borrow().get(&item_key(item)).cloned());
+        let (node_path, item_name, is_folder) = match &clicked_node {
+            Some(node) => (node.path.clone(), node.name.clone(), node.is_folder),
+            None => (vec![], String::new(), false),
         };
 
         // Determine click target for filtering
-        let click_target = match &clicked_item {
+        let click_target = match &clicked_node {
             Some(_) if is_folder => ContextMenuTarget::Folder,
             Some(_) => ContextMenuTarget::File,
             None => ContextMenuTarget::Empty,
@@ -708,19 +766,16 @@ impl TreePanel {
         let mut menu = unsafe { MenuButton::from_widget_ptr(ctx_menu_ptr) };
         menu.clear();
         menu.resize(mx, my, 1, 1);
-        let sc = Shortcut::None;
-        let fl = MenuFlag::Normal;
-        for item_def in &visible_items {
-            menu.add(&item_def.label, sc, fl, |_| {});
-        }
+        let menu_items = Self::fill_context_menu(&mut menu, &visible_items);
 
-        // popup() returns the chosen MenuItem (if any)
+        // popup() returns the chosen MenuItem (if any); value() is its index.
         let chosen = menu.popup();
 
-        // Match selected item back to definition and dispatch
-        if let Some(chosen) = chosen {
-            let chosen_label = chosen.label().unwrap_or_default();
-            if let Some(item_def) = visible_items.iter().find(|d| d.label == chosen_label) {
+        // Match the chosen item back to its definition by position (two
+        // definitions may share a label) and dispatch.
+        if chosen.is_some() {
+            let index = usize::try_from(menu.value()).ok();
+            if let Some(item_def) = index.and_then(|i| menu_items.get(i)) {
                 if item_def.clipboard {
                     if let Some(ref fp) = full_path {
                         crate::app::infrastructure::platform::copy_to_clipboard(fp);
@@ -778,11 +833,29 @@ impl TreePanel {
     }
 
     /// Hide the tree panel
+    /// The node path each visible tree item hands to the plugin's actions
+    /// (click, context menu, expand), in tree order. For the main-thread
+    /// checks (T0175).
+    #[doc(hidden)]
+    pub fn item_node_paths(&self) -> Vec<Vec<String>> {
+        let mut paths = Vec::new();
+        let mut item = self.tree.first();
+        while let Some(it) = item {
+            if !it.is_root()
+                && let Some(path) = Self::node_path_for_item(&self.node_refs, &it)
+            {
+                paths.push(path);
+            }
+            item = it.next();
+        }
+        paths
+    }
+
     pub fn hide(&mut self) {
         self.container.hide();
         self.visible = false;
         self.session_id = None;
-        self.tree.clear();
+        self.reset_tree();
         self.on_click_action = None;
         self.double_click = true;
         self.context_path = None;
@@ -823,15 +896,15 @@ impl TreePanel {
             None => return,
         };
 
-        self.tree.clear();
+        self.reset_tree();
 
         if query.is_empty() {
             // Restore full tree
-            self.add_tree_node(None, &root, self.current_expand_depth, 0);
+            self.add_tree_node(None, &[], &root, self.current_expand_depth, 0);
         } else {
             let query_lower = query.to_lowercase();
             // Build filtered tree showing only matching nodes and their ancestors
-            self.add_filtered_tree_node(None, &root, &query_lower, 0);
+            self.add_filtered_tree_node(None, &[], &root, &query_lower, 0);
         }
 
         self.tree.redraw();
@@ -852,7 +925,8 @@ impl TreePanel {
     #[allow(clippy::only_used_in_recursion)]
     fn add_filtered_tree_node(
         &mut self,
-        parent_path: Option<&str>,
+        parent: Option<&TreeItem>,
+        parent_path: &[String],
         node: &TreeNode,
         query: &str,
         current_depth: i32,
@@ -870,29 +944,16 @@ impl TreePanel {
             return;
         }
 
-        let label = format!("{}{}", icon_prefix(node), node.label);
-        let item_path = if let Some(pp) = parent_path {
-            format!("{}/{}", pp, label)
-        } else {
-            label.clone()
+        let Some((mut item, path)) = self.insert_node(parent, parent_path, node) else {
+            return;
         };
+        // Expand nodes that have matching descendants
+        item.open();
 
-        if let Some(mut item) = self.tree.add(&item_path) {
-            // Set text color: use semantic label_color if set, else default item_fg
-            let custom_color = node
-                .label_color
-                .as_deref()
-                .and_then(|name| self.resolve_label_color(name));
-            let fg = custom_color.unwrap_or(self.item_fg);
-            item.set_label_fgcolor(fg);
-            // Expand nodes that have matching descendants
-            item.open();
-
-            // Recurse only into children that have matches
-            for (i, child) in node.children.iter().enumerate() {
-                if self_matches || children_match[i] {
-                    self.add_filtered_tree_node(Some(&item_path), child, query, current_depth + 1);
-                }
+        // Recurse only into children that have matches
+        for (i, child) in node.children.iter().enumerate() {
+            if self_matches || children_match[i] {
+                self.add_filtered_tree_node(Some(&item), &path, child, query, current_depth + 1);
             }
         }
     }
@@ -1014,8 +1075,8 @@ impl Themeable for TreePanel {
         // Re-build tree from stored nodes so label_color is re-resolved for the new theme.
         // Falls back to iterating items if no stored nodes (shouldn't happen).
         if let Some(ref root) = self.current_nodes.clone() {
-            self.tree.clear();
-            self.add_tree_node(None, root, self.current_expand_depth, 0);
+            self.reset_tree();
+            self.add_tree_node(None, &[], root, self.current_expand_depth, 0);
         } else {
             let fg = self.item_fg;
             let mut item = self.tree.first();
@@ -1063,7 +1124,7 @@ const FOLDER_ICON: &str = "\u{1F4C1} ";
 const FILE_ICON: &str = "\u{1F4C4} ";
 
 /// Icon hint (`TreeNode::icon`) → label prefix. The single source of truth for
-/// the icons both tree builders draw and for `TreePanel::strip_icon`.
+/// the icons both tree builders draw.
 const ICON_PREFIXES: [(&str, &str); 5] = [
     ("folder", FOLDER_ICON),
     ("file", FILE_ICON),
@@ -1127,6 +1188,189 @@ pub fn readable_git_label_rgb(
     let base = ThemeRgb::from_tuple(git_label_rgb(name, is_dark)?);
     let bg = ThemeRgb::from_tuple(tree_bg);
     Some(push_to_contrast(base, bg, GIT_LABEL_CONTRAST, bg.brightness() < 128).to_tuple())
+}
+
+/// FLTK widget checks that must run on the process main thread (T0089):
+/// called by `tests/fltk_main_thread.rs`; not part of the public API.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::domain::settings::SyntaxTheme;
+    use crate::app::plugins::widgets::{TreeNode, TreeViewRequest};
+    use crate::ui::color::wcag_contrast;
+
+    fn node(label: &str, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode {
+            label: label.to_string(),
+            children,
+            ..TreeNode::default()
+        }
+    }
+
+    /// T0175: a plugin's node label is one node, drawn and handed back exactly.
+    /// `Fl_Tree::add` reads a path, so "a/b" became two nodes and "c\\d" lost
+    /// its backslash; a node named "ROOT" was dropped from its children's
+    /// paths, and a label starting with an icon lost it. Each of these made a
+    /// tree action (click, context menu) target another node than the one
+    /// the user picked.
+    pub fn tree_node_labels_are_literal() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let win = fltk::window::Window::default().with_size(300, 400);
+        let mut panel = TreePanel::new(sender);
+        win.end();
+        let root = node(
+            "project",
+            vec![
+                node("a/b", vec![]),
+                node("c\\d", vec![]),
+                node("ROOT", vec![node("inner", vec![])]),
+                node("\u{1F4C4} x", vec![]),
+                node("e/../f", vec![node("g", vec![])]),
+            ],
+        );
+        panel.show_request(
+            1,
+            &TreeViewRequest {
+                root: Some(root),
+                expand_depth: -1,
+                ..TreeViewRequest::default()
+            },
+        );
+        let got = panel.item_node_paths();
+        let want: Vec<Vec<String>> = [
+            vec![],
+            vec!["a/b"],
+            vec!["c\\d"],
+            vec!["ROOT"],
+            vec!["ROOT", "inner"],
+            vec!["\u{1F4C4} x"],
+            vec!["e/../f"],
+            vec!["e/../f", "g"],
+        ]
+        .iter()
+        .map(|p| p.iter().map(|s| s.to_string()).collect())
+        .collect();
+        assert_eq!(
+            got, want,
+            "each plugin node must be one item with its own path"
+        );
+        panel.hide();
+        drop(win);
+    }
+
+    /// T0175: a plugin's context-menu labels are one item each, in order, drawn
+    /// as written: a '/' made a submenu, a '&' an underlined shortcut, so
+    /// the menu showed other entries than the plugin defined, and the chosen
+    /// one was matched back by its (changed) label.
+    pub fn tree_context_menu_items_are_literal() {
+        // FLTK sees "R&D" and "RD" as one item ('&' is ignored when it
+        // compares labels), and a tab is drawn as a space.
+        let labels = [
+            "Copy/Move",
+            "R&D",
+            "RD",
+            "_hidden",
+            "a\\b",
+            "Mail@home",
+            "a\tb",
+            "a b",
+            "Copy/Move",
+        ];
+        let defs: Vec<ContextMenuItem> = labels
+            .iter()
+            .map(|l| ContextMenuItem {
+                label: l.to_string(),
+                action: "a".to_string(),
+                target: ContextMenuTarget::All,
+                input_prompt: None,
+                confirm_prompt: None,
+                input_prefill_node_name: false,
+                clipboard: false,
+            })
+            .collect();
+        let refs: Vec<&ContextMenuItem> = defs.iter().collect();
+        let mut menu = MenuButton::default();
+        let shown = TreePanel::fill_context_menu(&mut menu, &refs);
+        // One item per label FLTK tells apart, in order (no submenus).
+        let items: Vec<String> = (0..menu.size())
+            .filter_map(|i| menu.at(i))
+            .filter_map(|item| item.label())
+            .collect();
+        let kept = ["Copy/Move", "R&D", "_hidden", "a\\b", "Mail@home", "a\tb"];
+        let drawn: Vec<String> = kept
+            .iter()
+            .map(|l| crate::ui::menu::escape_label_text(&l.replace('\t', " ")))
+            .collect();
+        assert_eq!(
+            items, drawn,
+            "one literal menu item per definition, in order"
+        );
+        // The n-th item is the n-th returned definition.
+        let shown: Vec<&str> = shown.iter().map(|d| d.label.as_str()).collect();
+        assert_eq!(shown, kept, "the n-th item is the n-th returned definition");
+    }
+
+    /// The colors of the open/close box's sign and fill as the tree draws
+    /// them. With an icon set, they are the icon's own pixels (the sign
+    /// crosses the center, the fill is inside the outline). Without one,
+    /// FLTK draws its default (`tree_draw_expando_button`): off macOS the
+    /// sign in `FL_FOREGROUND_COLOR` on `FL_BACKGROUND2_COLOR`, on macOS a
+    /// triangle in `FL_FOREGROUND_COLOR` on the tree's background.
+    fn drawn_expander(tree: &Tree, open: bool) -> ((u8, u8, u8), (u8, u8, u8)) {
+        let icon = if open {
+            tree.open_icon()
+        } else {
+            tree.close_icon()
+        };
+        if let Some(icon) = icon {
+            let w = icon.data_w() as usize;
+            let px = icon.to_rgb_data();
+            let at = |x: usize, y: usize| {
+                let i = (y * w + x) * 3;
+                (px[i], px[i + 1], px[i + 2])
+            };
+            return (at(5, 5), at(2, 2));
+        }
+        let fill = if cfg!(target_os = "macos") {
+            tree.color().to_rgb()
+        } else {
+            Color::Background2.to_rgb()
+        };
+        (Color::Foreground.to_rgb(), fill)
+    }
+
+    /// T0126: on every built-in theme, in dark and light mode, the tree's
+    /// open and close boxes show their sign: at least 3:1 against the fill
+    /// (WCAG, non-text). On master the dark themes drew a light sign on
+    /// FLTK's white default box.
+    pub fn tree_expanders_read_on_every_theme() {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut panel = TreePanel::new(sender);
+        let mut failures = Vec::new();
+        for theme in SyntaxTheme::all() {
+            for is_dark in [true, false] {
+                let panel_theme = PanelTheme {
+                    is_dark,
+                    bg: theme.background(),
+                };
+                panel.apply_theme(panel_theme);
+                // As `dispatch::retheme_panels` does after every panel.
+                let (r, g, b) = crate::ui::theme::menu_foreground(panel_theme);
+                fltk::app::foreground(r, g, b);
+                for open in [true, false] {
+                    let (sign, fill) = drawn_expander(&panel.tree, open);
+                    let ratio = wcag_contrast(sign, fill);
+                    if ratio < 3.0 {
+                        failures.push(format!(
+                            "{theme:?} (dark mode {is_dark}) {} box: sign {sign:?} on {fill:?} is {ratio:.2}:1",
+                            if open { "open" } else { "close" }
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }
 
 #[cfg(test)]
@@ -1294,83 +1538,5 @@ mod tests {
     fn no_hint_falls_back_to_folder_or_file() {
         assert_eq!(icon_prefix(&node(None, true)), FOLDER_ICON);
         assert_eq!(icon_prefix(&node(None, false)), FILE_ICON);
-    }
-
-    #[test]
-    fn strip_icon_removes_every_prefix_icon_prefix_can_produce() {
-        for (_, prefix) in ICON_PREFIXES {
-            assert_eq!(TreePanel::strip_icon(&format!("{prefix}label")), "label");
-        }
-        assert_eq!(TreePanel::strip_icon("plain"), "plain");
-    }
-}
-
-/// FLTK widget checks that must run on the process main thread (T0089; see
-/// `ui::dialogs::main_thread_checks`); called by `tests/fltk_main_thread.rs`.
-pub mod main_thread_checks {
-    use super::*;
-    use crate::app::domain::settings::SyntaxTheme;
-    use crate::ui::color::wcag_contrast;
-
-    /// The colors of the open/close box's sign and fill as the tree draws
-    /// them. With an icon set, they are the icon's own pixels (the sign
-    /// crosses the center, the fill is inside the outline). Without one,
-    /// FLTK draws its default (`tree_draw_expando_button`): off macOS the
-    /// sign in `FL_FOREGROUND_COLOR` on `FL_BACKGROUND2_COLOR`, on macOS a
-    /// triangle in `FL_FOREGROUND_COLOR` on the tree's background.
-    fn drawn_expander(tree: &Tree, open: bool) -> ((u8, u8, u8), (u8, u8, u8)) {
-        let icon = if open {
-            tree.open_icon()
-        } else {
-            tree.close_icon()
-        };
-        if let Some(icon) = icon {
-            let w = icon.data_w() as usize;
-            let px = icon.to_rgb_data();
-            let at = |x: usize, y: usize| {
-                let i = (y * w + x) * 3;
-                (px[i], px[i + 1], px[i + 2])
-            };
-            return (at(5, 5), at(2, 2));
-        }
-        let fill = if cfg!(target_os = "macos") {
-            tree.color().to_rgb()
-        } else {
-            Color::Background2.to_rgb()
-        };
-        (Color::Foreground.to_rgb(), fill)
-    }
-
-    /// T0126: on every built-in theme, in dark and light mode, the tree's
-    /// open and close boxes show their sign: at least 3:1 against the fill
-    /// (WCAG, non-text). On master the dark themes drew a light sign on
-    /// FLTK's white default box.
-    pub fn tree_expanders_read_on_every_theme() {
-        let (sender, _receiver) = fltk::app::channel::<Message>();
-        let mut panel = TreePanel::new(sender);
-        let mut failures = Vec::new();
-        for theme in SyntaxTheme::all() {
-            for is_dark in [true, false] {
-                let panel_theme = PanelTheme {
-                    is_dark,
-                    bg: theme.background(),
-                };
-                panel.apply_theme(panel_theme);
-                // As `dispatch::retheme_panels` does after every panel.
-                let (r, g, b) = crate::ui::theme::menu_foreground(panel_theme);
-                fltk::app::foreground(r, g, b);
-                for open in [true, false] {
-                    let (sign, fill) = drawn_expander(&panel.tree, open);
-                    let ratio = wcag_contrast(sign, fill);
-                    if ratio < 3.0 {
-                        failures.push(format!(
-                            "{theme:?} (dark mode {is_dark}) {} box: sign {sign:?} on {fill:?} is {ratio:.2}:1",
-                            if open { "open" } else { "close" }
-                        ));
-                    }
-                }
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

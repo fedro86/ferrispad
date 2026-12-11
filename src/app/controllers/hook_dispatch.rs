@@ -43,9 +43,12 @@ pub fn dispatch_hook_result(result: HookResult, plugin_name: &str, ctx: &mut Hoo
     }
 
     // Show status message
+    let source = toast_source(plugin_name, result.source_plugin.as_deref()).to_string();
     if let Some(status) = result.status_message {
-        ctx.sender
-            .send(Message::ToastShow(status.level, status.text));
+        ctx.sender.send(Message::ToastShow(
+            status.level,
+            plugin_toast_text(&source, &status.text),
+        ));
     }
 
     // Handle open_file request with security validation
@@ -152,8 +155,35 @@ pub fn dispatch_lint_result(result: HookResult, ctx: &mut HookContext<'_>) {
     }
 
     if let Some(status) = result.status_message {
-        ctx.sender
-            .send(Message::ToastShow(status.level, status.text));
+        let source = result.source_plugin.as_deref().unwrap_or("");
+        ctx.sender.send(Message::ToastShow(
+            status.level,
+            plugin_toast_text(source, &status.text),
+        ));
+    }
+}
+
+/// The plugin a hook result's toast names: the dispatcher's plugin, else
+/// the result's own source (broadcast hooks pass no name), else none.
+fn toast_source<'a>(plugin_name: &'a str, source_plugin: Option<&'a str>) -> &'a str {
+    if plugin_name.is_empty() {
+        source_plugin.unwrap_or("")
+    } else {
+        plugin_name
+    }
+}
+
+/// The toast text for a plugin's status message: prefixed with the plugin's
+/// name, so it cannot pose as FerrisPad's own (T0173).
+pub(crate) fn plugin_toast_text(plugin_name: &str, text: &str) -> String {
+    if plugin_name.is_empty() {
+        format!("Plugin: {text}")
+    } else {
+        format!(
+            "{}: {}",
+            crate::app::plugins::plugin_display_name(plugin_name),
+            text
+        )
     }
 }
 
@@ -432,5 +462,23 @@ mod tests {
     fn shell_injection_in_working_dir_is_rejected() {
         let request = req(Some("git"), &["status"], Some("/tmp/$(id)"));
         assert!(validate_terminal_request(&request, &["git".to_string()]).is_err());
+    }
+
+    /// T0173: a plugin's status message names its plugin, so it
+    /// cannot pose as FerrisPad's own ("FerrisPad: update installed").
+    #[test]
+    fn plugin_toast_names_its_plugin() {
+        let text = plugin_toast_text("git-diff", "FerrisPad: update installed");
+        assert!(text.starts_with("Git Diff: "), "{text:?}");
+        assert!(text.ends_with("FerrisPad: update installed"), "{text:?}");
+    }
+
+    /// Broadcast hooks call the dispatcher with no plugin name; the result's
+    /// own source names the plugin then.
+    #[test]
+    fn toast_names_the_broadcast_source() {
+        assert_eq!(toast_source("", Some("git-diff")), "git-diff");
+        assert_eq!(toast_source("lint", Some("git-diff")), "lint");
+        assert_eq!(toast_source("", None), "");
     }
 }

@@ -262,7 +262,7 @@ pub fn build_shortcut_dialog(
             let mut section_label = Frame::default()
                 .with_pos(PADDING, 4)
                 .with_size(row_w_plugins - PADDING * 2, 20)
-                .with_label(plugin.name);
+                .with_label(&super::plugin_text_label(plugin.name));
             section_label.set_label_color(theme.text);
             section_label.set_align(Align::Left | Align::Inside);
             section_label.set_label_size(12);
@@ -386,11 +386,11 @@ pub fn show_shortcut_dialog(
 
             if !is_valid_shortcut(trimmed) {
                 let mut err = error_label_save.borrow_mut();
-                err.set_label(&format!(
+                err.set_label(&super::plugin_text_label(&format!(
                     "Invalid shortcut '{}' for {}",
                     trimmed,
                     display_name(&entry.id)
-                ));
+                )));
                 err.show();
                 err.redraw();
                 return;
@@ -399,12 +399,12 @@ pub fn show_shortcut_dialog(
             let normalized = normalize_shortcut(trimmed);
             if let Some(other_id) = seen.get(&normalized) {
                 let mut err = error_label_save.borrow_mut();
-                err.set_label(&format!(
+                err.set_label(&super::plugin_text_label(&format!(
                     "Conflict: '{}' used by both {} and {}",
                     trimmed,
                     display_name(other_id),
                     display_name(&entry.id)
-                ));
+                )));
                 err.show();
                 err.redraw();
                 return;
@@ -574,7 +574,7 @@ fn create_shortcut_row(
     row.set_color(theme.row_bg);
 
     // Command label
-    let label_text = display_name(id);
+    let label_text = super::plugin_text_label(&display_name(id));
     let mut label = Frame::default()
         .with_pos(PADDING, 6)
         .with_size(label_w, 20)
@@ -658,7 +658,7 @@ fn display_name(id: &str) -> String {
         // plugin:name:action
         let parts: Vec<&str> = rest.splitn(2, ':').collect();
         if parts.len() == 2 {
-            let plugin_name = parts[0]
+            let plugin_name = crate::ui::menu::plugin_command_name(parts[0])
                 .split('-')
                 .map(|w| {
                     let mut chars = w.chars();

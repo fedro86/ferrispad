@@ -637,10 +637,15 @@ pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             }
         }
         Message::DiagnosticOpenDocs(_idx) => {
-            if let Some(url) = lw.diagnostic_panel.selected_url()
-                && let Err(e) = open::that(&url)
-            {
-                eprintln!("[diagnostic] Failed to open URL: {}", e);
+            // A diagnostic's docs URL comes from a plugin: it opens only as a
+            // web link, shown whole, after the user's OK (T0172).
+            if let Some(url) = lw.diagnostic_panel.selected_url() {
+                let theme_bg = state.highlight.highlighter().theme_background();
+                if crate::ui::dialogs::browser_confirm::confirm_open_in_browser(theme_bg, &url)
+                    && let Err(e) = open::that(&url)
+                {
+                    eprintln!("[diagnostic] Failed to open URL: {}", e);
+                }
             }
         }
         Message::ToggleDiagnosticsPanel => {

@@ -90,6 +90,37 @@ pub struct LoadedPlugin {
     pub(crate) table: Table,
 }
 
+/// The settings key for the command approvals of the plugin installed in
+/// directory `dir` (its name under the plugins directory).
+pub fn approval_key_for_dir(dir: &str) -> String {
+    format!("dir:{dir}")
+}
+
+impl LoadedPlugin {
+    /// The key this plugin's command approvals are saved under in settings:
+    /// its install directory, never its self-chosen manifest name, so another
+    /// plugin cannot inherit them by taking the name.
+    ///
+    /// `None` when the directory name is not UTF-8: such a plugin's approvals
+    /// are never saved or applied (they would all share one key).
+    pub fn approval_key(&self) -> Option<String> {
+        let dir = self.path.file_name()?.to_str()?;
+        Some(approval_key_for_dir(dir))
+    }
+}
+
+/// The saved approvals that still apply to a plugin whose manifest asks for
+/// `requested` commands.
+/// `settings.json` is a file on disk, so it can say more than the prompt
+/// ever granted: only commands the manifest asks for are kept (T0168).
+pub fn approvals_within_manifest(saved: &[String], requested: &[String]) -> Vec<String> {
+    saved
+        .iter()
+        .filter(|cmd| requested.contains(cmd))
+        .cloned()
+        .collect()
+}
+
 /// Plugin manager - coordinates plugin loading and hook dispatch
 pub struct PluginManager {
     /// Lua runtime (None if plugins are globally disabled)
@@ -100,6 +131,64 @@ pub struct PluginManager {
 
     /// Whether the plugin system is globally enabled
     enabled: bool,
+
+    /// Plugin directories found but not loaded, with why (T0177).
+    refused: Vec<RefusedPlugin>,
+}
+
+/// Why `load_single_plugin` failed: a refused name, or anything else. The
+/// text is for the log only (it can hold the plugin's name or its Lua
+/// messages).
+#[derive(Debug)]
+enum LoadFailure {
+    BadName(String),
+    Other(String),
+}
+
+impl std::fmt::Display for LoadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadFailure::BadName(m) | LoadFailure::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Why FerrisPad did not load a plugin, in FerrisPad's own words (T0177).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// The name breaks the T0167/T0171 rules (charset, menu syntax, reserved,
+    /// length).
+    NameNotAllowed,
+    /// Another loaded plugin has the same name.
+    NameTaken,
+    /// The directory's name is not valid text.
+    FolderNameNotText,
+    /// A Lua or manifest error.
+    NotLoaded,
+}
+
+impl RefusalReason {
+    /// The reason as the Plugin Manager shows it.
+    pub fn text(self) -> &'static str {
+        match self {
+            RefusalReason::NameNotAllowed => "Its name is not allowed",
+            RefusalReason::NameTaken => "Another plugin already uses its name",
+            RefusalReason::FolderNameNotText => "Its folder name is not valid text",
+            RefusalReason::NotLoaded => "It could not be loaded (details in the log)",
+        }
+    }
+}
+
+/// A plugin directory FerrisPad found but did not load (T0177).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedPlugin {
+    /// The directory's name under the plugins directory; `None` when it is
+    /// not valid text (it could not be named, so it is never deleted).
+    pub dir: Option<String>,
+    /// The directory's name as shown (lossy when it is not valid text).
+    pub title: String,
+    /// Why it was not loaded.
+    pub reason: RefusalReason,
 }
 
 impl PluginManager {
@@ -122,6 +211,7 @@ impl PluginManager {
             runtime,
             plugins: Vec::new(),
             enabled,
+            refused: Vec::new(),
         }
     }
 
@@ -132,6 +222,7 @@ impl PluginManager {
             runtime: None,
             plugins: Vec::new(),
             enabled: false,
+            refused: Vec::new(),
         }
     }
 
@@ -139,6 +230,11 @@ impl PluginManager {
     #[allow(dead_code)] // Reserved for future UI
     pub fn is_enabled(&self) -> bool {
         self.enabled && self.runtime.is_some()
+    }
+
+    /// The plugin directories found but not loaded, with why.
+    pub fn refused_plugins(&self) -> &[RefusedPlugin] {
+        &self.refused
     }
 
     /// Load all plugins from a directory
@@ -149,16 +245,53 @@ impl PluginManager {
         };
 
         let plugin_dirs = discover_plugins(dir);
+        self.refused.clear();
 
         for plugin_path in plugin_dirs {
-            match self.load_single_plugin(runtime, &plugin_path) {
+            // The Plugin Manager lists a refused plugin by its directory, with
+            // FerrisPad's own words: the error text can hold the plugin's
+            // name or its Lua messages, so it stays in the log (T0177).
+            let refusal = match self.load_single_plugin(runtime, &plugin_path) {
+                Ok(plugin) if self.plugins.iter().any(|p| p.name == plugin.name) => {
+                    // Plugins are found by name at run time (approvals for hook
+                    // results, toggles), so two must never share one.
+                    eprintln!(
+                        "[plugins] Not loading {}: the name {:?} is already used by another plugin",
+                        plugin_path.display(),
+                        plugin.name
+                    );
+                    Some(RefusalReason::NameTaken)
+                }
                 Ok(plugin) => {
                     eprintln!("[plugins] Loaded: {} v{}", plugin.name, plugin.version);
                     self.plugins.push(plugin);
+                    None
                 }
                 Err(e) => {
                     eprintln!("[plugins] Failed to load {}: {}", plugin_path.display(), e);
+                    Some(match e {
+                        LoadFailure::BadName(_) => RefusalReason::NameNotAllowed,
+                        LoadFailure::Other(_) => RefusalReason::NotLoaded,
+                    })
                 }
+            };
+            if let Some(reason) = refusal {
+                // A directory whose name is not valid text has no name to
+                // delete it by: listed, never uninstalled from the UI.
+                let file_name = plugin_path.file_name();
+                let dir = file_name.and_then(|n| n.to_str()).map(String::from);
+                let reason = if dir.is_some() {
+                    reason
+                } else {
+                    RefusalReason::FolderNameNotText
+                };
+                self.refused.push(RefusedPlugin {
+                    dir,
+                    title: file_name
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    reason,
+                });
             }
         }
     }
@@ -168,7 +301,7 @@ impl PluginManager {
         &self,
         runtime: &LuaRuntime,
         plugin_path: &std::path::Path,
-    ) -> Result<LoadedPlugin, String> {
+    ) -> Result<LoadedPlugin, LoadFailure> {
         let init_lua = plugin_path.join("init.lua");
 
         // Advisory source lint before executing any Lua code. This is NOT the
@@ -190,7 +323,7 @@ impl PluginManager {
         // Load the Lua script
         let table = runtime
             .load_script(&init_lua)
-            .map_err(|e| format!("Lua error: {}", e))?;
+            .map_err(|e| LoadFailure::Other(format!("Lua error: {}", e)))?;
 
         // Try to get metadata from plugin.toml first, then fall back to Lua table
         let toml_meta = load_plugin_toml(plugin_path);
@@ -205,6 +338,29 @@ impl PluginManager {
         } else {
             get_lua_string(&table, "name").unwrap_or_else(|| dir_name(plugin_path))
         };
+        // The name becomes a Plugins menu path and the prompt's title (T0171).
+        // Checked as written and as displayed: plugin_display_name turns a
+        // leading or trailing '-' into a space.
+        if let Some(problem) = security::plugin_name_problem(&name)
+            .or_else(|| security::plugin_text_problem(&plugin_display_name(&name)))
+        {
+            return Err(LoadFailure::BadName(format!(
+                "the plugin name {name:?} {problem}"
+            )));
+        }
+        if security::is_reserved_plugin_name(&name) {
+            return Err(LoadFailure::BadName(format!(
+                "the plugin name {name:?} is reserved for FerrisPad's own menu"
+            )));
+        }
+        // The approval prompt shows the name whole: bound its height.
+        if name.chars().count() > security::MAX_PLUGIN_NAME_CHARS {
+            return Err(LoadFailure::BadName(format!(
+                "the plugin name has {} characters (at most {})",
+                name.chars().count(),
+                security::MAX_PLUGIN_NAME_CHARS
+            )));
+        }
 
         // Get version
         let version = if let Some(ref meta) = toml_meta {
@@ -315,6 +471,22 @@ impl PluginManager {
             .collect()
     }
 
+    /// Apply the approvals saved in settings to the loaded plugins.
+    pub fn apply_saved_approvals(
+        &mut self,
+        saved: &HashMap<String, crate::app::domain::settings::PluginApprovals>,
+    ) {
+        for plugin in &mut self.plugins {
+            if let Some(approvals) = plugin.approval_key().and_then(|key| saved.get(&key)) {
+                // Only commands the manifest still asks for (T0168).
+                plugin.approved_commands = approvals_within_manifest(
+                    &approvals.approved_commands,
+                    &plugin.permissions.execute,
+                );
+            }
+        }
+    }
+
     /// Set configuration parameters for a plugin by name.
     /// Called from AppState when loading settings.
     pub fn set_plugin_config(&mut self, name: &str, params: HashMap<String, String>) {
@@ -348,11 +520,12 @@ impl PluginManager {
     pub fn reload_all(&mut self, dir: &std::path::Path) {
         // Remember which plugins were disabled
         let disabled: Vec<String> = self.disabled_plugin_names();
-        // Remember approved commands for each plugin
-        let approved: Vec<(String, Vec<String>)> = self
+        // Remember approved commands for each plugin, by its directory: a
+        // plugin that takes the name after the reload must not inherit them.
+        let approved: Vec<(PathBuf, Vec<String>)> = self
             .plugins
             .iter()
-            .map(|p| (p.name.clone(), p.approved_commands.clone()))
+            .map(|p| (p.path.clone(), p.approved_commands.clone()))
             .collect();
         // Remember config params for each plugin
         let configs: Vec<(String, HashMap<String, String>)> = self
@@ -373,11 +546,13 @@ impl PluginManager {
             self.toggle_plugin(&name, false);
         }
 
-        // Restore approved commands
-        for (name, commands) in approved {
+        // Restore approved commands, only those the manifest read again
+        // from disk still asks for (T0168).
+        for (path, commands) in approved {
             for plugin in &mut self.plugins {
-                if plugin.name == name {
-                    plugin.approved_commands = commands;
+                if plugin.path == path {
+                    plugin.approved_commands =
+                        approvals_within_manifest(&commands, &plugin.permissions.execute);
                     break;
                 }
             }
@@ -398,7 +573,7 @@ impl PluginManager {
 
         // Call init hook on all enabled plugins
         self.call_hook(PluginHook::Init {
-            project_root: crate::app::mcp::cwd_as_string(),
+            project_root: security::hook_project_root(std::env::current_dir().ok().as_deref()),
         });
     }
 
@@ -537,6 +712,326 @@ mod tests {
             "Memory increased unexpectedly: {} -> {}",
             before,
             after
+        );
+    }
+
+    /// A plugin directory `dir/<sub>` named `name` that asks to run `ruff`.
+    fn write_plugin(dir: &std::path::Path, sub: &str, name: &str) {
+        let plugin_dir = dir.join(sub);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+        std::fs::write(
+            plugin_dir.join("plugin.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"1.0.0\"\n\n[permissions]\nexecute = [\"ruff\"]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn approvals(
+        key: &str,
+        commands: &[&str],
+    ) -> HashMap<String, crate::app::domain::settings::PluginApprovals> {
+        let mut saved = HashMap::new();
+        saved.insert(
+            key.to_string(),
+            crate::app::domain::settings::PluginApprovals {
+                approved_commands: commands.iter().map(|c| c.to_string()).collect(),
+                denied_commands: Vec::new(),
+            },
+        );
+        saved
+    }
+
+    #[test]
+    fn approvals_bind_to_the_install_dir_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "evil", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+
+        // Saved for the real "Python Lint", in another directory.
+        pm.apply_saved_approvals(&approvals("Python Lint", &["ruff"]));
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "a plugin in evil/ inherited the approvals saved under its name: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
+
+        // Saved for this very directory: applied.
+        let key = pm.list_plugins()[0].approval_key().unwrap();
+        pm.apply_saved_approvals(&approvals(&key, &["ruff"]));
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()]
+        );
+    }
+
+    #[test]
+    fn approvals_survive_a_reload_only_in_the_same_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.plugins_mut()[0].approved_commands = vec!["ruff".to_string()];
+
+        // Same directory: the approval is kept.
+        pm.reload_all(dir.path());
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()]
+        );
+
+        // Another directory takes the name: it gets nothing.
+        std::fs::remove_dir_all(dir.path().join("python-lint")).unwrap();
+        write_plugin(dir.path(), "other", "Python Lint");
+        pm.reload_all(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "other/ inherited python-lint/'s approvals on reload: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
+    }
+
+    #[test]
+    fn duplicate_plugin_name_is_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "a", "Same");
+        write_plugin(dir.path(), "b", "Same");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let paths: Vec<_> = pm.list_plugins().iter().map(|p| p.path.clone()).collect();
+        assert_eq!(
+            paths,
+            vec![dir.path().join("a")],
+            "two plugins were loaded under one name"
+        );
+    }
+
+    #[test]
+    fn an_overlong_plugin_name_is_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "n".repeat(crate::app::plugins::security::MAX_PLUGIN_NAME_CHARS + 1);
+        write_plugin(dir.path(), "long", &long);
+        write_plugin(dir.path(), "short", "Short");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, vec!["Short".to_string()]);
+    }
+
+    /// 0.9.10 and earlier saved approvals under the manifest name. Such an
+    /// entry is never applied, even when the name equals the directory.
+    #[test]
+    fn a_legacy_name_keyed_approval_is_not_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "python-lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.apply_saved_approvals(&approvals("python-lint", &["ruff"]));
+        assert!(pm.list_plugins()[0].approved_commands.is_empty());
+    }
+
+    /// T0168: `settings.json` is a file on disk. An approval saved
+    /// there for a command the plugin's manifest does not ask for is never
+    /// applied: nothing outside the prompt can grant a command.
+    #[test]
+    fn saved_approvals_never_exceed_the_manifest() {
+        let saved = vec!["ruff".to_string(), "bash".to_string(), "curl".to_string()];
+        let requested = vec!["ruff".to_string(), "mypy".to_string()];
+        assert_eq!(
+            approvals_within_manifest(&saved, &requested),
+            vec!["ruff".to_string()],
+            "approvals beyond the manifest were applied"
+        );
+    }
+
+    /// T0167 + T0168: the approvals saved under a
+    /// plugin's directory key are applied only for commands its manifest
+    /// asks for.
+    #[test]
+    fn saved_approvals_by_dir_never_exceed_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let key = pm.list_plugins()[0].approval_key().unwrap();
+        pm.apply_saved_approvals(&approvals(&key, &["ruff", "bash"]));
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()],
+            "approvals beyond the manifest were applied"
+        );
+    }
+
+    /// T0167 + T0168: a reload keeps a plugin's
+    /// approvals only for commands its manifest, as read again from disk,
+    /// still asks for.
+    #[test]
+    fn reload_keeps_approvals_only_within_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.plugins_mut()[0].approved_commands = vec!["ruff".to_string()];
+
+        // The manifest on disk no longer asks for ruff.
+        std::fs::write(
+            dir.path().join("python-lint").join("plugin.toml"),
+            "name = \"Python Lint\"\nversion = \"1.0.0\"\n\n[permissions]\nexecute = [\"mypy\"]\n",
+        )
+        .unwrap();
+        pm.reload_all(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "a reload kept approvals the manifest no longer asks for: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
+    }
+
+    /// A plugin's name becomes a Plugins menu path and the title of its
+    /// approval prompt: names that are reserved, invisible-character twins
+    /// or menu syntax are refused at load.
+    #[test]
+    fn unsafe_plugin_names_are_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml_string = |s: &str| {
+            s.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\t', "\\t")
+        };
+        for (sub, name) in [
+            ("a", "General"),
+            ("b", "general"),
+            ("c", "Python Lint\u{200b}"),
+            ("d", "my/plugin"),
+            ("e", "back\\slash"),
+            ("f", "_divider"),
+            ("g", "tab\tname"),
+            ("i", "General "),
+            ("j", "-general"),
+            ("k", "general-"),
+            ("l", "General\u{a0}"),
+            ("m", "Python Lint "),
+            ("n", "Python\u{2003}Lint"),
+            ("o", "Fine"),
+        ] {
+            let plugin_dir = dir.path().join(sub);
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+            std::fs::write(
+                plugin_dir.join("plugin.toml"),
+                format!("name = \"{}\"\n", toml_string(name)),
+            )
+            .unwrap();
+        }
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, vec!["Fine".to_string()]);
+    }
+
+    /// T0171, the user's decision (2026-11-28): plugin names are ASCII letters,
+    /// digits, space, '-', '_' and '.', so no homoglyph ("Generаl" with a
+    /// Cyrillic а) can pass for another name. Descriptions stay Unicode.
+    #[test]
+    fn plugin_names_are_ascii_only() {
+        let dir = tempfile::tempdir().unwrap();
+        for (sub, name) in [
+            ("a", "Gener\u{0430}l"),
+            ("b", "Pyth\u{00f6}n Lint"),
+            ("c", "Lint \u{2713}"),
+            ("d", "Rust Lint"),
+            ("e", "yaml-json-viewer"),
+            ("f", "Python_Lint.2"),
+        ] {
+            let plugin_dir = dir.path().join(sub);
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+            std::fs::write(
+                plugin_dir.join("plugin.toml"),
+                format!("name = \"{name}\"\ndescription = \"Lints \u{00e9}l\u{00e9}gamment\"\n"),
+            )
+            .unwrap();
+        }
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(
+            names,
+            vec!["Rust Lint", "yaml-json-viewer", "Python_Lint.2"]
+        );
+    }
+
+    /// T0177: a plugin directory FerrisPad did not load is listed with why, so
+    /// the Plugin Manager can show it and offer to uninstall it.
+    #[test]
+    fn refused_plugins_are_listed_with_a_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "good", "Good");
+        write_plugin(dir.path(), "accented", "Pyth\u{00f6}n Lint");
+        let broken = dir.path().join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("init.lua"), "this is not lua").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let refused: Vec<_> = pm
+            .refused_plugins()
+            .iter()
+            .map(|r| r.dir.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(refused, vec!["accented", "broken"]);
+        assert_eq!(
+            pm.refused_plugins()
+                .iter()
+                .map(|r| r.reason)
+                .collect::<Vec<_>>(),
+            vec![RefusalReason::NameNotAllowed, RefusalReason::NotLoaded]
+        );
+        pm.reload_all(dir.path());
+        assert_eq!(pm.refused_plugins().len(), 2, "a reload listed them twice");
+    }
+
+    /// T0177: a directory whose name is not valid text has no name to
+    /// delete by ("unknown" would delete another plugin). It is listed, but
+    /// never offered for uninstall. Not on macOS: its file systems refuse a
+    /// name that is not valid UTF-8, so such a directory cannot exist there.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_non_utf8_plugin_directory_is_listed_but_not_deletable() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xffname"));
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("init.lua"), "this is not lua").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let refused = pm.refused_plugins();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(
+            refused[0].dir, None,
+            "a non-UTF-8 directory got a deletable name"
+        );
+        assert_eq!(refused[0].reason, RefusalReason::FolderNameNotText);
+    }
+
+    /// T0177: a reserved name is a refused name too.
+    #[test]
+    fn a_reserved_name_is_refused_as_not_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "general", "General");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(
+            pm.refused_plugins()
+                .iter()
+                .map(|r| r.reason)
+                .collect::<Vec<_>>(),
+            vec![RefusalReason::NameNotAllowed]
         );
     }
 }
