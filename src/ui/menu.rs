@@ -626,6 +626,32 @@ pub fn escape_menu_item(text: &str) -> String {
     out
 }
 
+/// Add one flat item per label to `menu`, each shown literally
+/// ([`escape_menu_item`]), and return the indices of the labels that got an
+/// item, in menu order: the n-th item stands for `labels[returned[n]]` (T0175).
+///
+/// FLTK merges a label it sees as one already in the menu (`Fl_Menu_::add`
+/// compares labels ignoring '&', and a tab is drawn as a space) and adds no
+/// item, so the menu's size is what tells: a label whose add did not grow
+/// it is skipped. This follows FLTK instead of predicting it. (`add_choice`
+/// is never used for such labels: it also splits on '|'.)
+pub fn add_literal_items<M: MenuExt>(menu: &mut M, labels: &[&str]) -> Vec<usize> {
+    let mut kept = Vec::new();
+    for (i, label) in labels.iter().enumerate() {
+        let before = menu.size();
+        menu.add(
+            &escape_menu_item(label),
+            Shortcut::None,
+            MenuFlag::Normal,
+            |_| {},
+        );
+        if menu.size() > before {
+            kept.push(i);
+        }
+    }
+    kept
+}
+
 /// The submenu that lists the recently opened files (T0116).
 pub const OPEN_RECENT_MENU: &str = "File/Open Recent";
 
