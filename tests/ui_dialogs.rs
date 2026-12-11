@@ -30,7 +30,7 @@ use fltk::widget::Widget;
 use fltk::window::Window;
 use support::ui_layout::{
     active_buttons_looking_disabled, count_matching, display_available, everything,
-    flat_widgets_with_tooltip, layout_failures, unthemed_inputs,
+    flat_widgets_with_tooltip, labels, layout_failures, unthemed_inputs,
 };
 
 /// The Settings rows T0079/T0080 added: the syntax-theme choices (and their
@@ -205,7 +205,118 @@ fn new_dialog_windows_build() {
     // T0167: the permission prompt's description is cut at the
     // size it is drawn in.
     failures.extend(permission_description_failures(&dark));
+    // T0165: a file name with '@' shows as written in the large-file
+    // dialogs.
+    failures.extend(at_sign_name_failures((43, 48, 59), &dark));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A file name with '@' in every place FLTK treats specially (T0165): at
+/// the start, before "->" (an arrow symbol), doubled ("@@" draws as one
+/// '@'), and as the last lone '@' (a symbol that hides the rest of the
+/// label).
+const AT_NAME: &str = "@a @-> b@@c @d.log";
+
+/// The text a widget label shows when it is literal, or `None` when it is
+/// not. FLTK reads a lone '@' at the start of a label, or the last lone
+/// '@', as a symbol, and draws "@@" as one '@' (`Fl_Widget::label`). This
+/// check is stricter than FLTK: it accepts a label only when every '@' is
+/// doubled, the form `escape_symbols` gives, which FLTK always draws as
+/// written.
+fn drawn_label_text(label: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        if c == '@' && chars.next() != Some('@') {
+            return None;
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
+#[test]
+fn drawn_label_text_reads_at_signs_as_fltk_does() {
+    assert_eq!(drawn_label_text("a@@b").as_deref(), Some("a@b"));
+    assert_eq!(drawn_label_text("@@@@").as_deref(), Some("@@"));
+    assert_eq!(drawn_label_text("@menu"), None);
+    assert_eq!(drawn_label_text("x @-> y"), None);
+    assert_eq!(drawn_label_text("trailing@"), None);
+    assert_eq!(drawn_label_text("plain").as_deref(), Some("plain"));
+}
+
+/// The large-file dialogs built for [`AT_NAME`]: some label of each must
+/// draw the name exactly as written, and every label must be literal
+/// (T0165). The Large File Warning goes through the themed popup, which
+/// already shows its message literally (T0173): pinned here, so the name
+/// is not escaped twice.
+fn at_sign_name_failures(bg: (u8, u8, u8), theme: &DialogTheme) -> Vec<String> {
+    use ferris_pad::ui::dialogs::build_themed_choice;
+    use ferris_pad::ui::dialogs::large_file::{
+        build_file_too_large_dialog, build_loading_dialog, large_file_warning_message,
+    };
+    let size = 200 * 1024 * 1024;
+    // At the 255-character limit and half '@': doubled, the label is much
+    // longer than the name, and the shortened name must still fit.
+    let long_at = format!("@{}", "a@".repeat(127));
+    assert_eq!(long_at.chars().count(), 255);
+    let mut failures = Vec::new();
+    for (name, window) in [
+        (
+            "file too large, long '@' name",
+            build_file_too_large_dialog(theme, &long_at, size, 150).dialog,
+        ),
+        (
+            "loading, long '@' name",
+            build_loading_dialog(theme, &long_at, size).dialog,
+        ),
+    ] {
+        failures.extend(layout_failures(&window, name, everything));
+        for (path, label) in labels(&window) {
+            if !label.is_empty() && drawn_label_text(&label).is_none() {
+                failures.push(format!("{name}: {path} is not literal: {label:?}"));
+            }
+        }
+    }
+    let dialogs = [
+        (
+            "file too large",
+            build_file_too_large_dialog(theme, AT_NAME, size, 150).dialog,
+        ),
+        ("loading", build_loading_dialog(theme, AT_NAME, size).dialog),
+        (
+            "large-file warning",
+            build_themed_choice(
+                bg,
+                "Large File Warning",
+                &large_file_warning_message(AT_NAME, size),
+                "Open",
+                "Cancel",
+                "",
+            ),
+        ),
+    ];
+    for (name, window) in &dialogs {
+        failures.extend(layout_failures(window, name, everything));
+        let labels = labels(window);
+        for (path, label) in &labels {
+            if !label.is_empty() && drawn_label_text(label).is_none() {
+                failures.push(format!(
+                    "{name}, '@' name: {path} is not literal (an '@' not doubled): {label:?}"
+                ));
+            }
+        }
+        let shows_name = labels
+            .iter()
+            .any(|(_, label)| drawn_label_text(label).is_some_and(|text| text.contains(AT_NAME)));
+        if !shows_name {
+            failures.push(format!(
+                "{name}, '@' name: no label draws {AT_NAME:?}; labels: {:?}",
+                labels.iter().map(|(_, l)| l).collect::<Vec<_>>()
+            ));
+        }
+    }
+    failures
 }
 
 /// The permission prompt's description is cut to the column at the size it

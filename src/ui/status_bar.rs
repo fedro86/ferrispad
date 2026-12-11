@@ -148,7 +148,7 @@ impl StatusBar {
             self.last_width = current_width;
 
             let total_chars = (current_width / CHAR_WIDTH).max(0) as usize;
-            let label = compose_label(&self.path_text, &self.pos_text, total_chars);
+            let label = frame_label(&self.path_text, &self.pos_text, total_chars);
 
             if label != self.last_label {
                 self.frame.set_label(&label);
@@ -230,6 +230,15 @@ fn columns(text: &str) -> usize {
 /// The status bar's label for a bar `total` columns wide: the path on the
 /// left, "Ln X, Col Y" (`pos`) on the right, spaces between. Measured in
 /// columns ([`columns`]), so a CJK path cannot push `pos` off the bar.
+/// The status bar frame's label for `path` and `pos` in `total` columns.
+/// Composed as plain text, so the columns counted are the columns drawn,
+/// then '@' doubled: the path is the user's own text, and FLTK reads a lone
+/// '@' in a label as a symbol, dropping the rest of the line, "Ln/Col"
+/// included (T0165).
+fn frame_label(path: &str, pos: &str, total: usize) -> String {
+    crate::ui::dialogs::escape_symbols(&compose_label(path, pos, total))
+}
+
 fn compose_label(path: &str, pos: &str, total: usize) -> String {
     let pos_len = columns(pos);
     let margin = 6; // 2 chars left + 4 chars right padding
@@ -315,6 +324,36 @@ mod tests {
         assert!(PATH.ends_with(shown.trim_start_matches('\u{2026}')));
         assert_eq!(fit_path_left("/a/b.txt", 30), "/a/b.txt");
         assert_eq!(fit_path_left(PATH, 3), "");
+    }
+
+    /// The text the label `label` shows when it is literal, or `None` when
+    /// it is not: every '@' must be doubled ("@@" draws as one '@'). FLTK
+    /// reads the last lone '@' as a symbol, so stricter than FLTK, but
+    /// exactly the form that always shows as written.
+    fn drawn_label_text(label: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut chars = label.chars();
+        while let Some(c) = chars.next() {
+            if c == '@' && chars.next() != Some('@') {
+                return None;
+            }
+            out.push(c);
+        }
+        Some(out)
+    }
+
+    /// T0165: a path with '@' (a folder "@work", a file "a@b.txt") shows as
+    /// written, and "Ln X, Col Y" after it too. FLTK reads a lone '@' in a
+    /// label as a symbol and drops the text from it on.
+    #[test]
+    fn path_with_at_sign_shows_as_written() {
+        let path = "/home/u/@work/a@b @menu.txt";
+        let pos = "Ln 2, Col 1";
+        let label = frame_label(path, pos, 80);
+        let drawn = drawn_label_text(&label)
+            .unwrap_or_else(|| panic!("the label is not literal: {label:?}"));
+        assert!(drawn.contains(path), "{drawn:?}");
+        assert!(drawn.ends_with(&format!("{pos}    ")), "{drawn:?}");
     }
 
     /// Columns as drawn: a CJK or fullwidth glyph is about two ASCII ones.

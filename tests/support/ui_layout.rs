@@ -154,6 +154,22 @@ pub fn count_matching(window: &Window, only: impl Fn(&Widget) -> bool) -> usize 
     widgets.iter().filter(|(_, w)| only(w)).count()
 }
 
+/// The labels of every visible widget of `window`, the window's own title
+/// excluded, with the widget's path for messages.
+pub fn labels(window: &Window) -> Vec<(String, String)> {
+    let mut widgets = Vec::new();
+    walk(
+        &window.as_group().unwrap(),
+        "",
+        &mut widgets,
+        &mut Vec::new(),
+    );
+    widgets
+        .into_iter()
+        .map(|(path, w)| (path, w.label()))
+        .collect()
+}
+
 /// FLTK draws widget labels with symbols on (`Fl_Label` passes
 /// `draw_symbols = 1`): "@<" is an arrow, not two characters.
 const LABEL_SYMBOLS: bool = true;

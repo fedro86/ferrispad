@@ -4,7 +4,7 @@
 //! Also provides progress dialog for loading large files.
 
 use super::DialogTheme;
-use super::label_width;
+use super::{escape_symbols, label_width};
 use crate::app::services::text_ops::shorten_middle_to_fit;
 use fltk::{
     app,
@@ -27,17 +27,23 @@ use std::sync::{
 
 use crate::app::services::file_size::format_size;
 
-/// Show warning for large file, return true if user wants to proceed
-pub fn show_large_file_warning(path: &Path, size: u64, theme_bg: (u8, u8, u8)) -> bool {
-    let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-
-    let msg = format!(
+/// The "Large File Warning" message for `filename` of `size` bytes, as
+/// written: the themed popup makes its label show it literally (a seam for
+/// the tests).
+pub fn large_file_warning_message(filename: &str, size: u64) -> String {
+    format!(
         "\"{}\" is {} which may take a while to load \
         and use significant memory.\n\n\
         Do you want to continue?",
         filename,
         format_size(size)
-    );
+    )
+}
+
+/// Show warning for large file, return true if user wants to proceed
+pub fn show_large_file_warning(path: &Path, size: u64, theme_bg: (u8, u8, u8)) -> bool {
+    let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let msg = large_file_warning_message(filename, size);
 
     // b0 = "Open" (rightmost), b1 = "Cancel" (the Enter default, as before)
     super::show_themed_choice(theme_bg, "Large File Warning", &msg, "Open", "Cancel", "") == Some(0)
@@ -70,11 +76,15 @@ pub struct FileTooLargeUi {
 
 /// `filename` shortened in the middle with "…" until `line(name)` fits
 /// `width` px as a label of `size` pt, measured as the layout check does:
-/// 2 pt larger and with a margin on each side (`label_width`). A file name
-/// can be 255 characters long, and with no space FLTK cannot wrap it, so it
-/// ran past both large-file dialogs. A character limit cannot bound the
-/// width: capitals and CJK characters are much wider than lowercase Latin
-/// letters (T0164).
+/// 2 pt larger and with a margin on each side (`label_width`). `line`
+/// returns the line as it is drawn, before '@' is doubled for the label
+/// (T0165): `label_width` measures without symbols, so that is the width
+/// FLTK draws for the escaped label, where "@@" is one '@'. Measuring the
+/// escaped text would count each '@' twice and cut the name for nothing.
+/// A file name can be 255 characters long, and with no space FLTK cannot
+/// wrap it, so it ran past both large-file dialogs. A character limit
+/// cannot bound the width: capitals and CJK characters are much wider than
+/// lowercase Latin letters (T0164).
 fn fit_name(filename: &str, width: i32, size: i32, line: impl Fn(&str) -> String) -> String {
     shorten_middle_to_fit(filename, |name| label_width(&line(name), size) <= width)
 }
@@ -98,6 +108,8 @@ pub fn build_file_too_large_dialog(
 
     // Message, with a long name shortened so the quoted name fits a line of
     // its own; the rest of the sentence wraps after it (T0164).
+    // The name is the user's own text: '@' is doubled when the label is
+    // set, so FLTK draws it as written, not as a symbol (T0165).
     let mut msg_frame = Frame::default();
     let name = fit_name(filename, main_flex.w(), msg_frame.label_size(), |n| {
         format!("\"{n}\"")
@@ -109,7 +121,7 @@ pub fn build_file_too_large_dialog(
         format_size(size),
         max_editable_mb
     );
-    msg_frame.set_label(&msg);
+    msg_frame.set_label(&escape_symbols(&msg));
     msg_frame.set_align(Align::Left | Align::Inside | Align::Wrap);
     msg_frame.set_label_color(theme.text);
     msg_frame.set_frame(FrameType::FlatBox);
@@ -303,11 +315,17 @@ pub fn build_loading_dialog(theme: &DialogTheme, filename: &str, size: u64) -> L
     flex.set_type(fltk::group::FlexType::Column);
     flex.set_spacing(10);
 
-    // One line, with a long name shortened so it fits the width (T0164).
+    // One line, with a long name shortened so it fits the width (T0164),
+    // and '@' doubled so the name shows as written (T0165).
     let mut status = Frame::default();
     status.set_label_size(14);
     let loading = |name: &str| format!("Loading \"{name}\"...");
-    status.set_label(&loading(&fit_name(filename, flex.w(), 14, loading)));
+    status.set_label(&escape_symbols(&loading(&fit_name(
+        filename,
+        flex.w(),
+        14,
+        loading,
+    ))));
     status.set_label_color(theme.text);
     flex.fixed(&status, 25);
 
