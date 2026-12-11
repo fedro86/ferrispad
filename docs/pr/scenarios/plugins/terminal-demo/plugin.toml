@@ -4,3 +4,7 @@ description = "Screenshot fixture: shows the opened file's colored output in the
 
 [permissions]
 execute = ["cat"]
+
+[[menu_items]]
+label = "Show Colors"
+action = "colors"
