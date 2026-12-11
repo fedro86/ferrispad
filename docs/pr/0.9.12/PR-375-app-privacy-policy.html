@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0183</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +282 / −4</span>
+    <span class="chip"><strong>4</strong> files · +317 / −4</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/375">PR #375 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/374">issue #374</a></span>
@@ -110,6 +110,10 @@
       <td><code>PRIVACY.md</code>, the RELEASE_PROCESS.md and README links, and the ticket in <code>2-review/</code> with the inventory.</td></tr>
     <tr><td><code class="sha">e628a10</code></td>
       <td><code>PRIVACY.md</code>'s data folders as a list: in a table, the Store folder's long path pushed the last column off the page.</td></tr>
+    <tr><td><code class="sha">7acd875</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">0ab38b7</code></td>
+      <td>Review fix (ferrispad-f5): <code>PRIVACY.md</code> names the manual update check, what an MCP agent can open, the project folder of a file outside any project, and the preview's temporary files.</td></tr>
   </table>
   </div>
 </section>
@@ -122,17 +126,18 @@
   </div>
   <p>The inventory came first, from the code. All outgoing requests go through one client, <code>services/http.rs</code>: HTTPS-only GETs with the User-Agent <code>FerrisPad</code> and no version. There is no POST or upload anywhere in <code>src</code>.</p>
   <ul>
-    <li><strong>App update check:</strong> <code>api.github.com</code>, at startup, at most once a day. It is on by default, and never runs in the Store or the Flatpak (T0158). The update itself is downloaded only after the user accepts it.</li>
+    <li><strong>App update check:</strong> <code>api.github.com</code>, at startup, at most once a day, and when the user clicks Help → Check for Updates. The startup check is on by default. In the Store and the Flatpak neither runs (T0158): Help → Check for Updates only shows a notice there. The update itself is downloaded only after the user accepts it.</li>
     <li><strong>Plugin update check:</strong> <code>plugins.json</code> and <code>community-plugins.json</code> from <code>raw.githubusercontent.com</code>, at startup, at most once a day, in every package while plugins are on. The comparison with the installed plugins is local.</li>
     <li><strong>Plugin Manager and installs:</strong> the same lists (cached for an hour), and a plugin's files from GitHub when the user installs it.</li>
     <li><strong>The browser:</strong> links and the Markdown preview are handed to the system browser. FerrisPad adds no remote asset to the preview.</li>
-    <li><strong>Local only:</strong> MCP on <code>127.0.0.1</code>, the single-instance socket or pipe, and <code>editor-context.txt</code>.</li>
-    <li><strong>Plugins:</strong> no network API. A command the user approves may use the network on its own, and the policy says so.</li>
+    <li><strong>Local only:</strong> MCP on <code>127.0.0.1</code>, the single-instance socket or pipe, and <code>editor-context.txt</code>. A connected AI agent can open any file the user can read (<code>open_file</code>), and the policy says so.</li>
+    <li><strong>Plugins:</strong> no network API. File access is limited to the project folder. For a file outside any project, that is the file's own folder, possibly the home folder, where plugins can read but not write (T0168). A command the user approves may use the network on its own. The policy says all three.</li>
     <li><strong>Data folders:</strong> from the <code>dirs</code> calls in the code, per package, with the Store's redirected folder from RELEASE_PROCESS.md §8 and the Flatpak's <code>~/.var/app/…</code>.</li>
     <li><strong>Contact:</strong> privacy@federicoconticello.com. The user chose "the same as the website", and this is the website's privacy address.</li>
   </ul>
   <p><strong>No visible change:</strong> documentation only. No code changes.</p>
   <div class="followup"><strong class="tag">A finding, reported to the orchestrator.</strong> The ticket and RELEASE_PROCESS.md assumed a Store install connects only when the Plugin Manager opens. In the code, the plugin update check runs at startup in every package, and also when no plugin is installed. So a default Store install fetches two files from GitHub once a day, and they cannot show an update. PHILOSOPHY.md allows startup update checks, so this PR does not change it: the policy describes it as it is, with the setting that turns it off. The orchestrator is proposing to the user a follow-up ticket that skips the check when no plugin is installed. If it lands, it updates <code>PRIVACY.md</code> too.</div>
+  <div class="bad"><strong class="tag">Review fix.</strong> The first version said less than the code does in three places. It described only the startup update check, not Help → Check for Updates. It said an MCP agent reads "the open documents", but it can open any file. And it did not say that a file outside any project makes its own folder, possibly the home folder, readable to plugins. ferrispad-f5 found all three, and <code class="sha">0ab38b7</code> fixes them.</div>
   <h3>How to test T0183</h3>
   <ol class="steps">
     <li><code>rg -n 'ureq|reqwest|TcpStream|TcpListener|http://|https://' src</code>, and every caller of <code>http::get</code>
@@ -188,7 +193,7 @@
 </section>
 
 <footer>
-  Presentation of PR #375 · branch <code>ticket/T0183</code> · commits <code>1459ca3</code> → <code>e628a10</code> ·
+  Presentation of PR #375 · branch <code>ticket/T0183</code> · commits <code>1459ca3</code> → <code>0ab38b7</code> ·
   ticket <code>docs/tickets/2-review/T0183-app-privacy-policy.md</code> · issue #374.
 </footer>
 </div>
