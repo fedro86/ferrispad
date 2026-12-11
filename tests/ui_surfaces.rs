@@ -20,6 +20,7 @@ mod support;
 use ferris_pad::app::GroupColor;
 use ferris_pad::app::Message;
 use ferris_pad::app::domain::settings::{SyntaxTheme, TreePanelPosition};
+use ferris_pad::app::services::terminal::grid::DEFAULT_FG;
 use ferris_pad::app::services::terminal::vte_handler::ansi_to_color;
 use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::ui::color::{ThemeRgb, wcag_contrast};
@@ -294,11 +295,18 @@ fn check_split_lines(theme: PanelTheme, name: &str, report: &mut Report) {
     }
 }
 
-/// What the terminal draws: the whole 256-color palette (ANSI 7 is the
-/// default text), on the terminal's background, through the panel's own
-/// functions (T0181).
+/// What the terminal draws: the default text (no color set) and the whole
+/// 256-color palette, on the terminal's background, through the panel's
+/// own functions (T0181).
 fn check_terminal(theme: PanelTheme, name: &str, report: &mut Report) {
     let bg = terminal_background(theme.is_dark, theme.bg);
+    let default_text = effective_fg(DEFAULT_FG, Color::TransparentBg, bg);
+    report.pair(
+        TEXT,
+        &format!("{name}: terminal default text"),
+        default_text.to_rgb(),
+        bg.to_rgb(),
+    );
     for idx in 0..=255u8 {
         let fg = effective_fg(ansi_to_color(idx), Color::TransparentBg, bg);
         report.pair(
@@ -450,16 +458,20 @@ fn every_surface_reads_on_every_theme() {
     }
     report.failures.dedup();
     let excused = |line: &str, parts: &[&str]| parts.iter().all(|p| line.contains(p));
-    for (parts, ticket) in EXCEPTIONS {
-        if !report.failures.iter().any(|f| excused(f, parts)) {
-            report.failures.push(format!(
-                "exception {parts:?} ({ticket}) matches no failure any more: delete it"
-            ));
-        }
-    }
+    // Stale entries are collected apart and added after the excused
+    // failures are dropped: their message names the entry's parts, so it
+    // would excuse itself (T0179 review).
+    let stale: Vec<String> = EXCEPTIONS
+        .iter()
+        .filter(|(parts, _)| !report.failures.iter().any(|f| excused(f, parts)))
+        .map(|(parts, ticket)| {
+            format!("exception {parts:?} ({ticket}) matches no failure any more: delete it")
+        })
+        .collect();
     report
         .failures
         .retain(|f| !EXCEPTIONS.iter().any(|(parts, _)| excused(f, parts)));
+    report.failures.extend(stale);
     assert!(
         report.failures.is_empty(),
         "{} failure(s):\n{}",

@@ -96,7 +96,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0179</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>20</strong> files · +1505 / −134</span>
+    <span class="chip"><strong>20</strong> files · +1517 / −134</span>
     <span class="chip warn">deeper fills under white text</span>
     <span class="chip">follow-ups T0180, T0181</span>
     <span class="chip green">gates green at every commit</span>
@@ -132,6 +132,10 @@
       <td>The wider scope: the guard <code>tests/ui_surfaces.rs</code> and its exception list, <code>color::fill_under_white</code>, <code>DialogTheme::placeholder()</code>, and the fixes to dim text, placeholders, the toast, the Wiki buttons, the banner and the terminal's ✕.</td></tr>
     <tr><td><code class="sha">75784c8</code></td>
       <td>Docs only: the <code>surfaces.sh</code> scenario and its fixture plugin <code>plugins/surfaces-demo</code>.</td></tr>
+    <tr><td><code class="sha">5cc5ffb</code></td>
+      <td>Docs only: this page, with the wider scope.</td></tr>
+    <tr><td><code class="sha">bfdc711</code></td>
+      <td>Review fix (ferrispad-3a): a stale exception now fails the guard; the terminal's foreground and default text are named outside the ANSI exception.</td></tr>
   </table>
   </div>
 </section>
@@ -250,6 +254,7 @@
       <li>Dim text is a little lighter in every dark dialog, because <code>text_dim</code> has 46 uses.</li>
       <li>The update banner needs an available update and the terminal needs a plugin's terminal session, so neither is in a shot. The guard checks both. The terminal's ✕ has the tree panel's look, which the montages above show.</li>
     </ul></div>
+  <div class="bad"><strong class="tag">Review fix: a stale exception could not fail.</strong> The message for an entry that matches no failure named the entry's parts, so the entry excused its own message and the guard passed (ferrispad-3a's mutant J: an entry for a failure that does not exist). Stale messages are now added after the excused failures are dropped. Mutant J fails: <code>exception [": nothing fails here "] (T9999) matches no failure any more: delete it</code>. The terminal's foreground (ANSI 0) and default text (ANSI 7) are named apart, so T0181's exception does not cover them.</div>
   <h3>How to test T0179</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test ui_panels</code>, on a private Xvfb (as <code>scripts/gates.sh</code> runs it)
@@ -313,7 +318,7 @@
 </section>
 
 <footer>
-  Presentation of PR #340 · branch <code>ticket/T0179</code> · commits <code>851d80c</code> → <code>75784c8</code> ·
+  Presentation of PR #340 · branch <code>ticket/T0179</code> · commits <code>851d80c</code> → <code>bfdc711</code> ·
   ticket <code>docs/tickets/2-review/T0179-tree-panel-search-text-readable.md</code> · issue #339.
 </footer>
 </div>
