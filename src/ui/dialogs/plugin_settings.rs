@@ -114,11 +114,7 @@ pub fn build_plugin_settings_dialog(
             let mut cb = theme
                 .check_button()
                 .with_size(dialog_w - 80, 22)
-                .with_label(&format!(
-                    "{}{}",
-                    name,
-                    if *enabled { "" } else { " (disabled)" }
-                ));
+                .with_label(&plugin_row_label(name, *enabled));
             cb.set_label_color(if *enabled { text_color } else { text_dim });
 
             // Check if this plugin is selected (all_selected means check all enabled ones)
@@ -247,4 +243,30 @@ pub fn show_plugin_settings_dialog(
     super::run_dialog(&dialog);
 
     result.borrow_mut().take()
+}
+
+/// The check button's label for an available plugin: its name as written
+/// (an '@' in it hid " (disabled)", T0176), then the state.
+fn plugin_row_label(name: &str, enabled: bool) -> String {
+    let suffix = if enabled { "" } else { " (disabled)" };
+    format!("{}{suffix}", super::plugin_button_text(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::dialogs::as_drawn;
+
+    /// T0176: a plugin named "Lint@" showed as "Lint", and " (disabled)"
+    /// was hidden with it.
+    #[test]
+    fn plugin_text_literal_settings_row() {
+        for name in ["Lint@", "R&D", "a@b&c"] {
+            assert_eq!(
+                as_drawn(&plugin_row_label(name, false), true),
+                format!("{name} (disabled)")
+            );
+            assert_eq!(as_drawn(&plugin_row_label(name, true), true), name);
+        }
+    }
 }

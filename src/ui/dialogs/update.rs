@@ -350,6 +350,16 @@ pub fn show_update_available_dialog(
     // View on GitHub button
     let release_url = release.html_url.clone();
     download_btn.set_callback(move |_| {
+        // The release page comes from the network: only a web URL whose
+        // host is the one opened goes to the OS opener (T0172).
+        if !crate::app::plugins::security::is_web_url(&release_url) {
+            super::show_themed_message(
+                theme_bg,
+                "Updates",
+                "The release page's address is not a web address, so it was not opened.",
+            );
+            return;
+        }
         if let Err(e) = open::that(&release_url) {
             super::show_themed_message(
                 theme_bg,

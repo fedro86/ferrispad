@@ -179,10 +179,8 @@ impl AppState {
             plugins.load_plugins(&get_plugin_dir());
 
             // Apply previously saved permission approvals and config params
+            plugins.apply_saved_approvals(&plugin_approvals);
             for plugin in plugins.plugins_mut() {
-                if let Some(approvals) = plugin_approvals.get(&plugin.name) {
-                    plugin.approved_commands = approvals.approved_commands.clone();
-                }
                 if let Some(config) = plugin_configs.get(&plugin.name) {
                     plugin.config_params = config.params.clone();
                 }
@@ -196,7 +194,9 @@ impl AppState {
                 plugins.toggle_plugin(name, false);
             }
             plugins.call_hook(PluginHook::Init {
-                project_root: super::mcp::cwd_as_string(),
+                project_root: crate::app::plugins::security::hook_project_root(
+                    std::env::current_dir().ok().as_deref(),
+                ),
             });
         }
 
@@ -932,7 +932,9 @@ impl AppState {
         if should_quit {
             // Call plugin shutdown hook
             self.plugins.call_hook(PluginHook::Shutdown {
-                project_root: super::mcp::cwd_as_string(),
+                project_root: crate::app::plugins::security::hook_project_root(
+                    std::env::current_dir().ok().as_deref(),
+                ),
             });
 
             let _ = self

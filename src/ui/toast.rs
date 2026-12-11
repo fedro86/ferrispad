@@ -125,7 +125,7 @@ impl Toast {
 
         self.frame.set_color(bg);
         self.frame.set_label_color(fg);
-        self.frame.set_label(&format!("  {}", message));
+        self.frame.set_label(&toast_label(message));
         self.frame.show();
         self.frame.redraw();
         self.visible = true;
@@ -152,5 +152,54 @@ impl Toast {
 impl Themeable for Toast {
     fn apply_theme(&mut self, theme: PanelTheme) {
         self.is_dark = theme.is_dark;
+    }
+}
+
+/// The toast frame's label for `message`: one line ('\n', other control
+/// and invisible characters become spaces) and every character as written
+/// ('@' doubled). A toast often carries a plugin's text (T0173).
+fn toast_label(message: &str) -> String {
+    let one_line = crate::ui::dialogs::one_line(message);
+    format!("  {}", crate::ui::dialogs::escape_symbols(&one_line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A label as FLTK draws it: "@@" is '@' and an undoubled '@' followed
+    /// by another character ends the drawn text; in a button, "&&" is '&'
+    /// and a single '&' is hidden (it underlines the next character).
+    fn as_drawn(label: &str, button: bool) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('@', Some('@')) => {
+                    chars.next();
+                    out.push('@');
+                }
+                ('@', Some(_)) => break,
+                ('&', Some('&')) if button => {
+                    chars.next();
+                    out.push('&');
+                }
+                ('&', _) if button => {}
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// T0173: a toast often carries a plugin's text. It shows whole,
+    /// on one line, so it cannot hide a notice ("terminal blocked") or draw
+    /// a second line over the editor.
+    #[test]
+    fn toast_text_is_drawn_whole_on_one_line() {
+        let label = toast_label("Plugin 'X@': terminal blocked (not approved)");
+        let drawn = as_drawn(&label, false);
+        assert!(drawn.contains("terminal blocked"), "{drawn:?}");
+        let label = toast_label("Saved\nFerrisPad: update ready");
+        assert!(!label.contains('\n'), "{label:?}");
     }
 }

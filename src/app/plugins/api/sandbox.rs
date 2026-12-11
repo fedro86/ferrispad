@@ -87,10 +87,11 @@ pub(super) fn resolve_for_write(
     path: &str,
     project_root: &Path,
     kind: WriteKind,
+    policy: &super::super::security::HomeWritePolicy,
 ) -> Result<PathBuf, String> {
     use super::super::security::{
-        CASE_INSENSITIVE_NAMES, has_executable_extension, is_existing_executable,
-        path_has_git_component,
+        CASE_INSENSITIVE_NAMES, has_executable_extension, home_write_refusal,
+        is_existing_executable, modify_takes_protected, path_has_git_component,
     };
     let Ok(Some(physical)) = resolve_and_validate(path, project_root) else {
         return Err("Path outside project root".to_string());
@@ -101,6 +102,13 @@ pub(super) fn resolve_for_write(
         eprintln!("[plugin:security] write blocked: '{}': {}", path, why);
         Err(why.to_string())
     };
+    // The home's startup files and the settings that grant commands (T0168).
+    if let Some(why) = home_write_refusal(&physical, &canonical_root, policy) {
+        return refuse(why);
+    }
+    if kind == WriteKind::Modify && modify_takes_protected(&physical, policy) {
+        return refuse("Plugins may not remove or move a folder that holds protected settings");
+    }
     if path_has_git_component(&physical, &canonical_root, CASE_INSENSITIVE_NAMES) {
         return refuse("Plugins may not modify .git");
     }

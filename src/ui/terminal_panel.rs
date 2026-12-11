@@ -257,7 +257,8 @@ impl TerminalPanel {
         self.session_id = Some(session_id);
 
         // Update header
-        self.header.set_label(&request.title);
+        self.header
+            .set_label(&crate::ui::dialogs::plugin_text_label(&request.title));
 
         // If we already have a live terminal state, just show the container
         if self.state.borrow().is_some() {
@@ -321,7 +322,10 @@ impl TerminalPanel {
             }
             Err(e) => {
                 eprintln!("[terminal] Failed to spawn PTY: {}", e);
-                self.header.set_label(&format!("{} (error)", request.title));
+                self.header.set_label(&format!(
+                    "{} (error)",
+                    crate::ui::dialogs::plugin_text_label(&request.title)
+                ));
                 self.container.show();
                 self.visible = true;
             }
