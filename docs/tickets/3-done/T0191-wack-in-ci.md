@@ -1,7 +1,7 @@
 ---
 id: T0191
 title: Run the Windows App Certification Kit on the Store packages in CI
-status: review
+status: done
 created: 2026-12-11
 severity: ~
 area: process
@@ -218,6 +218,11 @@ ticket. No `resources.pri` or logo finding.
 - `.github/workflows/release.yml`: the `package-msix` job.
 - `packaging/msix/run-wack.ps1`: new, the WACK run and its verdict.
 - `docs/guides/RELEASE_PROCESS.md`: a paragraph on the WACK step, in §8.
+
+## User verification
+
+- 2026-12-11: the user read the PR #391 page at head 2558c8e and approved
+  it ("ok 391"). The ticket moves to `3-done/`.
 
 ## Notes
 
