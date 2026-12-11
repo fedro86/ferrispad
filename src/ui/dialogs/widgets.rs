@@ -420,18 +420,13 @@ impl DialogTheme {
         button.set_label_color(self.text);
     }
 
-    /// A status bar's colors (the diagnostics panel's header): the status's
-    /// color, and black or white text, whichever reads better on it (T0179).
+    /// A status bar's colors (the diagnostics panel's header): white text on
+    /// the status's color, darkened just enough for the white to read
+    /// (4.5:1). The hue stays; only a color too light for white (the
+    /// warning's orange) gets a deeper tone (T0179, the user's choice).
     pub fn status_bar(&self, status: Status) -> (Color, Color) {
-        let bg = status.color();
-        let white = wcag_contrast(bg, (255, 255, 255));
-        let black = wcag_contrast(bg, (0, 0, 0));
-        let text = if white >= black {
-            Color::White
-        } else {
-            Color::Black
-        };
-        (fltk_rgb(bg.0, bg.1, bg.2), text)
+        let bg = status_bar_bg(status);
+        (fltk_rgb(bg.0, bg.1, bg.2), Color::White)
     }
 
     /// Text in a status's color that reads (4.5:1) on `on`, such as a
@@ -476,6 +471,30 @@ impl Status {
             Status::Hint => (117, 117, 117),
         }
     }
+}
+
+/// The background of a status bar under white text: the status's color, or
+/// the lightest darkening of it (scaled toward black, which keeps the hue)
+/// on which white reaches 4.5:1, found by bisection.
+fn status_bar_bg(status: Status) -> (u8, u8, u8) {
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+    let base = ThemeRgb::from_tuple(status.color());
+    let reads = |c: ThemeRgb| wcag_contrast((c.r, c.g, c.b), WHITE) >= 4.5;
+    if reads(base) {
+        return status.color();
+    }
+    // `lo` reads (black does), `hi` does not.
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if reads(base.darken(mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let c = base.darken(lo);
+    (c.r, c.g, c.b)
 }
 
 /// The value a ranged number field stands for (T0145): its text, clamped to
@@ -563,7 +582,50 @@ impl RangedIntInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{committed_number, preview_number};
+    use super::{Status, committed_number, preview_number, status_bar_bg};
+    use crate::ui::color::wcag_contrast;
+
+    /// T0179: a status bar keeps white text. Its color reads under white
+    /// (4.5:1), keeps its own color when that already reads, and a color
+    /// that did not (the warning's orange) is darkened only just enough.
+    #[test]
+    fn status_bar_keeps_white_text_on_a_just_deep_enough_color() {
+        const WHITE: (u8, u8, u8) = (255, 255, 255);
+        for status in [
+            Status::Success,
+            Status::Error,
+            Status::Warning,
+            Status::Info,
+            Status::Hint,
+        ] {
+            let own = status.color();
+            let bg = status_bar_bg(status);
+            let contrast = wcag_contrast(bg, WHITE);
+            assert!(
+                contrast >= 4.5,
+                "{status:?}: white on {bg:?} is {contrast:.2}:1"
+            );
+            if wcag_contrast(own, WHITE) >= 4.5 {
+                assert_eq!(bg, own, "{status:?} already reads: unchanged");
+            } else {
+                // One shade lighter no longer reads: no deeper than needed.
+                let lighter = (
+                    bg.0.saturating_add(2),
+                    bg.1.saturating_add(2),
+                    bg.2.saturating_add(2),
+                );
+                assert!(
+                    wcag_contrast(lighter, WHITE) < 4.5,
+                    "{status:?}: {bg:?} is darker than needed"
+                );
+                // Same hue: the channels keep their order.
+                assert!(
+                    bg.0 > bg.1 && bg.1 >= bg.2,
+                    "{status:?}: {bg:?} lost its hue"
+                );
+            }
+        }
+    }
 
     /// T0145: a live preview keeps the last value while the typed text is
     /// below the range, the prefix of a longer number.

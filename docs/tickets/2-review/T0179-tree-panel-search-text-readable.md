@@ -157,7 +157,8 @@ shots are light and dark, master | branch:
     themed look;
   - `Status` (success, error, warning, info, hint) carries the status
     colors, the one place they are defined. `status_bar` gives a status
-    bar's background, with black or white text, whichever reads better.
+    bar's colors: white text on the status color, darkened just enough
+    (by bisection, keeping the hue) for white to reach 4.5:1.
     `status_text(status, on)` pushes the status color to 4.5:1 on `on`.
 - **Tree panel:**
   - no fixed RGB is left; `new()` ends with
@@ -181,8 +182,11 @@ shots are light and dark, master | branch:
   status color had to be pushed almost to white to read on it, and the
   colors were lost (seen in the first montage).
 - **Visible changes:**
-  - the warnings header's text is black on the orange bar, since white was
-    2.70:1;
+  - the warnings header keeps its white text. White on the orange
+    (245, 124, 0) was 2.70:1, so the bar is darkened just enough, to
+    (185, 94, 0), 4.5:1. The other bars already read under white and keep
+    their colors. A first version turned the text black; the user chose
+    white on a deeper orange (review fix, relayed by the orchestrator);
   - the ↻ and X glyphs are in the text color;
   - the entries' colors are readable on light (the yellow warning was
     1.32:1) and on dark.
@@ -199,6 +203,12 @@ shots are light and dark, master | branch:
     navy.
   - After: the text is readable, and the selection is the theme's grey
     band, in both themes. The diagnostics list's colors read on both.
+
+- Review fix (the warning bar): `cargo test --lib status_bar_keeps_white_text`
+  checks that every status bar reads under white, that a color which
+  already reads is unchanged, and that the warning's is no deeper than
+  needed and keeps its hue. `compare.sh docs/pr/scenarios/diagnostics-warning.sh`,
+  light and dark: white text on the deeper orange.
 
 ## Notes
 
