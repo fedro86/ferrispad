@@ -90,11 +90,11 @@
     <li>one rule for the 16 ANSI colors, the 256-color palette and 24-bit RGB, on the terminal's background and on a cell's own background (reverse video, SGR 40–47 and 100–107);</li>
     <li>the default text (no color set) has its own value, drawn in the theme's terminal text as before;</li>
     <li>the glyph under the cursor block reads on it, on a colored cell too;</li>
-    <li>the surface guard checks all 256 colors through the panel's real functions, and its terminal exception is gone.</li>
+    <li>the surface guard checks the default text and all 256 colors through the panel's real functions, and its terminal exception is gone.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0181</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>12</strong> files · +642 / −122</span>
+    <span class="chip"><strong>12</strong> files · +740 / −122</span>
     <span class="chip warn">terminal colors change on every theme</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/367">PR #367 on GitHub</a></span>
@@ -122,7 +122,11 @@
     <tr><td><code class="sha">6087b56</code></td>
       <td>Docs only: the ticket in <code>2-review/</code>, with what was built and its recipe.</td></tr>
     <tr><td><code class="sha">bf96911</code></td>
-      <td>Docs only: this page. Its montages are shot from this head; later commits that touch only the page are not listed.</td></tr>
+      <td>Docs only: this page. Its montages are shot from this head.</td></tr>
+    <tr><td><code class="sha">d211fe4</code></td>
+      <td>Review fix, test only: <code>nearest_with_contrast_moves_no_further_than_needed</code> pins that a moved color is the nearest that reads.</td></tr>
+    <tr><td><code class="sha">d91971e</code></td>
+      <td>Merge of <code>ticket/T0179</code> at 2076f52 (a stale exception fails the guard). One conflict in <code>check_terminal</code>: this branch's calls to the real code are kept, now with a line for the default text (<code>DEFAULT_FG</code>). Commits that touch only this page are not listed.</td></tr>
   </table>
   </div>
   <p>The branch lands after the 0.9.11 stack that ends in T0178 and after T0179, so it carries both as merges, not rebases. The size chip counts this ticket's own changes against the union of those two. The T0179 merge had two conflicts:</p>
@@ -168,7 +172,7 @@
       <li>its fixed, truncated steps turned a saturated color's hue by up to 18° near white, for example (204, 0, 255) drawn as (239, 223, 255) on red;</li>
       <li>its direction, by <code>brightness() &lt; 128</code>, left black at 4.13:1 on bright blue (85, 85, 255), where only white reaches 4.5:1.</li>
     </ul>
-    <code>nearest_with_contrast</code> bisects the mix toward white or black and rounds it once, so the hue stays within the test's 12°. It goes first toward whichever of white and black reads better on that background. <code>push_to_contrast</code> is unchanged, so the widgets that use it keep their look.</div>
+    <code>nearest_with_contrast</code> bisects the mix toward white or black and rounds it once, so the hue stays within the test's 12°. <code>nearest_with_contrast_moves_no_further_than_needed</code> pins "nearest": for every 256-color sample it moves on the test backgrounds, the mix 2% short of the result stays below 4.5:1. The reviewer's mutant that overshoots by 15% fails it on 9882 samples. It goes first toward whichever of white and black reads better on that background. <code>push_to_contrast</code> is unchanged, so the widgets that use it keep their look.</div>
   <div class="followup"><strong class="tag">For T0179.</strong> The same <code>diagnostic_panel.rs</code> conflict meets T0179 when it merges master after the stack lands. The shape used here is <code>diagnostic_row(diag, color)</code>, called from <code>fill_browser</code>.</div>
   <h3>How to test T0181</h3>
   <ol class="steps">
@@ -228,7 +232,7 @@
 </section>
 
 <footer>
-  Presentation of PR #367 · branch <code>ticket/T0181</code> · commits <code>b53781e</code> → <code>bf96911</code> ·
+  Presentation of PR #367 · branch <code>ticket/T0181</code> · commits <code>b53781e</code> → <code>d91971e</code> ·
   ticket <code>docs/tickets/2-review/T0181-terminal-colors-minimum-contrast.md</code> · issue #365.
 </footer>
 </div>
