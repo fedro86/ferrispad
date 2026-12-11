@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.11] - 2026-12-11
 
-FerrisPad 0.9.11 opens files in the window that is already running, adds a recent files list, PowerShell highlighting and a redesigned tab bar with an adjustable text size, and is built as a package for the Microsoft Store. It closes eleven plugin and AI-agent security issues (see Security below) and fixes dialog text that was cut off, unsaved text lost between two windows, and a crash on long file paths with accented characters, along with the other fixes below.
+FerrisPad 0.9.11 opens files in the window that is already running, adds a recent files list, PowerShell highlighting and a redesigned tab bar with an adjustable text size, and is built as a package for the Microsoft Store. It closes eleven plugin and AI-agent security issues (see Security below) and fixes dialog text that was cut off, text that was hard to read on some panels and themes, unsaved text lost between two windows, and a crash on long file paths with accented characters, along with the other fixes below.
 
 ### Security
 - **Plugin Command Approval**: The prompt that asks whether a plugin may run programs now shows the plugin's name and every command whole and exactly as written. Before, some characters in a name or command could hide or change part of it, so the prompt could show something other than what was being approved. An approval now belongs to the plugin folder it was given to: another plugin that uses the same name no longer inherits it, and a plugin's approvals are forgotten when it is uninstalled.
@@ -55,6 +55,9 @@ FerrisPad 0.9.11 opens files in the window that is already running, adds a recen
 - **Plugin Config Choices**: A Choice option that FerrisPad cannot tell apart from an earlier one (for example "R&D" after "RD") is not shown.
 - **Plugin Shortcut IDs**: The shortcut ID of a plugin whose name contains `:` or `%` changes, so a saved shortcut override for such a plugin is not carried over.
 - **Diagnostics**: A diagnostic message with line breaks is shown on one row.
+- **Readable Text on Every Panel**: The file tree's search box and the diagnostics list follow the theme like the dialogs, so text typed in the search box no longer disappears on light themes. Text on the panels, popups and the start page now reads on every built-in theme: dim text on dark themes is a little lighter, placeholders are readable, and the Warning toast, the update banner and the start page's Wiki buttons keep white text on a slightly deeper color. The diagnostics warning bar keeps its white text on a deeper orange. The terminal's close button follows the theme.
+- **Tab Groups Under the Pointer**: A tab group's name and its collapsed chip turn slightly darker under the pointer instead of lighter, so the white text stays readable. The close mark of a tab under the pointer is visible on dark themes.
+- **Terminal Colors**: A color that a program asks for in the terminal is adjusted just enough to read on the background, keeping its hue, for example yellow and light green on light themes or dark blue on dark themes. Text with no color set looks as before.
 
 ### Fixed
 - **Unsaved Text With Two Windows**: With session restore on and two FerrisPad windows on one session, a window's unsaved text is no longer lost when the other window saves the session. This resolves 0.9.10's known issue "Unsaved Text After Closing One of Two Windows".
