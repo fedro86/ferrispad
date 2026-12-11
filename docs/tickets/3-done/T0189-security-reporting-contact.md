@@ -1,7 +1,7 @@
 ---
 id: T0189
 title: Tell security reporters how to reach us privately in SECURITY.md
-status: review
+status: done
 created: 2026-12-11
 severity: ~
 area: process
@@ -97,6 +97,11 @@ section reads correctly.
 ## Affected files
 
 - `SECURITY.md`: the "Reporting Vulnerabilities" section.
+
+## User verification
+
+2026-12-11: the user approved PR #387 at `e2e10e9` ("ok 387"). The
+reviewer (f5) approved the same head with no nits; CI 4/4.
 
 ## Notes
 
