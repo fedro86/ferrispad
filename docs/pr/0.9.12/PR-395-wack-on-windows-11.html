@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WACK on Windows 11</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #395 · ticket/T0192 → master · docs (tickets)</div>
+  <h1>The App Certification Kit on Windows 11, with FerrisPad installed: the same tests as CI, and one DPI warning</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · since T0191, CI runs the Windows App Certification Kit (WACK) on the Store packages, on Windows Server and without installing them. Nobody knew whether Windows 11, with the app installed, runs more tests, for example "Supported API".</div>
+    <div><strong>After</strong> · the ticket records one run on Windows 11 with the 0.9.12 test bundle installed: the same 24 tests as CI, every required test passes, and one warning, about DPI awareness, that only the installed run raises.</div>
+  </div>
+  <p>The user asked for this check on 2026-12-12, after T0191, before 0.9.12 goes to
+  the Store. It ran once in the <code>winvm</code> Windows 11 VM, after the user's OK
+  for that boot, headless and with no network.</p>
+  <ul>
+    <li>the ticket's results: three reports compared, a DPI probe, a reading of the missing "Supported API" test;</li>
+    <li>no code, no workflow, no packaging change.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0192</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>1</strong> file · +201 / −0</span>
+    <span class="chip warn">1 warning: DPI declaration</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/395">PR #395 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/394">issue #394</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">1b38bf7</code></td>
+      <td>Docs only. The ticket in <code>2-review/</code>, with the run, the comparison, the DPI probe and the verification.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. This page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0192: one WACK run on Windows 11, with the app installed</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the only WACK reports came from the CI runner, Windows Server 2025, with "Running tests without application deployment".</div>
+    <div><strong>After</strong> · a report from Windows 11 on the installed package, one on the bundle file, and the CI report of the same build, side by side.</div>
+  </div>
+  <ul>
+    <li><strong>The kit:</strong> the Windows SDK ISO 10.0.26100.9457, the same WACK version as the CI runner's, so only the OS and the deployment change. Downloaded on the host into its own empty folder, never run there; installed in the guest with <code>WinSDKSetup.exe /features OptionId.WindowsSoftwareLogoToolkit /quiet</code>.</li>
+    <li><strong>The package:</strong> the test-signed bundle of <code>release.yml</code> run 48896682466 on <code>master</code> <code class="sha">88df2f7</code> (<code>msix_test_version=0.9.12</code>; no signing, no release). Installed as <code>FedericoConticello.FerrisPad_0.9.12.0_x64__wbmbt0catp90t</code>.</li>
+    <li><strong>Two runs on Windows 11 Pro 10.0.26200:</strong> <code>appcert.exe test -packagefullname</code> on the installed package, which deployed the app, and <code>-appxpackagepath</code> on the bundle file, as CI does.</li>
+  </ul>
+  <div class="scroll">
+  <table>
+    <tr><th>Report</th><th>Where</th><th>Tests</th><th>Result</th></tr>
+    <tr><td>CI, the bundle file</td><td>Windows Server 2025, without deployment</td><td>24</td><td>PASS</td></tr>
+    <tr><td>Windows 11, the bundle file</td><td>Windows 11 Pro, without deployment</td><td>24, the same</td><td>PASS</td></tr>
+    <tr><td>Windows 11, installed</td><td>Windows 11 Pro, deployed</td><td>24, the same</td><td>WARNING</td></tr>
+  </table>
+  </div>
+  <ul>
+    <li><strong>No test beyond CI.</strong> The 13 required tests pass in all three. The optional "Blocked executables" fails in all three, with the same messages, as expected (T0191).</li>
+    <li><strong>The one difference:</strong> "DPIAwarenessValidation" (High-DPI support) is WARNING on the installed package: "Failed to process the binary … FerrisPad.exe" and "The app … is not DPI Aware". It passes in both file runs.</li>
+    <li><strong>No "Supported API" test</strong> in any report, although the kit installed its SupportedApiList part and the app was deployed.</li>
+  </ul>
+  <div class="why"><strong>Why the DPI warning is about a declaration, not a behaviour.</strong> Probed in the same boot: an elevated session reads <code>FerrisPad.exe</code> in <code>WindowsApps</code>, so it is not an access problem. The exe has no embedded application manifest: no <code>dpiAware</code> or <code>dpiAwareness</code> anywhere in it, and <code>build.rs</code> sets only the icon and the version information. With the app running, a probe in the desktop session read <code>GetProcessDpiAwareness</code> = 2 (per-monitor) and a PerMonitorV2 context: FLTK sets it when the app starts. FerrisPad scales per monitor already; WACK reads the declaration it misses only when the app is deployed.</div>
+  <div class="followup"><strong class="tag">Orchestrator's decision.</strong> The DPI manifest is not fixed in T0192. Declaring the same mode in the exe's manifest is a few lines in <code>build.rs</code>, but it changes every Windows build and needs another Windows run to check. Whether it becomes a ticket of its own is the user's call.</div>
+  <div class="followup"><strong class="tag">The implementer's reading.</strong> "Supported API" is not documented as skipped for desktop apps. The likely reason is that it applies to UWP apps, not to a full-trust desktop (Centennial) app like FerrisPad. This is a reading, not a Microsoft statement.</div>
+  <div class="bad"><strong class="tag">A mishap in the run.</strong> The first <code>Import-Certificate</code> line ended in <code>| Format-List</code>. <code>winvm run</code> hands its line to <code>cmd.exe</code>, which took the <code>|</code> as its own pipe, so the certificate was not imported and the first install failed with 0x800B0109. The certificate was imported again without the pipe, and the install went through.</div>
+  <p><strong>No visible change:</strong> this PR adds only the ticket's results. FerrisPad, its packages and CI are unchanged.</p>
+  <h3>How to test T0192</h3>
+  <ol class="steps">
+    <li>Read <code>docs/tickets/2-review/T0192-wack-on-windows-11.md</code>, sections <em>What was done</em> and <em>Verification</em>.
+      <span class="expect">the three-report table, the DPI probe, the Supported API reading marked as a reading, and the certificate mishap.</span></li>
+    <li>The saved outputs, in <code>~/Code/personal/ferrispad-wt/T0192.saved/</code>: <code>out/wack-installed.xml</code>, <code>out/wack-file.xml</code>, <code>ci-wack/FerrisPad-v0.9.12-test-88df2f7-windows.wack.xml</code>.
+      <span class="expect"><code>OVERALL_RESULT</code> WARNING, PASS and PASS; all three <code>VERSION="10.0.26100.9457"</code>; 24 <code>TEST</code> elements each, with the same names.</span></li>
+    <li><code>out/probe-dpi-runtime-desktop.txt</code>
+      <span class="expect"><code>GetProcessDpiAwareness hr=0 value=2</code> and <code>PerMonitorV2=True</code>.</span></li>
+    <li><code>git diff --stat origin/master...ticket/T0192</code>
+      <span class="expect">only the ticket file and this page.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>None: settings, session files, plugins and themes meet nothing new.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A user meets nothing new: this PR records a check. What can be checked is that
+  the app itself is unchanged.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>git diff --name-status origin/master...ticket/T0192</code>
+      <span class="expect">two added files: the ticket in <code>docs/tickets/2-review/</code> and this page. No source, workflow or packaging file.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code>
+      <span class="expect">fmt, clippy <code>-D warnings</code> and the tests all green.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #395 · branch <code>ticket/T0192</code> · commits <code>1b38bf7</code> → this page ·
+  ticket <code>docs/tickets/2-review/T0192-wack-on-windows-11.md</code> · issue #394.
+</footer>
+</div>
+</body>
+</html>
