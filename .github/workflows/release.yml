@@ -205,12 +205,20 @@ jobs:
           name: windows-zip-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.zip
 
-      # The Microsoft Store package (T0159). A stable version tag (the same
-      # gate as the flatpark job) packs an unsigned .msix for the release:
-      # the Store signs it. A pre-release tag packs none: the Store wants an
-      # X.Y.Z.0 version. A manual run on a branch packs a test package only
-      # when msix_test_version is given, signed with a throwaway certificate
-      # for winvm, and uploads it as a workflow artifact, never to a release.
+  # The Microsoft Store packages (T0159, T0187): one .msix per architecture,
+  # packed from the build-windows executables, and the .msixbundle that
+  # holds both for Partner Center. Packing needs no ARM64 machine, so it all
+  # runs on x64. A stable version tag (the same gate as the flatpark job)
+  # packs them unsigned for the release: the Store signs them. A pre-release
+  # tag packs none: the Store wants an X.Y.Z.0 version. A manual run on a
+  # branch packs only when msix_test_version is given: the bundle is signed
+  # with a throwaway certificate for winvm and uploaded as a workflow
+  # artifact, never to a release.
+  package-msix:
+    needs: [release-gate, build-windows]
+    if: ${{ always() }}
+    runs-on: windows-latest
+    steps:
       - name: MSIX mode
         id: msix
         shell: bash
@@ -218,71 +226,102 @@ jobs:
           PUBLISH: ${{ needs.release-gate.outputs.publish }}
           REF_NAME: ${{ github.ref_name }}
           TEST_VERSION: ${{ inputs.msix_test_version }}
-          ARCH: ${{ matrix.arch }}
         run: |
-          if [[ "$ARCH" != "x64" ]]; then
-            echo "mode=none" >> "$GITHUB_OUTPUT"
-            echo "::notice::$ARCH: no MSIX package yet, the Store package is x64."
-          elif [[ "$PUBLISH" == "true" ]]; then
+          if [[ "$PUBLISH" == "true" ]]; then
             if [[ "$REF_NAME" == *-* ]]; then
               echo "mode=none" >> "$GITHUB_OUTPUT"
               echo "::notice::pre-release $REF_NAME: no MSIX package."
             else
-              echo "mode=release" >> "$GITHUB_OUTPUT"
-              echo "version=$REF_NAME" >> "$GITHUB_OUTPUT"
-              echo "file=${PROJECT_NAME}-v${REF_NAME}-windows-x64.msix" >> "$GITHUB_OUTPUT"
+              {
+                echo "mode=release"
+                echo "version=$REF_NAME"
+                echo "stem=${PROJECT_NAME}-v${REF_NAME}"
+              } >> "$GITHUB_OUTPUT"
             fi
           elif [[ -n "$TEST_VERSION" ]]; then
             if [[ ! "$TEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::msix_test_version must be X.Y.Z, got '$TEST_VERSION'"
               exit 1
             fi
-            echo "mode=test" >> "$GITHUB_OUTPUT"
-            echo "version=$TEST_VERSION" >> "$GITHUB_OUTPUT"
-            echo "file=${PROJECT_NAME}-v${TEST_VERSION}-test-${GITHUB_SHA::7}-windows-x64.msix" >> "$GITHUB_OUTPUT"
+            {
+              echo "mode=test"
+              echo "version=$TEST_VERSION"
+              echo "stem=${PROJECT_NAME}-v${TEST_VERSION}-test-${GITHUB_SHA::7}"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "mode=none" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Render the MSIX manifest
+      - name: Checkout code
+        if: steps.msix.outputs.mode != 'none'
+        uses: actions/checkout@v7
+
+      # Both executables are needed: a bundle with one architecture missing
+      # would drop those users from the Store.
+      - name: Download the Windows executables
+        if: steps.msix.outputs.mode != 'none'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-bin-*
+          merge-multiple: true
+          path: exe
+
+      - name: Render the MSIX manifests
         if: steps.msix.outputs.mode != 'none'
         shell: bash
-        run: packaging/msix/render-appx-manifest.sh "${{ steps.msix.outputs.version }}" "$RUNNER_TEMP/AppxManifest.xml"
+        env:
+          VERSION: ${{ steps.msix.outputs.version }}
+        run: |
+          for arch in x64 arm64; do
+            packaging/msix/render-appx-manifest.sh "$VERSION" "$arch" "$RUNNER_TEMP/AppxManifest-$arch.xml"
+          done
 
-      - name: Pack the MSIX package
+      - name: Pack one package per architecture, then the bundle
         if: steps.msix.outputs.mode != 'none'
         shell: pwsh
-        run: >-
-          ./packaging/msix/build-msix.ps1
-          -Exe target/release/${{ env.PROJECT_NAME }}.exe
-          -Notices THIRD-PARTY-NOTICES.md
-          -Manifest "$env:RUNNER_TEMP/AppxManifest.xml"
-          -Out "${{ steps.msix.outputs.file }}"
+        env:
+          VERSION: ${{ steps.msix.outputs.version }}
+          STEM: ${{ steps.msix.outputs.stem }}
+        run: |
+          New-Item -ItemType Directory -Path packages | Out-Null
+          foreach ($arch in 'x64', 'arm64') {
+            $exe = @(Get-ChildItem -Path exe -Filter "*-windows-$arch.exe")
+            if ($exe.Count -ne 1) { throw "expected one windows-$arch executable, found $($exe.Count)" }
+            ./packaging/msix/build-msix.ps1 -Exe $exe[0].FullName -Notices THIRD-PARTY-NOTICES.md `
+              -Manifest "$env:RUNNER_TEMP/AppxManifest-$arch.xml" -Out "packages/$env:STEM-windows-$arch.msix"
+          }
+          ./packaging/msix/build-msixbundle.ps1 -Packages packages -Version $env:VERSION `
+            -Out "$env:STEM-windows.msixbundle"
+          Copy-Item "packages/$env:STEM-windows-x64.msix" .
 
-      - name: Sign the test package (throwaway certificate)
+      - name: Sign the test bundle (throwaway certificate)
         if: steps.msix.outputs.mode == 'test'
         shell: pwsh
         run: >-
           ./packaging/msix/sign-test-msix.ps1
-          -Msix "${{ steps.msix.outputs.file }}"
-          -Manifest "$env:RUNNER_TEMP/AppxManifest.xml"
+          -Msix "${{ steps.msix.outputs.stem }}-windows.msixbundle"
+          -Manifest "$env:RUNNER_TEMP/AppxManifest-x64.xml"
           -Cer FerrisPad-msix-test.cer
 
+      # The release gets the bundle for Partner Center and the x64 package
+      # for side-loading, under its name since T0159.
       - name: Upload artifact (msix)
         if: steps.msix.outputs.mode == 'release'
         uses: actions/upload-artifact@v7
         with:
           name: windows-msix
-          path: ${{ steps.msix.outputs.file }}
+          path: |
+            ${{ steps.msix.outputs.stem }}-windows.msixbundle
+            ${{ steps.msix.outputs.stem }}-windows-x64.msix
           if-no-files-found: error
 
-      - name: Upload artifact (test msix)
+      - name: Upload artifact (test bundle)
         if: steps.msix.outputs.mode == 'test'
         uses: actions/upload-artifact@v7
         with:
           name: windows-msix-test
           path: |
-            ${{ steps.msix.outputs.file }}
+            ${{ steps.msix.outputs.stem }}-windows.msixbundle
             FerrisPad-msix-test.cer
           retention-days: 7
           if-no-files-found: error
@@ -518,7 +557,7 @@ jobs:
           path: binaries/*.sig
 
   create-release:
-    needs: [release-gate, build-linux, build-windows, build-macos, sign-binaries]
+    needs: [release-gate, build-linux, build-windows, package-msix, build-macos, sign-binaries]
     if: ${{ always() && needs.release-gate.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     steps:

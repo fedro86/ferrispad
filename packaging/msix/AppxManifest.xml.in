@@ -20,7 +20,7 @@
     Name="FedericoConticello.FerrisPad"
     Publisher="CN=406FBC67-0F1F-47C3-8A41-B5C10F8BBA84"
     Version="@VERSION@"
-    ProcessorArchitecture="x64" />
+    ProcessorArchitecture="@ARCH@" />
 
   <Properties>
     <DisplayName>FerrisPad</DisplayName>

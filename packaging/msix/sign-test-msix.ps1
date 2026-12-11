@@ -1,8 +1,8 @@
-# Sign a TEST MSIX package (T0159) with a throwaway self-signed certificate,
-# for installing it in a test VM (winvm). Never for a release: the Store
-# signs the real package itself.
+# Sign a TEST MSIX package or bundle (T0159, T0187) with a throwaway
+# self-signed certificate, for installing it in a test VM (winvm). Never
+# for a release: the Store signs the real package itself.
 #
-#   packaging/msix/sign-test-msix.ps1 -Msix <package> -Manifest <its AppxManifest.xml> -Cer <out .cer>
+#   packaging/msix/sign-test-msix.ps1 -Msix <package or .msixbundle> -Manifest <an AppxManifest.xml of it> -Cer <out .cer>
 #
 # The certificate's subject must equal the manifest's Identity Publisher, or
 # signtool refuses; so it is read from the manifest, not typed here. The key
@@ -16,14 +16,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-$signtool = Get-ChildItem -Path $root -Directory |
-    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-    Sort-Object { [version] $_.Name } -Descending |
-    ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
-    Where-Object { Test-Path $_ } |
-    Select-Object -First 1
-if (-not $signtool) { throw "signtool.exe not found under $root" }
+. (Join-Path $PSScriptRoot 'sdk-tool.ps1')
+$signtool = Find-SdkTool 'signtool.exe'
 
 $publisher = ([xml] (Get-Content -Raw $Manifest)).Package.Identity.Publisher
 if (-not $publisher) { throw "no Identity Publisher in $Manifest" }
