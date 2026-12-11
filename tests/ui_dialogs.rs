@@ -504,6 +504,7 @@ fn plugin_dialogs(theme: &DialogTheme) -> Vec<(&'static str, Window)> {
         version: "1.0.0".into(),
         author: if manual { String::new() } else { "ann".into() },
         source_url: "https://github.com/u/demo".into(),
+        git_ref: "main".into(),
         permissions: if manual { vec!["git".into()] } else { vec![] },
         is_manual: manual,
         has_text_change_hook: manual,
