@@ -320,6 +320,16 @@ package needs only the x64 build. The bundle needs both: if the ARM64
 build failed, `package-msix` shows red and the release has no bundle, but
 it still has the x64 package.
 
+Before the bundle is uploaded, `package-msix` runs the Windows App
+Certification Kit (WACK, `packaging/msix/run-wack.ps1`, T0191) on the
+bundle and on each package: the technical checks the Store runs on a
+submission. A failed **required** test fails the job, and the bundle is
+not uploaded; a failed optional test is only a warning. The x64 `.msix`
+for side-loading is uploaded before the kit runs, so a WACK failure still
+leaves it on the release. The reports are
+the `windows-msix-wack` workflow artifact, kept 30 days; read its warnings
+before submitting. Test runs (`msix_test_version`) run it too.
+
 The package's identity comes from Partner Center's reservation of the name
 "FerrisPad", in `packaging/msix/AppxManifest.xml.in`:
 `Name="FedericoConticello.FerrisPad"`,
@@ -348,7 +358,8 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    Partner Center's own.
 3. **Each stable release:** first check that the GitHub release lists
    `FerrisPad-vX.Y.Z-windows.msixbundle`: `create-release` runs even when
-   `package-msix` failed, so a release can go out without it. Then Apps
+   `package-msix` failed (a failed build, or a failed WACK test), so a
+   release can go out without it. Then Apps
    and games → FerrisPad → Start an update (or "Start your submission" the
    first time) → Packages → upload the release's `.msixbundle` from GitHub.
    The first submission with a bundle replaces 0.9.11's x64-only `.msix`.

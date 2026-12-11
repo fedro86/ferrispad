@@ -329,6 +329,32 @@ jobs:
           -Manifest "$env:RUNNER_TEMP/AppxManifest-x64.xml"
           -Cer FerrisPad-msix-test.cer
 
+      # The Windows App Certification Kit, the checks the Store runs on a
+      # submission (T0191): on the bundle and on each package, whatever was
+      # packed. A failed required test fails the job, and the bundle is not
+      # uploaded; a failed optional test is a warning. It runs even when the
+      # ARM64 package or the bundle is missing, to check the x64 package.
+      - name: Windows App Certification Kit
+        if: ${{ !cancelled() && steps.msix.outputs.mode != 'none' }}
+        shell: pwsh
+        env:
+          STEM: ${{ steps.msix.outputs.stem }}
+        run: |
+          $packages = @("$env:STEM-windows.msixbundle",
+                        "packages/$env:STEM-windows-x64.msix",
+                        "packages/$env:STEM-windows-arm64.msix") | Where-Object { Test-Path $_ }
+          if (-not $packages) { throw 'no MSIX package to test' }
+          ./packaging/msix/run-wack.ps1 -Package $packages -OutDir wack
+
+      - name: Upload the WACK reports
+        if: ${{ !cancelled() && steps.msix.outputs.mode != 'none' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msix-wack
+          path: wack/
+          retention-days: 30
+          if-no-files-found: warn
+
       # The bundle for Partner Center.
       - name: Upload artifact (bundle)
         if: steps.msix.outputs.mode == 'release'
