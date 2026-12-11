@@ -728,6 +728,20 @@ pub(crate) fn max_label_width(labels: &[&str], size: i32) -> i32 {
         .unwrap_or(0)
 }
 
+/// The label a themed popup's message frame shows for `message`: every
+/// character as written ('@' doubled). Messages carry text FerrisPad did not
+/// write (a plugin's name or action, a file name), and an '@' would hide the
+/// rest, warnings included (T0173).
+pub(crate) fn popup_message_label(message: &str) -> String {
+    escape_symbols(message)
+}
+
+/// The label a themed popup's button shows for `label`, '&' and '@' shown as
+/// written ([`crate::ui::menu::escape_label_text`]).
+pub(crate) fn popup_button_label(label: &str) -> String {
+    crate::ui::menu::escape_label_text(label)
+}
+
 pub(crate) fn popup_button_width(label: &str) -> i32 {
     (label.chars().count() as i32 * 8 + 24).max(80)
 }
@@ -782,7 +796,7 @@ fn build_themed_popup(
     column.set_spacing(POPUP_SPACING);
 
     let mut msg_frame = Frame::default();
-    msg_frame.set_label(message);
+    msg_frame.set_label(&popup_message_label(message));
     msg_frame.set_label_size(13);
     msg_frame.set_label_color(theme.text);
     msg_frame.set_align(Align::Left | Align::Inside | Align::Wrap | Align::Clip);
@@ -808,7 +822,7 @@ fn build_themed_popup(
         } else {
             theme.secondary_button()
         }
-        .with_label(label);
+        .with_label(&popup_button_label(label));
         row.fixed(&btn, popup_button_width(label));
         let result_btn = result.clone();
         let mut dialog_btn = dialog.clone();
@@ -1288,5 +1302,49 @@ mod tests {
                 + 3 * POPUP_SPACING
                 <= POPUP_WIDTH - 2 * POPUP_PADDING
         );
+    }
+
+    /// A label as FLTK draws it: "@@" is '@' and an undoubled '@' followed
+    /// by another character ends the drawn text; in a button, "&&" is '&'
+    /// and a single '&' is hidden (it underlines the next character).
+    fn as_drawn(label: &str, button: bool) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('@', Some('@')) => {
+                    chars.next();
+                    out.push('@');
+                }
+                ('@', Some(_)) => break,
+                ('&', Some('&')) if button => {
+                    chars.next();
+                    out.push('&');
+                }
+                ('&', _) if button => {}
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// T0173: popup messages and buttons carry text FerrisPad did not
+    /// write: a plugin's name or action label, a file name. Every character
+    /// of it is shown, and nothing after it is hidden ("cannot be undone",
+    /// "This will delete the plugin files").
+    #[test]
+    fn popup_text_is_drawn_whole() {
+        for message in [
+            "Are you sure you want to \"Keep mine@\"?\n\nThis will replace the current editor content and cannot be undone.",
+            "Uninstall \"notes@sync\"?\n\nThis will delete the plugin files.",
+            "Could not open notes@home.md: permission denied",
+        ] {
+            let label = popup_message_label(message);
+            assert_eq!(as_drawn(&label, false), message, "{label:?}");
+        }
+        for button in ["Keep mine@", "R&D", "Revert to HEAD"] {
+            let label = popup_button_label(button);
+            assert_eq!(as_drawn(&label, true), button, "{label:?}");
+        }
     }
 }

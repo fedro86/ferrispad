@@ -966,11 +966,15 @@ impl SplitPanel {
             btn.set_callback(move |_| {
                 if action_name == "accept" {
                     // Confirmation dialog for destructive accept actions (e.g. Revert to HEAD)
-                    let msg = format!(
-                        "Are you sure you want to \"{}\"?\n\nThis will replace the current editor content and cannot be undone.",
-                        action_label
+                    let msg = accept_confirm_message(&action_label);
+                    let choice = show_themed_choice(
+                        theme_bg,
+                        &action_label,
+                        &msg,
+                        "Cancel",
+                        &action_label,
+                        "",
                     );
-                    let choice = show_themed_choice(theme_bg, &action_label, &msg, "Cancel", &action_label, "");
                     if choice == Some(1) {
                         sender.send(Message::SplitViewAccept(session_id));
                     }
@@ -1277,9 +1281,55 @@ impl SplitPanel {
     }
 }
 
+/// The confirmation shown before a plugin's "accept" action replaces the
+/// editor content. `label` is the plugin's own action label (untrusted).
+fn accept_confirm_message(label: &str) -> String {
+    format!(
+        "Are you sure you want to \"{}\"?\n\nThis will replace the current editor content and cannot be undone.",
+        label
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Frame label as FLTK draws it: "@@" is '@', and an undoubled '@'
+    /// followed by another character ends the drawn text.
+    fn as_drawn(label: &str) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '@' {
+                match chars.peek() {
+                    Some('@') => {
+                        chars.next();
+                        out.push('@');
+                    }
+                    Some(_) => break,
+                    None => out.push('@'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// A split view's action label comes from a plugin. The confirmation
+    /// before the editor content is replaced must still show its warning
+    /// (an undoubled '@' ends the drawn text of a label).
+    #[test]
+    fn accept_confirmation_keeps_its_warning() {
+        for label in ["Keep mine@", "Accept@->", "Revert to HEAD"] {
+            let msg = accept_confirm_message(label);
+            let drawn = as_drawn(&crate::ui::dialogs::popup_message_label(&msg));
+            assert!(
+                drawn.contains("cannot be undone") && drawn.contains(label),
+                "{label:?}: drawn as {drawn:?}"
+            );
+        }
+    }
 
     // --- T0021: the docked height survives a mode toggle ---
 

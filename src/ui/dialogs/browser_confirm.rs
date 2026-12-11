@@ -1,7 +1,7 @@
 //! "Open in browser" confirmations (T0172): the question before FerrisPad hands
 //! a link from a plugin, the registry or a diagnostic to the browser.
 
-use super::{escape_symbols, show_themed_choice, show_themed_message, wrap_lines};
+use super::{show_themed_choice, show_themed_message, wrap_lines};
 use crate::app::plugins::security::web_url_host;
 
 /// Label size of a themed popup's message (`build_themed_popup`).
@@ -13,9 +13,10 @@ const MESSAGE_SIZE: i32 = 13;
 const MAX_URL_LINES: usize = 12;
 
 /// The address as drawn: wrapped to `width` (a URL has no spaces, so it
-/// breaks anywhere), at most `max_lines` lines, each with `@` escaped, then
-/// "… (N more characters)" when some of it is not shown. Concatenated
-/// (unescaped), the lines are always the start of `url`; the second value is
+/// breaks anywhere), at most `max_lines` lines (not escaped: the popup
+/// escapes its message once, T0173), then
+/// "… (N more characters)" when some of it is not shown. Concatenated,
+/// the lines are always the start of `url`; the second value is
 /// that start's length in bytes.
 fn url_lines(
     url: &str,
@@ -31,12 +32,10 @@ fn url_lines(
         tail = Some(format!("… ({hidden} more characters)"));
     }
     let shown = lines.iter().map(String::len).sum();
-    let drawn = lines
-        .iter()
-        .map(|line| escape_symbols(line))
-        .chain(tail)
-        .collect();
-    (drawn, shown)
+    // Not escaped here: the themed popup escapes its whole message once
+    // (T0173's `popup_message_label`).
+    lines.extend(tail);
+    (lines, shown)
 }
 
 /// The confirmation's text for `url`, as drawn in a themed popup whose
@@ -118,6 +117,36 @@ mod tests {
         s.chars().count() as i32 * 7
     }
 
+    /// A frame label as FLTK draws it: "@@" is '@', and an undoubled '@'
+    /// followed by another character ends the drawn text.
+    fn drawn(label: &str) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('@', Some('@')) => {
+                    chars.next();
+                    out.push('@');
+                }
+                ('@', Some(_)) => break,
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// The popup draws `msg` through T0173's one escaping point
+    /// (`popup_message_label`): what it shows must be `msg` itself, so
+    /// the message is never escaped twice.
+    fn assert_drawn_as_is(msg: &str) {
+        let label = super::super::popup_message_label(msg);
+        assert_eq!(
+            drawn(&label),
+            msg,
+            "the popup does not draw the message as is"
+        );
+    }
+
     /// T0172: the confirmation shows where the browser goes, and asks. Its URL
     /// lines start with the scheme and the whole host, each line fits the
     /// popup's column, every `@` is drawn as itself, and the question stays
@@ -149,14 +178,10 @@ mod tests {
                 "{url:?}: the question is not last"
             );
             assert_eq!(lines[n - 2], "", "{url:?}");
-            let unescape = |l: &str| l.replace("@@", "@");
+            assert_drawn_as_is(&msg);
             for line in &lines {
                 assert!(
-                    !line.replace("@@", "").contains('@'),
-                    "{url:?}: {line:?} has an unescaped '@'"
-                );
-                assert!(
-                    measure(&unescape(line)) <= W,
+                    measure(line) <= W,
                     "{url:?}: {line:?} is wider than the column"
                 );
             }
@@ -165,7 +190,7 @@ mod tests {
                 Some(last) if last.starts_with('…') => (&body[..body.len() - 1], Some(*last)),
                 _ => (body, None),
             };
-            let shown: String = shown.iter().map(|l| unescape(l)).collect();
+            let shown: String = shown.concat();
             let host = crate::app::plugins::security::web_url_host(url).unwrap();
             let origin = &url[..url.find(host).unwrap() + host.len()];
             assert!(
@@ -204,13 +229,10 @@ mod tests {
         let url = "https://github.com@evil.example/\u{202e}x";
         let msg = not_opened_message(url, W, measure);
         let body = msg.split_once("\n\n").unwrap().1.replace('\n', "");
-        assert_eq!(
-            body.replace("@@", "@"),
-            "https://github.com@evil.example/<U+202E>x"
-        );
+        assert_eq!(body, "https://github.com@evil.example/<U+202E>x");
+        assert_drawn_as_is(&msg);
         for line in msg.split('\n') {
-            assert!(!line.replace("@@", "").contains('@'), "{line:?}");
-            assert!(measure(&line.replace("@@", "@")) <= W, "{line:?}");
+            assert!(measure(line) <= W, "{line:?}");
         }
     }
 }
