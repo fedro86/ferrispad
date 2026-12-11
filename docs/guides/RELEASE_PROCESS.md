@@ -330,7 +330,8 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    a day while plugins are on and at least one plugin is installed
    (T0186), it downloads the plugin lists from GitHub to check for plugin
    updates. The Plugin Manager and plugin installs connect
-   too. Then check
+   too. The screenshots are `docs/assets/store/*.png`; that folder's
+   `README.md` says how they are made. Then check
    Partner Center → Product identity: its Package Family Name must be
    `FedericoConticello.FerrisPad_wbmbt0catp90t`, the family of the
    installed test package. That proves the manifest's Publisher is
