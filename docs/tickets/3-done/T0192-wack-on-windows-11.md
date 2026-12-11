@@ -1,7 +1,7 @@
 ---
 id: T0192
 title: Run the Windows App Certification Kit once on Windows 11, with the app installed
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -148,8 +148,8 @@ the same 24 tests:
 - **Not fixed here.** The fix would embed an application manifest that
   declares the mode FLTK already sets (`winres` `set_manifest`), but it
   changes every Windows build and needs another Windows run to check.
-  The orchestrator decided to keep it out of T0192; whether it becomes a
-  ticket of its own is the user's call.
+  The orchestrator decided to keep it out of T0192. The user asked for a
+  ticket of its own on 2026-12-12: T0193.
 
 ### A mishap during the boot
 
@@ -187,6 +187,11 @@ through. Nothing else in the run depends on that first attempt.
 - This ticket (results). There are no code changes unless a small fix is
   needed (`packaging/msix/`, the AppxManifest template).
 - The new-pr page says "No visible change".
+
+## User verification
+
+- 2026-12-12: the user read the PR #395 page at head fed2ef2 and approved
+  it ("ok 395"). The ticket moves to `3-done/`.
 
 ## Notes
 

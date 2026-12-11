@@ -93,7 +93,7 @@
     <li>no code, no workflow, no packaging change.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0192</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0192</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>1</strong> file · +201 / −0</span>
     <span class="chip warn">1 warning: DPI declaration</span>
     <span class="chip green">gates green at every commit</span>
@@ -109,8 +109,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">1b38bf7</code></td>
       <td>Docs only. The ticket in <code>2-review/</code>, with the run, the comparison, the DPI probe and the verification.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">fed2ef2</code></td>
       <td>Docs only. This page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so. The DPI fix is now T0193.</td></tr>
   </table>
   </div>
 </section>
@@ -140,13 +142,13 @@
     <li><strong>No "Supported API" test</strong> in any report, although the kit installed its SupportedApiList part and the app was deployed.</li>
   </ul>
   <div class="why"><strong>Why the DPI warning is about a declaration, not a behaviour.</strong> Probed in the same boot: an elevated session reads <code>FerrisPad.exe</code> in <code>WindowsApps</code>, so it is not an access problem. The exe has no embedded application manifest: no <code>dpiAware</code> or <code>dpiAwareness</code> anywhere in it, and <code>build.rs</code> sets only the icon and the version information. With the app running, a probe in the desktop session read <code>GetProcessDpiAwareness</code> = 2 (per-monitor) and a PerMonitorV2 context: FLTK sets it when the app starts. FerrisPad scales per monitor already; WACK reads the declaration it misses only when the app is deployed.</div>
-  <div class="followup"><strong class="tag">Orchestrator's decision.</strong> The DPI manifest is not fixed in T0192. Declaring the same mode in the exe's manifest is a few lines in <code>build.rs</code>, but it changes every Windows build and needs another Windows run to check. Whether it becomes a ticket of its own is the user's call.</div>
+  <div class="followup"><strong class="tag">Orchestrator's decision.</strong> The DPI manifest is not fixed in T0192. Declaring the same mode in the exe's manifest is a few lines in <code>build.rs</code>, but it changes every Windows build and needs another Windows run to check. The user asked for a ticket of its own on 2026-12-12: T0193.</div>
   <div class="followup"><strong class="tag">The implementer's reading.</strong> "Supported API" is not documented as skipped for desktop apps. The likely reason is that it applies to UWP apps, not to a full-trust desktop (Centennial) app like FerrisPad. This is a reading, not a Microsoft statement.</div>
   <div class="bad"><strong class="tag">A mishap in the run.</strong> The first <code>Import-Certificate</code> line ended in <code>| Format-List</code>. <code>winvm run</code> hands its line to <code>cmd.exe</code>, which took the <code>|</code> as its own pipe, so the certificate was not imported and the first install failed with 0x800B0109. The certificate was imported again without the pipe, and the install went through.</div>
   <p><strong>No visible change:</strong> this PR adds only the ticket's results. FerrisPad, its packages and CI are unchanged.</p>
   <h3>How to test T0192</h3>
   <ol class="steps">
-    <li>Read <code>docs/tickets/2-review/T0192-wack-on-windows-11.md</code>, sections <em>What was done</em> and <em>Verification</em>.
+    <li>Read <code>docs/tickets/3-done/T0192-wack-on-windows-11.md</code>, sections <em>What was done</em> and <em>Verification</em>.
       <span class="expect">the three-report table, the DPI probe, the Supported API reading marked as a reading, and the certificate mishap.</span></li>
     <li>The saved outputs, in <code>~/Code/personal/ferrispad-wt/T0192.saved/</code>: <code>out/wack-installed.xml</code>, <code>out/wack-file.xml</code>, <code>ci-wack/FerrisPad-v0.9.12-test-88df2f7-windows.wack.xml</code>.
       <span class="expect"><code>OVERALL_RESULT</code> WARNING, PASS and PASS; all three <code>VERSION="10.0.26100.9457"</code>; 24 <code>TEST</code> elements each, with the same names.</span></li>
@@ -172,7 +174,7 @@
   <h3>Starting state</h3>
   <ol class="steps">
     <li><code>git diff --name-status origin/master...ticket/T0192</code>
-      <span class="expect">two added files: the ticket in <code>docs/tickets/2-review/</code> and this page. No source, workflow or packaging file.</span></li>
+      <span class="expect">two added files: the ticket in <code>docs/tickets/3-done/</code> and this page. No source, workflow or packaging file.</span></li>
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
@@ -182,8 +184,8 @@
 </section>
 
 <footer>
-  Presentation of PR #395 · branch <code>ticket/T0192</code> · commits <code>1b38bf7</code> → this page ·
-  ticket <code>docs/tickets/2-review/T0192-wack-on-windows-11.md</code> · issue #394.
+  Presentation of PR #395 · branch <code>ticket/T0192</code> · commits <code>1b38bf7</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0192-wack-on-windows-11.md</code> · issue #394.
 </footer>
 </div>
 </body>
