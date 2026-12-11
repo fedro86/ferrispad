@@ -110,15 +110,18 @@ Notes was not needed.
 - **MSIX** (`packaging/msix/`, new job `package-msix`):
   - `render-appx-manifest.sh <version> <x64|arm64> <out>` writes the
     architecture into the identity, and refuses any other.
-  - `package-msix` runs on `windows-latest` after `build-windows`. It
-    packs one package per architecture from the two executables (packing
-    needs no ARM64 machine), then `build-msixbundle.ps1` combines them
-    with `makeappx bundle` into `FerrisPad-vX.Y.Z-windows.msixbundle`. It
-    needs both executables: with one missing it fails, and there is no
-    bundle.
-  - A stable tag attaches the bundle and, as since T0159, the x64 `.msix`
-    (`windows-msix` artifact). A test run (`msix_test_version`) signs the
-    bundle with the throwaway certificate (`windows-msix-test`).
+  - `package-msix` runs on `windows-latest` after `build-windows`, and
+    also after a failed build leg (`!cancelled()`). Packing needs no
+    ARM64 machine. It packs the x64 package first, from the x64
+    executable alone, and a stable tag uploads it at once
+    (`windows-msix-x64`). Then it packs the arm64 package, and
+    `build-msixbundle.ps1` combines both with `makeappx bundle` into
+    `FerrisPad-vX.Y.Z-windows.msixbundle` (`windows-msixbundle`).
+  - So a failed ARM64 build costs only the bundle: the job shows red, and
+    the release still gets the x64 `.msix`, as since T0159. The
+    orchestrator asked for this in review, over documenting the loss.
+  - A test run (`msix_test_version`) signs the bundle with the throwaway
+    certificate (`windows-msix-test`).
   - The SDK tool lookup, copied in two scripts before, is one shared
     `sdk-tool.ps1`.
   - `create-release` waits for `package-msix`.

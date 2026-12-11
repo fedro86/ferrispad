@@ -101,7 +101,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0187</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>15</strong> files · +513 / −114</span>
+    <span class="chip"><strong>15</strong> files · +542 / −116</span>
     <span class="chip warn">Store: a bundle replaces the .msix</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/385">PR #385 on GitHub</a></span>
@@ -120,8 +120,12 @@
       <td>Red test, then the MSIX bundle: the architecture as a manifest parameter, the <code>package-msix</code> job, <code>build-msixbundle.ps1</code>, the shared <code>sdk-tool.ps1</code>, and the docs.</td></tr>
     <tr><td><code class="sha">0e34b5d</code></td>
       <td>Docs only. The ticket's verification and a CHANGELOG line.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">f95d477</code></td>
       <td>Docs only. This page.</td></tr>
+    <tr><td><code class="sha">8b06e11</code></td>
+      <td>Merge of <code>master</code> (#379, #380, #383, #384). The one conflict, <code>CHANGELOG.md</code>, keeps one <code>[Unreleased]</code> with this ticket's Added line and #379's Changed line.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix: the x64 <code>.msix</code> no longer waits for the ARM64 build, and <code>package-msix</code> runs on <code>!cancelled()</code> instead of <code>always()</code>. The ticket, RELEASE_PROCESS §8 and this page follow.</td></tr>
   </table>
   </div>
 </section>
@@ -130,7 +134,7 @@
   <h2>How a Windows release is built, now</h2>
   <div class="flow">
     <div><strong>build-windows</strong> · two legs, <code>windows-latest</code> (x64) and <code>windows-11-arm</code> (arm64), <code>fail-fast: false</code>. Each leg checks that the executable has no C runtime import and that its PE header names its own machine (<code>8664</code> or <code>AA64</code>). Then it runs <code>FerrisPad.exe --version</code> and uploads <code>windows-bin-&lt;arch&gt;</code> and <code>windows-zip-&lt;arch&gt;</code>.</div>
-    <div><strong>package-msix</strong> · on x64, after both legs. It renders one manifest per architecture, packs one <code>.msix</code> per executable, and combines them with <code>makeappx bundle</code>. It needs both executables. A stable tag uploads the bundle and the x64 <code>.msix</code>. A test run signs the bundle with the throwaway certificate.</div>
+    <div><strong>package-msix</strong> · on x64, after both legs. It also runs after a failed leg. It packs the x64 <code>.msix</code> first, from the x64 executable alone, and a stable tag uploads it at once. Then it packs the arm64 <code>.msix</code> and combines both with <code>makeappx bundle</code>; only the bundle needs both executables. A test run signs the bundle with the throwaway certificate.</div>
     <div><strong>sign-binaries</strong> · signs every <code>windows-bin-*</code> it finds, with the platform id <code>windows-x64.exe</code> or <code>windows-arm64.exe</code>. A failed leg still lets the other be signed.</div>
     <div><strong>create-release</strong> · waits for <code>package-msix</code> too, and attaches <code>windows-zip-*</code>, <code>windows-bin-*</code>, the bundle and the x64 <code>.msix</code>.</div>
   </div>
@@ -161,6 +165,7 @@
   <p><strong>No visible change</strong> in the editor: it is the same app, built for one more machine. The image shows the x64 regression check, not a change. Pending user on a real Windows on ARM PC: the ARM64 UI was never run, because winvm is x64 and the ARM runner has no desktop. Look for a normal start, file open and save, and Help → Check for Updates.</p>
   <div class="bad"><strong class="tag">Red tests first.</strong> <code>asset_name_for_published_platforms</code> failed with <code>left: None, right: Some("windows-arm64.exe")</code>. <code>msix_architecture_is_the_builds_own</code> failed with every other render test, because the script took no architecture. Both pass after the change.</div>
   <div class="why"><strong>Why the packages are packed on x64.</strong> Packing an <code>.msix</code> needs only the executable and the Windows SDK, not the machine it runs on. One job on <code>windows-latest</code> packs both and bundles them, so the ARM runner needs no SDK tools, and the MSIX mode is decided in one place. The SDK lookup was copied in two scripts; it is now one <code>sdk-tool.ps1</code>.</div>
+  <div class="followup"><strong class="tag">If the ARM64 build fails (the orchestrator's call, in review).</strong> The release loses only the bundle: <code>package-msix</code> shows red, and the x64 <code>.msix</code> is still attached, as it is today. The first version needed both executables before packing anything, so an ARM64 failure took the x64 package away too. The reviewer flagged it; the orchestrator chose to fix it rather than document it.</div>
   <div class="followup"><strong class="tag">For the Store (the user's call).</strong> 0.9.11 was submitted as a single x64 <code>.msix</code>. 0.9.12 would be the first bundle. Before uploading it, check Partner Center's rules for that move: later submissions may have to stay bundles with the same architectures. RELEASE_PROCESS §8 says so.</div>
   <div class="followup"><strong class="tag">Checked only at the release.</strong> No tag was pushed. The <code>.sig</code> of <code>windows-arm64.exe</code> and the release's asset list are checked only by reading <code>sign-binaries</code> and <code>create-release</code>. The 0.9.12 release is their first real run.</div>
   <h3>How to test T0187</h3>

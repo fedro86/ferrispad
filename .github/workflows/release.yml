@@ -208,7 +208,8 @@ jobs:
   # The Microsoft Store packages (T0159, T0187): one .msix per architecture,
   # packed from the build-windows executables, and the .msixbundle that
   # holds both for Partner Center. Packing needs no ARM64 machine, so it all
-  # runs on x64. A stable version tag (the same gate as the flatpark job)
+  # runs on x64. The x64 package needs only the x64 build; the bundle needs
+  # both. A stable version tag (the same gate as the flatpark job)
   # packs them unsigned for the release: the Store signs them. A pre-release
   # tag packs none: the Store wants an X.Y.Z.0 version. A manual run on a
   # branch packs only when msix_test_version is given: the bundle is signed
@@ -216,7 +217,8 @@ jobs:
   # artifact, never to a release.
   package-msix:
     needs: [release-gate, build-windows]
-    if: ${{ always() }}
+    # Also after a failed build leg, so the other's package is still made.
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     steps:
       - name: MSIX mode
@@ -256,8 +258,9 @@ jobs:
         if: steps.msix.outputs.mode != 'none'
         uses: actions/checkout@v7
 
-      # Both executables are needed: a bundle with one architecture missing
-      # would drop those users from the Store.
+      # Whatever the build legs produced. The x64 package needs the x64
+      # executable; the bundle needs both, since a bundle with one
+      # architecture missing would drop those users from the Store.
       - name: Download the Windows executables
         if: steps.msix.outputs.mode != 'none'
         uses: actions/download-artifact@v8
@@ -276,23 +279,46 @@ jobs:
             packaging/msix/render-appx-manifest.sh "$VERSION" "$arch" "$RUNNER_TEMP/AppxManifest-$arch.xml"
           done
 
-      - name: Pack one package per architecture, then the bundle
+      # The x64 package first, on its own: it needs only the x64 build, so
+      # a failed ARM64 build never takes it away from the release.
+      - name: Pack the x64 package
+        if: steps.msix.outputs.mode != 'none'
+        shell: pwsh
+        env:
+          STEM: ${{ steps.msix.outputs.stem }}
+        run: |
+          $exe = @(Get-ChildItem -Path exe -Filter '*-windows-x64.exe' -ErrorAction SilentlyContinue)
+          if ($exe.Count -ne 1) { throw "expected one windows-x64 executable, found $($exe.Count)" }
+          New-Item -ItemType Directory -Path packages | Out-Null
+          ./packaging/msix/build-msix.ps1 -Exe $exe[0].FullName -Notices THIRD-PARTY-NOTICES.md `
+            -Manifest "$env:RUNNER_TEMP/AppxManifest-x64.xml" -Out "packages/$env:STEM-windows-x64.msix"
+          Copy-Item "packages/$env:STEM-windows-x64.msix" .
+
+      # The x64 package for side-loading, under its name since T0159.
+      - name: Upload artifact (x64 msix)
+        if: steps.msix.outputs.mode == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msix-x64
+          path: ${{ steps.msix.outputs.stem }}-windows-x64.msix
+          if-no-files-found: error
+
+      # The bundle needs both builds. Without the ARM64 one this step fails:
+      # the job shows red, the release has no bundle, and it keeps the x64
+      # package uploaded above.
+      - name: Pack the arm64 package, then the bundle
         if: steps.msix.outputs.mode != 'none'
         shell: pwsh
         env:
           VERSION: ${{ steps.msix.outputs.version }}
           STEM: ${{ steps.msix.outputs.stem }}
         run: |
-          New-Item -ItemType Directory -Path packages | Out-Null
-          foreach ($arch in 'x64', 'arm64') {
-            $exe = @(Get-ChildItem -Path exe -Filter "*-windows-$arch.exe")
-            if ($exe.Count -ne 1) { throw "expected one windows-$arch executable, found $($exe.Count)" }
-            ./packaging/msix/build-msix.ps1 -Exe $exe[0].FullName -Notices THIRD-PARTY-NOTICES.md `
-              -Manifest "$env:RUNNER_TEMP/AppxManifest-$arch.xml" -Out "packages/$env:STEM-windows-$arch.msix"
-          }
+          $exe = @(Get-ChildItem -Path exe -Filter '*-windows-arm64.exe' -ErrorAction SilentlyContinue)
+          if ($exe.Count -ne 1) { throw "no bundle: expected one windows-arm64 executable, found $($exe.Count)" }
+          ./packaging/msix/build-msix.ps1 -Exe $exe[0].FullName -Notices THIRD-PARTY-NOTICES.md `
+            -Manifest "$env:RUNNER_TEMP/AppxManifest-arm64.xml" -Out "packages/$env:STEM-windows-arm64.msix"
           ./packaging/msix/build-msixbundle.ps1 -Packages packages -Version $env:VERSION `
             -Out "$env:STEM-windows.msixbundle"
-          Copy-Item "packages/$env:STEM-windows-x64.msix" .
 
       - name: Sign the test bundle (throwaway certificate)
         if: steps.msix.outputs.mode == 'test'
@@ -303,16 +329,13 @@ jobs:
           -Manifest "$env:RUNNER_TEMP/AppxManifest-x64.xml"
           -Cer FerrisPad-msix-test.cer
 
-      # The release gets the bundle for Partner Center and the x64 package
-      # for side-loading, under its name since T0159.
-      - name: Upload artifact (msix)
+      # The bundle for Partner Center.
+      - name: Upload artifact (bundle)
         if: steps.msix.outputs.mode == 'release'
         uses: actions/upload-artifact@v7
         with:
-          name: windows-msix
-          path: |
-            ${{ steps.msix.outputs.stem }}-windows.msixbundle
-            ${{ steps.msix.outputs.stem }}-windows-x64.msix
+          name: windows-msixbundle
+          path: ${{ steps.msix.outputs.stem }}-windows.msixbundle
           if-no-files-found: error
 
       - name: Upload artifact (test bundle)
@@ -620,7 +643,8 @@ jobs:
             artifacts/linux-bin-*/*
             artifacts/windows-zip-*/*
             artifacts/windows-bin-*/*
-            artifacts/windows-msix/*
+            artifacts/windows-msix-x64/*
+            artifacts/windows-msixbundle/*
             artifacts/macos-dmg/*
             artifacts/macos-bin/*
             artifacts/signatures/*

@@ -315,8 +315,10 @@ and ARM64 (T0187). The x64 package is attached on its own too, as
 **unsigned**: the Microsoft Store signs them after its review, so a Store
 install shows no SmartScreen warning. A pre-release tag attaches no
 package, because the Store needs a version `X.Y.Z.0`. The `package-msix`
-job packs them on x64 from the two `build-windows` executables; it needs
-both, so if the ARM64 build failed there is no bundle.
+job packs them on x64 from the two `build-windows` executables. The x64
+package needs only the x64 build. The bundle needs both: if the ARM64
+build failed, `package-msix` shows red and the release has no bundle, but
+it still has the x64 package.
 
 The package's identity comes from Partner Center's reservation of the name
 "FerrisPad", in `packaging/msix/AppxManifest.xml.in`:
