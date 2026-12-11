@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Plugin Update Check**: When no plugin is installed, FerrisPad no longer downloads the plugin lists at startup to look for plugin updates. Before, it downloaded them once a day even though there was nothing to update. The daily check runs again as soon as a plugin is installed.
 
+### Fixed
+- **File names with "@"**: A file name containing "@" now shows as written in the File Too Large and Loading File dialogs and in the status bar. Before, the "@" was read as a symbol code and everything from it on was hidden: `notes @home.log` showed as `notes`, and the status bar lost its line and column too.
+
 ## [0.9.11] - 2026-12-11
 
 FerrisPad 0.9.11 opens files in the window that is already running, adds a recent files list, PowerShell highlighting and a redesigned tab bar with an adjustable text size, and is built as a package for the Microsoft Store. It closes eleven plugin and AI-agent security issues (see Security below) and fixes dialog text that was cut off, text that was hard to read on some panels and themes, unsaved text lost between two windows, and a crash on long file paths with accented characters, along with the other fixes below.
