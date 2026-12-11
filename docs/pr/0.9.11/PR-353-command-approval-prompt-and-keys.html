@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #353 · Command approval shown exactly</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #353 · ticket/T0167 → master · security</div>
+  <h1>The command-approval prompt shows every command exactly, and an approval stays with the plugin folder it was given to</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · when a plugin asked to run external programs, the prompt drew its name and commands as FLTK labels: some characters could hide or change part of them, and long values were cut at the edge, so the prompt could show something other than what was being approved. Approvals were stored by the manifest name, which the plugin chooses, so another plugin using the same name inherited them with no prompt.</div>
+    <div><strong>After</strong> · the prompt shows the plugin's name and every command whole and exactly as written. An approval belongs to the plugin folder it was given to, and a plugin's approvals are forgotten when it is uninstalled.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. It affects 0.9.10 and earlier. The prompt is the moment the user decides what a plugin may run; this ticket makes it show exactly that, and keeps the decision with the plugin it was made for.</p>
+  <ul>
+    <li>every command and the full plugin name are drawn literally; the prompt grows up to 640 px wide, then wraps; only the description is cut, with "…", and its full text is the tooltip;</li>
+    <li>approvals are keyed by plugin folder (<code>"dir:&lt;folder&gt;"</code>); entries saved by 0.9.10 and earlier under a name never match, so each plugin asks once more;</li>
+    <li>two loaded plugins never share a name: the first folder in alphabetical order keeps it;</li>
+    <li>a requested command with whitespace, control or invisible characters is dropped at load, and so are commands over 96 characters and every command past the eighth; a name over 64 characters is not loaded.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0167</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>9</strong> files · +826 / −54</span>
+    <span class="chip warn">each plugin asks once more for approval</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/353">PR #353 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/341">issue #341</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td>The prompt's labels and height, approvals keyed by plugin folder, one name per plugin, the command checks and limits at load, forgetting approvals on uninstall, the regression tests, and <code>docs/pr/scenarios/dialogs.sh</code> pre-approving its demo plugin under the new key; with the ticket in <code>3-done/</code>, this page and its scenario.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the first of the twelve 0.9.11 security fixes in landing order.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0167: the approval prompt shows what is approved, and the approval stays with its plugin</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · a command such as <code>npm@10</code> showed as <code>npm</code>, <code>R&amp;D-check</code> as <code>RD-check</code> with an underlined D, and a command with a zero-width space looked like a plain word.</div>
+    <div><strong>After</strong> · <code>npm@10</code> and <code>R&amp;D-check</code> are drawn as written; the command with a hidden character is never requested, so it is never shown or run.</div>
+  </div>
+  <p>Reviewed before disclosure in two rounds plus a follow-up. Round 1 asked for the limits, a one-line description and a guard on the <code>dir:</code> prefix (without the prefix the guard fails). Round 2 approved after one change: 96 characters per command, with the screen guard measured at 16 px a character. The follow-up measured the description at the size it is drawn.</p>
+  <ul>
+    <li><strong>Labels without FLTK:</strong> <code>plugin_permissions::prompt_labels</code>: the column grows up to 640 px, then the name and the commands wrap (<code>dialogs::wrap_lines</code>, which drops nothing). FLTK label symbols are escaped: <code>dialogs::escape_symbols</code> in frames, <code>menu::escape_label_text</code> in check buttons.</li>
+    <li><strong>The description:</strong> kept on one line (control and invisible characters become spaces) and measured at the size it is drawn (<code>SMALL_LABEL_SIZE</code>, 11 pt, <code>measure_description</code>); cut with "…" only when it does not fit, with the full text as tooltip. The prompt is built in T0106's <code>build_permission_dialog</code> seam and sized by the pure <code>prompt_height</code>.</li>
+    <li><strong>Approvals by folder:</strong> <code>plugins::approval_key_for_dir(dir)</code> is <code>"dir:&lt;dir&gt;"</code>; <code>LoadedPlugin::approval_key()</code> uses the plugin's folder name. A folder name that is not UTF-8 has no key: its approvals last for the session only. <code>apply_saved_approvals</code>, <code>check_permissions</code> and <code>reload_all</code> use the folder, not the name.</li>
+    <li><strong>One name, one plugin:</strong> <code>load_plugins</code> refuses a plugin whose name is already loaded, with a logged reason.</li>
+    <li><strong>Commands are what runs:</strong> <code>security::is_plain_command_text</code> (not empty, no whitespace, control or invisible characters, <code>is_invisible_char</code>). <code>loader::parse_plugin_toml_content</code> drops any other <code>execute</code> entry with a logged reason.</li>
+    <li><strong>Uninstall:</strong> <code>controllers/plugin.rs::forget_uninstalled_approvals</code>.</li>
+  </ul>
+  <p>The screenshots come from the new-pr skill's <code>compare.sh</code>, in an isolated Xvfb, at font 18, with the scenario <code>docs/pr/scenarios/plugin-permission-prompt.sh</code>. <em>Before</em> is master <code class="sha">10c5406</code>. <em>After</em> is <code class="sha">27d9b87</code>: master with all twelve 0.9.11 security fixes (T0167 to T0178) applied together, in their landing order. That stack was split into one PR per ticket, so its SHA appears only in the montages, and a shot can also show a neighbouring fix.</p>
+  <figure>
+    <img alt="The Plugin Permission Request for Python Lint, before and after, light theme" src="data:image/png;base64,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">
+    <figcaption>master <code class="sha">10c5406</code> | stack <code class="sha">27d9b87</code>, light. Before: <code>npm@10</code> shows as "npm", <code>R&amp;D-check</code> as "RD-check" with an underlined D, the fourth row's "mypy" carries an invisible zero-width space, and the description's line break takes two lines. After: three rows, each as written; the fourth command is dropped at load (the log says "Ignoring requested command"); the description on one line. Nothing touches an edge.</figcaption>
+  </figure>
+  <figure>
+    <img alt="The Plugin Permission Request for Python Lint, before and after, dark theme" src="data:image/png;base64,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">
+    <figcaption>master <code class="sha">10c5406</code> | stack <code class="sha">27d9b87</code>, dark: the same prompt in the dark theme.</figcaption>
+  </figure>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>plugin_permissions::tests::prompt_shows_each_command_exactly</code></li><li><code>plugin_permissions::tests::prompt_lines_fit_the_column</code></li><li><code>plugin_permissions::tests::prompt_description_is_one_line</code></li><li><code>plugin_permissions::tests::prompt_description_is_cut_at_its_own_size</code></li><li><code>plugins::tests::approvals_bind_to_the_install_dir_not_the_name</code></li><li><code>plugins::tests::approvals_survive_a_reload_only_in_the_same_dir</code></li><li><code>plugins::tests::duplicate_plugin_name_is_not_loaded</code></li><li><code>plugins::tests::an_overlong_plugin_name_is_not_loaded</code></li><li><code>plugins::loader::tests::command_text_is_what_runs</code></li><li><code>plugins::loader::tests::requested_commands_are_capped_at_load</code></li><li><code>controllers::plugin::tests::approvals_are_forgotten_on_uninstall</code></li><li><code>tests/ui_dialogs.rs: permission_description_failures</code></li></ul> Guards: <code>prompt_shows_the_full_plugin_name</code>, <code>worst_accepted_request_fits_the_screen</code> (the worst accepted request, at 16 px a character, stays within 640 px) and <code>a_legacy_name_keyed_approval_is_not_applied</code>.</div>
+  <div class="why"><strong>Why the folder.</strong> The manifest name is whatever the plugin says; the folder is where the user installed it. Signing or hashing the manifest was turned down as out of scope: a changed command list is already asked again, because approval is per command.</div>
+  <div class="followup"><strong class="tag">Consequence.</strong> After the update each plugin asks once more for the commands you had approved (fail closed). The old name-keyed entries stay in <code>settings.json</code>, unused. A command that contains a space, such as a path with spaces, is no longer accepted.</div>
+  <h3>How to test T0167</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- prompt_ approvals_ duplicate_plugin_name_is_not_loaded an_overlong_plugin_name_is_not_loaded command_text_is_what_runs requested_commands_are_capped_at_load worst_accepted_request_fits_the_screen a_legacy_name_keyed_approval_is_not_applied</code>
+      <span class="expect">all ok; each named regression test failed before the fix.</span></li>
+    <li><code>nix develop -c cargo test --test ui_dialogs</code>, on an Xvfb display of its own as <code>scripts/gates.sh</code> runs it
+      <span class="expect">ok, including <code>permission_description_failures</code>.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>Plugin Command Approval</strong>: The prompt that asks whether a plugin may run programs now shows the plugin's name and every command whole and exactly as written. Before, some characters in a name or command could hide or change part of it, so the prompt could show something other than what was being approved. An approval now belongs to the plugin folder it was given to: another plugin that uses the same name no longer inherits it, and a plugin's approvals are forgotten when it is uninstalled."</li>
+    <li><strong>CHANGELOG, Changed:</strong> "<strong>Command Approvals Asked Again</strong>", "<strong>Permission Prompt Layout</strong>", and the limits in "<strong>Plugins That No Longer Load</strong>" and "<strong>Plugin Commands and Menu Items</strong>" (a name over 64 characters or already used; a command with a space or a hidden character, over 96 characters, or past the eighth).</li>
+    <li><strong><code>settings.json</code>:</strong> <code>plugin_approvals</code> entries keyed by a plugin name are kept but no longer applied. The plugin config (<code>plugin_configs</code>) stays keyed by name: it grants nothing.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Manifest signing:</strong> out of scope, as above.</li>
+    <li><strong>Old name-keyed entries:</strong> stay in <code>settings.json</code>, unused; no clean-up.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Install a plugin that asks for four commands, read the prompt, approve, then move the plugin to another folder and see that the approval does not follow.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d); mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins; echo '{"plugins_enabled": true, "session_restore": "Off"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code>
+      <span class="expect">the settings file exists.</span></li>
+    <li><code>P=$XDG_CONFIG_HOME/ferrispad/plugins/python-lint; mkdir -p $P; echo 'return {}' &gt; $P/init.lua; printf 'name = "Python Lint"\nversion = "1.0.0"\ndescription = "Lints Python files.\\nRuns on every save."\n\n[permissions]\nexecute = ["ruff", "npm@10", "R&amp;D-check", "mypy\342\200\213"]\n' &gt; $P/plugin.toml</code>
+      <span class="expect"><code>cat $P/plugin.toml</code> shows four commands; the fourth looks like a plain <code>mypy</code> (it ends in a zero-width space).</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo run</code>
+      <span class="expect">the Plugin Permission Request opens: "Python Lint" wants to execute <code>ruff</code>, <code>npm@10</code> and <code>R&amp;D-check</code>, each whole; no fourth row; the description on one line. The terminal log has "Ignoring requested command" for the fourth.</span></li>
+    <li>Click Allow, then quit FerrisPad
+      <span class="expect"><code>grep -o '"dir:python-lint"' $XDG_CONFIG_HOME/ferrispad/settings.json</code> prints the key.</span></li>
+    <li><code>mv $XDG_CONFIG_HOME/ferrispad/plugins/python-lint $XDG_CONFIG_HOME/ferrispad/plugins/python-lint-2</code>, then <code>nix develop -c cargo run</code> again
+      <span class="expect">the prompt opens again: the approval stayed with the folder <code>python-lint</code>. Click Allow.</span></li>
+    <li>Plugins → General → Plugin Manager…, uninstall Python Lint, then quit
+      <span class="expect"><code>grep -c 'dir:python-lint-2' $XDG_CONFIG_HOME/ferrispad/settings.json</code> prints 0: the approvals went with the plugin.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #353 · branch <code>ticket/T0167</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0167-command-approval-prompt-and-keys.md</code> · issue #341.
+</footer>
+</div>
+</body>
+</html>
