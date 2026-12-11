@@ -109,6 +109,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">e6a702b</code></td>
       <td>The three shots, their README, the scenario, the desktop script, the fixtures, <code>WINVM_SCREEN</code>, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">56a4d92</code></td>
+      <td>Docs only: this page (later commits on the branch update it).</td></tr>
+    <tr><td><code class="sha">a3c1d99</code></td>
+      <td>Merge of master: #375 (T0183, the privacy policy) and #377 (T0185). <code>RELEASE_PROCESS.md</code> §8 conflicted; master's privacy-policy text is kept, with the screenshots sentence after it.</td></tr>
   </table>
   </div>
 </section>
@@ -157,7 +161,7 @@
   <div class="why"><strong>Why a blank pointer.</strong> QEMU's screendump contains Windows' software cursor. Parking it off the screen left a sliver at the edge, and the bottom-right corner shows the "Show desktop" tooltip. A blank arrow cursor leaves no trace.</div>
   <div class="followup"><strong class="tag">Three shots, not four.</strong> The optional fourth shot (a Markdown preview) was skipped, with the orchestrator's agreement. In 0.9.11 the preview opens in the browser, and the VM has no network and no browser set up.</div>
   <div class="followup"><strong class="tag">The Widgets button.</strong> Windows refuses the setting that hides it (<code>TaskbarDa</code>, "unauthorized"). Without a network it can show a spinner at the taskbar's left end. It is absent from the three final shots. The README tells whoever makes the next set to check for it.</div>
-  <div class="followup"><strong class="tag">Base16 themes.</strong> The Base16 themes (Ocean, Eighties, Mocha) leave Rust keywords uncoloured in 0.9.11, so they were not candidates. The orchestrator is opening a separate ticket for it; T0184 does not touch the app.</div>
+  <div class="followup"><strong class="tag">Base16 themes.</strong> In the Base16 themes (Ocean, Eighties, Mocha) the Rust keywords looked plain, so they were not candidates. T0185 (#377) found no defect: FerrisPad draws them in the theme's keyword colour, which in those themes is close to the plain text colour. T0184 does not touch the app.</div>
   <h3>How to test T0184</h3>
   <ol class="steps">
     <li><code>file docs/assets/store/*.png</code>
@@ -181,7 +185,6 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>The Store listing:</strong> the user uploads the three PNGs in Partner Center, with the description (RELEASE_PROCESS.md §8).</li>
-    <li><strong>Base16 keyword colours:</strong> a separate ticket, from the orchestrator.</li>
   </ul>
 </section>
 
@@ -212,7 +215,7 @@
 </section>
 
 <footer>
-  Presentation of PR #380 · branch <code>ticket/T0184</code> · commits <code>e6a702b</code> → <code>e6a702b</code> ·
+  Presentation of PR #380 · branch <code>ticket/T0184</code> · commits <code>e6a702b</code> → <code>a3c1d99</code> ·
   ticket <code>docs/tickets/2-review/T0184-store-screenshots.md</code> · issue #373.
 </footer>
 </div>

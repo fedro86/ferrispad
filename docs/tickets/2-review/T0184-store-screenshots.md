@@ -84,9 +84,10 @@ taken from FerrisPad itself, running on Windows 11 in winvm.
 
 - **The theme.** All seven built-in themes were shot first. A contact
   sheet of three candidates went to the user: Solarized Dark, Solarized
-  Light and Inspired GitHub. The Base16 themes were left out because they
-  leave Rust keywords (`use`, `pub`, `let`) uncoloured, which is a
-  separate ticket. **The user chose Solarized Dark on the light Bloom
+  Light and Inspired GitHub. The Base16 themes were left out: their Rust
+  keywords (`use`, `pub`, `let`) looked plain. T0185 (#377) then found that
+  FerrisPad draws them in the theme's own keyword colour, which is close
+  to the plain text colour in those themes, so nothing was lost. **The user chose Solarized Dark on the light Bloom
   wallpaper, with Windows in light mode, and that set only** (relayed by
   the orchestrator, 2026-12-11).
 - **Three shots, not four.** In 0.9.11 the Markdown preview opens in the
