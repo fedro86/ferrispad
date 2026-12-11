@@ -246,6 +246,17 @@ that opens, not only the dialogs, the tree and the diagnostics.
     inactive tab's hover ×;
   - T0181: the terminal's ANSI palette (minimum contrast always on).
 
+- **Review fix (ferrispad-3a, at 5cc5ffb).**
+  - The stale-entry check could not fire. Its own message names the
+    entry's parts, so the `retain()` that drops excused failures dropped it
+    too. Mutant J, an entry that matches nothing, passed. Stale messages
+    are now collected apart and added after the `retain()`. Mutant J now
+    fails: `exception [": nothing fails here "] (T9999) matches no failure
+    any more: delete it` (`T0179.saved/mutant-J.log`).
+  - The terminal's foreground (ANSI 0) and default text (ANSI 7) are named
+    outside the `terminal ANSI ` prefix, so T0181's exception does not
+    cover them, and they stay guarded.
+
 ### Verification
 
 - `scripts/gates.sh` is green (`T0179.saved/gates-*.log`).

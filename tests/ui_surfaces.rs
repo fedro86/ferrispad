@@ -308,31 +308,28 @@ fn check_terminal(theme: PanelTheme, name: &str, report: &mut Report) {
         }
     };
     let fg0 = menu_foreground(theme);
+    // ANSI 0 is FLTK's foreground and 7 the default text: named apart from
+    // the "terminal ANSI " colors, so T0181's exception does not cover them.
     let ansi: [(&str, (u8, u8, u8)); 16] = [
-        ("black (0)", fg0),
-        ("red (1)", (208, 0, 0)),
-        ("green (2)", (0, 208, 0)),
-        ("yellow (3)", (208, 208, 0)),
-        ("blue (4)", (0, 0, 208)),
-        ("magenta (5)", (208, 0, 208)),
-        ("cyan (6)", (0, 208, 208)),
-        ("white (7), the default text", (208, 208, 208)),
-        ("bright black (8)", (85, 85, 85)),
-        ("bright red (9)", (255, 85, 85)),
-        ("bright green (10)", (85, 255, 85)),
-        ("bright yellow (11)", (255, 255, 85)),
-        ("bright blue (12)", (85, 85, 255)),
-        ("bright magenta (13)", (255, 85, 255)),
-        ("bright cyan (14)", (85, 255, 255)),
-        ("bright white (15)", (255, 255, 255)),
+        ("terminal foreground (ANSI black, 0)", fg0),
+        ("terminal ANSI red (1)", (208, 0, 0)),
+        ("terminal ANSI green (2)", (0, 208, 0)),
+        ("terminal ANSI yellow (3)", (208, 208, 0)),
+        ("terminal ANSI blue (4)", (0, 0, 208)),
+        ("terminal ANSI magenta (5)", (208, 0, 208)),
+        ("terminal ANSI cyan (6)", (0, 208, 208)),
+        ("terminal default text (ANSI white, 7)", (208, 208, 208)),
+        ("terminal ANSI bright black (8)", (85, 85, 85)),
+        ("terminal ANSI bright red (9)", (255, 85, 85)),
+        ("terminal ANSI bright green (10)", (85, 255, 85)),
+        ("terminal ANSI bright yellow (11)", (255, 255, 85)),
+        ("terminal ANSI bright blue (12)", (85, 85, 255)),
+        ("terminal ANSI bright magenta (13)", (255, 85, 255)),
+        ("terminal ANSI bright cyan (14)", (85, 255, 255)),
+        ("terminal ANSI bright white (15)", (255, 255, 255)),
     ];
     for (color, fg) in ansi {
-        report.pair(
-            TEXT,
-            &format!("{name}: terminal ANSI {color}"),
-            effective(fg),
-            bg,
-        );
+        report.pair(TEXT, &format!("{name}: {color}"), effective(fg), bg);
     }
 }
 
@@ -476,16 +473,20 @@ fn every_surface_reads_on_every_theme() {
     }
     report.failures.dedup();
     let excused = |line: &str, parts: &[&str]| parts.iter().all(|p| line.contains(p));
-    for (parts, ticket) in EXCEPTIONS {
-        if !report.failures.iter().any(|f| excused(f, parts)) {
-            report.failures.push(format!(
-                "exception {parts:?} ({ticket}) matches no failure any more: delete it"
-            ));
-        }
-    }
+    // Stale entries are collected apart and added after the excused
+    // failures are dropped: their message names the entry's parts, so it
+    // would excuse itself (T0179 review).
+    let stale: Vec<String> = EXCEPTIONS
+        .iter()
+        .filter(|(parts, _)| !report.failures.iter().any(|f| excused(f, parts)))
+        .map(|(parts, ticket)| {
+            format!("exception {parts:?} ({ticket}) matches no failure any more: delete it")
+        })
+        .collect();
     report
         .failures
         .retain(|f| !EXCEPTIONS.iter().any(|(parts, _)| excused(f, parts)));
+    report.failures.extend(stale);
     assert!(
         report.failures.is_empty(),
         "{} failure(s):\n{}",
