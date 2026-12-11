@@ -92,7 +92,7 @@
     <li><code>RELEASE_PROCESS.md</code> §8 and the scenarios README name the new paths.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0188</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0188</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>17</strong> files · +189 / −10</span>
     <span class="chip">no change to the app</span>
     <span class="chip green">gates green at every commit</span>
@@ -108,6 +108,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">8e933c6</code></td>
       <td>The moves, the two added sets, the README and the two references, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">a86068b</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so.</td></tr>
   </table>
   </div>
 </section>
@@ -148,7 +152,7 @@
       <span class="expect">nine store shots at <code>1920 x 1080</code>, two app shots at <code>1021 x 788</code>.</span></li>
     <li><code>git diff -M --summary d5b084d HEAD -- docs/assets assets</code> (d5b084d is T0184's squash)
       <span class="expect">the three Solarized Dark shots and the two app shots are renames at 100%. The README is a rename, edited. The six added shots are created. The <code>docs/assets/screenshots/screenshot-adv-1-*.png</code> pair is deleted.</span></li>
-    <li><code>git grep -nE 'assets/screenshot-adv|docs/assets/store|docs/assets/screenshots/screenshot-adv' -- . ':!docs/pr' ':!docs/tickets/3-done' ':!docs/tickets/2-review/T0188-*'</code>
+    <li><code>git grep -nE 'assets/screenshot-adv|docs/assets/store|docs/assets/screenshots/screenshot-adv' -- . ':!docs/pr' ':!docs/tickets/3-done'</code>
       <span class="expect">no output.</span></li>
     <li><code>grep -o 'docs/assets/screenshots/[a-z-]*\.png' packaging/flatpark/*/*.metainfo.xml | xargs ls</code>
       <span class="expect">both <code>screenshot-dark.png</code> and <code>screenshot-light.png</code> are listed.</span></li>
@@ -196,8 +200,8 @@
 </section>
 
 <footer>
-  Presentation of PR #384 · branch <code>ticket/T0188</code> · commits <code>8e933c6</code> → <code>8e933c6</code> ·
-  ticket <code>docs/tickets/2-review/T0188-screenshots-folder.md</code> · issue #382.
+  Presentation of PR #384 · branch <code>ticket/T0188</code> · commits <code>8e933c6</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0188-screenshots-folder.md</code> · issue #382.
 </footer>
 </div>
 </body>

@@ -1,7 +1,7 @@
 ---
 id: T0188
 title: Keep the screenshots together in assets/screenshots/
-status: review
+status: done
 created: 2026-12-11
 severity: ~
 area: process
@@ -147,6 +147,14 @@ Then run `scripts/gates.sh` (the pre-commit hook does).
 - `docs/assets/screenshots/screenshot-adv-1-{dark,light}.png` (moved)
 - `docs/assets/store/**` (moved)
 - Any file that `git grep` finds naming the old paths.
+
+## User verification
+
+2026-12-11: the user approved PR #384 at `a86068b` ("ok 384"), keeping
+the Solarized Light and InspiredGitHub sets as they are, with the 1×17 px
+pointer line at the right edge (no retake). The reviewer (f5) approved the
+same head: every PNG byte-identical to its source, no reference left to a
+moved path, the FlatPark links still resolve; CI 4/4.
 
 ## Notes
 
