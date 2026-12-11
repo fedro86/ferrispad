@@ -245,6 +245,19 @@ impl PluginManager {
         } else {
             get_lua_string(&table, "name").unwrap_or_else(|| dir_name(plugin_path))
         };
+        // The name becomes a Plugins menu path and the prompt's title (T0171).
+        // Checked as written and as displayed: plugin_display_name turns a
+        // leading or trailing '-' into a space.
+        if let Some(problem) = security::plugin_name_problem(&name)
+            .or_else(|| security::plugin_text_problem(&plugin_display_name(&name)))
+        {
+            return Err(format!("the plugin name {name:?} {problem}"));
+        }
+        if security::is_reserved_plugin_name(&name) {
+            return Err(format!(
+                "the plugin name {name:?} is reserved for FerrisPad's own menu"
+            ));
+        }
         // The approval prompt shows the name whole: bound its height.
         if name.chars().count() > security::MAX_PLUGIN_NAME_CHARS {
             return Err(format!(
@@ -782,6 +795,80 @@ mod tests {
             pm.list_plugins()[0].approved_commands.is_empty(),
             "a reload kept approvals the manifest no longer asks for: {:?}",
             pm.list_plugins()[0].approved_commands
+        );
+    }
+
+    /// A plugin's name becomes a Plugins menu path and the title of its
+    /// approval prompt: names that are reserved, invisible-character twins
+    /// or menu syntax are refused at load.
+    #[test]
+    fn unsafe_plugin_names_are_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml_string = |s: &str| {
+            s.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\t', "\\t")
+        };
+        for (sub, name) in [
+            ("a", "General"),
+            ("b", "general"),
+            ("c", "Python Lint\u{200b}"),
+            ("d", "my/plugin"),
+            ("e", "back\\slash"),
+            ("f", "_divider"),
+            ("g", "tab\tname"),
+            ("i", "General "),
+            ("j", "-general"),
+            ("k", "general-"),
+            ("l", "General\u{a0}"),
+            ("m", "Python Lint "),
+            ("n", "Python\u{2003}Lint"),
+            ("o", "Fine"),
+        ] {
+            let plugin_dir = dir.path().join(sub);
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+            std::fs::write(
+                plugin_dir.join("plugin.toml"),
+                format!("name = \"{}\"\n", toml_string(name)),
+            )
+            .unwrap();
+        }
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, vec!["Fine".to_string()]);
+    }
+
+    /// T0171, the user's decision (2026-11-28): plugin names are ASCII letters,
+    /// digits, space, '-', '_' and '.', so no homoglyph ("Generаl" with a
+    /// Cyrillic а) can pass for another name. Descriptions stay Unicode.
+    #[test]
+    fn plugin_names_are_ascii_only() {
+        let dir = tempfile::tempdir().unwrap();
+        for (sub, name) in [
+            ("a", "Gener\u{0430}l"),
+            ("b", "Pyth\u{00f6}n Lint"),
+            ("c", "Lint \u{2713}"),
+            ("d", "Rust Lint"),
+            ("e", "yaml-json-viewer"),
+            ("f", "Python_Lint.2"),
+        ] {
+            let plugin_dir = dir.path().join(sub);
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+            std::fs::write(
+                plugin_dir.join("plugin.toml"),
+                format!("name = \"{name}\"\ndescription = \"Lints \u{00e9}l\u{00e9}gamment\"\n"),
+            )
+            .unwrap();
+        }
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let names: Vec<_> = pm.list_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(
+            names,
+            vec!["Rust Lint", "yaml-json-viewer", "Python_Lint.2"]
         );
     }
 }

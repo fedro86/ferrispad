@@ -153,6 +153,10 @@ const CHECKS: &[(&str, fn())] = &[
         menu::recent_files_open_recent_labels_are_whole,
     ),
     (
+        "plugin_named_general_keeps_builtin_menu",
+        menu::plugin_named_general_keeps_builtin_menu,
+    ),
+    (
         "tree_expanders_read_on_every_theme",
         tree::tree_expanders_read_on_every_theme,
     ),

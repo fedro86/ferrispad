@@ -627,13 +627,15 @@ pub fn show_plugin_manager_dialog(
     let installed_plugins: Vec<InstalledPluginEntry> = plugin_list
         .iter()
         .map(|plugin| {
-            let dir_name = plugin.name.to_lowercase().replace(' ', "-");
+            let tier = installed_dir_name(plugin)
+                .map(|dir| determine_plugin_tier(&dir))
+                .unwrap_or(PluginTier::Manual);
             InstalledPluginEntry {
                 name: plugin.name.clone(),
                 version: plugin.version.clone(),
                 description: plugin.description.clone(),
                 enabled: plugin.enabled,
-                tier: determine_plugin_tier(&dir_name),
+                tier,
             }
         })
         .collect();
@@ -1163,20 +1165,32 @@ impl TrustBadge {
     }
 }
 
+/// The plugins-directory entry whose `.source` records `plugin`'s trust tier:
+/// the directory it was loaded from, never one derived from its
+/// self-chosen name (T0171). `None` (shown as Manual) when not UTF-8.
+fn installed_dir_name(plugin: &crate::app::plugins::LoadedPlugin) -> Option<String> {
+    plugin.path.file_name()?.to_str().map(String::from)
+}
+
 fn installed_meta_text(enabled: bool, badge: TrustBadge) -> String {
     let status = if enabled { "Enabled" } else { "Disabled" };
     format!("{} | {}", status, badge.label())
 }
 
+/// The meta line of an Official row. The badge is FerrisPad's and comes
+/// first; the author and the tags are the registry's, shown literally
+/// ('@' doubled), so they can neither hide the badge nor draw in its place
+/// (T0171).
 fn official_meta_text(author: &str, tags: &[String], badge: TrustBadge) -> String {
+    let tags = super::escape_symbols(&tags.join(", "));
     if author.is_empty() {
-        format!("{} \u{00B7} {}", tags.join(", "), badge.label())
+        format!("{} \u{00B7} {}", badge.label(), tags)
     } else {
         format!(
-            "by {} \u{00B7} {} \u{00B7} {}",
-            author,
-            tags.join(", "),
-            badge.label()
+            "{} \u{00B7} by {} \u{00B7} {}",
+            badge.label(),
+            super::escape_symbols(author),
+            tags
         )
     }
 }
@@ -1186,7 +1200,7 @@ fn community_meta_text(author: &str) -> String {
     if author.is_empty() {
         badge.to_string()
     } else {
-        format!("{} \u{00B7} by {}", badge, author)
+        format!("{} \u{00B7} by {}", badge, super::escape_symbols(author))
     }
 }
 
@@ -1845,11 +1859,11 @@ mod tests {
         let tags = vec!["lint".to_string(), "python".to_string()];
         assert_eq!(
             official_meta_text("", &tags, TrustBadge::Verified),
-            "lint, python \u{00B7} \u{2713} Verified"
+            "\u{2713} Verified \u{00B7} lint, python"
         );
         assert_eq!(
             official_meta_text("ann", &tags, TrustBadge::Unverified),
-            "by ann \u{00B7} lint, python \u{00B7} \u{26A0} Unverified"
+            "\u{26A0} Unverified \u{00B7} by ann \u{00B7} lint, python"
         );
     }
 
@@ -1912,6 +1926,66 @@ mod tests {
         assert!(
             !findings.scan_warnings.is_empty(),
             "the scan reports nothing for init.lua's loadstring"
+        );
+    }
+
+    /// A Frame label as FLTK draws it: "@@" is '@', and an undoubled '@'
+    /// followed by another character ends the drawn text.
+    fn as_drawn(label: &str) -> String {
+        let mut out = String::new();
+        let mut chars = label.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '@' {
+                match chars.peek() {
+                    Some('@') => {
+                        chars.next();
+                        out.push('@');
+                    }
+                    Some(_) => break,
+                    None => out.push('@'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// The trust badge is FerrisPad's; the author and the tags are the
+    /// registry's. The badge comes first, and nothing in the registry's text
+    /// can hide it or draw in its place.
+    #[test]
+    fn meta_line_badge_cannot_be_hidden() {
+        for (author, tags) in [
+            ("Mallory@ (hidden)", vec!["lint".to_string()]),
+            ("", vec!["lint@ hidden".to_string()]),
+        ] {
+            let text = official_meta_text(author, &tags, TrustBadge::Unverified);
+            let drawn = as_drawn(&text);
+            assert!(
+                drawn.starts_with(TrustBadge::Unverified.label()),
+                "{text:?} draws as {drawn:?}"
+            );
+            assert!(drawn.contains(author), "{text:?} draws as {drawn:?}");
+        }
+        let text = community_meta_text("bob@example");
+        assert!(as_drawn(&text).contains("bob@example"), "{text:?}");
+    }
+
+    /// The tier comes from the plugin's own directory, not from a directory
+    /// named after its self-chosen name (an official plugin's, say).
+    #[test]
+    fn installed_tier_is_looked_up_by_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("evil");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join("init.lua"), "return {}").unwrap();
+        std::fs::write(plugin_dir.join("plugin.toml"), "name = \"Python Lint\"\n").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(
+            installed_dir_name(&pm.list_plugins()[0]).as_deref(),
+            Some("evil")
         );
     }
 }
