@@ -4998,7 +4998,7 @@ Used by: cmk 0.1.2
 
 ### MIT License (MIT), text 84
 
-Used by: FerrisPad 0.9.11-rc.1
+Used by: FerrisPad 0.9.11
 
     MIT License
 
