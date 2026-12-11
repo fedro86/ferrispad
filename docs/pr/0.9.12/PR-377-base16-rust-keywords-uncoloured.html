@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T0185 closed: not a defect</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #377 · ticket/T0185 → master · docs (tickets)</div>
+  <h1>T0185 is closed as not a defect: FerrisPad draws the Rust keywords in the Base16 themes' own colour</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · a report said that, in the Base16 themes, <code>use</code>, <code>pub</code>, <code>struct</code> and <code>let</code> are drawn in the plain text colour.</div>
+    <div><strong>After</strong> · the ticket records that they are drawn in the colour the theme defines, with the probes that show it. Nothing in the editor changes.</div>
+  </div>
+  <p>ferrispad-e6 saw the keywords look plain while taking the Microsoft Store
+  screenshots (T0184) on Windows. The investigation found that no colour is lost:
+  the Base16 keyword colour is a muted lavender, close in lightness to the plain
+  grey text. On 2026-12-11 the user closed the ticket as not a defect and asked for
+  no theme colour change.</p>
+  <ul>
+    <li>the ticket goes straight to <code>docs/tickets/3-done/</code>, with an <em>Outcome: not a defect</em> section and the user's decision;</li>
+    <li>no code, no test, no theme changes.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0185</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>1</strong> file · +166 / −0</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/377">PR #377 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/376">issue #376</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">413660e</code></td>
+      <td>Docs only. Adds the ticket to <code>3-done/</code>, with the outcome, the probes, the contrast table and the user's decision.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. This page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0185: the Rust keywords keep the colour the theme defines</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the ticket assumed FerrisPad loses the keyword colour somewhere after syntect.</div>
+    <div><strong>After</strong> · four probes show the colour reaches the screen unchanged, on Linux and on Windows.</div>
+  </div>
+  <p>Every probe ran on <code>origin/master</code> <code class="sha">5eb0252</code>, the 0.9.11 code.</p>
+  <ul>
+    <li><strong>syntect alone:</strong> <code>base16-ocean.dark</code> gives <code>use</code>, <code>pub</code>, <code>struct</code>, <code>fn</code> and <code>let</code> #b48ead.</li>
+    <li><strong>FerrisPad's highlighter:</strong> through <code>SyntaxHighlighter</code>, <code>highlight_full</code> and <code>style_table()</code>, each keyword's style entry has the theme's colour, in every built-in theme (the table below).</li>
+    <li><strong>The real app on Linux:</strong> in a <code>shoot.sh</code> shot of a Rust file in Base16 Ocean Dark, the keyword glyphs measure #B48EAD and a plain identifier #C0C5CE.</li>
+    <li><strong>e6's Windows shot:</strong> the same measurements, with ClearType's coloured fringes around some glyphs.</li>
+  </ul>
+  <div class="scroll">
+  <table>
+    <tr><th>Theme</th><th>Plain text</th><th><code>use</code></th><th><code>pub</code></th><th><code>struct</code>, <code>fn</code>, <code>let</code></th></tr>
+    <tr><td>Base16 Ocean Dark</td><td>#c0c5ce</td><td>#b48ead</td><td>#b48ead</td><td>#b48ead</td></tr>
+    <tr><td>Base16 Ocean Light</td><td>#4f5b66</td><td>#b48ead</td><td>#b48ead</td><td>#b48ead</td></tr>
+    <tr><td>Base16 Eighties Dark</td><td>#d3d0c8</td><td>#cc99cc</td><td>#cc99cc</td><td>#cc99cc</td></tr>
+    <tr><td>Base16 Mocha Dark</td><td>#d0c8c6</td><td>#a89bb9</td><td>#a89bb9</td><td>#a89bb9</td></tr>
+    <tr><td>Solarized Dark</td><td>#839496</td><td>#859900</td><td>#93a1a1</td><td>#268bd2</td></tr>
+    <tr><td>Solarized Light</td><td>#657b83</td><td>#859900</td><td>#586e75</td><td>#268bd2</td></tr>
+    <tr><td>InspiredGitHub</td><td>#323232</td><td>#a71d5d</td><td>#a71d5d</td><td>#a71d5d</td></tr>
+  </table>
+  </div>
+  <p>Why they look plain: the contrast between the keyword and the plain text is
+  1.63 in Base16 Ocean Dark, 1.51 in Eighties and 1.58 in Mocha. In Solarized Dark,
+  <code>pub</code> (#93a1a1) is the same blue-grey as the plain text (#839496), only
+  a little lighter, so it looks plain there too; <code>use</code> is green and the
+  others blue.</p>
+  <p><strong>No visible change:</strong> this PR adds only the closed ticket. The
+  editor draws exactly what it drew before.</p>
+  <div class="why"><strong>Why no red test.</strong> A bugfix ticket needs a test that fails on the current code for the bug's reason. Here the colour is not lost, so no such test can fail. The probes are recorded in the ticket instead, and their outputs are kept outside the repository, in <code>~/Code/personal/ferrispad-wt/T0185.saved/</code>.</div>
+  <div class="followup"><strong class="tag">User decision.</strong> 2026-12-11: closed as not a defect. No theme colour change is wanted. Making the Base16 keywords stand out would mean changing the themes' colours, which T0185 kept out of scope.</div>
+  <h3>How to test T0185</h3>
+  <ol class="steps">
+    <li>Read <code>docs/tickets/3-done/T0185-base16-rust-keywords-uncoloured.md</code>
+      <span class="expect">the <em>Outcome: not a defect</em> section lists the four probes, the per-theme table and the contrast table; <em>User decision</em> gives the date and the decision.</span></li>
+    <li><code>git diff --stat origin/master...ticket/T0185</code>
+      <span class="expect">only the ticket file and this page.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>None: settings, session files, plugins and themes meet nothing new.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Open a Rust file in the default dark theme and see the keywords in the theme's
+  lavender, as before this PR. From the branch's worktree, with a throwaway config
+  and data directory, so the run never reads or writes your real settings and
+  sessions.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>
+      <span class="expect">both folders are empty, so FerrisPad starts with its defaults.</span></li>
+    <li><code>nix develop -c cargo run -- docs/pr/scenarios/fixtures/editor.rs</code>
+      <span class="expect">the window opens with <code>editor.rs</code>.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>File → Settings: set <em>Theme</em> to Dark and <em>Syntax Theme (Dark)</em> to Base16 Ocean Dark (its default), then Save.
+      <span class="expect"><code>use</code>, <code>pub</code>, <code>struct</code>, <code>impl</code>, <code>fn</code> and <code>let</code> are a muted lavender (#b48ead); <code>Editor</code> and the other plain words are light grey (#c0c5ce). The two are close, which is what the report saw.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test</code>, <code>nix develop -c cargo clippy --all-targets --all-features -- -D warnings</code>, <code>nix develop -c cargo fmt --check</code>
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #377 · branch <code>ticket/T0185</code> · commits <code>413660e</code> → the page's commit ·
+  ticket <code>docs/tickets/3-done/T0185-base16-rust-keywords-uncoloured.md</code> · issue #376.
+</footer>
+</div>
+</body>
+</html>
