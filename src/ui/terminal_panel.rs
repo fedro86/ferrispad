@@ -115,7 +115,7 @@ pub struct TerminalPanel {
     /// Header frame showing title
     header: Frame,
     /// Close button in header
-    _close_btn: Button,
+    close_btn: Button,
     /// Canvas frame for custom-drawn terminal surface
     canvas: Frame,
     /// Message sender
@@ -222,7 +222,7 @@ impl TerminalPanel {
         Self {
             container,
             header,
-            _close_btn: close_btn,
+            close_btn,
             canvas,
             sender,
             session_id: None,
@@ -645,6 +645,8 @@ impl Themeable for TerminalPanel {
 
         self.header.set_color(theme.bg);
         self.header.set_label_color(theme.text);
+        // The header's ✕, as the tree panel's (T0179).
+        theme.style_icon_button(&mut self.close_btn);
 
         if let Some(ref mut div) = self.divider {
             div.set_color(super::theme::divider_color_from_bg(theme_bg));
