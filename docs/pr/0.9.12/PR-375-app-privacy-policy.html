@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App privacy policy</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #375 · ticket/T0183 → master · process</div>
+  <h1>FerrisPad has a privacy policy for the app, at a stable URL for the Microsoft Store</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the Microsoft Store asked for a privacy policy URL, and none existed for the app. ferrispad.com's privacy page covers the website only. RELEASE_PROCESS.md said a Store install connects only through the plugin registry, implicitly when the user opens it.</div>
+    <div><strong>After</strong> · <code>PRIVACY.md</code> says what the app sends and receives, taken from the code. It is linked from the README and given to the Store as <code>https://github.com/fedro86/ferrispad/blob/master/PRIVACY.md</code>.</div>
+  </div>
+  <p>The user asked for it on 2026-12-11, for the first Store submission. PHILOSOPHY.md §6 already promises no telemetry. The policy shows what that means connection by connection, and where the data stays. It changes no code.</p>
+  <ul>
+    <li><code>PRIVACY.md</code>, new, at the repository root;</li>
+    <li><code>docs/guides/RELEASE_PROCESS.md</code> §8 step 2: the Store URL, and a true account of what a Store install connects to;</li>
+    <li><code>README.md</code>: one sentence that links the policy;</li>
+    <li>the ticket, with the network inventory and its code locations.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0183</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>4</strong> files · +282 / −4</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/375">PR #375 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/374">issue #374</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">1459ca3</code></td>
+      <td><code>PRIVACY.md</code>, the RELEASE_PROCESS.md and README links, and the ticket in <code>2-review/</code> with the inventory.</td></tr>
+    <tr><td><code class="sha">e628a10</code></td>
+      <td><code>PRIVACY.md</code>'s data folders as a list: in a table, the Store folder's long path pushed the last column off the page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0183: the app's privacy policy, true to the code</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · nothing said what the app itself sends, and the release guide's one line about it was not quite right.</div>
+    <div><strong>After</strong> · every connection the app can make is in the ticket with its code location, and in <code>PRIVACY.md</code> in plain words.</div>
+  </div>
+  <p>The inventory came first, from the code. All outgoing requests go through one client, <code>services/http.rs</code>: HTTPS-only GETs with the User-Agent <code>FerrisPad</code> and no version. There is no POST or upload anywhere in <code>src</code>.</p>
+  <ul>
+    <li><strong>App update check:</strong> <code>api.github.com</code>, at startup, at most once a day. It is on by default, and never runs in the Store or the Flatpak (T0158). The update itself is downloaded only after the user accepts it.</li>
+    <li><strong>Plugin update check:</strong> <code>plugins.json</code> and <code>community-plugins.json</code> from <code>raw.githubusercontent.com</code>, at startup, at most once a day, in every package while plugins are on. The comparison with the installed plugins is local.</li>
+    <li><strong>Plugin Manager and installs:</strong> the same lists (cached for an hour), and a plugin's files from GitHub when the user installs it.</li>
+    <li><strong>The browser:</strong> links and the Markdown preview are handed to the system browser. FerrisPad adds no remote asset to the preview.</li>
+    <li><strong>Local only:</strong> MCP on <code>127.0.0.1</code>, the single-instance socket or pipe, and <code>editor-context.txt</code>.</li>
+    <li><strong>Plugins:</strong> no network API. A command the user approves may use the network on its own, and the policy says so.</li>
+    <li><strong>Data folders:</strong> from the <code>dirs</code> calls in the code, per package, with the Store's redirected folder from RELEASE_PROCESS.md §8 and the Flatpak's <code>~/.var/app/…</code>.</li>
+    <li><strong>Contact:</strong> privacy@federicoconticello.com. The user chose "the same as the website", and this is the website's privacy address.</li>
+  </ul>
+  <p><strong>No visible change:</strong> documentation only. No code changes.</p>
+  <div class="followup"><strong class="tag">A finding, reported to the orchestrator.</strong> The ticket and RELEASE_PROCESS.md assumed a Store install connects only when the Plugin Manager opens. In the code, the plugin update check runs at startup in every package, and also when no plugin is installed. So a default Store install fetches two files from GitHub once a day, and they cannot show an update. PHILOSOPHY.md allows startup update checks, so this PR does not change it: the policy describes it as it is, with the setting that turns it off. The orchestrator is proposing to the user a follow-up ticket that skips the check when no plugin is installed. If it lands, it updates <code>PRIVACY.md</code> too.</div>
+  <h3>How to test T0183</h3>
+  <ol class="steps">
+    <li><code>rg -n 'ureq|reqwest|TcpStream|TcpListener|http://|https://' src</code>, and every caller of <code>http::get</code>
+      <span class="expect">each non-test hit is in the ticket's inventory table or its browser and local lists.</span></li>
+    <li>Read <code>PRIVACY.md</code> next to the inventory
+      <span class="expect">every claim has a line in the inventory or a ticket (T0158, T0172, T0178, T0136).</span></li>
+    <li>Open the branch's <code>PRIVACY.md</code> on GitHub
+      <span class="expect">it renders as headings, two lists and short paragraphs, with nothing running off the page.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>None: no setting, session file, plugin or theme changes.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Partner Center:</strong> the URL goes into the Store listing at the first submission (RELEASE_PROCESS.md §8 step 2). The user does that.</li>
+    <li><strong>ferrispad.com:</strong> a link from the site's Privacy page to <code>PRIVACY.md</code>, in the website's own repository, if the user wants one.</li>
+    <li><strong>The follow-up ticket</strong> on the plugin update check, if the user accepts it.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From the policy's claims to the code that makes them true, then the page a Store reviewer will open. Nothing here runs the app.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>The branch's worktree, and <code>PRIVACY.md</code> open next to the ticket
+      <span class="expect">the ticket's "Network inventory" section lists six requests, the browser hand-offs and the local connections.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>grep -n 'USER_AGENT' src/app/services/http.rs</code>
+      <span class="expect"><code>pub const USER_AGENT: &amp;str = "FerrisPad";</code>, as the policy says.</span></li>
+    <li><code>sed -n 660,705p src/main.rs</code>
+      <span class="expect">the two startup checks. The plugin one depends on <code>plugins_enabled</code>, <code>auto_check_plugin_updates</code> and 24 hours. The app one also needs <code>current_update_source() == UpdateSource::BuiltIn</code>, so it never runs in the Store or the Flatpak.</span></li>
+    <li>File → Settings in <code>nix develop -c cargo run</code>, with a throwaway <code>XDG_CONFIG_HOME</code> and <code>XDG_DATA_HOME</code>
+      <span class="expect">"Auto-check for updates" and "Auto-check plugin updates", the two settings the policy names.</span></li>
+    <li>Open <code>https://github.com/fedro86/ferrispad/blob/ticket/T0183/PRIVACY.md</code>
+      <span class="expect">the policy, readable as a page, ending with privacy@federicoconticello.com. After the merge, the same file is at the Store URL in RELEASE_PROCESS.md.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, tests on a private Xvfb)
+      <span class="expect">all green: 1078 passed, 0 failed.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #375 · branch <code>ticket/T0183</code> · commits <code>1459ca3</code> → <code>e628a10</code> ·
+  ticket <code>docs/tickets/2-review/T0183-app-privacy-policy.md</code> · issue #374.
+</footer>
+</div>
+</body>
+</html>
