@@ -78,13 +78,14 @@ These stay on your computer and never reach the internet:
 Your settings, sessions, recent files, plugins and themes stay on your
 computer, in these folders:
 
-| Package | Settings, plugins, themes | Sessions and recent files |
-|---------|---------------------------|---------------------------|
-| Linux | `~/.config/ferrispad/` | `~/.local/share/ferrispad/` |
-| Linux, Flatpak | `~/.var/app/com.ferrispad.FerrisPad/config/ferrispad/` | `~/.var/app/com.ferrispad.FerrisPad/data/ferrispad/` |
-| macOS | `~/Library/Application Support/ferrispad/` | the same folder |
-| Windows, `.exe` or `.zip` | `%APPDATA%\ferrispad\` | the same folder |
-| Windows, Microsoft Store | `%LOCALAPPDATA%\Packages\FedericoConticello.FerrisPad_wbmbt0catp90t\LocalCache\Roaming\ferrispad\` | the same folder |
+- **Linux:** settings, plugins and themes in `~/.config/ferrispad/`;
+  sessions and recent files in `~/.local/share/ferrispad/`.
+- **Linux, Flatpak:** `~/.var/app/com.ferrispad.FerrisPad/config/ferrispad/`
+  and `~/.var/app/com.ferrispad.FerrisPad/data/ferrispad/`.
+- **macOS:** all of it in `~/Library/Application Support/ferrispad/`.
+- **Windows, `.exe` or `.zip`:** all of it in `%APPDATA%\ferrispad\`.
+- **Windows, Microsoft Store:** all of it in
+  `%LOCALAPPDATA%\Packages\FedericoConticello.FerrisPad_wbmbt0catp90t\LocalCache\Roaming\ferrispad\`.
 
 Uninstalling the Microsoft Store package removes its folder. For the other
 packages, delete the folders above to remove everything FerrisPad kept.
