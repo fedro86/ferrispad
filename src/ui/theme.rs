@@ -35,6 +35,17 @@ pub struct PanelTheme {
     pub bg: (u8, u8, u8),
 }
 
+impl Default for PanelTheme {
+    /// The default syntax theme, in dark mode: what a panel shows until the
+    /// app's theme reaches it (T0179).
+    fn default() -> Self {
+        Self {
+            is_dark: true,
+            bg: crate::app::domain::settings::SyntaxTheme::default().background(),
+        }
+    }
+}
+
 /// How far the file tree's selected row stands out from the tree on a
 /// *dark* theme (WCAG ratio, T0104). Master's band measured 1.34–1.37:1 there
 /// and was hard to see; the dialog lists' 3:1 (T0097) would hide the
@@ -337,7 +348,8 @@ pub fn apply_theme(
         window.set_color(fltk_rgb(25, 25, 25));
         window.set_label_color(fltk_rgb(220, 220, 220));
         if let Some(b) = banner {
-            b.set_color(fltk_rgb(139, 128, 0)); // Darker yellow/olive
+            // Darker yellow/olive, deep enough for the white text (T0179).
+            b.set_color(super::color::fill_under_white(ThemeRgb::new(139, 128, 0), 4.5).to_fltk());
             b.set_label_color(Color::White);
         }
     } else {

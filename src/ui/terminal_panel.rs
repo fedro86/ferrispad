@@ -70,6 +70,12 @@ impl TerminalTheme {
     }
 }
 
+/// The terminal's background on a theme whose editor background is
+/// `theme_bg`: a little darker than the editor's.
+pub fn terminal_background(is_dark: bool, theme_bg: (u8, u8, u8)) -> Color {
+    TerminalTheme::from_theme(is_dark, theme_bg).bg
+}
+
 /// The minimum WCAG contrast of every glyph the terminal draws (T0181).
 pub const TERMINAL_MIN_CONTRAST: f64 = 4.5;
 
@@ -124,7 +130,7 @@ pub struct TerminalPanel {
     /// Header frame showing title
     header: Frame,
     /// Close button in header
-    _close_btn: Button,
+    close_btn: Button,
     /// Canvas frame for custom-drawn terminal surface
     canvas: Frame,
     /// Message sender
@@ -231,7 +237,7 @@ impl TerminalPanel {
         Self {
             container,
             header,
-            _close_btn: close_btn,
+            close_btn,
             canvas,
             sender,
             session_id: None,
@@ -660,6 +666,8 @@ impl Themeable for TerminalPanel {
 
         self.header.set_color(theme.bg);
         self.header.set_label_color(theme.text);
+        // The header's ✕, as the tree panel's (T0179).
+        theme.style_icon_button(&mut self.close_btn);
 
         if let Some(ref mut div) = self.divider {
             div.set_color(super::theme::divider_color_from_bg(theme_bg));

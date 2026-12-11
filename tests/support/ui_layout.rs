@@ -573,9 +573,9 @@ pub fn layout_failures(
 ///   list row in every dialog;
 /// - lists: the input frame and the shared selection;
 /// - buttons (T0106): a push button looks like `button()`,
-///   `secondary_button()` or `warning_button()` (flat, with that color and
-///   label color); a check or radio button sits on the dialog background
-///   with the text color.
+///   `secondary_button()`, `warning_button()` or a panel's
+///   `style_icon_button()` (flat, with that color and label color); a check
+///   or radio button sits on the dialog background with the text color.
 ///
 /// `exempt` names widgets that are deliberately not components (e.g. color
 /// swatches, which show the color they stand for).
@@ -637,12 +637,13 @@ pub fn unthemed_widgets(
         }
         let checks = [
             ("background", input.color(), theme.input_bg),
-            // A dimmed text is a placeholder shown in the field.
+            // A placeholder shown in the field is in the theme's
+            // placeholder color, readable on the field (T0179).
             (
                 "text",
                 input.text_color(),
-                if input.text_color() == theme.text_dim {
-                    theme.text_dim
+                if input.text_color() == theme.placeholder() {
+                    theme.placeholder()
                 } else {
                     theme.text
                 },
@@ -704,6 +705,8 @@ fn unthemed_button(
     fltk::button::Button::from_dyn_widget(w)?;
     let looks = [
         ("button()", theme.button_bg, theme.text),
+        // A panel header's refresh or close glyph (T0179).
+        ("style_icon_button()", theme.bg, theme.text),
         ("secondary_button()", theme.secondary_button_bg, theme.text),
         ("warning_button()", theme.button_bg, theme.warning_text()),
         ("success_button()", theme.button_bg, theme.success_text()),

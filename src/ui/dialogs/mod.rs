@@ -339,9 +339,22 @@ impl DialogTheme {
             fltk_rgb(rr, rg, rb)
         };
 
-        // Text colors based on brightness
+        // Text colors based on brightness. The dimmed text is drawn on the
+        // dialog, on cards (rows) and on the editor background (the start
+        // page): it reads (4.5:1) on the lightest of them, lightened just
+        // enough from its grey on a dark theme (T0179).
         let (text, text_dim) = if is_dark {
-            (fltk_rgb(230, 230, 230), fltk_rgb(140, 140, 140))
+            let row = ThemeRgb::from_fltk(row_bg);
+            let lightest = [bg_rgb, row, editor]
+                .into_iter()
+                .max_by(|a, b| {
+                    let l = |c: &ThemeRgb| super::color::wcag_luminance((c.r, c.g, c.b));
+                    l(a).total_cmp(&l(b))
+                })
+                .unwrap_or(bg_rgb);
+            let dim =
+                super::color::push_to_contrast(ThemeRgb::new(140, 140, 140), lightest, 4.5, true);
+            (fltk_rgb(230, 230, 230), dim.to_fltk())
         } else {
             (fltk_rgb(0, 0, 0), fltk_rgb(80, 80, 80))
         };
@@ -355,15 +368,16 @@ impl DialogTheme {
             is_dark,
         );
 
-        // Accent color: complementary hue from theme bg
-        let accent_rgb = ThemeRgb::from_tuple(accent_from_bg(r, g, b, is_dark));
+        // Accent color: complementary hue from theme bg. It is a fill under
+        // white text (the start page's buttons), so it is darkened just
+        // enough for white to read; under the pointer it is a deeper tone,
+        // in both modes, so white reads there too (T0179).
+        let accent_rgb = super::color::fill_under_white(
+            ThemeRgb::from_tuple(accent_from_bg(r, g, b, is_dark)),
+            4.5,
+        );
         let accent = accent_rgb.to_fltk();
-        // Accent hover: slightly lighter/darker
-        let accent_hover = if is_dark {
-            accent_rgb.lighten(0.15).to_fltk()
-        } else {
-            accent_rgb.darken(0.85).to_fltk()
-        };
+        let accent_hover = accent_rgb.darken(0.85).to_fltk();
 
         Self {
             bg,
@@ -401,6 +415,19 @@ impl DialogTheme {
     /// themed popups ([`show_themed_message`] & co.) take.
     pub fn theme_bg(&self) -> (u8, u8, u8) {
         self.theme_bg
+    }
+
+    /// A text field's placeholder (the tree panel's "Search tree..."):
+    /// the dimmed text, pushed until it reads (4.5:1) on the field's fill,
+    /// which on a dark theme is lighter than the dialog (T0179).
+    pub fn placeholder(&self) -> Color {
+        super::color::push_to_contrast(
+            ThemeRgb::from_fltk(self.text_dim),
+            ThemeRgb::from_fltk(self.input_bg),
+            4.5,
+            self.is_dark,
+        )
+        .to_fltk()
     }
 
     /// Check if the theme is dark mode

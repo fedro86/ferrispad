@@ -3,7 +3,7 @@
 //! Shows brief messages at the top of the editor that auto-hide after a few seconds.
 //! Used for plugin status, errors, and other transient feedback.
 
-use crate::ui::color::fltk_rgb;
+use crate::ui::color::{ThemeRgb, fill_under_white, fltk_rgb, push_to_contrast};
 use fltk::{
     app::Sender,
     enums::{Align, Color, Font, FrameType},
@@ -28,14 +28,17 @@ pub enum ToastLevel {
 }
 
 impl ToastLevel {
-    /// Get background color for this level (dark mode)
+    /// Get background color for this level (dark mode): under white text,
+    /// so a color too light for white (the orange) is darkened just enough
+    /// (T0179).
     fn bg_color_dark(&self) -> Color {
-        match self {
-            ToastLevel::Success => fltk_rgb(46, 125, 50), // Green
-            ToastLevel::Info => fltk_rgb(25, 118, 210),   // Blue
-            ToastLevel::Warning => fltk_rgb(245, 124, 0), // Orange
-            ToastLevel::Error => fltk_rgb(198, 40, 40),   // Red
-        }
+        let (r, g, b) = match self {
+            ToastLevel::Success => (46, 125, 50), // Green
+            ToastLevel::Info => (25, 118, 210),   // Blue
+            ToastLevel::Warning => (245, 124, 0), // Orange
+            ToastLevel::Error => (198, 40, 40),   // Red
+        };
+        fill_under_white(ThemeRgb::new(r, g, b), 4.5).to_fltk()
     }
 
     /// Get background color for this level (light mode)
@@ -48,17 +51,26 @@ impl ToastLevel {
         }
     }
 
-    /// Get text color for this level
+    /// Get text color for this level. In light mode it is the level's deep
+    /// color, darkened just enough to read (4.5:1) on its pale background
+    /// (T0179).
     fn text_color(&self, is_dark: bool) -> Color {
         if is_dark {
             Color::White
         } else {
-            match self {
-                ToastLevel::Success => fltk_rgb(27, 94, 32),
-                ToastLevel::Info => fltk_rgb(13, 71, 161),
-                ToastLevel::Warning => fltk_rgb(230, 81, 0),
-                ToastLevel::Error => fltk_rgb(183, 28, 28),
-            }
+            let (r, g, b) = match self {
+                ToastLevel::Success => (27, 94, 32),
+                ToastLevel::Info => (13, 71, 161),
+                ToastLevel::Warning => (230, 81, 0),
+                ToastLevel::Error => (183, 28, 28),
+            };
+            push_to_contrast(
+                ThemeRgb::new(r, g, b),
+                ThemeRgb::from_fltk(self.bg_color_light()),
+                4.5,
+                false,
+            )
+            .to_fltk()
         }
     }
 }

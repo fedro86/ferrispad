@@ -166,6 +166,29 @@ pub fn nearest_with_contrast(base: ThemeRgb, bg: ThemeRgb, min: f64) -> ThemeRgb
     search(first).or_else(|| search(second)).unwrap_or(first)
 }
 
+/// A fill for white text: `fill` itself when white already reaches `min` on
+/// it, otherwise the lightest darkening of it (scaled toward black, which
+/// keeps the hue) on which white does, found by bisection. White text keeps
+/// its established look; only a fill too light for it gets a deeper tone
+/// (T0179, the user's rule).
+pub fn fill_under_white(fill: ThemeRgb, min: f64) -> ThemeRgb {
+    let reads = |c: ThemeRgb| wcag_contrast((c.r, c.g, c.b), (255, 255, 255)) >= min;
+    if reads(fill) {
+        return fill;
+    }
+    // `lo` reads (black does), `hi` does not.
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if reads(fill.darken(mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    fill.darken(lo)
+}
+
 /// The smallest shift of `bg` that reaches `min` WCAG contrast against `bg`
 /// itself: lightened toward white when `lighter`, otherwise darkened (scaled
 /// toward black, which keeps the hue). Unlike [`push_to_contrast`], whose
