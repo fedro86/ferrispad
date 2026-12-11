@@ -292,6 +292,7 @@ fn asset_name_for(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("macos", _) => Some("macos-universal"),
         ("windows", "x86_64") => Some("windows-x64.exe"),
+        ("windows", "aarch64") => Some("windows-arm64.exe"),
         ("linux", "x86_64") => Some("linux-amd64"),
         ("linux", "aarch64") => Some("linux-arm64"),
         _ => None,
@@ -586,7 +587,7 @@ mod tests {
         // A build on an architecture without a published binary must not be
         // offered another architecture's: it would replace itself with one
         // that cannot run.
-        assert_eq!(asset_name_for("windows", "aarch64"), None);
+        assert_eq!(asset_name_for("windows", "x86"), None);
         assert_eq!(asset_name_for("linux", "riscv64"), None);
     }
 
@@ -595,6 +596,11 @@ mod tests {
         assert_eq!(asset_name_for("linux", "x86_64"), Some("linux-amd64"));
         assert_eq!(asset_name_for("linux", "aarch64"), Some("linux-arm64"));
         assert_eq!(asset_name_for("windows", "x86_64"), Some("windows-x64.exe"));
+        // T0187: a native ARM64 build updates from its own binary.
+        assert_eq!(
+            asset_name_for("windows", "aarch64"),
+            Some("windows-arm64.exe")
+        );
         assert_eq!(asset_name_for("macos", "x86_64"), Some("macos-universal"));
         assert_eq!(asset_name_for("macos", "aarch64"), Some("macos-universal"));
     }

@@ -120,9 +120,22 @@ jobs:
           name: linux-deb-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-ubuntu-${{ matrix.arch }}.deb
 
+  # x64, and native ARM64 on GitHub's Windows 11 ARM runner (T0187). The
+  # updater finds each binary by its suffix: windows-x64.exe and
+  # windows-arm64.exe. A failed leg still lets the other be signed.
   build-windows:
     needs: [release-gate]
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+            machine: '8664'
+          - runner: windows-11-arm
+            arch: arm64
+            machine: AA64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -148,33 +161,49 @@ jobs:
         run: cargo build --release --verbose
 
       # A clean Windows has no Visual C++ runtime (T0148): a tag never
-      # ships an executable that imports it.
-      - name: No Visual C++ runtime import
+      # ships an executable that imports it. The PE header must name the
+      # leg's own machine, so the ARM64 build is native (T0187).
+      - name: No Visual C++ runtime import, native machine
         shell: pwsh
-        run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe
+        run: ./scripts/check-windows-imports.ps1 target/release/FerrisPad.exe -Machine '${{ matrix.machine }}'
+
+      # The executable starts on this runner and prints its version. It is a
+      # GUI-subsystem program: Start-Process -Wait waits for it to exit.
+      - name: Smoke test (--version)
+        shell: pwsh
+        run: |
+          $expected = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $p = Start-Process -FilePath target/release/FerrisPad.exe -ArgumentList '--version' `
+            -RedirectStandardOutput version.txt -NoNewWindow -Wait -PassThru
+          $got = (Get-Content version.txt -Raw).Trim()
+          if ($p.ExitCode -ne 0 -or $got -ne "FerrisPad $expected") {
+            Write-Host "::error::--version printed '$got' (exit $($p.ExitCode)), expected 'FerrisPad $expected'"
+            exit 1
+          }
+          Write-Host $got
 
       - name: Create zip archive
         run: |
           cd target/release
-          7z a ../../${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.zip ${{ env.PROJECT_NAME }}.exe
+          7z a ../../${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.zip ${{ env.PROJECT_NAME }}.exe
           cd ../..
-          7z a ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.zip THIRD-PARTY-NOTICES.md
+          7z a ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.zip THIRD-PARTY-NOTICES.md
 
       - name: Prepare raw binary
         shell: bash
-        run: cp target/release/${{ env.PROJECT_NAME }}.exe ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.exe
+        run: cp target/release/${{ env.PROJECT_NAME }}.exe ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: windows-bin
-          path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.exe
+          name: windows-bin-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.exe
 
       - name: Upload artifact (zip)
         uses: actions/upload-artifact@v7
         with:
-          name: windows-zip
-          path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-x64.zip
+          name: windows-zip-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-v${{ steps.get_version.outputs.version }}-windows-${{ matrix.arch }}.zip
 
       # The Microsoft Store package (T0159). A stable version tag (the same
       # gate as the flatpark job) packs an unsigned .msix for the release:
@@ -189,8 +218,12 @@ jobs:
           PUBLISH: ${{ needs.release-gate.outputs.publish }}
           REF_NAME: ${{ github.ref_name }}
           TEST_VERSION: ${{ inputs.msix_test_version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          if [[ "$PUBLISH" == "true" ]]; then
+          if [[ "$ARCH" != "x64" ]]; then
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+            echo "::notice::$ARCH: no MSIX package yet, the Store package is x64."
+          elif [[ "$PUBLISH" == "true" ]]; then
             if [[ "$REF_NAME" == *-* ]]; then
               echo "mode=none" >> "$GITHUB_OUTPUT"
               echo "::notice::pre-release $REF_NAME: no MSIX package."
@@ -424,11 +457,12 @@ jobs:
           merge-multiple: true
           path: binaries
 
-      - name: Download Windows binary
-        if: needs.build-windows.result == 'success'
+      - name: Download Windows binaries
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          name: windows-bin
+          pattern: windows-bin-*
+          merge-multiple: true
           path: binaries
 
       - name: Download macOS binary
@@ -454,12 +488,14 @@ jobs:
             fi
           done
 
-          # Sign Windows binary
-          WINDOWS_BIN="binaries/${{ env.PROJECT_NAME }}-v${VERSION}-windows-x64.exe"
-          if [ -f "$WINDOWS_BIN" ]; then
-            $SIGNER sign-release "$WINDOWS_BIN" "$VERSION" "windows-x64.exe"
-            echo "Signed Windows binary"
-          fi
+          # Sign Windows binaries (x64, and ARM64 since T0187)
+          for PLATFORM in windows-x64.exe windows-arm64.exe; do
+            WINDOWS_BIN="binaries/${{ env.PROJECT_NAME }}-v${VERSION}-${PLATFORM}"
+            if [ -f "$WINDOWS_BIN" ]; then
+              $SIGNER sign-release "$WINDOWS_BIN" "$VERSION" "$PLATFORM"
+              echo "Signed $PLATFORM binary"
+            fi
+          done
 
           # Sign macOS binary
           MACOS_BIN="binaries/${{ env.PROJECT_NAME }}-v${VERSION}-macos-universal"
@@ -543,8 +579,8 @@ jobs:
           files: |
             artifacts/linux-deb-*/*
             artifacts/linux-bin-*/*
-            artifacts/windows-zip/*
-            artifacts/windows-bin/*
+            artifacts/windows-zip-*/*
+            artifacts/windows-bin-*/*
             artifacts/windows-msix/*
             artifacts/macos-dmg/*
             artifacts/macos-bin/*
