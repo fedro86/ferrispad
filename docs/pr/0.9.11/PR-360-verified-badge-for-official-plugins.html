@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #360 · Verified only while files match</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #360 · ticket/T0174 → master · security</div>
+  <h1>An official plugin shows as Verified only while its files still match the signed release</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the Installed tab showed "✓ Verified" for a plugin whose <code>.source</code> file said <code>tier = "official"</code>. <code>.source</code> is a plain file in the plugin's own folder, written by the official install after it verified the signature, and nothing checked it again: a plugin folder copied by hand could show "✓ Verified", and an official plugin whose files were later changed kept it.</div>
+    <div><strong>After</strong> · a plugin shows as Verified only while its files still match the signed official release. Official plugins installed by earlier versions are checked once against the signed registry when the Plugin Manager opens.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. The tier grants nothing beyond the badge and which registry the update check asks; on its own this was a trust-display problem, more serious next to plugin writes reaching the home folder (T0168).</p>
+  <ul>
+    <li>a verified official install stores its proof in <code>.source</code>: the registry path, the checksums of <code>init.lua</code> and <code>plugin.toml</code>, and the signature;</li>
+    <li>the Installed tab shows Official only when that proof verifies again against the files on disk; anything else is "⚠ Unverified" (fail closed);</li>
+    <li>earlier official installs get their proof once, when the Plugin Manager opens and their files verify against the signed registry entry.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0174</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>2</strong> files · +316 / −6</span>
+    <span class="chip warn">offline: old installs show Unverified</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/360">PR #360 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/348">issue #348</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td><code>OfficialProof</code> in <code>.source</code>, <code>tier_of_plugin_dir</code> and <code>tier_with_proof</code>, the migration, one registry fetch in the Plugin Manager, and the tests, with the ticket in <code>3-done/</code>, this page and its scenario.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the eighth of the twelve 0.9.11 security fixes in landing order. It builds on T0171 (the tier is read from the plugin's folder).</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0174: the Verified badge needs a proof that still verifies</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · any <code>.source</code> that said official made the badge "✓ Verified".</div>
+    <div><strong>After</strong> · the badge needs the stored proof to verify against the files on disk, with FerrisPad's built-in key.</div>
+  </div>
+  <p>Reviewed before disclosure in two rounds. Round 1 approved the check and raised the impact on official plugins installed by earlier versions; the user chose the automatic migration. Round 2 approved it: the proof the migration writes is exactly what <code>tier_of_plugin_dir</code> verifies later. The production check with the real key is not unit-tested, because the tests have no signing key.</p>
+  <ul>
+    <li><strong>The proof:</strong> <code>PluginSource.proof: Option&lt;OfficialProof&gt;</code>, with <code>serde(default)</code> so old <code>.source</code> files still parse. A verified official install (<code>install_plugin</code>, status <code>Verified</code>) records it; an unsigned official install records none.</li>
+    <li><strong>Checked on display:</strong> <code>tier_of_plugin_dir</code> verifies the proof (<code>verify_plugin</code> with the built-in key) against <code>init.lua</code> and <code>plugin.toml</code> on disk. <code>tier_with_proof</code> takes the check as a parameter for the tests. An unreadable <code>.source</code> is Manual.</li>
+    <li><strong>Migration:</strong> <code>plugin_registry::migrate_official_proofs(registry)</code> and <code>migrate_proof_with</code>: only an Official <code>.source</code> with no proof and the registry entry's version is touched, and only when the files verify against the entry's checksums and signature.</li>
+    <li><strong>One fetch:</strong> <code>show_plugin_manager_dialog</code> fetches the cached signed registry once, runs the migration, then reads the tiers; the Official tab uses the same fetch, so there is no extra network.</li>
+  </ul>
+  <p>The screenshots come from the new-pr skill's <code>compare.sh</code>, in an isolated Xvfb, at font 18, with the scenario <code>docs/pr/scenarios/official-plugin-badge.sh</code>. <em>Before</em> is master <code class="sha">10c5406</code>. <em>After</em> is <code class="sha">27d9b87</code>: master with all twelve 0.9.11 security fixes (T0167 to T0178) applied together, in their landing order. That stack was split into one PR per ticket, so its SHA appears only in the montages, and a shot can also show a neighbouring fix.</p>
+  <figure>
+    <img alt="Plugin Manager, Installed tab, with an official plugin installed the 0.9.10 way, before and after, light theme" src="data:image/png;base64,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">
+    <figcaption>master <code class="sha">10c5406</code> | stack <code class="sha">27d9b87</code>, light. The folder <code>python-lint</code> has a <code>.source</code> that says official and holds no proof, as 0.9.10 wrote it. A screenshot fixture cannot hold the signed registry's checksums, so the registry lists another version and nothing can be re-verified. Before: "Enabled | ✓ Verified" from the file alone. After: "Enabled | ⚠ Unverified", as for an official plugin whose files changed, or an earlier install while the registry cannot be reached.</figcaption>
+  </figure>
+  <figure>
+    <img alt="Plugin Manager, Installed tab, with an official plugin installed the 0.9.10 way, before and after, dark theme" src="data:image/png;base64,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">
+    <figcaption>master <code class="sha">10c5406</code> | stack <code class="sha">27d9b87</code>, dark: the same row in the dark theme.</figcaption>
+  </figure>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>plugin_registry::tests::a_hand_written_source_file_is_not_official</code></li><li><code>plugin_registry::tests::migration_proves_genuine_old_official_installs</code></li></ul> The first failed before the fix: a hand-written <code>.source</code> made the plugin Official. The second failed before the migration existed; now a genuine old install becomes Official, and a changed file or another version stays Manual. <code>plugin_registry::tests::official_needs_a_proof_that_still_matches</code>, with a fake checksum verifier, passes the right files and fails a changed <code>init.lua</code>.</div>
+  <div class="why"><strong>Why the migration (the user's decision).</strong> Without it every official plugin installed before 0.9.11 would show "⚠ Unverified" after the update. With it, a genuine install is proven once against the signed registry the Plugin Manager already fetches.</div>
+  <div class="followup"><strong class="tag">Consequence.</strong> Offline, with no cached registry, official plugins installed before 0.9.11 show "⚠ Unverified" until the registry can be reached. An official plugin whose files were changed shows "⚠ Unverified".</div>
+  <h3>How to test T0174</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- a_hand_written_source_file_is_not_official migration_proves_genuine_old_official_installs official_needs_a_proof_that_still_matches</code>
+      <span class="expect">3 tests ok; the first two failed before the fix.</span></li>
+    <li>With the network, install an official plugin from the Official tab, then reopen the Plugin Manager
+      <span class="expect">Installed shows it "✓ Verified". Edit one character of its <code>init.lua</code> and reopen: "⚠ Unverified".</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>Verified Badge</strong>: The Plugin Manager showed "✓ Verified" based on a file in the plugin's own folder that nothing checked. A plugin now shows as Verified only while its files still match the signed official release. Official plugins installed by earlier versions are checked once against the signed registry when the Plugin Manager opens."</li>
+    <li><strong>CHANGELOG, Changed:</strong> "<strong>Verified Badge</strong>: Official plugins are re-verified against the signed registry when the Plugin Manager opens. An official plugin whose files were changed, or one installed without a signature, shows "⚠ Unverified". Offline, with no cached registry, official plugins installed before 0.9.11 show "⚠ Unverified" until the registry can be reached."</li>
+    <li><strong>Plugin folders:</strong> <code>.source</code> gains a <code>proof</code> table, written by the official install and by the migration; older files still parse.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Signing community plugins:</strong> out of scope.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Install an official plugin from the signed registry, see it Verified, change one of its files, and see the badge drop. This one needs the network.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d); mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins; echo '{"plugins_enabled": true, "session_restore": "Off"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code>
+      <span class="expect">the settings file exists.</span></li>
+    <li><code>nix develop -c cargo run</code>
+      <span class="expect">FerrisPad opens.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Plugins → General → Plugin Manager… → Official → Install on an official plugin; confirm its permission prompt if it asks
+      <span class="expect">the install completes; <code>grep -c proof $XDG_CONFIG_HOME/ferrispad/plugins/*/.source</code> finds the proof.</span></li>
+    <li>Close and reopen Plugin Manager → Installed
+      <span class="expect">the plugin shows "✓ Verified".</span></li>
+    <li>Quit, add a blank line at the end of the plugin's <code>init.lua</code>, start again and reopen the Installed tab
+      <span class="expect">"⚠ Unverified".</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #360 · branch <code>ticket/T0174</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0174-verified-badge-for-official-plugins.md</code> · issue #348.
+</footer>
+</div>
+</body>
+</html>
