@@ -1,7 +1,7 @@
 ---
 id: T0181
 title: Draw the terminal's colors at a readable minimum contrast
-status: review
+status: done
 created: 2026-12-11
 severity: moderate
 area: ui
@@ -195,6 +195,10 @@ Outputs are in `~/Code/personal/ferrispad-wt/T0181.saved/`.
 - `tests/ui_surfaces.rs`: the exception list and the terminal check.
 - `docs/pr/scenarios/`: `terminal-colors.sh`, `plugins/terminal-demo/`,
   `fixtures/terminal-colors.ans`, a README row.
+
+## User verification
+
+2026-12-11: the user verified PR #367 ("ok 367") from the page and the light and dark terminal montages: program colors read on every theme with their hue kept, and text with no color set looks as before.
 
 ## Notes
 

@@ -93,7 +93,7 @@
     <li>the surface guard checks the default text and all 256 colors through the panel's real functions, and its terminal exception is gone.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0181</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0181</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>11</strong> files · +724 / −88</span>
     <span class="chip warn">terminal colors change on every theme</span>
     <span class="chip green">gates green at every commit</span>
@@ -131,6 +131,8 @@
       <td>Merge of master once the twelve 0.9.11 security PRs had landed. This branch already carried their final code, so only their docs came in. <code>src/ui/diagnostic_panel.rs</code> was restored from the branch: the clean merge had re-added a second <code>diagnostic_row</code>.</td></tr>
     <tr><td><code class="sha">db1d6b0</code></td>
       <td>Merge of master once T0179 (#340) and T0180 (#368) had landed, resolved by hand. <code>tests/ui_surfaces.rs</code> keeps T0180's tab-bar checks and its permanent group-name exception next to this ticket's terminal check. <code>color.rs</code> keeps both helpers. After it, <code>src/</code> and <code>tests/</code> differ from master only by this ticket. Commits that touch only this page are not listed.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: the ticket to <code>3-done/</code> after the user's verification; this page.</td></tr>
   </table>
   </div>
   <p>The branch was built on the 0.9.11 stack and on T0179 before they landed, and took master in as merges, never rebases. The size chip is measured against master after the last merge, so it counts this ticket alone. The T0179 merge had two conflicts:</p>
@@ -237,7 +239,7 @@
 
 <footer>
   Presentation of PR #367 · branch <code>ticket/T0181</code> · commits <code>b53781e</code> → <code>db1d6b0</code> ·
-  ticket <code>docs/tickets/2-review/T0181-terminal-colors-minimum-contrast.md</code> · issue #365.
+  ticket <code>docs/tickets/3-done/T0181-terminal-colors-minimum-contrast.md</code> · issue #365.
 </footer>
 </div>
 </body>
