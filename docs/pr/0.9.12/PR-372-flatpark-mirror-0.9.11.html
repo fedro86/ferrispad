@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlatPark files 0.9.11</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #372 · ticket/T0182 → master · process</div>
+  <h1>The FlatPark files name 0.9.11, and the FlatPark page update is ready</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · after the 0.9.11 release, <code>packaging/flatpark/</code> still pinned the 0.9.10 binaries and had no 0.9.11 release entry. Its <code>flatpark.yml</code> was older than the registry's. Nothing listed the Markdown preview, which works in the Flatpak since 0.9.11.</div>
+    <div><strong>After</strong> · the mirror pins 0.9.11 with checked sha256 and sizes. It has the 0.9.11 entry and the Markdown preview line, and matches the FlatPark registry, apart from three lines prepared for a registry PR.</div>
+  </div>
+  <p>FerrisPad's Flatpak is built by FlatPark from the files in <code>flatpark/flatpark</code>'s <code>registry/com.ferrispad.FerrisPad/</code>. This repository keeps a mirror of them. On the 0.9.11 tag, the release's <code>flatpark</code> job notified FlatPark, and FlatPark's bot updated the registry itself. This PR brings the mirror up to date and prepares what only a person can send: the description and desktop-entry changes.</p>
+  <ul>
+    <li>the yml's download pins for 0.9.11, amd64 and arm64;</li>
+    <li>the metainfo's 0.9.11 release entry and a "Markdown preview in your browser (Ctrl+M)" line;</li>
+    <li><code>flatpark.yml</code> in the registry's current form;</li>
+    <li>T0159's last acceptance box, ticked: the 0.9.11 tag attached the <code>.msix</code>;</li>
+    <li>the diff for a FlatPark registry PR, in the ticket. It is not opened: it waits for the user's OK.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0182</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>5</strong> files · +205 / −12</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/372">PR #372 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/371">issue #371</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">e98ab8b</code></td>
+      <td>The mirror's yml, metainfo and <code>flatpark.yml</code>, T0159's box, and the ticket in <code>2-review/</code> with the registry diff.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>How a FerrisPad release reaches the Flatpak, now</h2>
+  <div class="flow">
+    <div><strong>Tag</strong> · <code>release.yml</code>'s <code>flatpark</code> job posts the tag to hooks.flatpark.org. For 0.9.11 (run 48772463498) the answer was <code>{"ok":true,"app_id":"com.ferrispad.FerrisPad","tag":"0.9.11"}</code>.</div>
+    <div><strong>Registry</strong> · FlatPark's bot opens and merges a PR that re-pins the download and adds a release entry: flatpark/flatpark#2013, merged one minute after the job.</div>
+    <div><strong>Mirror</strong> · this repository copies those changes back by hand, as this PR does. Anything else on the FlatPark page, such as the description lines and the desktop entry, needs a registry PR by a person.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0182: the mirror matches 0.9.11 and the registry</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the mirror named 0.9.10, and its <code>flatpark.yml</code> lacked two registry changes.</div>
+    <div><strong>After</strong> · the yml and <code>flatpark.yml</code> are byte-identical to the registry's. The metainfo carries the registry's 0.9.11 entry plus the lines prepared for the registry PR.</div>
+  </div>
+  <p>The orchestrator opened the ticket after the release. It asked for the pins to come from the published files, never from memory, and for the registry PR to wait for the user's OK.</p>
+  <ul>
+    <li><strong>The pins, checked three ways:</strong> the two binaries, downloaded from the release, hashed with <code>sha256sum</code> and measured with <code>stat -c %s</code>. These match the release API's <code>digest</code> and <code>size</code> and the registry bot's yml. amd64: <code>68ab291c…9ae2</code>, 16,154,896 bytes. arm64: <code>ed1e4b35…85af</code>, 15,506,152 bytes.</li>
+    <li><strong>The 0.9.11 release entry</strong> is the bot's, byte for byte: the details URL and an empty <code>&lt;description&gt;</code>, like the 0.9.10 and 0.9.9 entries.</li>
+    <li><strong><code>flatpark.yml</code></strong> takes two changes FlatPark's maintainers made in the registry. One is <code>upstream.manifest</code>, which points FlatPark's upstream-manifest check at this repository's yml. The other is the <code>dangerous_permissions</code> form that gives <code>--filesystem=home</code> a written reason (flatpark/flatpark#1829).</li>
+    <li><strong>Unchanged and already identical:</strong> <code>apply_extra.sh</code>, <code>ferrispad-wrapper</code>, <code>resolve-update.sh</code> and the icon.</li>
+    <li><strong>T0159:</strong> its last box is ticked. The 0.9.11 release has <code>FerrisPad-v0.9.11-windows-x64.msix</code> (5,697,921 bytes). No tag with <code>-</code> has run that job yet: rc.1 and rc.2 came before T0159. The box says so.</li>
+  </ul>
+  <p><strong>No visible change:</strong> packaging metadata and a ticket only. The app and its code are untouched.</p>
+  <div class="followup"><strong class="tag">The registry PR, waiting for the user's OK.</strong> Three lines of the mirror are not in the registry yet. All three are true in 0.9.11:
+    <ul>
+      <li>the desktop entry's <code>Exec=FerrisPad %F</code> (the registry has <code>%f</code>). T0135 switched both <code>.desktop</code> files to <code>%F</code> so that opening several files at once goes to one FerrisPad, and the wrapper already passes every argument through;</li>
+      <li>the themes line (T0118), held back until 0.9.11;</li>
+      <li>the Markdown preview line (T0119 made the preview work in the sandbox).</li>
+    </ul>
+    The diff, against the registry at <code>8d966313</code>, is below and in the ticket. Opening it on <code>flatpark/flatpark</code> is a public step, so it needs the user's explicit OK.</div>
+  <div class="scroll">
+<pre>--- a/registry/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.desktop
++++ b/registry/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.desktop
+@@ -5,7 +5,7 @@
+ GenericName=Text Editor
+ Comment=Minimalist text editor written in Rust
+ Icon=com.ferrispad.FerrisPad
+-Exec=FerrisPad %f
++Exec=FerrisPad %F
+ StartupWMClass=FerrisPad
+ MimeType=text/plain;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-java;text/x-pascal;text/x-perl;text/x-python;text/x-sh;text/x-tcl;text/x-tex;text/x-makefile;text/sgml;text/xml;text/css;text/javascript;text/x-rust;
+ Categories=Utility;TextEditor;Development;
+--- a/registry/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.metainfo.xml
++++ b/registry/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.metainfo.xml
+@@ -20,8 +20,9 @@
+       &lt;li&gt;Lua plugin system, sandboxed by default&lt;/li&gt;
+       &lt;li&gt;Built-in terminal&lt;/li&gt;
+       &lt;li&gt;Regex find and replace&lt;/li&gt;
++      &lt;li&gt;Markdown preview in your browser (Ctrl+M)&lt;/li&gt;
+       &lt;li&gt;Arbitrary system-font picker&lt;/li&gt;
+-      &lt;li&gt;Light and dark themes&lt;/li&gt;
++      &lt;li&gt;Light and dark themes, plus your own editor themes: create them in the app or import .tmTheme files&lt;/li&gt;
+       &lt;li&gt;Opens very large files (read-only above ~1.9 GiB)&lt;/li&gt;
+     &lt;/ul&gt;
+     &lt;p&gt;
+</pre>
+  </div>
+  <h3>How to test T0182</h3>
+  <ol class="steps">
+    <li><code>appstreamcli validate --no-net packaging/flatpark/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.metainfo.xml</code> (for example through <code>nix shell nixpkgs#appstream</code>)
+      <span class="expect">"Validation was successful: pedantic: 1". The one pedantic note, <code>cid-contains-uppercase-letter</code>, comes from the app ID, and master's file gives it too.</span></li>
+    <li>For each URL in the yml: <code>curl -sL &lt;url&gt; | tee f | sha256sum; stat -c %s f</code>
+      <span class="expect">the yml's <code>sha256</code> and <code>size</code> for that architecture.</span></li>
+    <li>Fetch the registry copy, for example <code>gh api "repos/flatpark/flatpark/contents/registry/com.ferrispad.FerrisPad/&lt;file&gt;" -H "Accept: application/vnd.github.raw"</code>, and <code>diff</code> it with the mirror's file
+      <span class="expect">the yml and <code>flatpark.yml</code> are identical. The <code>.desktop</code> and metainfo differ by exactly the three lines above.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only. The 0.9.11 Flatpak update itself reached users through FlatPark's own PR.</li>
+    <li>None: no setting, session file, plugin or theme changes.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>The FlatPark registry PR:</strong> the diff above, from a fork of <code>flatpark/flatpark</code>. It waits for the user's OK.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From a clean shell to the conclusion that the Flatpak's pins are the release's own files, and that the mirror differs from the registry only by the prepared PR. Nothing here runs the app or touches your settings.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>cd "$(mktemp -d)"</code>, with the branch's worktree in <code>$W</code>
+      <span class="expect">an empty folder.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>for a in amd64 arm64; do curl -sSfLO https://github.com/fedro86/ferrispad/releases/download/0.9.11/FerrisPad-v0.9.11-linux-$a; sha256sum FerrisPad-v0.9.11-linux-$a; stat -c %s FerrisPad-v0.9.11-linux-$a; done</code>
+      <span class="expect"><code>68ab291c94fa93aa5fc3db93559da1eab7ff33b8368af31702ae28f8b06f9ae2</code> 16154896, and <code>ed1e4b356d54b707b1efb5f1debbf081da9721ed5bc2f17e088538198ed385af</code> 15506152.</span></li>
+    <li><code>grep -A2 'releases/download/0.9.11' $W/packaging/flatpark/com.ferrispad.FerrisPad/com.ferrispad.FerrisPad.yml</code>
+      <span class="expect">the same two hashes and sizes, one under each URL.</span></li>
+    <li>Fetch the registry's <code>com.ferrispad.FerrisPad.desktop</code> and <code>com.ferrispad.FerrisPad.metainfo.xml</code> as in "How to test", step 3, and <code>diff -u</code> them with the mirror's
+      <span class="expect">the three lines of the diff above, nothing else.</span></li>
+    <li><code>gh release view 0.9.11 -R fedro86/ferrispad --json assets --jq '.assets[].name' | grep msix</code>
+      <span class="expect"><code>FerrisPad-v0.9.11-windows-x64.msix</code>, the asset named by T0159's ticked box.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, tests on a private Xvfb)
+      <span class="expect">all green, zero warnings: 1078 passed, 0 failed.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #372 · branch <code>ticket/T0182</code> · commits <code>e98ab8b</code> → <code>e98ab8b</code> ·
+  ticket <code>docs/tickets/2-review/T0182-flatpark-mirror-0.9.11.md</code> · issue #371.
+</footer>
+</div>
+</body>
+</html>
