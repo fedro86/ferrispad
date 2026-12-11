@@ -2482,6 +2482,40 @@ mod tests {
     /// The bar at T0127's size, which the layout tests were written for.
     const M11: TabBarMetrics = metrics(11);
 
+    /// T0180, the user's decision: at rest a group keeps its own color,
+    /// exactly as before, and under the pointer it turns a deeper tone of
+    /// it (×0.85), which gives the white name more contrast, never less.
+    #[test]
+    fn group_fill_keeps_the_group_color_and_darkens_under_the_pointer() {
+        let white = (255, 255, 255);
+        for is_dark in [false, true] {
+            for gc in GroupColor::ALL {
+                let (r, g, b) = if is_dark {
+                    gc.to_rgb_dark()
+                } else {
+                    gc.to_rgb()
+                };
+                let rest = group_fill(gc, is_dark, false);
+                assert_eq!(
+                    rest.to_rgb(),
+                    (r, g, b),
+                    "{gc:?} (dark: {is_dark}) at rest is not the group's own color"
+                );
+                let hover = group_fill(gc, is_dark, true);
+                assert_eq!(
+                    hover,
+                    ThemeRgb::new(r, g, b).darken(0.85).to_fltk(),
+                    "{gc:?} (dark: {is_dark}) under the pointer is not its ×0.85 tone"
+                );
+                assert!(
+                    crate::ui::color::wcag_contrast(white, hover.to_rgb())
+                        > crate::ui::color::wcag_contrast(white, rest.to_rgb()),
+                    "{gc:?} (dark: {is_dark}): white reads worse under the pointer"
+                );
+            }
+        }
+    }
+
     /// T0147: at 11 pt the metrics are T0127's constants, so the bar looks
     /// as it did at that size.
     #[test]

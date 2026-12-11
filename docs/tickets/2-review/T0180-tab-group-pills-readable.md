@@ -64,8 +64,15 @@ nix develop -c cargo test --test ui_surfaces
   example `Base16OceanLight: tab bar Green group name: (255, 255, 255) on
   (60, 170, 80) is 2.98:1 (< 4.5)` and `Base16MochaDark: tab bar × (inactive
   tab) under the pointer: (140, 140, 140) on (88, 80, 72) is 2.35:1 (< 3)`.
-- After the fix it passes with no tab-bar exception left, and the full
-  suite stays green.
+- After the fix it passes with only the permanent group-name exception
+  left in the tab bar, and the full suite stays green.
+
+```bash
+nix develop -c cargo test --lib group_fill
+```
+
+- Pins the look the user chose: the original colors at rest, ×0.85 under
+  the pointer. A lighter hover or a changed rest color fails it.
 
 ### Manual repro
 
@@ -134,6 +141,17 @@ colors, light and dark, for the user's OK (a visible change).
     makes the entry match nothing, and the guard fails: `exception [":
     tab bar ", " group name"] (…) matches no failure any more: delete it`
     (`T0180.saved/mutant-stale.log`).
+- **The user's decision is pinned** by a unit test next to `group_fill`,
+  `tab_bar::tests::group_fill_keeps_the_group_color_and_darkens_under_the_pointer`
+  (review by ferrispad-f5: with the names excused, nothing else held the
+  look). For all seven colors, light and dark: at rest the fill is the
+  group's own `to_rgb` / `to_rgb_dark`, under the pointer it is that
+  color ×0.85, and white reads better on the hover than at rest. Both
+  review mutants turn it red: a lighter hover (`fill.lighten(0.12)`,
+  `T0180.saved/mutant-P1.log`: "Red (dark: false) under the pointer is
+  not its ×0.85 tone") and a changed rest color (`.lighten(0.2)`,
+  `T0180.saved/mutant-P2.log`: "Red (dark: false) at rest is not the
+  group's own color").
 - **Visible change:** the pills keep their colors. Under the pointer a
   pill or chip gets slightly darker instead of lighter. An inactive tab's
   × on its hover square is in the full text color.
