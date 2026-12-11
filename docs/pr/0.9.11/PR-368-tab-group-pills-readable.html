@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0180</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +276 / −71 over #340</span>
+    <span class="chip"><strong>5</strong> files · +328 / −71 over #340</span>
     <span class="chip warn">hover darkens, colors kept</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/368">PR #368 on GitHub</a></span>
@@ -115,6 +115,10 @@
       <td>Docs only: this page, first version.</td></tr>
     <tr><td><code class="sha">3ef40e9</code></td>
       <td>The user's choice, "original colors, hover only": <code>group_fill</code> keeps the original colors, the group names become a permanent exception in the guard, and the ticket is updated.</td></tr>
+    <tr><td><code class="sha">af83520</code></td>
+      <td>Docs only: this page, for the user's choice.</td></tr>
+    <tr><td><code class="sha">355c0af</code></td>
+      <td>Review fix (ferrispad-f5): a unit test next to <code>group_fill</code> pins the user's choice, the original colors at rest and ×0.85 under the pointer.</td></tr>
   </table>
   </div>
 </section>
@@ -145,10 +149,13 @@
   <div class="bad"><strong class="tag">The defect.</strong> With this ticket's two exception entries removed, the guard on #340's code gave 87 failures, all in the tab bar. For example <code>Base16OceanLight: tab bar Green group name: (255, 255, 255) on (60, 170, 80) is 2.98:1</code>, <code>Base16OceanDark: tab bar Orange group name under the pointer: (255, 255, 255) on (220, 150, 55) is 2.48:1</code> and <code>tab bar × (inactive tab) under the pointer: (146, 146, 146) on (74, 79, 88) is 2.65:1 (&lt; 3)</code>.</div>
   <div class="bad"><strong class="tag">Tried and dropped: darkened group colors.</strong> The first version (<code>1375951</code>, approved by ferrispad-f5) darkened each group color just enough for the white name to reach 4.5:1. Yellow turned olive and orange brown. The user did not like the look and chose "original colors, hover only".</div>
   <div class="followup"><strong class="tag">The user's decision, and what it keeps.</strong> White on the original colors stays below 4.5:1 for several groups, for example Green 2.98:1 and Grey 3.36:1 on light themes, and yellow and orange lower. The guard records this as a permanent, documented exception rather than a silent pass. A mutant that darkens the fills again makes that entry match nothing, and the guard fails (<code>T0180.saved/mutant-stale.log</code>).</div>
+  <div class="why"><strong class="tag">The look itself is pinned.</strong> With the names excused, the surfaces guard no longer holds the colors. A unit test does: <code>group_fill_keeps_the_group_color_and_darkens_under_the_pointer</code> checks all seven colors, light and dark. At rest the fill is the group's own color. Under the pointer it is that color ×0.85, and white reads better on it than at rest. The reviewer's two mutants fail it: a lighter hover ("Red (dark: false) under the pointer is not its ×0.85 tone") and a changed rest color ("Red (dark: false) at rest is not the group's own color").</div>
   <h3>How to test T0180</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test ui_surfaces</code>, on a private Xvfb (as <code>scripts/gates.sh</code> runs it)
       <span class="expect">ok, with the group names excused by the permanent entry. Before the fix (exception entries removed): 87 failures in the tab bar, the hover × among them.</span></li>
+    <li><code>nix develop -c cargo test --lib group_fill</code>
+      <span class="expect">ok: every group keeps its own color at rest and turns ×0.85 under the pointer.</span></li>
     <li>Put three tabs in groups (right-click a tab → Add to new group), then give the groups Yellow, Green and Grey (right-click a grouped tab → Change color)
       <span class="expect">the pills have the same colors as before. Under the pointer each gets slightly darker.</span></li>
   </ol>
@@ -199,7 +206,7 @@
 </section>
 
 <footer>
-  Presentation of PR #368 · branch <code>ticket/T0180</code> · commits <code>1375951</code> → <code>3ef40e9</code> ·
+  Presentation of PR #368 · branch <code>ticket/T0180</code> · commits <code>1375951</code> → <code>355c0af</code> ·
   ticket <code>docs/tickets/2-review/T0180-tab-group-pills-readable.md</code> · issue #366.
 </footer>
 </div>
