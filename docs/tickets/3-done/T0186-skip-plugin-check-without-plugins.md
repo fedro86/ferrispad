@@ -1,7 +1,7 @@
 ---
 id: T0186
 title: The startup plugin update check is skipped when no plugin is installed
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-11
 severity: minor
 area: robustness
@@ -121,6 +121,12 @@ offline). Plugins and "Auto-check plugin updates" are on by default.
 - `src/app/services/plugin_update_checker.rs`
 - `src/app/plugins/mod.rs` (`installed_count`)
 - `PRIVACY.md`, `docs/guides/RELEASE_PROCESS.md`, `CHANGELOG.md`
+
+## User verification
+
+2026-12-11: the user verified PR #379 at `6b83006` ("ok 379"). The
+reviewer (f5) approved the same head: gates 1080 passed, three mutants
+killed, CI 4/4.
 
 ## Notes
 

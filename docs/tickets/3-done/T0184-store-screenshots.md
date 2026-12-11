@@ -1,7 +1,7 @@
 ---
 id: T0184
 title: Colorful Microsoft Store screenshots, taken on real Windows 11, from the basic editor to the tabs
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-11
 severity: ~
 area: process
@@ -177,6 +177,13 @@ taken from FerrisPad itself, running on Windows 11 in winvm.
 - `docs/pr/scenarios/windows/store-screenshots.sh`, `store-desktop.ps1` (new)
 - `.claude/skills/winvm/winvm.sh`, `SKILL.md` (`WINVM_SCREEN`)
 - `docs/guides/RELEASE_PROCESS.md`
+
+## User verification
+
+2026-12-11: the user approved the three shots of PR #380 ("ok 380"). They
+asked to keep the Solarized Light and InspiredGitHub sets as well, and to
+gather all the screenshots in `assets/screenshots/`: that is T0188. The
+reviewer (f5) approved `0d28062`, after the `vgamem_mb` fix; CI 4/4.
 
 ## Notes
 
