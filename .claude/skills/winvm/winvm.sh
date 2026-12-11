@@ -146,11 +146,16 @@ qemu_args() {
   # update and restarted, and the first-logon setup never ran.)
   local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on"
   # WINVM_SCREEN: the VGA's preferred mode, which OVMF reads from its EDID
-  # and Windows' basic display driver keeps (it cannot switch modes).
+  # and boots with. Windows still shows the base's 1280x800 desktop, scaled,
+  # until a program in the session sets the new size (ChangeDisplaySettings).
   local VGA_OPTS=""
   if [[ -n $SCREEN ]]; then
     [[ $SCREEN =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $SCREEN)"
-    VGA_OPTS=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]},vgamem_mb=32"
+    # The VGA's memory holds one frame at 4 bytes a pixel: at least 32 MiB,
+    # a power of two (3840x2160 fits in 32, 5120x2880 needs 64).
+    local need=$(( (BASH_REMATCH[1] * BASH_REMATCH[2] * 4 + 1048575) / 1048576 )) mb=32
+    while (( mb < need )); do mb=$(( mb * 2 )); done
+    VGA_OPTS=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]},vgamem_mb=$mb"
   fi
   # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
   QEMU_ARGS=(

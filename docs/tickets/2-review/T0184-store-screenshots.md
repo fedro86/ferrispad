@@ -136,7 +136,9 @@ taken from FerrisPad itself, running on Windows 11 in winvm.
   a spinner, so every shot is checked for it.
 - **winvm, `WINVM_SCREEN`.** The VM always booted at OVMF's 1280×800.
   `WINVM_SCREEN=WIDTHxHEIGHT` (opt-in, validated) gives the VGA
-  `xres`/`yres`, which OVMF uses as its mode, plus `vgamem_mb=32`.
+  `xres`/`yres`, which OVMF uses as its mode, plus `vgamem_mb`: one
+  frame at 4 bytes a pixel, at least 32 and a power of two in MiB
+  (32 up to 3840×2160, 64 at 5120×2880; review nit from f5).
   Without it, the QEMU command line is unchanged, and `--selftest` passes.
   Windows' basic display driver then still shows the base image's 1280×800
   desktop, scaled with black bars, until `ChangeDisplaySettings` sets
