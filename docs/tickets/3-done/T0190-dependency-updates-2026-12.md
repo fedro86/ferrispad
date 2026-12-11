@@ -1,7 +1,7 @@
 ---
 id: T0190
 title: Land the five Dependabot updates of 2026-12-03 as one reviewed change
-status: review
+status: done
 created: 2026-12-11
 severity: ~
 area: process
@@ -93,6 +93,11 @@ Windows): `libc` and `plist` (macOS) are platform code.
 - `Cargo.lock`: the resolved versions.
 - `THIRD-PARTY-NOTICES.md`: regenerated.
 - Source files only if an API changed (probably none).
+
+## User verification
+
+- 2026-12-11: the user read the PR #389 page and approved it
+  ("ok 389"). The ticket moves to `3-done/`.
 
 ## Notes
 
