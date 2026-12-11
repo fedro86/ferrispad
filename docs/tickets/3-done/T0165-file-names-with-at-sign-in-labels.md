@@ -1,7 +1,7 @@
 ---
 id: T0165
 title: File names containing "@" show as written in dialog labels
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-10
 severity: minor
 area: ui
@@ -164,6 +164,11 @@ garbled or shows symbols. After: the name appears exactly as written.
   `labels` walker.
 - `docs/pr/scenarios/at-sign-names.sh`: the `@` scenario (its fixtures are
   generated, so gitignored).
+
+## User verification
+
+- 2026-12-12: the user read the PR #393 page at head 24d320d and approved
+  it ("ok 393"). The ticket moves to `3-done/`.
 
 ## Notes
 
