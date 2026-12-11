@@ -673,6 +673,39 @@ mod tests {
         assert!(!ok_create);
     }
 
+    /// The port file holds `<port>\n<token>\n`: editor:get_mcp_port()
+    /// reads the port from it, and only the port.
+    #[test]
+    fn plugin_mcp_port_reads_the_two_line_port_file() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("mcp-port");
+        std::fs::write(&file, format!("4242\n{}\n", "ab".repeat(32))).unwrap();
+        assert_eq!(editor::mcp_port_from(Some(file)), Some(4242));
+        assert_eq!(editor::mcp_port_from(Some(dir.path().join("none"))), None);
+        assert_eq!(editor::mcp_port_from(None), None);
+    }
+
+    /// editor:setup_mcp_config() finds the port in the two-line port file,
+    /// and the token never reaches the files it writes.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_setup_config_reads_the_two_line_port_file() {
+        let (_d, root, outside) = root_and_outside();
+        let token = "cd".repeat(32);
+        let port_file = outside.join("mcp-port");
+        std::fs::write(&port_file, format!("4242\n{token}\n")).unwrap();
+        let api = api_with_root(&root);
+        let (ok, err) = editor::setup_mcp_config_with(
+            &api,
+            root.to_string_lossy().into_owned(),
+            Some(port_file),
+        )
+        .unwrap();
+        assert!(ok, "setup_mcp_config failed: {err}");
+        let written = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
+        assert!(!written.contains(&token), "the token reached .mcp.json");
+    }
+
     #[cfg(unix)]
     #[test]
     fn plugin_path_mcp_config_does_not_follow_symlinks() {
