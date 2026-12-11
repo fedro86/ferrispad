@@ -84,23 +84,123 @@ days). This ticket runs WACK in CI on the `.msix` and `.msixbundle` that
    step, naming the test that failed.
 3. Drop the throwaway commit and run it again. Expect green.
 
+## Probe: the runner can run WACK
+
+Run [48859010255](https://github.com/fedro86/ferrispad/actions/runs/48859010255)
+(commit `6e7767b`, `msix_test_version=0.9.12`), a temporary step in
+`package-msix`. The log and the reports are in
+`~/Code/personal/ferrispad-wt/T0191.saved/` (`probe-1.log`,
+`probe-1-artifact/`).
+
+1. **Is the kit installed?** Yes:
+   `C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe`,
+   version 10.0.26100.9457, with the runner's Windows SDK.
+2. **Does it run from the runner's session?** Yes. The job runs as
+   `runneradmin`, an administrator, in session 2 (`query session`: the
+   active `console` session), not Session 0. `appcert reset` and
+   `appcert test` both exited 0: about 30 s for the bundle, 23 s for the x64
+   package.
+3. **A full result on Windows Server?** The runner is Windows Server 2025
+   Datacenter, build 26100. Each report has `OVERALL_RESULT="PASS"` and 24
+   tests, 13 of them required (`OPTIONAL="FALSE"`). The kit logs "Running
+   tests without application deployment": for a packaged desktop app
+   (`APP_TYPE="Centennial"`) it checks the package statically. The
+   report's test list has no separate "Supported API" test; the
+   Desktop Bridge page lists one. Whether a Windows 11 run would add it
+   is not known without a Windows 11 machine (the `winvm` fallback, a
+   separate ticket).
+
+Other findings:
+- A bundle is tested as its **x64** package only (the report names
+  `ProcessorArchitecture="x64"`), so the step tests the arm64 `.msix` on
+  its own too.
+- An **unsigned** package (the release mode's) is tested like the signed
+  test bundle, so release mode needs no throwaway certificate.
+
+## What was done
+
+- **`packaging/msix/run-wack.ps1`** (new, our own PowerShell, no
+  third-party action): for each package it runs `appcert.exe reset` and
+  `appcert.exe test -appxpackagepath <package> -reportoutputpath <xml>`,
+  then reads the XML report. It prints every test with its result and
+  whether it is required, and writes workflow annotations: an error for a
+  failed required test (`OPTIONAL="FALSE"`), a warning for a failed
+  optional one. It fails when a required test fails, when the report's
+  `OVERALL_RESULT` is not `PASS`, when the report lists no test, when
+  `appcert` exits non-zero (1 = needs finalizing, negative = an error), or
+  when no report is written. `-VerdictOnly -Report <xml>` reads existing
+  reports, so the verdict logic runs on Linux with `pwsh` too.
+- **`release.yml` → `package-msix`:** a "Windows App Certification Kit"
+  step after the bundle is packed (and, in test mode, signed), and before
+  the bundle is uploaded. It tests the bundle, the x64 `.msix` and the
+  arm64 `.msix`, whichever exist, in both test and release mode. It runs on
+  `!cancelled()`, so a missing ARM64 build still leaves the x64 package
+  tested. A failed required test fails the job, and the bundle upload
+  (release) or test bundle upload (test) is skipped. The x64 `.msix` for
+  side-loading is uploaded earlier, as since T0187, so it is not gated.
+  The reports are the `windows-msix-wack` artifact, kept 30 days.
+- The probe step is gone.
+- **`docs/guides/RELEASE_PROCESS.md` §8:** a paragraph on the WACK step
+  and its artifact, and "a failed WACK test" next to "a failed build" in
+  the check before a Store submission.
+
+### What the first report says
+
+All three packages pass every required test (13 of 24). One optional test
+fails, on every package: **Blocked executables**. Its messages:
+`FerrisPad.exe` references `CreateProcessW` and `ShellExecuteA`, and the
+strings `PowerShell`, `cmd`, `cmd.exe`, `\cmd.exe`, `bash`, `wscript`,
+`REG` and `dnx`; `THIRD-PARTY-NOTICES.md` mentions `PowerShell`. These are
+the integrated terminal's shells and the plugins' approved commands, by
+design. The test is optional, so it is a warning; nothing to fix in this
+ticket. No `resources.pri` or logo finding.
+
+### Verification
+
+- **Verdict logic, locally** (`pwsh` from nixpkgs, `-VerdictOnly`, log
+  `T0191.saved/verdict-local.log`): the two real probe reports pass (exit
+  0, one optional warning); a copy with the required "Branding" result
+  set to FAIL exits 1 with an error naming it; a report with no test exits
+  1. The first version printed nothing and passed all four:
+  `Write-Output` inside the verdict function went into its return value
+  (`verdict-local-bug.log`); it now prints with `Write-Host`.
+- **Clean run**
+  [48864954693](https://github.com/fedro86/ferrispad/actions/runs/48864954693)
+  (`a79ff7a`, `msix_test_version=0.9.12`): every job green. The WACK step
+  tested the bundle, the x64 and the arm64 package: `overall PASS, 24
+  tests` each, "WACK: every required test passed.", three warnings for
+  Blocked executables. Artifacts `windows-msix-wack` and
+  `windows-msix-test` uploaded.
+- **Deliberate break**
+  [48865658669](https://github.com/fedro86/ferrispad/actions/runs/48865658669)
+  (`97ae21e` on the throwaway branch `ticket/T0191-wack-break`, deleted
+  since): `build-msix.ps1` put a `signing.pfx` (random bytes) in every
+  package. `package-msix` failed at the WACK step, with the annotation
+  "required test 'Private code signing' FAIL. The package contains code
+  signing keys signing.pfx." for each package. The report was uploaded;
+  the test bundle upload was skipped. The break went on its own branch,
+  not on `ticket/T0191`, because dropping a pushed commit would need a
+  force-push.
+- Release mode (a tag) was not run: its packages are unsigned, and the
+  probe showed an unsigned `.msix` is tested like the signed bundle.
+
 ## Acceptance criteria
 
-- [ ] The probe's three answers are recorded in this ticket, with the run
+- [x] The probe's three answers are recorded in this ticket, with the run
       URL.
-- [ ] If the runner works: `package-msix` runs WACK on the built packages,
+- [x] If the runner works: `package-msix` runs WACK on the built packages,
       uploads the report, and fails on a required test. The deliberate-break
       run showed the failure, and the clean run is green.
-- [ ] If it does not: the ticket says why, and the CI is unchanged.
-- [ ] No third-party action is added to `release.yml`.
-- [ ] The gates pass (`scripts/gates.sh`).
+- [x] ~~If it does not: the ticket says why, and the CI is unchanged.~~
+      Not applicable: the runner works.
+- [x] No third-party action is added to `release.yml`.
+- [x] The gates pass (`scripts/gates.sh`).
 
 ## Affected files
 
 - `.github/workflows/release.yml`: the `package-msix` job.
-- `packaging/msix/` (a new script, if the step is not inline).
-- `docs/guides/RELEASE_PROCESS.md`: one line on the WACK report, if the
-  step lands.
+- `packaging/msix/run-wack.ps1`: new, the WACK run and its verdict.
+- `docs/guides/RELEASE_PROCESS.md`: a paragraph on the WACK step, in §8.
 
 ## Notes
 
