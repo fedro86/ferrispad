@@ -127,7 +127,9 @@ If you discover a security vulnerability:
 | 0.9.0 | Initial plugin system (sandbox not hardened) |
 | 0.9.1 | Added diagnostic panel, plugin API expansion |
 | 0.9.2 | Lua sandbox hardened: stdlib blocked, path sandbox, instruction/memory limits, command whitelist. Permission prompts on plugin load with persistent approvals. Signed plugin downloads with ed25519 verification. Plugin Manager UI. Runtime cleanup on global disable |
+| 0.9.10 | Plugin file sandbox checks the real location of every path, so a symbolic link in the project cannot lead outside it; plugins cannot change what an approved command runs (no writes into executables or `.git`, no deleting or moving the project folder or a folder holding `.git`); an approved command given as a path must be an executable in the project or home folder; plugin diagnostic links and the Plugin Manager's "Details" button open only `http` and `https` addresses |
+| 0.9.11 | Command approvals bound to the plugin folder and shown exactly; plugin writes kept out of the home folder's hidden files, FerrisPad's own files and the system's startup and program folders; approvals from settings limited to the manifest; the community install review checks the plugin's code and shows every field in full; plugin names cannot change the Plugins menu or hide the trust badge; links with a user name, a backslash or hidden characters are never opened; plugin text cannot hide confirmations, warnings or dialog text; the Verified badge needs files that match the signed release; tree-view actions act on the node shown; refused plugins are listed and can be uninstalled; the AI agent (MCP) connection accepts only FerrisPad's own `--mcp-server` bridge |
 
 ---
 
-*Last updated: 2026-03*
+*Last updated: 2026-12*
