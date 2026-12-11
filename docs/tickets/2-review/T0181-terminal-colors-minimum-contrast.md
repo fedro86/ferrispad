@@ -174,6 +174,13 @@ Outputs are in `~/Code/personal/ferrispad-wt/T0181.saved/`.
 - `red-default-text-mutant.txt`: `default_text_keeps_its_look_on_every_theme`
   with the default text sent through the rule fails:
   `Base16OceanLight (dark: false)` `(100, 100, 100)` vs `(30, 30, 30)`.
+- Review fix: `nearest_with_contrast_moves_no_further_than_needed`
+  (`color.rs`) pins "nearest": for every 256-color sample it moves on the
+  test backgrounds, the mix 2% short of the result stays below 4.5:1. The
+  reviewer's mutant M4 (the result overshot 15% toward white or black)
+  passed every other test; it fails this one, 9882 overshoots
+  (`nearest-M4-red.txt`), for example `Base16OceanDark: (0, 0, 0) moved
+  to (189, 189, 189), but (184, 184, 184) already reads (6.66:1)`.
 - `green-unit-2.txt`: `cargo test --lib terminal`, 38 passed. The full
   gates pass in the pre-commit hook on every commit.
 
