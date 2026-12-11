@@ -997,9 +997,9 @@ impl Themeable for TreePanel {
         // frame, cursor and selection (T0179). Its text is dim while it
         // shows the placeholder.
         theme.style_text_field(&mut self.search_input);
-        self.search_colors.set((theme.text, theme.text_dim));
+        self.search_colors.set((theme.text, theme.placeholder()));
         if self.search_input.value() == SEARCH_PLACEHOLDER {
-            self.search_input.set_text_color(theme.text_dim);
+            self.search_input.set_text_color(theme.placeholder());
         }
 
         // Selected row: a soft band (1.5:1) on which a file's name keeps its

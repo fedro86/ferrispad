@@ -637,12 +637,13 @@ pub fn unthemed_widgets(
         }
         let checks = [
             ("background", input.color(), theme.input_bg),
-            // A dimmed text is a placeholder shown in the field.
+            // A placeholder shown in the field is in the theme's
+            // placeholder color, readable on the field (T0179).
             (
                 "text",
                 input.text_color(),
-                if input.text_color() == theme.text_dim {
-                    theme.text_dim
+                if input.text_color() == theme.placeholder() {
+                    theme.placeholder()
                 } else {
                     theme.text
                 },

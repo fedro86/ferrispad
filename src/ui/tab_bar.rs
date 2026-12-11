@@ -1204,9 +1204,16 @@ pub fn theme_colors_from_bg(theme_bg: &ThemeRgb) -> ThemeColors {
     let inactive_bg_rgb = theme_bg.blend(&bar_bg_rgb, 0.5);
     let inactive_bg = inactive_bg_rgb.to_fltk();
 
-    // Text colors based on brightness
+    // Text colors based on brightness. An inactive tab's dim title reads
+    // (4.5:1) on its tab, lightened just enough on a dark theme (T0179).
     let (active_text, inactive_text) = if is_dark {
-        (fltk_rgb(230, 230, 230), fltk_rgb(140, 140, 140))
+        let dim = crate::ui::color::push_to_contrast(
+            ThemeRgb::new(140, 140, 140),
+            inactive_bg_rgb,
+            4.5,
+            true,
+        );
+        (fltk_rgb(230, 230, 230), dim.to_fltk())
     } else {
         (fltk_rgb(0, 0, 0), fltk_rgb(80, 80, 80))
     };

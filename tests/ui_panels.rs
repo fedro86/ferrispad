@@ -223,15 +223,21 @@ fn side_panels_follow_the_theme() {
             &mut failures,
         );
         input.handle_event(Event::Unfocus);
-        // Left empty, the box shows the placeholder again, dimmed in this
-        // theme.
-        if input.text_color().to_rgb() != theme.text_dim.to_rgb() {
+        // Left empty, the box shows the placeholder again, in this theme's
+        // placeholder color, readable on the box.
+        if input.text_color().to_rgb() != theme.placeholder().to_rgb() {
             failures.push(format!(
-                "{tree_name}: search placeholder {:?} != theme text_dim {:?}",
+                "{tree_name}: search placeholder {:?} != theme placeholder {:?}",
                 input.text_color().to_rgb(),
-                theme.text_dim.to_rgb()
+                theme.placeholder().to_rgb()
             ));
         }
+        check(
+            &mut failures,
+            format!("{tree_name}: search placeholder"),
+            input.text_color(),
+            input.color(),
+        );
 
         let states: [(&str, Vec<Diagnostic>); 4] = [
             ("all passed", vec![]),

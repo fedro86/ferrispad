@@ -144,7 +144,7 @@ pub fn build_plugin_config_dialog(
     // Theme colors from DialogTheme
     let bg_color = theme.bg;
     let text_color = theme.text;
-    let text_dim = theme.text_dim;
+    let placeholder_color = theme.placeholder();
     let error_color = theme.error_color();
 
     // Calculate dialog height based on number of params
@@ -255,7 +255,7 @@ pub fn build_plugin_config_dialog(
                     && let Some(ref placeholder) = def.placeholder
                 {
                     inp.set_value(placeholder);
-                    inp.set_text_color(text_dim);
+                    inp.set_text_color(placeholder_color);
                     // Clear placeholder on focus (simple approach)
                     let placeholder_clone = placeholder.clone();
                     let text_color_clone = text_color;

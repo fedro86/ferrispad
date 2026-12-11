@@ -32,7 +32,7 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::DialogTheme;
-use crate::ui::color::{ThemeRgb, fltk_rgb, push_to_contrast, wcag_contrast};
+use crate::ui::color::{ThemeRgb, fill_under_white, fltk_rgb, push_to_contrast};
 
 /// FLTK box type of every themed text field, text view and list (T0105): a
 /// flat fill in the widget's color with a 1 px border in its theme's
@@ -473,28 +473,10 @@ impl Status {
     }
 }
 
-/// The background of a status bar under white text: the status's color, or
-/// the lightest darkening of it (scaled toward black, which keeps the hue)
-/// on which white reaches 4.5:1, found by bisection.
+/// The background of a status bar under white text: the status's color,
+/// darkened just enough for white ([`fill_under_white`]).
 fn status_bar_bg(status: Status) -> (u8, u8, u8) {
-    const WHITE: (u8, u8, u8) = (255, 255, 255);
-    let base = ThemeRgb::from_tuple(status.color());
-    let reads = |c: ThemeRgb| wcag_contrast((c.r, c.g, c.b), WHITE) >= 4.5;
-    if reads(base) {
-        return status.color();
-    }
-    // `lo` reads (black does), `hi` does not.
-    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-    for _ in 0..24 {
-        let mid = (lo + hi) / 2.0;
-        if reads(base.darken(mid)) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let c = base.darken(lo);
-    (c.r, c.g, c.b)
+    fill_under_white(ThemeRgb::from_tuple(status.color()), 4.5).to_tuple()
 }
 
 /// The value a ranged number field stands for (T0145): its text, clamped to

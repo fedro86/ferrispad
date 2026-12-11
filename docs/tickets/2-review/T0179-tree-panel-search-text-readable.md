@@ -193,6 +193,59 @@ shots are light and dark, master | branch:
 - Out of scope, unchanged: the tree rows' selection (`style_panel_selection`,
   T0104), which the guard does not flag.
 
+### Wider scope: every surface (the user's request, 2026-12-11)
+
+The user asked that text contrast hold on every panel and everything
+that opens, not only the dialogs, the tree and the diagnostics.
+
+- **The guard** (`tests/ui_surfaces.rs`, one test, private Xvfb). It runs
+  on every built-in theme. Text needs 4.5:1; glyphs that carry meaning
+  (×, +, arrows) need 3:1.
+  - Real widgets, themed as the app themes them:
+    - the whole `build_main_window`: menu bar, tab and tree context menus,
+      update banner, status bar, the toast at all four levels, the
+      terminal and split chrome, tree, diagnostics;
+    - the start page;
+    - Find and Replace;
+    - FLTK's tooltip.
+  - What the tab bar, the split view and the terminal draw themselves,
+    from the functions that pick their colors.
+  - The main editor is left out: its text is the syntax theme's own style
+    table.
+  - The first run gave 182 failures (`T0179.saved/surfaces-1.log`, then
+    `surfaces-2.log` with the editor left out).
+- **Fixed here.** One rule throughout: white text stays white and its fill
+  darkens just enough (`color::fill_under_white`); dim text lightens just
+  enough.
+  - The tree's search placeholder, and the plugin settings' placeholders:
+    `DialogTheme::placeholder()`, the dim text pushed to 4.5:1 on the
+    field. On dark themes it was about 2:1 on the lighter field. The
+    dialogs' guard (`unthemed_inputs`) now expects it.
+  - `DialogTheme.text_dim` on dark themes is lightened from (140,140,140)
+    just enough to reach 4.5:1 on the lightest surface it is drawn on
+    (dialog, card or editor background). Before it was 3.73–4.46:1: the
+    start page version, ★ Star link and "more...", the Find/Replace hint,
+    the split view line numbers. The tab bar's inactive title gets the
+    same rule on its tab (4.26 and 4.45 before).
+  - The terminal header's ✕ was never themed (1.46:1 on dark). It now
+    uses `style_icon_button`.
+  - The update banner in dark mode: white kept, the olive darkened just
+    enough (4.05 before).
+  - The Warning toast. Dark: white kept, the orange darkened as in the
+    diagnostics bar (2.70 before). Light: the text darkened to read on
+    its pale fill (2.99 before).
+  - The start page's Wiki buttons: white kept, the accent darkened just
+    enough (2.41–3.78 before). Under the pointer the accent is a deeper
+    tone in both modes; before, it was lighter in dark mode, which white
+    could not read on. `accent` has no other use.
+  - The status bar's warning fill uses the same `fill_under_white`.
+- **Left to two follow-up tickets**, on the guard's named exception list
+  (`EXCEPTIONS`). An entry that matches no failure fails the guard, so
+  each ticket deletes its own:
+  - T0180: the tab bar's group names (white on the group colors) and the
+    inactive tab's hover ×;
+  - T0181: the terminal's ANSI palette (minimum contrast always on).
+
 ### Verification
 
 - `scripts/gates.sh` is green (`T0179.saved/gates-*.log`).
