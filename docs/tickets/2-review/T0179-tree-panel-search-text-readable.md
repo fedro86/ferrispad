@@ -128,6 +128,9 @@ shots are light and dark, master | branch:
   the entries on a theme change survived. It now fails with 42 failures,
   such as `(198, 40, 40) on (43, 48, 59) is 2.35:1`
   (`T0179.saved/mut-M1.log`).
+  After the box is unfocused empty, its placeholder must be in this
+  theme's `text_dim` (second review). Without it, a mutant that left the
+  stored colors stale survived (`T0179.saved/mut-M2.log`, 7 failures).
 - **Red run** (before the fix, Noto Sans, `--test ui_panels`): 181
   failures, among them:
   - `tree panel, Base16OceanLight: search box text while typing: (220,

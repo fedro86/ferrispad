@@ -151,7 +151,7 @@ fn themes_of(syntax: SyntaxTheme) -> (DialogTheme, PanelTheme) {
 }
 
 /// A built-in theme of the opposite brightness: what a theme switch comes
-/// from (review, ferrispad-3a).
+/// from (T0179 review).
 fn opposite_of(theme: &DialogTheme) -> PanelTheme {
     SyntaxTheme::all()
         .iter()
@@ -223,6 +223,15 @@ fn side_panels_follow_the_theme() {
             &mut failures,
         );
         input.handle_event(Event::Unfocus);
+        // Left empty, the box shows the placeholder again, dimmed in this
+        // theme.
+        if input.text_color().to_rgb() != theme.text_dim.to_rgb() {
+            failures.push(format!(
+                "{tree_name}: search placeholder {:?} != theme text_dim {:?}",
+                input.text_color().to_rgb(),
+                theme.text_dim.to_rgb()
+            ));
+        }
 
         let states: [(&str, Vec<Diagnostic>); 4] = [
             ("all passed", vec![]),
