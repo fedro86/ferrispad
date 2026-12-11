@@ -1,7 +1,7 @@
 ---
 id: T0166
 title: Prepare the 0.9.11 stable release
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-10
 severity: ~
 area: process
@@ -165,6 +165,10 @@ orchestrator let it go out on 2026-12-11 (see *Going out* below).
   (`bump-version.sh`)
 - The start page's changelog card data, if it is not read from
   `CHANGELOG.md`.
+
+## User verification
+
+2026-12-11: the user verified PR #370 ("ok 370") from its page: the 0.9.11 CHANGELOG entry, SECURITY.md and the start page showing v0.9.11, and gave the go for the 0.9.11 tag.
 
 ## Notes
 
