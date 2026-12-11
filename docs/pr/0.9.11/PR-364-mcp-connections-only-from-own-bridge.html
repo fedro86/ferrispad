@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #364 · MCP needs the launch's secret</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #364 · ticket/T0178 → master · security</div>
+  <h1>Only FerrisPad's own MCP bridge can use the connection for AI agents</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · FerrisPad's connection for AI agents listened on a loopback port at every launch, with the port in <code>~/.config/ferrispad/mcp-port</code>, and accepted requests from any program on the computer, including other users' programs, without checking who was asking. It also skipped lines that were not JSON instead of closing the connection.</div>
+    <div><strong>After</strong> · each launch creates a secret that only your user can read, and only FerrisPad's own <code>--mcp-server</code> bridge, which reads it, can use the connection. A connection that does not present it within 5 seconds is closed before any request runs. Agents set up with <code>FerrisPad --mcp-server</code> keep working as before.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. The bridge and the editor are the same binary, so they always agree on the new first line. No crate is added: <code>getrandom</code> becomes a direct dependency, and it was already compiled in through ring and rustls. Nothing runs while idle: the check happens only when a connection arrives.</p>
+  <ul>
+    <li>a 32-byte random token per launch, as 64 hex digits, in the port file next to the port;</li>
+    <li>the port file is created fresh, never through a link left at its path, with mode 0600 on Unix;</li>
+    <li>the first line of a connection must carry the token, within 5 s and 256 bytes; after it, a line that is not JSON closes the connection;</li>
+    <li>plugins still read the port, never the token; on exit, an instance removes the port file only while it is still its own.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0178</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>5</strong> files · +533 / −34</span>
+    <span class="chip">MCP agents: no change to set up</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/364">PR #364 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/352">issue #352</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td>The token, the port file, <code>serve_connection</code> and its first-line check, the bridge, the plugin API's port readers, the exit clean-up, and the tests, with the ticket in <code>3-done/</code> and this page.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the twelfth and last of the twelve 0.9.11 security fixes in landing order. It builds on T0168 (the plugin write policy that <code>setup_mcp_config</code> keeps).</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0178: the MCP connection asks for the launch's secret first</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · any local program that found the port could send requests to the editor.</div>
+    <div><strong>After</strong> · only a client that read the owner-only port file, in practice the bundled bridge, gets past the first line.</div>
+  </div>
+  <p>Reviewed before disclosure. The review asked for three fixes: the plugin API's port readers, one deadline per connection instead of one per read, and an exit clean-up that removes only this instance's file. Each was shown red by mutating back to the earlier behaviour, then fixed and approved.</p>
+  <ul>
+    <li><strong>Token:</strong> 32 bytes from <code>getrandom</code>, as 64 hex digits, made at each launch. Without a random source, no server starts (fail closed).</li>
+    <li><strong>Port file:</strong> <code>mcp-port</code> now holds <code>&lt;port&gt;\n&lt;token&gt;\n</code>. Any previous file is removed, then the new one is created with <code>create_new</code>, mode 0600 on Unix; on Windows it inherits <code>%APPDATA%</code>'s per-user ACL. If it cannot be written, no server runs.</li>
+    <li><strong>Listener:</strong> <code>serve_connection</code>: the first line must be <code>{"auth":"&lt;token&gt;"}</code>, within one 5 s deadline for the whole line (<code>AUTH_TIMEOUT</code>), at most 256 bytes (<code>AUTH_LINE_MAX</code>), ending in <code>\n</code>, compared in constant time. An empty token never matches. Otherwise the connection is closed and nothing is dispatched.</li>
+    <li><strong>Bridge:</strong> <code>--mcp-server</code> reads port and token (<code>parse_port_file</code>) and sends the token first. An old one-line port file reads as "No port file found. Is FerrisPad running?".</li>
+    <li><strong>Plugins:</strong> <code>get_mcp_port</code> and <code>setup_mcp_config</code> go through <code>mcp::read_port_at</code>, which returns the port only: the token never reaches Lua or <code>.mcp.json</code>.</li>
+    <li><strong>Exit:</strong> <code>cleanup_port_file</code> removes the file only while it still holds this instance's port and token, so with two instances the first to exit no longer removes the other's file.</li>
+  </ul>
+  <p><strong>No visible change:</strong> the connection has no window, and agents configured with <code>FerrisPad --mcp-server</code> behave as before.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>mcp_connection_without_the_token_runs_nothing</code></li><li><code>mcp_http_framed_request_runs_nothing</code></li></ul> Before the fix both requests reached the editor. With them: <code>mcp_connection_with_the_token_runs_requests</code>, <code>mcp_wrong_or_empty_token_runs_nothing</code>, <code>mcp_malformed_line_after_the_token_closes_the_connection</code>, <code>mcp_oversized_or_unterminated_first_line_runs_nothing</code>, <code>mcp_silent_connection_is_dropped</code>, <code>mcp_trickled_first_line_is_dropped_at_the_deadline</code>, <code>mcp_tokens_are_random_and_long</code>, <code>mcp_constant_time_eq_is_equality</code>, <code>mcp_port_file_round_trips_and_is_owner_only</code> (a previous 0644 file comes back as 0600), <code>mcp_exit_removes_only_its_own_port_file</code>, <code>mcp_read_port_at_gives_only_the_port</code>, and in the plugin API <code>plugin_mcp_port_reads_the_two_line_port_file</code> and <code>plugin_mcp_setup_config_reads_the_two_line_port_file</code>. The tests drive a real loopback socket without FLTK, through <code>serve_connection</code>.</div>
+  <div class="why"><strong>Why a token, not a new endpoint.</strong> Moving MCP onto a per-user endpoint (a Unix socket, a named pipe) would depend on other work and change the bridge protocol on every platform. A secret in an owner-only file keeps the loopback port and the bridge as they are.</div>
+  <div class="followup"><strong class="tag">Consequence.</strong> A client that talked to the port directly, without the bridge, must now send the token first. FerrisPad's documented set-up is the bridge, which does.</div>
+  <h3>How to test T0178</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- mcp_ plugin_mcp_</code>
+      <span class="expect">all ok. Before the fix the first two failed: the request without the token reached the editor.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>AI Agent Connections (MCP)</strong>: FerrisPad's connection for AI agents accepted requests from any program on the computer, including other users' programs, without checking who was asking. Each launch now creates a secret that only your user can read, and only FerrisPad's own <code>--mcp-server</code> bridge, which reads it, can use the connection. A connection that does not present it within 5 seconds is closed before any request is run. Agents set up with <code>FerrisPad --mcp-server</code> keep working as before."</li>
+    <li><strong>Existing files:</strong> <code>mcp-port</code> now holds the port and the launch's secret. An agent configuration (<code>.mcp.json</code>) is unchanged.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>A per-user endpoint:</strong> out of scope, as above.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Start FerrisPad, ask it for its tools through the bridge, and see that a client without the secret gets nothing.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>, then <code>nix develop -c cargo run</code>
+      <span class="expect">FerrisPad opens.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>In another terminal with the same <code>XDG_CONFIG_HOME</code>: <code>ls -l $XDG_CONFIG_HOME/ferrispad/mcp-port; cat $XDG_CONFIG_HOME/ferrispad/mcp-port</code>
+      <span class="expect"><code>-rw-------</code>, a port on line 1 and 64 hex digits on line 2.</span></li>
+    <li><code>printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/debug/FerrisPad --mcp-server</code>
+      <span class="expect">one JSON-RPC line listing the tools.</span></li>
+    <li>A client without the secret, in bash: <code>exec 3&lt;&gt;/dev/tcp/127.0.0.1/$(head -1 $XDG_CONFIG_HOME/ferrispad/mcp-port); printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' &gt;&amp;3; timeout 7 cat &lt;&amp;3; echo "exit $?"; exec 3&lt;&amp;-</code>
+      <span class="expect">nothing is printed before <code>exit 0</code>: FerrisPad closed the connection without answering (<code>exit 124</code> would mean it stayed open).</span></li>
+    <li>Close FerrisPad
+      <span class="expect"><code>mcp-port</code> is gone.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #364 · branch <code>ticket/T0178</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0178-mcp-connections-only-from-own-bridge.md</code> · issue #352.
+</footer>
+</div>
+</body>
+</html>
