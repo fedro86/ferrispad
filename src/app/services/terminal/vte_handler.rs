@@ -8,8 +8,10 @@ use fltk::enums::Color;
 
 use super::grid::TerminalGrid;
 
-/// Maps ANSI color index (0-7 normal, 8-15 bright) to FLTK Color
-fn ansi_to_color(idx: u8) -> Color {
+/// The terminal palette: ANSI color index (0-7 normal, 8-15 bright,
+/// 16-231 the 6×6×6 cube, 232-255 the gray ramp) to its FLTK color. The
+/// panel draws it at a readable contrast (`terminal_panel::effective_fg`).
+pub fn ansi_to_color(idx: u8) -> Color {
     match idx {
         0 => Color::XtermBlack,
         1 => Color::XtermRed,

@@ -116,6 +116,56 @@ pub fn push_to_contrast(base: ThemeRgb, bg: ThemeRgb, min: f64, lighter: bool) -
         })
 }
 
+/// The color nearest `base`, in its own hue, that reaches `min` WCAG contrast
+/// on `bg` (T0181): `base` itself when it already does, otherwise `base`
+/// mixed toward white on a background where white reads better than black,
+/// toward black otherwise (the other way when that one cannot get there).
+/// The mix is found by bisection and rounded once, so the hue is kept;
+/// [`push_to_contrast`]'s fixed, truncated steps overshoot and turn a
+/// saturated color's hue near white. White or black, whichever reads
+/// better, when neither direction reaches `min`.
+pub fn nearest_with_contrast(base: ThemeRgb, bg: ThemeRgb, min: f64) -> ThemeRgb {
+    let bg_t = bg.to_tuple();
+    let reaches = |c: ThemeRgb| wcag_contrast(c.to_tuple(), bg_t) >= min;
+    if reaches(base) {
+        return base;
+    }
+    let black = ThemeRgb::new(0, 0, 0);
+    let mix = |toward: ThemeRgb, t: f64| {
+        let ch = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
+        ThemeRgb::new(
+            ch(base.r, toward.r),
+            ch(base.g, toward.g),
+            ch(base.b, toward.b),
+        )
+    };
+    // Moving toward `toward`, the colors that reach `min` are one interval
+    // ending at t = 1: bisect for its start.
+    let search = |toward: ThemeRgb| {
+        if !reaches(mix(toward, 1.0)) {
+            return None;
+        }
+        let (mut lo, mut hi) = (0.0f64, 1.0f64);
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if reaches(mix(toward, mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Some(mix(toward, hi))
+    };
+    let white_reads_better =
+        wcag_contrast(ThemeRgb::WHITE.to_tuple(), bg_t) >= wcag_contrast(black.to_tuple(), bg_t);
+    let (first, second) = if white_reads_better {
+        (ThemeRgb::WHITE, black)
+    } else {
+        (black, ThemeRgb::WHITE)
+    };
+    search(first).or_else(|| search(second)).unwrap_or(first)
+}
+
 /// The smallest shift of `bg` that reaches `min` WCAG contrast against `bg`
 /// itself: lightened toward white when `lighter`, otherwise darkened (scaled
 /// toward black, which keeps the hue). Unlike [`push_to_contrast`], whose
