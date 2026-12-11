@@ -151,7 +151,7 @@ garbled or shows symbols. After: the name appears exactly as written.
 ## Affected files
 
 - `src/ui/dialogs/large_file.rs`: the three dialogs' labels.
-- The helper's module (an existing one if `master` has it).
+- `src/ui/dialogs/mod.rs`: not changed; its `escape_symbols` is reused.
 - `src/ui/status_bar.rs`: the path label (found by the sweep).
 - `tests/ui_dialogs.rs`: the `@` entries; `tests/support/ui_layout.rs`: a
   `labels` walker.
