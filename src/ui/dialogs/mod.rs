@@ -1,4 +1,5 @@
 pub mod about;
+pub mod browser_confirm;
 pub mod color_picker;
 pub mod community_install;
 pub mod find;

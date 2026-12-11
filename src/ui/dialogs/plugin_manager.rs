@@ -1493,35 +1493,21 @@ fn add_details_button(url: Option<&str>, btn_x: i32, theme: &DialogTheme) {
     let url = url.to_string();
     let theme_bg = theme.theme_bg();
     details_btn.set_callback(move |_| {
-        if !details_link_opens(&url) {
-            show_themed_message(
-                theme_bg,
-                "Details",
-                &format!(
-                    "This link is not a web address, so it was not opened:\n\n{}",
-                    url
-                ),
-            );
-            return;
-        }
-        let choice = show_themed_choice(
-            theme_bg,
-            "Open in Browser",
-            &format!("This will open your browser to:\n\n{}\n\nContinue?", url),
-            "Cancel",
-            "Open in Browser",
-            "",
-        );
-        if choice == Some(1) {
+        // Only a web link, shown whole and literally, after the user's OK
+        // (T0092, T0172).
+        if super::browser_confirm::confirm_open_in_browser(theme_bg, &url) {
             let _ = open::that(&url);
         }
     });
 }
 
 /// Whether a registry-supplied "Details" link may be handed to `open::that`,
-/// which opens or even runs a local path: only web links (T0092).
+/// which opens or even runs a local path: only web links whose host the
+/// confirmation can show (T0092, T0172).
+#[cfg(test)]
 fn details_link_opens(url: &str) -> bool {
-    crate::app::plugins::security::is_web_url(url)
+    super::browser_confirm::open_in_browser_message(url, 390, |s| s.chars().count() as i32 * 7)
+        .is_some()
 }
 
 /// Install/Update button (right side, vertically centred) in its initial state.
@@ -1778,6 +1764,7 @@ mod tests {
             "/home/u/evil.command",
             "javascript:alert(1)",
             "",
+            "https://github.com@evil.example/x",
         ] {
             assert!(!details_link_opens(bad), "{bad:?} must not be opened");
         }
