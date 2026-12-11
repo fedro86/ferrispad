@@ -1562,7 +1562,7 @@ License: MIT. Source: https://github.com/wezterm/wezterm
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/cc-rs
 
-## flate2 1.1.9
+## flate2 1.1.11
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/flate2-rs
 
@@ -1634,7 +1634,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/itoa
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang-nursery/lazy-static.rs
 
-## libc 0.2.182
+## libc 0.2.191
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/libc
 
@@ -1678,7 +1678,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/RazrFalcon/memmap2-rs
 
 License: MIT. Source: https://github.com/MoAlyousef/minipaste
 
-## miniz_oxide 0.8.9
+## miniz_oxide 0.9.1
 
 License: MIT OR Zlib OR Apache-2.0. Source: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 
@@ -1759,7 +1759,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/servo/rust-url/
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/pkg-config-rs
 
-## plist 1.8.0
+## plist 1.10.0
 
 License: MIT. Source: https://github.com/ebarnard/rust-plist/
 
@@ -1783,7 +1783,7 @@ License: MIT. Source: https://github.com/raphlinus/pulldown-cmark
 
 License: MIT. Source: https://github.com/raphlinus/pulldown-cmark
 
-## quick-xml 0.38.4
+## quick-xml 0.41.0
 
 License: MIT. Source: https://github.com/tafia/quick-xml
 
@@ -2026,11 +2026,11 @@ License: MIT. Source: https://github.com/dtolnay/unsafe-libyaml
 
 License: ISC. Source: https://github.com/briansmith/untrusted
 
-## ureq 3.4.2
+## ureq 3.5.2
 
 License: MIT OR Apache-2.0. Source: https://github.com/algesten/ureq
 
-## ureq-proto 0.6.5
+## ureq-proto 0.7.1
 
 License: MIT OR Apache-2.0. Source: https://github.com/algesten/ureq-proto
 
@@ -2068,7 +2068,7 @@ License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://gi
 This crate ships no license file of its own: the text quoted for it is
 the standard text of its license, with that text's placeholders.
 
-## webpki-roots 1.0.9
+## webpki-roots 1.0.12
 
 License: CDLA-Permissive-2.0. Source: https://github.com/rustls/webpki-roots
 
@@ -2675,7 +2675,7 @@ Used by: ed25519-dalek 2.2.0
 
 ### Community Data License Agreement Permissive 2.0 (CDLA-Permissive-2.0), text 5
 
-Used by: webpki-roots 1.0.9
+Used by: webpki-roots 1.0.12
 
     # Community Data License Agreement - Permissive - Version 2.0
 
@@ -3148,7 +3148,7 @@ Used by: bitflags 1.3.2, bitflags 2.9.4, getopts 0.2.24, log 0.4.28, num-traits 
 
 ### MIT License (MIT), text 20
 
-Used by: flate2 1.1.9
+Used by: flate2 1.1.11
 
     Copyright (c) 2014-2026 Alex Crichton
 
@@ -3236,7 +3236,7 @@ Used by: either 1.15.0
 
 ### MIT License (MIT), text 23
 
-Used by: plist 1.8.0
+Used by: plist 1.10.0
 
     Copyright (c) 2015 Edward Barnard
 
@@ -4586,7 +4586,7 @@ Used by: time-core 0.1.8, time 0.3.47
 
 ### MIT License (MIT), text 69
 
-Used by: libc 0.2.182
+Used by: libc 0.2.191
 
     Copyright (c) The Rust Project Developers
 
@@ -4679,7 +4679,7 @@ Used by: winres 0.1.12
 
 ### MIT License (MIT), text 72
 
-Used by: ureq-proto 0.6.5
+Used by: ureq-proto 0.7.1
 
     Copyright 2022 Martin Algesten
 
@@ -4800,7 +4800,7 @@ Used by: zeroize 1.8.2
 
 ### MIT License (MIT), text 77
 
-Used by: ureq 3.4.2
+Used by: ureq 3.5.2
 
     MIT License
 
@@ -5076,7 +5076,7 @@ Used by: simd-adler32 0.3.8
 
 ### MIT License (MIT), text 87
 
-Used by: miniz_oxide 0.8.9
+Used by: miniz_oxide 0.9.1
 
     MIT License
 
@@ -5706,7 +5706,7 @@ Used by: generic-array 0.14.7
 
 ### MIT License (MIT), text 110
 
-Used by: quick-xml 0.38.4
+Used by: quick-xml 0.41.0
 
     The MIT License (MIT)
 
@@ -6184,3 +6184,4 @@ compiles them with FerrisPad's features, so no part of them is in the program:
 - wit-bindgen-rust-macro 0.51.0
 - wit-component 0.244.0
 - wit-parser 0.244.0
+- zlib-rs 0.6.9

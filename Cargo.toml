@@ -41,7 +41,9 @@ serde_yaml = "0.9"
 memmap2 = "0.9"
 ed25519-dalek = { version = "2.1", features = ["std"] }
 sha2 = "0.11"
-base64 = "0.22"
+# No `simd-unsafe` (a default since 0.23): FerrisPad decodes a signature
+# with the scalar `STANDARD` engine, as ureq does with the same features.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 hex = "0.4"
 similar = "3"
 portable-pty = "0.9"
