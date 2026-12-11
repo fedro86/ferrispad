@@ -154,7 +154,12 @@ pub fn create_file(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Resul
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
-    let resolved = match resolve_for_write(&path, project_root, WriteKind::Create) {
+    let resolved = match resolve_for_write(
+        &path,
+        project_root,
+        WriteKind::Create,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, e)),
     };
@@ -174,7 +179,12 @@ pub fn create_dir(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
-    let resolved = match resolve_for_write(&path, project_root, WriteKind::Create) {
+    let resolved = match resolve_for_write(
+        &path,
+        project_root,
+        WriteKind::Create,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, e)),
     };
@@ -194,11 +204,21 @@ pub fn rename(
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
-    let old_resolved = match resolve_for_write(&old, project_root, WriteKind::Modify) {
+    let old_resolved = match resolve_for_write(
+        &old,
+        project_root,
+        WriteKind::Modify,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, format!("Source: {}", e))),
     };
-    let new_resolved = match resolve_for_write(&new, project_root, WriteKind::Create) {
+    let new_resolved = match resolve_for_write(
+        &new,
+        project_root,
+        WriteKind::Create,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, format!("Destination: {}", e))),
     };
@@ -214,7 +234,12 @@ pub fn remove(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result<(bo
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
-    let resolved = match resolve_for_write(&path, project_root, WriteKind::Modify) {
+    let resolved = match resolve_for_write(
+        &path,
+        project_root,
+        WriteKind::Modify,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, e)),
     };
@@ -243,7 +268,12 @@ pub fn write_file(
     let Some(ref project_root) = this.project_root else {
         return Ok((false, "No project root".to_string()));
     };
-    let resolved = match resolve_for_write(&path, project_root, WriteKind::Create) {
+    let resolved = match resolve_for_write(
+        &path,
+        project_root,
+        WriteKind::Create,
+        this.home_write_policy(),
+    ) {
         Ok(p) => p,
         Err(e) => return Ok((false, e)),
     };

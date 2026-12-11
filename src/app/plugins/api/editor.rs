@@ -159,7 +159,12 @@ pub fn setup_mcp_config(
         Err(e) => return Ok((false, format!("Cannot determine binary path: {}", e))),
     };
 
-    match write_mcp_files(&resolved_root, project_root, &binary) {
+    match write_mcp_files(
+        &resolved_root,
+        project_root,
+        &binary,
+        this.home_write_policy(),
+    ) {
         Ok(()) => Ok((true, String::new())),
         Err(e) => Ok((false, e)),
     }
@@ -172,6 +177,7 @@ pub(super) fn write_mcp_files(
     root: &std::path::Path,
     project_root: &std::path::Path,
     binary: &str,
+    policy: &crate::app::plugins::security::HomeWritePolicy,
 ) -> Result<(), String> {
     let in_root = |name: &str| -> Result<std::path::PathBuf, String> {
         let path = root.join(name);
@@ -179,6 +185,7 @@ pub(super) fn write_mcp_files(
             &path.to_string_lossy(),
             project_root,
             super::sandbox::WriteKind::Create,
+            policy,
         )
         .map_err(|e| format!("{}: {}", name, e))
     };

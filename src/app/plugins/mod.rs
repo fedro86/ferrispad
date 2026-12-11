@@ -109,6 +109,18 @@ impl LoadedPlugin {
     }
 }
 
+/// The saved approvals that still apply to a plugin whose manifest asks for
+/// `requested` commands.
+/// `settings.json` is a file on disk, so it can say more than the prompt
+/// ever granted: only commands the manifest asks for are kept (T0168).
+pub fn approvals_within_manifest(saved: &[String], requested: &[String]) -> Vec<String> {
+    saved
+        .iter()
+        .filter(|cmd| requested.contains(cmd))
+        .cloned()
+        .collect()
+}
+
 /// Plugin manager - coordinates plugin loading and hook dispatch
 pub struct PluginManager {
     /// Lua runtime (None if plugins are globally disabled)
@@ -358,7 +370,11 @@ impl PluginManager {
     ) {
         for plugin in &mut self.plugins {
             if let Some(approvals) = plugin.approval_key().and_then(|key| saved.get(&key)) {
-                plugin.approved_commands = approvals.approved_commands.clone();
+                // Only commands the manifest still asks for (T0168).
+                plugin.approved_commands = approvals_within_manifest(
+                    &approvals.approved_commands,
+                    &plugin.permissions.execute,
+                );
             }
         }
     }
@@ -422,11 +438,13 @@ impl PluginManager {
             self.toggle_plugin(&name, false);
         }
 
-        // Restore approved commands
+        // Restore approved commands, only those the manifest read again
+        // from disk still asks for (T0168).
         for (path, commands) in approved {
             for plugin in &mut self.plugins {
                 if plugin.path == path {
-                    plugin.approved_commands = commands;
+                    plugin.approved_commands =
+                        approvals_within_manifest(&commands, &plugin.permissions.execute);
                     break;
                 }
             }
@@ -447,7 +465,7 @@ impl PluginManager {
 
         // Call init hook on all enabled plugins
         self.call_hook(PluginHook::Init {
-            project_root: crate::app::mcp::cwd_as_string(),
+            project_root: security::hook_project_root(std::env::current_dir().ok().as_deref()),
         });
     }
 
@@ -707,5 +725,63 @@ mod tests {
         pm.load_plugins(dir.path());
         pm.apply_saved_approvals(&approvals("python-lint", &["ruff"]));
         assert!(pm.list_plugins()[0].approved_commands.is_empty());
+    }
+
+    /// T0168: `settings.json` is a file on disk. An approval saved
+    /// there for a command the plugin's manifest does not ask for is never
+    /// applied: nothing outside the prompt can grant a command.
+    #[test]
+    fn saved_approvals_never_exceed_the_manifest() {
+        let saved = vec!["ruff".to_string(), "bash".to_string(), "curl".to_string()];
+        let requested = vec!["ruff".to_string(), "mypy".to_string()];
+        assert_eq!(
+            approvals_within_manifest(&saved, &requested),
+            vec!["ruff".to_string()],
+            "approvals beyond the manifest were applied"
+        );
+    }
+
+    /// T0167 + T0168: the approvals saved under a
+    /// plugin's directory key are applied only for commands its manifest
+    /// asks for.
+    #[test]
+    fn saved_approvals_by_dir_never_exceed_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let key = pm.list_plugins()[0].approval_key().unwrap();
+        pm.apply_saved_approvals(&approvals(&key, &["ruff", "bash"]));
+        assert_eq!(
+            pm.list_plugins()[0].approved_commands,
+            vec!["ruff".to_string()],
+            "approvals beyond the manifest were applied"
+        );
+    }
+
+    /// T0167 + T0168: a reload keeps a plugin's
+    /// approvals only for commands its manifest, as read again from disk,
+    /// still asks for.
+    #[test]
+    fn reload_keeps_approvals_only_within_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "python-lint", "Python Lint");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        pm.plugins_mut()[0].approved_commands = vec!["ruff".to_string()];
+
+        // The manifest on disk no longer asks for ruff.
+        std::fs::write(
+            dir.path().join("python-lint").join("plugin.toml"),
+            "name = \"Python Lint\"\nversion = \"1.0.0\"\n\n[permissions]\nexecute = [\"mypy\"]\n",
+        )
+        .unwrap();
+        pm.reload_all(dir.path());
+        assert_eq!(pm.list_plugins().len(), 1);
+        assert!(
+            pm.list_plugins()[0].approved_commands.is_empty(),
+            "a reload kept approvals the manifest no longer asks for: {:?}",
+            pm.list_plugins()[0].approved_commands
+        );
     }
 }
