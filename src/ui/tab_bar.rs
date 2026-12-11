@@ -1306,17 +1306,18 @@ fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
 }
 
 /// The fill of a group's pill, its collapsed chip and its tabs' underline,
-/// under the group name's white text (T0180). The group's color, darkened
-/// just enough (keeping the hue) for white to read at 4.5:1. Under the
-/// pointer it is a deeper tone of that fill, so the white still reads
-/// (it used to be +30 lighter, which white could not read on).
+/// under the group name's white text (T0180). The group's own color, as
+/// it always was: the user chose to keep the original colors, so some
+/// (yellow, orange) stay below 4.5:1 for the white name. Under the pointer
+/// it is a slightly deeper tone of it (×0.85); it used to be +30 lighter,
+/// which made the white name harder to read.
 pub fn group_fill(gc: GroupColor, is_dark: bool, hovered: bool) -> Color {
     let (r, g, b) = if is_dark {
         gc.to_rgb_dark()
     } else {
         gc.to_rgb()
     };
-    let fill = crate::ui::color::fill_under_white(ThemeRgb::new(r, g, b), 4.5);
+    let fill = ThemeRgb::new(r, g, b);
     if hovered { fill.darken(0.85) } else { fill }.to_fltk()
 }
 

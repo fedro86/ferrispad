@@ -39,11 +39,18 @@ const TEXT: f64 = 4.5;
 /// WCAG 2.x minimum for a graphical object that carries meaning (1.4.11).
 const GLYPH: f64 = 3.0;
 
-/// Known failures, each owned by the open ticket that fixes it. A failure
-/// is excused when its line contains every part of an entry. The ticket
-/// deletes its entries with its fix; an entry that no longer matches any
-/// failure fails the guard, so it cannot outlive the fix.
+/// Known failures: each is owned by the open ticket that fixes it, or is a
+/// user's decision that keeps it. A failure is excused when its line
+/// contains every part of an entry. An entry that no longer matches any
+/// failure fails the guard, so it cannot outlive its reason.
 const EXCEPTIONS: &[(&[&str], &str)] = &[
+    // Permanent: the white group name on its pill or chip, at rest and
+    // under the pointer. The user chose to keep the original group colors
+    // (T0180), so yellow and orange, among others, stay below 4.5:1.
+    (
+        &[": tab bar ", " group name"],
+        "tab group pill text: original colors kept by the user's decision (T0180)",
+    ),
     // The ANSI palette on the terminal's background.
     (&[": terminal ANSI "], "T0181"),
 ];

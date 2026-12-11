@@ -23,21 +23,28 @@ names and the × must read on every built-in theme (WCAG: 4.5:1 for text,
 white, and the fill gets just dark enough** (the user's rule, as for
 T0179's warning bar).
 
+**The user's decision on the montages: "original colors, hover only".**
+The darkened group colors (yellow to olive, orange to brown) were turned
+down. The pills, chips and underline keep their original colors, so
+yellow, orange and some others stay below 4.5:1 for the white name, by
+the user's choice. Only the hover changes, plus the × under the pointer.
+
 ## In scope
 
-- Group pills (named and unnamed) and collapsed group chips, at rest and
-  under the pointer: white text and dot kept. Each `GroupColor` fill
-  (light and dark table) and its hover fill are darkened just enough for
-  white to reach 4.5:1, keeping the hue. The 3 px group underline under a
-  grouped tab uses the same fill.
+- Group pills (named and unnamed) and collapsed group chips: white text and
+  dot kept, original `GroupColor` fills kept (the user's decision). Under
+  the pointer, a pill or chip gets slightly darker (×0.85 of its color)
+  instead of +30 lighter. The 3 px group underline keeps the group's
+  color.
 - The × of an inactive tab under the pointer (`inactive_text` on
   `close_hover_bg`) reaches 3:1 on the dark themes.
 - The pill and chip colors (rest and hover) become public functions, so
   the guard calls the real code. `draw_tab_bar` uses those functions in
   place of the inline `saturating_add(30)`.
-- `tests/ui_surfaces.rs`: remove this ticket's entries from the guard's
-  named exception list (the tab bar's group names, and the hover × of an
-  inactive tab), so the guard checks them.
+- `tests/ui_surfaces.rs`: the hover × entry is removed from the guard's
+  exception list, so the guard checks it. The group names' entry becomes
+  a permanent, documented exception (the user's decision). The stale
+  check still fails it if it ever stops matching.
 
 ## Out of scope
 
@@ -76,11 +83,12 @@ colors, light and dark, for the user's OK (a visible change).
 
 ## Acceptance criteria
 
-- [x] Every group color's pill, chip and hover fill gives white text at
-      least 4.5:1, light and dark, with its hue kept.
+- [x] Group pills, chips and underline keep their original colors (the
+      user's decision); under the pointer they get darker, not lighter.
 - [x] The inactive tab's hover × is at least 3:1 on every built-in theme.
-- [x] The guard calls public color functions, and its exception list has
-      no tab-bar entry left.
+- [x] The guard calls public color functions. Its only tab-bar entry is
+      the permanent, documented group-name exception, and that entry
+      fails the guard if it stops matching.
 - [ ] Light and dark montages, approved by the user.
 - [x] `cargo test`, `cargo clippy --all-targets --all-features`, and
       `cargo fmt --check` all pass with zero warnings.
@@ -103,23 +111,32 @@ colors, light and dark, for the user's OK (a visible change).
   group name under the pointer: (255, 255, 255) on (220, 150, 55) is 2.48:1`
   and `tab bar × (inactive tab) under the pointer: (146, 146, 146) on (74,
   79, 88) is 2.65:1 (< 3)`.
-- **`tab_bar::group_fill(color, is_dark, hovered)`** (public) gives the
-  group's color darkened just enough for white (`color::fill_under_white`,
-  from T0179: bisection toward black, hue kept). The pill, the collapsed
-  chip and the 3 px underline all draw with it. Under the pointer, a pill
-  or chip is a deeper tone of that fill (×0.85). The old +30 lighter hover
-  could not carry white text, and for a color already at the limit a
-  lighter hover would land back on the same fill.
+- **`tab_bar::group_fill(color, is_dark, hovered)`** (public): the pill,
+  the collapsed chip and the 3 px underline all draw with it.
+  - First version (1375951): the group's color darkened just enough for
+    white (`color::fill_under_white`), and ×0.85 of that under the
+    pointer. Reviewed and approved by ferrispad-f5.
+  - **The user turned that look down** (yellow to olive, orange to brown)
+    and chose **"original colors, hover only"**. Now `group_fill` returns
+    the group's original color, and ×0.85 of it under the pointer, which
+    used to be +30 lighter. Yellow, orange and some others stay below
+    4.5:1 for the white name, by the user's choice.
 - **`tab_bar::close_mark_color(colors, tab_text, tab_hovered,
   mark_hovered)`** (public): the × on its hover square is the full text
   color (`active_text`), for active and inactive tabs alike. Before, an
   inactive tab's × kept the dim text on the square.
 - **The guard** calls `group_fill` and `close_mark_color` in place of its
-  mirrored literals. `EXCEPTIONS` keeps only T0181's terminal entry. Green:
-  `T0180.saved/green.log`.
-- **Visible change:** yellow becomes an olive and orange a brown, since
-  white text at 4.5:1 needs a fill that deep. Red, blue and purple barely
-  move. Hover is deeper, not lighter.
+  mirrored literals. The hover × is checked with no exception.
+  - The group names (`: tab bar ` + ` group name`) are a **permanent,
+    documented exception**: "tab group pill text: original colors kept by
+    the user's decision (T0180)". Green: `T0180.saved/green-2.log`.
+  - The stale check still guards it. A mutant that darkens the fills again
+    makes the entry match nothing, and the guard fails: `exception [":
+    tab bar ", " group name"] (…) matches no failure any more: delete it`
+    (`T0180.saved/mutant-stale.log`).
+- **Visible change:** the pills keep their colors. Under the pointer a
+  pill or chip gets slightly darker instead of lighter. An inactive tab's
+  × on its hover square is in the full text color.
 - **Scenario** `docs/pr/scenarios/tab-group-colors.sh`: a saved session with
   all seven colors, four groups expanded and three collapsed. Then the
   pointer on a pill, on a chip and on an inactive tab's ×.
