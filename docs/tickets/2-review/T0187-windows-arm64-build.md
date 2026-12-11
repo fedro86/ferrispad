@@ -80,29 +80,126 @@ scripts/gates.sh
 Install the bundle's x64 package in a throwaway `winvm` copy, as for T0159.
 It must install, start, and show the same version.
 
+## What was done
+
+FLTK, mlua's Lua and the other C/C++ parts build natively for
+`aarch64-pc-windows-msvc` on `windows-11-arm` with no change, so the
+ticket's stop point was not hit. It stayed one ticket; the split in the
+Notes was not needed.
+
+- **Updater** (`updater.rs`): `("windows", "aarch64")` maps to
+  `windows-arm64.exe`. The updater picks the release asset with
+  `ends_with(platform)`, and `…-windows-arm64.exe` does not end with
+  `windows-x64.exe`, so neither build can take the other's binary. The
+  "no binary" test now uses 32-bit Windows (`x86`).
+- **C runtime** (`.cargo/config.toml`): `+crt-static` applies to every
+  MSVC target (`cfg(all(windows, target_env = "msvc"))`), x64 and ARM64,
+  as T0148 does for x64.
+- **Build** (`release.yml`, `build-windows`): a matrix like
+  `build-linux`'s, `windows-latest` (x64) and `windows-11-arm` (arm64),
+  `fail-fast: false`. Each leg:
+  - runs `check-windows-imports.ps1` with the new `-Machine` check (the
+    PE header must say `8664` or `AA64`);
+  - runs `FerrisPad.exe --version` and compares it with Cargo.toml;
+  - uploads `windows-bin-<arch>` and `windows-zip-<arch>`.
+  `check-windows-imports.ps1` now finds `dumpbin` for the runner's own
+  architecture first (`Hostarm64\arm64` on ARM64).
+- **Signing** (`sign-binaries`): downloads `windows-bin-*` like the Linux
+  binaries, and signs `windows-x64.exe` and `windows-arm64.exe`. A failed
+  leg still lets the other be signed.
+- **MSIX** (`packaging/msix/`, new job `package-msix`):
+  - `render-appx-manifest.sh <version> <x64|arm64> <out>` writes the
+    architecture into the identity, and refuses any other.
+  - `package-msix` runs on `windows-latest` after `build-windows`. It
+    packs one package per architecture from the two executables (packing
+    needs no ARM64 machine), then `build-msixbundle.ps1` combines them
+    with `makeappx bundle` into `FerrisPad-vX.Y.Z-windows.msixbundle`. It
+    needs both executables: with one missing it fails, and there is no
+    bundle.
+  - A stable tag attaches the bundle and, as since T0159, the x64 `.msix`
+    (`windows-msix` artifact). A test run (`msix_test_version`) signs the
+    bundle with the throwaway certificate (`windows-msix-test`).
+  - The SDK tool lookup, copied in two scripts before, is one shared
+    `sdk-tool.ps1`.
+  - `create-release` waits for `package-msix`.
+- **Docs:** `RELEASE_PROCESS.md` (runners, assets, the platform
+  identifiers, §8 with the bundle and Partner Center's single-package to
+  bundle note, the test package) and `.claude/CLAUDE.md` (the CI summary
+  and the identifier list).
+
+### Verification
+
+- **Red tests first.**
+  - `asset_name_for_published_platforms` failed with `left: None, right:
+    Some("windows-arm64.exe")` (`T0187.saved/red-test.log`).
+  - `msix_architecture_is_the_builds_own` failed, and with it every
+    render test, because the script took no architecture
+    (`red-msix.log`).
+  - Both are green after the change (`green-test.log`, `green-msix.log`).
+    The saved logs are in `~/Code/personal/ferrispad-wt/T0187.saved/`.
+- **CI dry run 1** (run 48797839625, at `025ffcc`, before the bundle):
+  every build job green.
+  - The ARM64 leg logged "No Visual C++ runtime import.", "Machine: AA64
+    machine (ARM64)" and `FerrisPad 0.9.11`.
+  - The x64 leg logged the same with `8664`.
+  - Artifacts: `windows-bin-arm64` (5.2 MB) and `windows-zip-arm64`,
+    next to the x64 ones.
+- **CI dry run 2** (run 48799405306, at `2b777cb`,
+  `msix_test_version=0.9.12`): every build job and `package-msix` green.
+  The bundle, checked on the host with `7z`, holds
+  `…-windows-x64.msix` and `…-windows-arm64.msix`. Its
+  `AppxBundleManifest.xml` lists `Architecture="x64"` and `"arm64"`, both
+  `0.9.12.0`, and it carries `AppxSignature.p7x`. Each package's manifest
+  says its own `ProcessorArchitecture`, and its `FerrisPad.exe` is PE32+
+  x86-64 or ARM64 to match.
+- **x64 regression in winvm** (one throwaway boot, with the user's OK
+  given through the orchestrator):
+  - the guest was Windows 11 25H2, build 26200.8037;
+  - the test certificate was trusted, and the bundle installed from the
+    desktop session;
+  - `Get-AppxPackage` shows `0.9.12.0`, `X64`, `SignatureKind
+    Developer`, family `FedericoConticello.FerrisPad_wbmbt0catp90t`;
+  - started from its Start-menu entry (AUMID), it opens the start page
+    and runs from `WindowsApps\…_x64__…\FerrisPad.exe`. Its `--version`
+    is the branch's Cargo.toml version, 0.9.11; the package's 0.9.12.0
+    is only the test version;
+  - screenshot: `T0187.saved/bundle/package-start.png`.
+- **Not verified:** no tag was pushed, so the `.sig` of
+  `windows-arm64.exe` and the release's asset list are checked only by
+  reading `sign-binaries` and `create-release`. The first real check is
+  the 0.9.12 release. The ARM64 UI was not run on a real ARM machine (see
+  *Out of scope*); the ARM runner ran `--version` only.
+
 ## Acceptance criteria
 
-- [ ] A tag produces `windows-arm64.{zip,exe}` plus `.sig`, and a
-      `windows.msixbundle` holding x64 and arm64 packages.
-- [ ] The ARM64 `.exe` is native (`AA64`) and `--version` runs on the
+- [x] A dry run produces `windows-arm64.{zip,exe}` and a
+      `windows.msixbundle` holding x64 and arm64 packages. The `.sig`
+      appears only on a tag; it is not verified until the first release.
+- [x] The ARM64 `.exe` is native (`AA64`) and `--version` runs on the
       ARM runner.
-- [ ] The updater maps Windows/aarch64 to `windows-arm64.exe`; unit test
+- [x] The updater maps Windows/aarch64 to `windows-arm64.exe`; unit test
       green, red before the change.
-- [ ] The x64 assets keep their names, and the x64 package still installs
+- [x] The x64 assets keep their names, and the x64 package still installs
       and starts in `winvm`.
-- [ ] `cargo test`, `cargo clippy --all-targets --all-features` and
+- [x] `cargo test`, `cargo clippy --all-targets --all-features` and
       `cargo fmt --check` pass with zero warnings.
 
 ## Affected files
 
 - `.github/workflows/release.yml`: the ARM64 build, signing, the bundle,
   the release assets.
-- `src/app/services/updater.rs:294`: the `aarch64` mapping and its test.
+- `src/app/services/updater.rs`: the `aarch64` mapping and its test.
+- `.cargo/config.toml`: the static C runtime for every MSVC target.
+- `scripts/check-windows-imports.ps1`: `-Machine`, and `dumpbin` on ARM64.
 - `packaging/msix/AppxManifest.xml.in`, `render-appx-manifest.sh`,
-  `build-msix.ps1`, `sign-test-msix.ps1`: the architecture as a parameter,
-  the bundle step (`makeappx bundle`).
+  `build-msix.ps1`, `sign-test-msix.ps1`, new `build-msixbundle.ps1` and
+  `sdk-tool.ps1`: the architecture as a parameter, the bundle step.
+- `tests/msix_manifest.rs`: the architecture test.
+- `CHANGELOG.md`: an `[Unreleased]` → Added line.
 - `docs/guides/RELEASE_PROCESS.md`, `.claude/CLAUDE.md`: the new assets
   and platform identifier.
+- Not changed: `README.md`, which describes the latest published
+  release. It gets the ARM64 download when 0.9.12 is released.
 
 ## Notes
 
