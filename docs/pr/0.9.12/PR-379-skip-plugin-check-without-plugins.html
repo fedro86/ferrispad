@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugin check needs a plugin</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #379 · ticket/T0186 → master · plugins</div>
+  <h1>FerrisPad no longer downloads the plugin lists at startup when no plugin is installed</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · with no plugin installed, FerrisPad still downloaded <code>plugins.json</code> and <code>community-plugins.json</code> from GitHub once a day at startup, to look for updates it could never find.</div>
+    <div><strong>After</strong> · it makes that request only when at least one plugin is installed. Install one, and the daily check runs at the next start.</div>
+  </div>
+  <p>The network inventory for the privacy policy (T0183, #375) found that the
+  daily plugin update check runs in every package, the Microsoft Store and
+  Flatpak included, even with zero plugins. PHILOSOPHY.md allows a check at
+  startup, but a request with nothing to check goes against its spirit of no
+  needless network traffic. The user asked for this ticket on 2026-12-11.</p>
+  <ul>
+    <li>the startup plugin update check also needs at least one installed plugin folder: loaded, disabled or refused;</li>
+    <li><code>PRIVACY.md</code>, <code>RELEASE_PROCESS.md</code> §8 and the CHANGELOG say so.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0186</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>7</strong> files · +215 / −10</span>
+    <span class="chip warn">no startup request without plugins</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/379">PR #379 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/378">issue #378</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">64a580b</code></td>
+      <td>The startup decision as one pure function with the new condition, <code>PluginManager::installed_count()</code>, the call in <code>main.rs</code>, two tests (the red test and the count), and the three documents.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. This page.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>How the startup check decides, now</h2>
+  <div class="flow">
+    <div><strong>Load</strong> · at startup, with plugins on, <code>PluginManager::load_plugins</code> walks the plugin folder once. Every folder with an <code>init.lua</code> ends up loaded (enabled or disabled) or refused.</div>
+    <div><strong>Decide</strong> · <code>startup_plugin_check_due(plugins_enabled, auto_check, installed_plugins, last_check)</code> is true only when plugins are on, "Auto-check plugin updates" is on, <code>installed_count() &gt; 0</code>, and 24 h have passed since the last check.</div>
+    <div><strong>Check</strong> · only then does <code>main.rs</code> send <code>CheckPluginUpdates</code>, which downloads the two lists on a thread that ends. A skipped check never reaches <code>handle_updates_checked</code>, so the timestamp stays as it was.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0186: the startup plugin update check needs an installed plugin</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · a fresh install, or one with no plugins, made a request to <code>raw.githubusercontent.com</code> at the first start of each day.</div>
+    <div><strong>After</strong> · it makes none until a plugin is installed.</div>
+  </div>
+  <ul>
+    <li><strong>The count:</strong> <code>installed_count()</code> is <code>plugins.len() + refused.len()</code>, taken from the load that already ran, with no second scan of the folder.</li>
+    <li><strong>Refused plugins count:</strong> an update may be what fixes one, so it must still be checked.</li>
+    <li><strong>The timestamp:</strong> a skipped check leaves <code>last_plugin_update_check</code> untouched. The first plugin installed is checked at the next start, not up to a day later.</li>
+    <li><strong>Unchanged:</strong> the Plugin Manager's own downloads when you open it, and plugin installs. The app update check is unchanged too (T0158 gates it per package).</li>
+  </ul>
+  <p><strong>No visible change:</strong> the change is a network request that no longer happens at startup. Nothing on screen differs.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> The decision was first extracted as <code>startup_plugin_check_due</code> with today's logic, its <code>installed_plugins</code> parameter unused. <code>plugin_update_check_needs_an_installed_plugin</code> then failed: <code>panicked at src/app/services/plugin_update_checker.rs:199:9: no plugin installed: no registry request</code>. With the <code>installed_plugins &gt; 0</code> condition added, it passes.</div>
+  <div class="why"><strong>Why a refused plugin counts.</strong> Counting only enabled plugins would be smaller, but a disabled plugin can still get an update, and a refused one may need one to load again. The count covers every folder the loader found, without reading the folder again.</div>
+  <div class="followup"><strong class="tag">A corner case.</strong> If the Lua runtime fails to start, nothing loads and the count is 0, so the check is skipped. No plugin can run then, so an update cannot be used before the next start either.</div>
+  <h3>How to test T0186</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test -- plugin_update_check_needs_an_installed_plugin installed_count_counts_loaded_disabled_and_refused_plugins</code>
+      <span class="expect">both pass. The first covers 0 plugins (no check), 1 plugin (check), a recent check, and plugins or the setting off. The second counts two loaded plugins, one of them disabled, plus one refused, as 3, and an empty folder as 0. Before the condition existed, the first failed with <code>no plugin installed: no registry request</code>.</span></li>
+    <li><code>nix develop -c cargo test should_check_plugin_updates</code>
+      <span class="expect">the three existing 24 h tests still pass.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under <code>[Unreleased]</code> → Changed: "<strong>Plugin Update Check</strong>: When no plugin is installed, FerrisPad no longer downloads the plugin lists at startup to look for plugin updates. Before, it downloaded them once a day even though there was nothing to update. The daily check runs again as soon as a plugin is installed."</li>
+    <li><strong>PRIVACY.md:</strong> the plugin update check "runs in every package while plugins are enabled, and only when at least one plugin is installed". The date stays 2026-12-11, today.</li>
+    <li>None for existing files: <code>settings.json</code> keeps <code>last_plugin_update_check</code> and the same settings. Session files, plugins and themes are not touched.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Start FerrisPad with no plugins and see no plugin check. Then install one
+  plugin and see the check run at the next start. From the branch's worktree,
+  with a throwaway config and data directory, so the run never reads or writes
+  your real settings and sessions. The check logs one line on stderr when it
+  ends. This run makes one real request to GitHub, in step 3.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>
+      <span class="expect">both folders are empty: plugins and "Auto-check plugin updates" are on by default, and no plugin is installed.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo run 2&gt;&amp;1 | grep --line-buffered plugin-update-checker</code>, wait ten seconds, then close FerrisPad.
+      <span class="expect">no line is printed: no plugin request was made. On <code>master</code> the same run prints <code>[plugin-update-checker] All plugins are up to date</code>.</span></li>
+    <li><code>mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins &amp;&amp; cp -r docs/pr/scenarios/plugins/tree-demo $XDG_CONFIG_HOME/ferrispad/plugins/</code>
+      <span class="expect">one plugin is installed.</span></li>
+    <li>Run the command from step 1 again, wait ten seconds, close FerrisPad.
+      <span class="expect">one line: <code>[plugin-update-checker] All plugins are up to date</code>, or <code>… Error: …</code> offline. The check ran on the first start with a plugin. Had step 1 stored a check time, the 24 h limit would have held it back.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test</code>, <code>nix develop -c cargo clippy --all-targets --all-features -- -D warnings</code>, <code>nix develop -c cargo fmt --check</code>
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #379 · branch <code>ticket/T0186</code> · commits <code>64a580b</code> → this page's commit ·
+  ticket <code>docs/tickets/2-review/T0186-skip-plugin-check-without-plugins.md</code> · issue #378.
+</footer>
+</div>
+</body>
+</html>
