@@ -1,8 +1,23 @@
 # Microsoft Store screenshots
 
-The screenshots of FerrisPad's Microsoft Store listing (T0184). Each is
-the whole Windows 11 screen, 1920×1080, with FerrisPad in the middle of
-the light Bloom wallpaper. The Store accepts 1366×768 to 3840×2160.
+FerrisPad's Microsoft Store screenshots (T0184). Each is the whole
+Windows 11 screen, 1920×1080, with FerrisPad in the middle of the light
+Bloom wallpaper. The Store accepts 1366×768 to 3840×2160.
+
+There are three sets of the same three shots, one per syntax theme:
+
+| Folder | Theme | Use |
+|---|---|---|
+| `solarized-dark/` | Solarized Dark | **The set uploaded to the Store**, chosen by the user (2026-12-11). |
+| `solarized-light/` | Solarized Light | Kept for later use (T0188). |
+| `inspired-github/` | Inspired GitHub | Kept for later use (T0188). |
+
+The two other sets were the theme candidates of T0184. They were taken
+before the scenario hid the pointer, so each of their shots has a 1×17 px
+dark line at the right edge (x 1919, y 540–556): the tip of the parked
+pointer. A new run of the scenario has none.
+
+In each set:
 
 | File | What it shows |
 |---|---|
@@ -21,10 +36,15 @@ W=.claude/skills/winvm/winvm.sh
 gh release download 0.9.11 -p '*windows-x64.exe' -D /tmp/fp
 WINVM_SCREEN=1920x1080 $W scenario docs/pr/scenarios/windows/store-screenshots.sh \
     /tmp/store-shots --app /tmp/fp/FerrisPad-v0.9.11-windows-x64.exe
-cp /tmp/store-shots/1-welcome-SolarizedDark.png docs/assets/store/1-welcome.png
-cp /tmp/store-shots/2-highlighting-SolarizedDark.png docs/assets/store/2-highlighting.png
-cp /tmp/store-shots/3-tabs-SolarizedDark.png docs/assets/store/3-tabs.png
+D=assets/screenshots/store/solarized-dark
+cp /tmp/store-shots/1-welcome-SolarizedDark.png $D/1-welcome.png
+cp /tmp/store-shots/2-highlighting-SolarizedDark.png $D/2-highlighting.png
+cp /tmp/store-shots/3-tabs-SolarizedDark.png $D/3-tabs.png
 ```
+
+For the other sets, run the scenario with `STORE_THEMES=light:SolarizedLight`
+or `STORE_THEMES=light:InspiredGitHub`; their shots are named after the
+theme in the same way.
 
 From the VSCode Flatpak terminal, run the `$W` line on the host:
 `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
@@ -52,7 +72,7 @@ desktop and the shots (`STORE_THEMES`, `STORE_WALLPAPER`,
 
 ## Checking a new set
 
-- `file docs/assets/store/*.png` gives `1920 x 1080` for each.
+- `file assets/screenshots/store/*/*.png` gives `1920 x 1080` for each.
 - Look at each one edge to edge:
   - nothing is clipped;
   - no stray dialog or tooltip is open;
