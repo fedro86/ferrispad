@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #355 · Install review checks the code</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #355 · ticket/T0169 → master · security</div>
+  <h1>The community install review checks the plugin's code, and the install writes exactly the files that were reviewed</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · before installing a community plugin, or one from a GitHub link, the review computed its keystroke notice and its scan warnings from <code>plugin.toml</code>, which holds no code. A plugin that reads every keystroke was installed after a review that said nothing about it.</div>
+    <div><strong>After</strong> · the review fetches <code>init.lua</code> and checks it, so "⚠ This plugin monitors every keystroke (on_text_changed) …" and the "Scan warnings:" appear when the code calls for them, and the install writes the very bytes that were reviewed, with no second download.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. It affects 0.9.10 and earlier. A comment in <code>install_community_plugin</code> described a check that did not happen; it is now true. The scan stays advisory, as <code>scan_lua_source</code> documents.</p>
+  <ul>
+    <li>both review paths (a GitHub URL and a community list entry) fetch <code>plugin.toml</code> and <code>init.lua</code> before the review;</li>
+    <li>the keystroke notice and the scan come from the code;</li>
+    <li>the install writes the reviewed files after checking their checksums, and writes nothing when a checksum fails;</li>
+    <li>a failed <code>init.lua</code> download stops before the review, with one error.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0169</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>2</strong> files · +141 / −47</span>
+    <span class="chip warn">code downloaded before the review</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/355">PR #355 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/343">issue #343</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td>Both review paths fetch the code, <code>review_code_findings</code>, the install of the reviewed bytes, and the tests, with the ticket in <code>3-done/</code> and this page.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the third of the twelve 0.9.11 security fixes in landing order. It builds on T0168.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0169: the review's code notices come from the code, and the install writes what was reviewed</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · the keystroke notice and the scan warnings were computed from the manifest, so they never appeared; and the install downloaded <code>init.lua</code> again, after the review.</div>
+    <div><strong>After</strong> · the review scans <code>init.lua</code>, and the install writes the same bytes.</div>
+  </div>
+  <p>Reviewed before disclosure and approved in one round. Mutation probe: with the checksum check disabled, <code>install_writes_the_reviewed_files</code> fails, so the guard holds.</p>
+  <ul>
+    <li><strong>Fetch:</strong> <code>plugin_registry::fetch_community_init_lua(repo, ref)</code>, with the same size cap as the install.</li>
+    <li><strong>Findings:</strong> <code>plugin_manager::review_code_findings(plugin_toml, init_lua)</code> takes the keystroke hook and the scan from the code.</li>
+    <li><strong>Install:</strong> <code>install_community_plugin(…, plugin_toml, init_lua, …)</code> no longer downloads <code>init.lua</code>. <code>write_plugin_files</code> verifies the checksums, then writes the given bytes.</li>
+    <li><strong>Errors:</strong> a failed <code>init.lua</code> fetch is handled the same in both paths: one error, before any scan, review or write.</li>
+  </ul>
+  <p><strong>Not shot:</strong> the review opens only after FerrisPad downloads the plugin's files, and the screenshot runs (<code>shoot.sh</code>) have no network on purpose. The notices are FerrisPad's own fixed strings, unchanged; what changes is that they now appear. Pending user on a run with the network: the manual check below.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>plugin_manager::tests::review_findings_come_from_the_code</code></li></ul> Before the fix it failed: the keystroke-hook warning was not shown for <code>init.lua</code>'s <code>on_text_changed</code>. <code>plugin_registry::tests::install_writes_the_reviewed_files</code> is a guard: it could not be red on the old code without the network, because the old install downloaded <code>init.lua</code> itself; with the checksum check disabled, it fails.</div>
+  <div class="why"><strong>Why one download.</strong> Writing the reviewed bytes, after their checksums, is what makes the review mean something: a second download could differ from what was scanned.</div>
+  <div class="followup"><strong class="tag">Consequence.</strong> The review now waits for the code download, so a failed download stops before the review opens. A partial write can still leave a half-installed folder; that is older than this ticket and unchanged here.</div>
+  <h3>How to test T0169</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- review_findings_come_from_the_code install_writes_the_reviewed_files</code>
+      <span class="expect">2 tests ok. Before the fix the first failed: no keystroke notice for <code>init.lua</code>'s <code>on_text_changed</code>.</span></li>
+    <li>With the network, Plugin Manager → install from the GitHub URL of a plugin whose <code>init.lua</code> defines <code>on_text_changed</code>
+      <span class="expect">the review shows the keystroke notice, and the scan warnings if the code has any.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>Community Plugin Review, Code Checks</strong>: The review shown before installing a community plugin, or one from a GitHub link, now checks the plugin's code. Before, it checked only the manifest, so the notice that a plugin reads every keystroke and the code-scan warnings never appeared. The install writes exactly the files that were reviewed, with no second download."</li>
+    <li><strong>CHANGELOG, Changed</strong> (part of "Community Install Review"): "The review downloads the plugin's code before it opens, so a failed download stops before the review."</li>
+    <li><strong>Existing files:</strong> none change. Installed plugins are not re-reviewed.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>The scan as a gate:</strong> out of scope: it stays advisory.</li>
+    <li><strong>How the review draws its fields:</strong> T0170, the next fix in landing order.</li>
+    <li><strong>The README:</strong> stays a separate, advisory fetch: data, never run.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>Install a community plugin whose code reads every keystroke, and read the review before saying no. This one needs the network.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d); mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins; echo '{"plugins_enabled": true, "session_restore": "Off"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code>
+      <span class="expect">the settings file exists and the plugins folder is empty.</span></li>
+    <li><code>nix develop -c cargo run</code>
+      <span class="expect">FerrisPad opens on the start page.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li>Plugins → General → Plugin Manager…, then install from the GitHub URL of a plugin whose <code>init.lua</code> defines <code>on_text_changed</code>
+      <span class="expect">the review opens after the download, with "⚠ This plugin monitors every keystroke (on_text_changed) …", and "Scan warnings:" if the code has any.</span></li>
+    <li>Click Cancel
+      <span class="expect">nothing is installed: the plugins folder is still empty.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #355 · branch <code>ticket/T0169</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0169-community-install-review-code-checks.md</code> · issue #343.
+</footer>
+</div>
+</body>
+</html>
