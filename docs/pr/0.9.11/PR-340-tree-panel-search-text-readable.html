@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0179</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>9</strong> files · +673 / −97</span>
+    <span class="chip"><strong>9</strong> files · +724 / −97</span>
     <span class="chip warn">warning bar text is black</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/340">PR #340 on GitHub</a></span>
@@ -111,6 +111,10 @@
       <td>The guard test <code>tests/ui_panels.rs</code>, the shared panel styling in <code>widgets.rs</code>, both panels moved onto it, the <code>tree-search.sh</code> scenario, and the ticket in <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">f95d7c0</code></td>
       <td>Docs only: the <code>diagnostics-warning.sh</code> scenario.</td></tr>
+    <tr><td><code class="sha">053c546</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">0fa6467</code></td>
+      <td>Review fix (ferrispad-3a): the guard fills the diagnostics, and focuses the search box, under a theme of the opposite brightness before applying this one.</td></tr>
   </table>
   </div>
 </section>
@@ -170,6 +174,7 @@
       <li><code>list entry "@C94 ⚠ …": (255, 218, 0) on (250, 250, 250) is 1.32:1</code>.</li>
     </ul></div>
   <div class="bad"><strong class="tag">Tried and dropped: the list on <code>input_bg</code>.</strong> The first version filled the diagnostics list with the dialogs' input fill. On dark themes that fill is a mid grey, so every status color had to be pushed almost to white to reach 4.5:1, and the colors were lost. The list now uses the editor's background, as the tree panel does. The guard only requires a list's frame and selection, so both versions pass it.</div>
+  <div class="bad"><strong class="tag">Review fix: a theme switch was not tested.</strong> The guard's "theme after" pass re-applied the same theme the entries had just been filled under. So a mutant that skipped re-coloring the entries on a theme change survived (ferrispad-3a). Now the entries are filled, and the search box is focused, under a built-in theme of the opposite brightness, and only then is this one applied. The mutant now fails with 42 failures, for example <code>(198, 40, 40) on (43, 48, 59) is 2.35:1</code>.</div>
   <div class="followup"><strong class="tag">For the user's eye.</strong> Three looks change beyond the bug: the search box's border, the ↻ and X in the full text color, and the black text on the orange warning bar.</div>
   <h3>How to test T0179</h3>
   <ol class="steps">
@@ -226,7 +231,7 @@
 </section>
 
 <footer>
-  Presentation of PR #340 · branch <code>ticket/T0179</code> · commits <code>851d80c</code> → <code>f95d7c0</code> ·
+  Presentation of PR #340 · branch <code>ticket/T0179</code> · commits <code>851d80c</code> → <code>0fa6467</code> ·
   ticket <code>docs/tickets/2-review/T0179-tree-panel-search-text-readable.md</code> · issue #339.
 </footer>
 </div>
