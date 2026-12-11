@@ -26,7 +26,7 @@ use ferris_pad::ui::dialogs::DialogTheme;
 use ferris_pad::ui::dialogs::find::{build_find_dialog, build_replace_dialog};
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::start_page::StartPage;
-use ferris_pad::ui::tab_bar::theme_colors_from_bg;
+use ferris_pad::ui::tab_bar::{close_mark_color, group_fill, theme_colors_from_bg};
 use ferris_pad::ui::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg, menu_foreground};
 use ferris_pad::ui::toast::ToastLevel;
 use fltk::enums::{Color, FrameType};
@@ -44,10 +44,6 @@ const GLYPH: f64 = 3.0;
 /// deletes its entries with its fix; an entry that no longer matches any
 /// failure fails the guard, so it cannot outlive the fix.
 const EXCEPTIONS: &[(&[&str], &str)] = &[
-    // White group names on the group colors, at rest and under the pointer.
-    (&[": tab bar ", " group name"], "T0180"),
-    // The × of an inactive tab under the pointer, on the dark themes.
-    (&[": tab bar × (inactive tab) under the pointer"], "T0180"),
     // The ANSI palette on the terminal's background.
     (&[": terminal ANSI "], "T0181"),
 ];
@@ -215,16 +211,18 @@ fn check_tab_bar(theme: PanelTheme, name: &str, report: &mut Report) {
         c.inactive_text,
         c.inactive_bg,
     );
+    // The × under the pointer, on its hover square, of an active and of
+    // an inactive tab (`close_mark_color`, T0180).
     report.colors(
         GLYPH,
         &n("× under the pointer"),
-        c.active_text,
+        close_mark_color(&c, c.active_text, true, true),
         c.close_hover_bg,
     );
     report.colors(
         GLYPH,
         &n("× (inactive tab) under the pointer"),
-        c.inactive_text,
+        close_mark_color(&c, c.inactive_text, true, true),
         c.close_hover_bg,
     );
     report.colors(GLYPH, &n("\"+\""), c.inactive_text, c.active_bg);
@@ -243,30 +241,16 @@ fn check_tab_bar(theme: PanelTheme, name: &str, report: &mut Report) {
     );
     let tint = diff_tab_tint_from_bg(theme.bg, theme.is_dark);
     report.colors(TEXT, &n("active diff tab title"), c.active_text, tint);
-    // Group pills and collapsed chips: white text (tab_bar.rs, drawn inline).
+    // Group pills and collapsed chips: white text on `group_fill` (T0180).
     for g in GroupColor::ALL {
-        let base = if theme.is_dark {
-            g.to_rgb_dark()
-        } else {
-            g.to_rgb()
-        };
-        let hover = (
-            base.0.saturating_add(30),
-            base.1.saturating_add(30),
-            base.2.saturating_add(30),
-        );
-        report.pair(
-            TEXT,
-            &n(&format!("{g:?} group name")),
-            (255, 255, 255),
-            base,
-        );
-        report.pair(
-            TEXT,
-            &n(&format!("{g:?} group name under the pointer")),
-            (255, 255, 255),
-            hover,
-        );
+        for (state, hovered) in [("", false), (" under the pointer", true)] {
+            report.colors(
+                TEXT,
+                &n(&format!("{g:?} group name{state}")),
+                Color::White,
+                group_fill(g, theme.is_dark, hovered),
+            );
+        }
     }
 }
 

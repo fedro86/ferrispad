@@ -1302,12 +1302,40 @@ fn draw_rounded_rect(x: i32, y: i32, w: i32, h: i32, r: i32, color: Color, under
 }
 
 fn group_color_to_fltk(gc: GroupColor, is_dark: bool) -> Color {
+    group_fill(gc, is_dark, false)
+}
+
+/// The fill of a group's pill, its collapsed chip and its tabs' underline,
+/// under the group name's white text (T0180). The group's color, darkened
+/// just enough (keeping the hue) for white to read at 4.5:1. Under the
+/// pointer it is a deeper tone of that fill, so the white still reads
+/// (it used to be +30 lighter, which white could not read on).
+pub fn group_fill(gc: GroupColor, is_dark: bool, hovered: bool) -> Color {
     let (r, g, b) = if is_dark {
         gc.to_rgb_dark()
     } else {
         gc.to_rgb()
     };
-    fltk_rgb(r, g, b)
+    let fill = crate::ui::color::fill_under_white(ThemeRgb::new(r, g, b), 4.5);
+    if hovered { fill.darken(0.85) } else { fill }.to_fltk()
+}
+
+/// The color of a tab's × (T0180): the tab's own text color while the
+/// pointer is on the tab, the dim inactive text otherwise, and the full
+/// text color on the hover square when the pointer is on the × itself.
+pub fn close_mark_color(
+    colors: &ThemeColors,
+    tab_text: Color,
+    tab_hovered: bool,
+    mark_hovered: bool,
+) -> Color {
+    if mark_hovered {
+        colors.active_text
+    } else if tab_hovered {
+        tab_text
+    } else {
+        colors.inactive_text
+    }
 }
 
 /// Draw a tab's background: 1 px below the bar's top down to its bottom,
@@ -1542,11 +1570,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     _ => (false, false),
                 };
                 // The mark is dim, as in the mock, until the pointer is on its tab
-                let close_color = if is_hovered_tab {
-                    text_color
-                } else {
-                    colors.inactive_text
-                };
+                let close_color =
+                    close_mark_color(&colors, text_color, is_hovered_tab, close_hovered);
                 match close_slot(tab.is_dirty, close_hovered) {
                     CloseSlot::DirtyDot => {
                         draw_dirty_dot(&st.metrics, tx, wy, tab_width, text_color);
@@ -1566,25 +1591,11 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 let lx = wx + *x;
                 let is_hover = st.hover == HitResult::GroupLabel(*group_id);
                 if let Some(ginfo) = st.groups.iter().find(|g| g.id == *group_id) {
-                    let gc = group_color_to_fltk(ginfo.color, st.is_dark);
                     let pill_h = st.metrics.pill_height;
                     let pill_y = wy + wh - st.metrics.pill_bottom_gap - st.metrics.pill_height;
 
-                    // Pill background (slightly brighter on hover)
-                    let bg = if is_hover {
-                        let (r, g, b) = if st.is_dark {
-                            ginfo.color.to_rgb_dark()
-                        } else {
-                            ginfo.color.to_rgb()
-                        };
-                        fltk_rgb(
-                            r.saturating_add(30),
-                            g.saturating_add(30),
-                            b.saturating_add(30),
-                        )
-                    } else {
-                        gc
-                    };
+                    // Pill background (a deeper tone on hover)
+                    let bg = group_fill(ginfo.color, st.is_dark, is_hover);
                     draw_rounded_rect(
                         lx,
                         pill_y,
@@ -1633,21 +1644,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 let chip_y = wy + st.metrics.bar_top_gap;
                 let is_hover = st.hover == HitResult::CollapsedChip(*group_id);
 
-                let gc = group_color_to_fltk(*color, st.is_dark);
-                let bg = if is_hover {
-                    let (r, g, b) = if st.is_dark {
-                        color.to_rgb_dark()
-                    } else {
-                        color.to_rgb()
-                    };
-                    fltk_rgb(
-                        r.saturating_add(30),
-                        g.saturating_add(30),
-                        b.saturating_add(30),
-                    )
-                } else {
-                    gc
-                };
+                let bg = group_fill(*color, st.is_dark, is_hover);
                 draw_rounded_top_rect(
                     cx,
                     chip_y,
