@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=ferrispad.ico");
     println!("cargo:rerun-if-changed=THIRD-PARTY-NOTICES.md");
+    println!("cargo:rerun-if-changed=packaging/windows/FerrisPad.exe.manifest");
 
     embed_notices();
 
@@ -33,6 +34,11 @@ fn main() {
         let version = env!("CARGO_PKG_VERSION");
         res.set("FileVersion", version);
         res.set("ProductVersion", version);
+
+        // The application manifest: per-monitor DPI awareness, the mode FLTK
+        // sets at startup, declared so Windows and the App Certification
+        // Kit see it before the first window (T0193).
+        res.set_manifest(include_str!("packaging/windows/FerrisPad.exe.manifest"));
 
         res.compile().expect("Failed to compile Windows resources");
     }
