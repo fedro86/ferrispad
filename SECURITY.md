@@ -96,12 +96,17 @@ Command execution permissions are enforced at runtime — plugins can only run w
 
 ## Reporting Vulnerabilities
 
-If you discover a security vulnerability:
+If you discover a security vulnerability, **do not open a public issue**.
+Report it privately through GitHub instead:
 
-1. **Do NOT open a public issue**
-2. Email: [security contact to be added]
-3. Include: Description, reproduction steps, potential impact
-4. We aim to respond within 48 hours
+1. Open the repository's **Security** tab and choose **Report a vulnerability**,
+   or go straight to <https://github.com/fedro86/ferrispad/security/advisories/new>.
+2. Include: description, reproduction steps, potential impact.
+
+Only you and the maintainer can see the report. We do our best to answer
+quickly. The fix is made in private and disclosed with the release that ships
+it, in the release notes' Security section and in the [Changelog](#changelog)
+table below. Tell us in the report if you would like to be credited.
 
 ## Safe Usage Guidelines
 
