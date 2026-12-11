@@ -998,8 +998,9 @@ mod tests {
 
     /// T0177: a directory whose name is not valid text has no name to
     /// delete by ("unknown" would delete another plugin). It is listed, but
-    /// never offered for uninstall.
-    #[cfg(unix)]
+    /// never offered for uninstall. Not on macOS: its file systems refuse a
+    /// name that is not valid UTF-8, so such a directory cannot exist there.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_non_utf8_plugin_directory_is_listed_but_not_deletable() {
         use std::os::unix::ffi::OsStrExt;
