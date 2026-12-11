@@ -131,6 +131,64 @@ pub struct PluginManager {
 
     /// Whether the plugin system is globally enabled
     enabled: bool,
+
+    /// Plugin directories found but not loaded, with why (T0177).
+    refused: Vec<RefusedPlugin>,
+}
+
+/// Why `load_single_plugin` failed: a refused name, or anything else. The
+/// text is for the log only (it can hold the plugin's name or its Lua
+/// messages).
+#[derive(Debug)]
+enum LoadFailure {
+    BadName(String),
+    Other(String),
+}
+
+impl std::fmt::Display for LoadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadFailure::BadName(m) | LoadFailure::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Why FerrisPad did not load a plugin, in FerrisPad's own words (T0177).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// The name breaks the T0167/T0171 rules (charset, menu syntax, reserved,
+    /// length).
+    NameNotAllowed,
+    /// Another loaded plugin has the same name.
+    NameTaken,
+    /// The directory's name is not valid text.
+    FolderNameNotText,
+    /// A Lua or manifest error.
+    NotLoaded,
+}
+
+impl RefusalReason {
+    /// The reason as the Plugin Manager shows it.
+    pub fn text(self) -> &'static str {
+        match self {
+            RefusalReason::NameNotAllowed => "Its name is not allowed",
+            RefusalReason::NameTaken => "Another plugin already uses its name",
+            RefusalReason::FolderNameNotText => "Its folder name is not valid text",
+            RefusalReason::NotLoaded => "It could not be loaded (details in the log)",
+        }
+    }
+}
+
+/// A plugin directory FerrisPad found but did not load (T0177).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedPlugin {
+    /// The directory's name under the plugins directory; `None` when it is
+    /// not valid text (it could not be named, so it is never deleted).
+    pub dir: Option<String>,
+    /// The directory's name as shown (lossy when it is not valid text).
+    pub title: String,
+    /// Why it was not loaded.
+    pub reason: RefusalReason,
 }
 
 impl PluginManager {
@@ -153,6 +211,7 @@ impl PluginManager {
             runtime,
             plugins: Vec::new(),
             enabled,
+            refused: Vec::new(),
         }
     }
 
@@ -163,6 +222,7 @@ impl PluginManager {
             runtime: None,
             plugins: Vec::new(),
             enabled: false,
+            refused: Vec::new(),
         }
     }
 
@@ -170,6 +230,11 @@ impl PluginManager {
     #[allow(dead_code)] // Reserved for future UI
     pub fn is_enabled(&self) -> bool {
         self.enabled && self.runtime.is_some()
+    }
+
+    /// The plugin directories found but not loaded, with why.
+    pub fn refused_plugins(&self) -> &[RefusedPlugin] {
+        &self.refused
     }
 
     /// Load all plugins from a directory
@@ -180,9 +245,13 @@ impl PluginManager {
         };
 
         let plugin_dirs = discover_plugins(dir);
+        self.refused.clear();
 
         for plugin_path in plugin_dirs {
-            match self.load_single_plugin(runtime, &plugin_path) {
+            // The Plugin Manager lists a refused plugin by its directory, with
+            // FerrisPad's own words: the error text can hold the plugin's
+            // name or its Lua messages, so it stays in the log (T0177).
+            let refusal = match self.load_single_plugin(runtime, &plugin_path) {
                 Ok(plugin) if self.plugins.iter().any(|p| p.name == plugin.name) => {
                     // Plugins are found by name at run time (approvals for hook
                     // results, toggles), so two must never share one.
@@ -191,14 +260,38 @@ impl PluginManager {
                         plugin_path.display(),
                         plugin.name
                     );
+                    Some(RefusalReason::NameTaken)
                 }
                 Ok(plugin) => {
                     eprintln!("[plugins] Loaded: {} v{}", plugin.name, plugin.version);
                     self.plugins.push(plugin);
+                    None
                 }
                 Err(e) => {
                     eprintln!("[plugins] Failed to load {}: {}", plugin_path.display(), e);
+                    Some(match e {
+                        LoadFailure::BadName(_) => RefusalReason::NameNotAllowed,
+                        LoadFailure::Other(_) => RefusalReason::NotLoaded,
+                    })
                 }
+            };
+            if let Some(reason) = refusal {
+                // A directory whose name is not valid text has no name to
+                // delete it by: listed, never uninstalled from the UI.
+                let file_name = plugin_path.file_name();
+                let dir = file_name.and_then(|n| n.to_str()).map(String::from);
+                let reason = if dir.is_some() {
+                    reason
+                } else {
+                    RefusalReason::FolderNameNotText
+                };
+                self.refused.push(RefusedPlugin {
+                    dir,
+                    title: file_name
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    reason,
+                });
             }
         }
     }
@@ -208,7 +301,7 @@ impl PluginManager {
         &self,
         runtime: &LuaRuntime,
         plugin_path: &std::path::Path,
-    ) -> Result<LoadedPlugin, String> {
+    ) -> Result<LoadedPlugin, LoadFailure> {
         let init_lua = plugin_path.join("init.lua");
 
         // Advisory source lint before executing any Lua code. This is NOT the
@@ -230,7 +323,7 @@ impl PluginManager {
         // Load the Lua script
         let table = runtime
             .load_script(&init_lua)
-            .map_err(|e| format!("Lua error: {}", e))?;
+            .map_err(|e| LoadFailure::Other(format!("Lua error: {}", e)))?;
 
         // Try to get metadata from plugin.toml first, then fall back to Lua table
         let toml_meta = load_plugin_toml(plugin_path);
@@ -251,20 +344,22 @@ impl PluginManager {
         if let Some(problem) = security::plugin_name_problem(&name)
             .or_else(|| security::plugin_text_problem(&plugin_display_name(&name)))
         {
-            return Err(format!("the plugin name {name:?} {problem}"));
+            return Err(LoadFailure::BadName(format!(
+                "the plugin name {name:?} {problem}"
+            )));
         }
         if security::is_reserved_plugin_name(&name) {
-            return Err(format!(
+            return Err(LoadFailure::BadName(format!(
                 "the plugin name {name:?} is reserved for FerrisPad's own menu"
-            ));
+            )));
         }
         // The approval prompt shows the name whole: bound its height.
         if name.chars().count() > security::MAX_PLUGIN_NAME_CHARS {
-            return Err(format!(
+            return Err(LoadFailure::BadName(format!(
                 "the plugin name has {} characters (at most {})",
                 name.chars().count(),
                 security::MAX_PLUGIN_NAME_CHARS
-            ));
+            )));
         }
 
         // Get version
@@ -869,6 +964,74 @@ mod tests {
         assert_eq!(
             names,
             vec!["Rust Lint", "yaml-json-viewer", "Python_Lint.2"]
+        );
+    }
+
+    /// T0177: a plugin directory FerrisPad did not load is listed with why, so
+    /// the Plugin Manager can show it and offer to uninstall it.
+    #[test]
+    fn refused_plugins_are_listed_with_a_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "good", "Good");
+        write_plugin(dir.path(), "accented", "Pyth\u{00f6}n Lint");
+        let broken = dir.path().join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("init.lua"), "this is not lua").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let refused: Vec<_> = pm
+            .refused_plugins()
+            .iter()
+            .map(|r| r.dir.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(refused, vec!["accented", "broken"]);
+        assert_eq!(
+            pm.refused_plugins()
+                .iter()
+                .map(|r| r.reason)
+                .collect::<Vec<_>>(),
+            vec![RefusalReason::NameNotAllowed, RefusalReason::NotLoaded]
+        );
+        pm.reload_all(dir.path());
+        assert_eq!(pm.refused_plugins().len(), 2, "a reload listed them twice");
+    }
+
+    /// T0177: a directory whose name is not valid text has no name to
+    /// delete by ("unknown" would delete another plugin). It is listed, but
+    /// never offered for uninstall. Not on macOS: its file systems refuse a
+    /// name that is not valid UTF-8, so such a directory cannot exist there.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_non_utf8_plugin_directory_is_listed_but_not_deletable() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xffname"));
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("init.lua"), "this is not lua").unwrap();
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        let refused = pm.refused_plugins();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(
+            refused[0].dir, None,
+            "a non-UTF-8 directory got a deletable name"
+        );
+        assert_eq!(refused[0].reason, RefusalReason::FolderNameNotText);
+    }
+
+    /// T0177: a reserved name is a refused name too.
+    #[test]
+    fn a_reserved_name_is_refused_as_not_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        write_plugin(dir.path(), "general", "General");
+        let mut pm = PluginManager::new(true);
+        pm.load_plugins(dir.path());
+        assert_eq!(
+            pm.refused_plugins()
+                .iter()
+                .map(|r| r.reason)
+                .collect::<Vec<_>>(),
+            vec![RefusalReason::NameNotAllowed]
         );
     }
 }

@@ -862,7 +862,8 @@ pub fn install_plugin(plugin_info: &AvailablePluginInfo) -> Result<VerificationS
 /// review fetched and showed ([`fetch_community_plugin_toml`],
 /// [`fetch_community_init_lua`]): they are written as they are, after the
 /// checksums if provided, so the installed code is the reviewed code. Also
-/// writes the optional README and a `.source` provenance file.
+/// writes the optional README and a `.source` provenance file. Returns the
+/// name of the directory it wrote under the plugins directory.
 pub fn install_community_plugin(
     name: &str,
     repo_url: &str,
@@ -871,7 +872,7 @@ pub fn install_community_plugin(
     init_lua_content: &str,
     tier: PluginTier,
     checksums: Option<&PluginChecksums>,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     let (owner, repo) = parse_github_url(repo_url)?;
 
     // Static Lua analysis is advisory only (see `scan_lua_source`): the sandbox
@@ -918,7 +919,9 @@ pub fn install_community_plugin(
         safe_name, version, repo_url
     );
 
-    Ok(())
+    // The directory actually written (`sanitize_install_dir` may trim the
+    // name), so the caller records that one.
+    Ok(safe_name)
 }
 
 /// Verify the checksums if provided, then write `init.lua` and `plugin.toml`

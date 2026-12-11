@@ -62,7 +62,7 @@ pub enum PluginManagerResult {
     Changed {
         toggled: Vec<(String, bool)>,
         installed: Vec<String>,
-        uninstalled: Vec<String>,
+        uninstalled: Vec<UninstalledPlugin>,
     },
     /// Dialog closed with no changes
     Cancelled,
@@ -169,8 +169,22 @@ fn icon_color_for_letter(letter: char, is_dark: bool) -> Color {
     fltk_rgb(r, g, b)
 }
 
+/// A plugin the user uninstalled in the dialog: its directory (what is
+/// deleted) and its name (for the menu's clean-up).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UninstalledPlugin {
+    pub dir: String,
+    pub name: String,
+}
+
 /// An installed plugin as the Installed tab lists it.
 pub struct InstalledPluginEntry {
+    /// The plugin's directory under the plugins directory.
+    pub dir: String,
+    /// Why FerrisPad did not load it, or `None` for a loaded plugin (T0177).
+    /// A refused plugin is listed by its directory, with this reason and
+    /// an Uninstall button only.
+    pub refused: Option<String>,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -236,7 +250,7 @@ pub fn build_plugin_manager_dialog(
     let installed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Track uninstalled plugins
-    let uninstalled: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let uninstalled: Rc<RefCell<Vec<UninstalledPlugin>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Cross-tab sync: map of plugin name -> Available tab button (to update on uninstall)
     let available_buttons: Rc<RefCell<HashMap<String, Button>>> =
@@ -327,6 +341,8 @@ pub fn build_plugin_manager_dialog(
         for plugin in installed_plugins {
             let row = create_plugin_row(
                 RowKind::Installed(InstalledPlugin {
+                    dir: &plugin.dir,
+                    refused: plugin.refused.as_deref(),
                     name: &plugin.name,
                     version: &plugin.version,
                     description: &plugin.description,
@@ -634,13 +650,17 @@ pub fn show_plugin_manager_dialog(
 
     // Installed plugins, with the trust tier recorded at install time
     let plugin_list = plugins.list_plugins();
-    let installed_plugins: Vec<InstalledPluginEntry> = plugin_list
+    let mut installed_plugins: Vec<InstalledPluginEntry> = plugin_list
         .iter()
         .map(|plugin| {
-            let tier = installed_dir_name(plugin)
-                .map(|dir| determine_plugin_tier(&dir))
+            let dir = installed_dir_name(plugin);
+            let tier = dir
+                .as_deref()
+                .map(determine_plugin_tier)
                 .unwrap_or(PluginTier::Manual);
             InstalledPluginEntry {
+                dir: dir.unwrap_or_default(),
+                refused: None,
                 name: plugin.name.clone(),
                 version: plugin.version.clone(),
                 description: plugin.description.clone(),
@@ -649,6 +669,22 @@ pub fn show_plugin_manager_dialog(
             }
         })
         .collect();
+    // Plugins FerrisPad found but did not load: listed by directory, with
+    // the reason and Uninstall only (T0177).
+    installed_plugins.extend(
+        plugins
+            .refused_plugins()
+            .iter()
+            .map(|r| InstalledPluginEntry {
+                dir: r.dir.clone().unwrap_or_default(),
+                refused: Some(r.reason.text().to_string()),
+                name: refused_title(&r.title),
+                version: String::new(),
+                description: String::new(),
+                enabled: false,
+                tier: PluginTier::Manual,
+            }),
+    );
 
     // Fetch available plugins
     let official: Result<Vec<OfficialPluginEntry>, String> = match registry {
@@ -909,15 +945,17 @@ pub fn show_plugin_manager_dialog(
                 PluginTier::Manual,
                 None,
             ) {
-                Ok(()) => {
+                Ok(written_dir) => {
                     btn.set_label("Done!");
-                    row_ctx_url.record_install(&name);
+                    row_ctx_url.record_install(&written_dir);
 
                     let desc = metadata
                         .as_ref()
                         .map(|m| m.description.clone())
                         .unwrap_or_default();
                     row_ctx_url.add_installed_row(InstalledPlugin {
+                        dir: &dir_name,
+                        refused: None,
                         name: &name,
                         version: &version,
                         description: &desc,
@@ -1012,7 +1050,7 @@ struct PluginRowContext {
     /// Plugins installed this session.
     installed: Rc<RefCell<Vec<String>>>,
     /// Plugins uninstalled this session.
-    uninstalled: Rc<RefCell<Vec<String>>>,
+    uninstalled: Rc<RefCell<Vec<UninstalledPlugin>>>,
     /// Official tab install buttons by registry name (reset on uninstall).
     available_buttons: Rc<RefCell<HashMap<String, Button>>>,
     /// Community tab install buttons by registry name (reset on uninstall).
@@ -1027,12 +1065,13 @@ struct PluginRowContext {
 
 impl PluginRowContext {
     /// Session book-keeping after a successful install from any tab.
-    fn record_install(&self, name: &str) {
-        let norm = normalize_plugin_name(name);
+    /// `dir` is the directory the install wrote: only an uninstall of that
+    /// same directory (without case) is cancelled by it (T0177).
+    fn record_install(&self, dir: &str) {
         self.uninstalled
             .borrow_mut()
-            .retain(|n| normalize_plugin_name(n) != norm);
-        self.installed.borrow_mut().push(name.to_string());
+            .retain(|u| !u.dir.eq_ignore_ascii_case(dir));
+        self.installed.borrow_mut().push(dir.to_string());
         if let Some(ref mut label) = *self.empty_installed_label.borrow_mut() {
             label.hide();
         }
@@ -1059,6 +1098,11 @@ fn normalize_plugin_name(name: &str) -> String {
 
 /// An installed plugin as shown on the Installed tab.
 struct InstalledPlugin<'a> {
+    /// Its directory under the plugins directory (what Uninstall deletes).
+    dir: &'a str,
+    /// Why it was not loaded (T0177): shown instead of its status, and only
+    /// Uninstall is offered.
+    refused: Option<&'a str>,
     name: &'a str,
     version: &'a str,
     description: &'a str,
@@ -1104,7 +1148,7 @@ fn row_labels(
     fit_desc: impl Fn(&str) -> String,
 ) -> RowLabels {
     use super::{escape_symbols, one_line, plugin_text_label};
-    let title = one_line(&format!("{}  v{}", header.name, header.version));
+    let title = one_line(&row_title(header.name, header.version));
     let description = truncate_text(&one_line(header.description), DESC_MAX_CHARS);
     RowLabels {
         title: escape_symbols(&fit_title(&title)),
@@ -1133,16 +1177,27 @@ impl<'a> RowKind<'a> {
 
     fn header(&self) -> RowHeader<'a> {
         match self {
-            RowKind::Installed(p) => {
-                let badge = TrustBadge::for_tier(&p.tier);
-                RowHeader {
+            RowKind::Installed(p) => match p.refused {
+                // The title is the entry's name: for a refused plugin, its
+                // directory with hidden characters revealed (refused_title).
+                Some(reason) => RowHeader {
                     name: p.name,
-                    version: p.version,
-                    description: p.description,
-                    meta_text: installed_meta_text(p.enabled, badge),
-                    badge,
+                    version: "",
+                    description: "FerrisPad did not load this plugin.",
+                    meta_text: refused_meta_text(reason),
+                    badge: TrustBadge::Unverified,
+                },
+                None => {
+                    let badge = TrustBadge::for_tier(&p.tier);
+                    RowHeader {
+                        name: p.name,
+                        version: p.version,
+                        description: p.description,
+                        meta_text: installed_meta_text(p.enabled, badge),
+                        badge,
+                    }
                 }
-            }
+            },
             RowKind::Official { info, .. } => {
                 let badge = if info.is_verified() {
                     TrustBadge::Verified
@@ -1211,6 +1266,31 @@ impl TrustBadge {
 /// self-chosen name (T0171). `None` (shown as Manual) when not UTF-8.
 fn installed_dir_name(plugin: &crate::app::plugins::LoadedPlugin) -> Option<String> {
     plugin.path.file_name()?.to_str().map(String::from)
+}
+
+/// The name shown for a refused plugin's directory: it never passed the
+/// name rules, so every control or invisible character shows as
+/// `<U+XXXX>` (one line, nothing hidden or reordered), through T0170's shared
+/// [`super::reveal_invisible`]. '@' is escaped once, by
+/// [`row_labels`].
+fn refused_title(dir: &str) -> String {
+    super::reveal_invisible(dir)
+}
+
+/// A row's title: the name and "v<version>", or the name alone when there is
+/// no version (a refused plugin's row). Plain text: [`row_labels`] fits it
+/// and escapes it once for every row.
+fn row_title(name: &str, version: &str) -> String {
+    if version.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}  v{version}")
+    }
+}
+
+/// The meta line of a refused plugin's row: FerrisPad's own reason.
+fn refused_meta_text(reason: &str) -> String {
+    format!("\u{26A0} Not loaded \u{00B7} {}", reason)
 }
 
 fn installed_meta_text(enabled: bool, badge: TrustBadge) -> String {
@@ -1386,7 +1466,20 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
     let btn_x = row_btn_x(row_width);
     match kind {
         RowKind::Installed(plugin) => {
-            add_installed_actions(&row, meta, plugin.name, plugin.enabled, header.badge, ctx);
+            // No directory name to delete by (not valid text): no Uninstall.
+            let uninstall = (!plugin.dir.is_empty()).then(|| UninstalledPlugin {
+                dir: plugin.dir.to_string(),
+                name: plugin.name.to_string(),
+            });
+            add_installed_actions(
+                &row,
+                meta,
+                plugin.name,
+                uninstall,
+                plugin.refused.is_none().then_some(plugin.enabled),
+                header.badge,
+                ctx,
+            );
         }
         RowKind::Official {
             info,
@@ -1412,17 +1505,51 @@ fn create_plugin_row(kind: RowKind<'_>, ctx: &PluginRowContext) -> Group {
 }
 
 /// Installed tab: stacked Disable/Enable and Uninstall buttons.
+/// The Installed tab's row buttons: Disable/Enable on top and Uninstall
+/// below for a loaded plugin (`toggle` is its enabled state), Uninstall
+/// alone for a refused one (`toggle` is `None`, T0177). No Uninstall when the
+/// plugin has no directory name to delete by (`uninstall` is `None`).
 fn add_installed_actions(
     row: &Group,
     meta: Frame,
     name: &str,
-    enabled: bool,
+    uninstall: Option<UninstalledPlugin>,
+    toggle: Option<bool>,
     badge: TrustBadge,
     ctx: &PluginRowContext,
 ) {
     let btn_x = row_btn_x(ctx.row_width);
 
-    // Disable/Enable button (top)
+    if let Some(enabled) = toggle {
+        add_toggle_button(meta, name, enabled, badge, btn_x, ctx);
+    }
+    if let Some(uninstall) = uninstall {
+        // Uninstall button (bottom; alone, on top, for a refused plugin)
+        let uninstall_y = if toggle.is_some() {
+            12 + ROW_BTN_HEIGHT + 6
+        } else {
+            12
+        };
+        let mut uninstall_btn = ctx
+            .theme
+            .button()
+            .with_pos(btn_x, uninstall_y)
+            .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
+            .with_label("Uninstall");
+        uninstall_btn.set_label_size(11);
+        add_uninstall_callback(&mut uninstall_btn, row, uninstall, ctx);
+    }
+}
+
+/// The Disable/Enable button of a loaded plugin's row.
+fn add_toggle_button(
+    meta: Frame,
+    name: &str,
+    enabled: bool,
+    badge: TrustBadge,
+    btn_x: i32,
+    ctx: &PluginRowContext,
+) {
     let mut toggle_btn = ctx
         .theme
         .button()
@@ -1430,15 +1557,6 @@ fn add_installed_actions(
         .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
         .with_label(if enabled { "Disable" } else { "Enable" });
     toggle_btn.set_label_size(11);
-
-    // Uninstall button (bottom)
-    let mut uninstall_btn = ctx
-        .theme
-        .button()
-        .with_pos(btn_x, 12 + ROW_BTN_HEIGHT + 6)
-        .with_size(ROW_BTN_WIDTH, ROW_BTN_HEIGHT)
-        .with_label("Uninstall");
-    uninstall_btn.set_label_size(11);
 
     // Toggle callback - switches between Disable/Enable
     let plugin_name = name.to_string();
@@ -1458,10 +1576,19 @@ fn add_installed_actions(
         btn.redraw();
         meta_clone.redraw();
     });
+}
 
+/// Uninstall: after a confirmation, record the plugin (by its directory) and
+/// hide its row.
+fn add_uninstall_callback(
+    uninstall_btn: &mut Button,
+    row: &Group,
+    uninstall: UninstalledPlugin,
+    ctx: &PluginRowContext,
+) {
     // Uninstall callback - clone row to hide it after confirmation
     let mut row_to_hide = row.clone();
-    let plugin_name_uninstall = name.to_string();
+    let plugin_name_uninstall = uninstall.name.clone();
     let ctx = ctx.clone();
     uninstall_btn.set_callback(move |_btn| {
         // Confirmation dialog
@@ -1478,14 +1605,12 @@ fn add_installed_actions(
         );
 
         if choice == Some(1) {
-            ctx.uninstalled
-                .borrow_mut()
-                .push(plugin_name_uninstall.clone());
+            ctx.uninstalled.borrow_mut().push(uninstall.clone());
             // Remove from installed list (install-then-uninstall in same session)
             let registry_name = normalize_plugin_name(&plugin_name_uninstall);
             ctx.installed
                 .borrow_mut()
-                .retain(|n| normalize_plugin_name(n) != registry_name);
+                .retain(|d| !d.eq_ignore_ascii_case(&uninstall.dir));
             // Hide the entire row immediately
             row_to_hide.hide();
             // Adjust pack width after hiding
@@ -1598,7 +1723,7 @@ fn add_official_install_button(
                 match status {
                     VerificationStatus::Verified | VerificationStatus::Unverified => {
                         btn.set_label("Done!");
-                        ctx.record_install(&info.name);
+                        ctx.record_install(info.path.trim_end_matches('/'));
 
                         // Cross-tab sync: hide old row if this is an update
                         // Try multiple key formats: registry name uses "python-lint",
@@ -1622,6 +1747,8 @@ fn add_official_install_button(
 
                         // Cross-tab sync: add row to Installed tab
                         ctx.add_installed_row(InstalledPlugin {
+                            dir: info.path.trim_end_matches('/'),
+                            refused: None,
                             name: &info.name,
                             version: &info.version,
                             description: &info.description,
@@ -1739,9 +1866,9 @@ fn add_community_install_button(
             PluginTier::Community,
             Some(&info.checksums),
         ) {
-            Ok(()) => {
+            Ok(written_dir) => {
                 btn.set_label("Done!");
-                ctx.record_install(&info.name);
+                ctx.record_install(&written_dir);
 
                 // Add row to Installed tab
                 let desc = metadata
@@ -1749,6 +1876,8 @@ fn add_community_install_button(
                     .map(|m| m.description.clone())
                     .unwrap_or_default();
                 ctx.add_installed_row(InstalledPlugin {
+                    dir: &info.name,
+                    refused: None,
                     name: &info.name,
                     version: &info.version,
                     description: &desc,
@@ -1988,9 +2117,86 @@ mod tests {
         assert_eq!(install_button_state(true, true), InstallButtonState::Update);
     }
 
+    /// T0177: a refused plugin is shown by its directory with FerrisPad's own
+    /// reason, never by its manifest name.
+    #[test]
+    fn refused_row_shows_the_directory_and_the_reason() {
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "pythoen-lint",
+            refused: Some("Its name is not allowed"),
+            // As the entry builds it: the revealed directory name.
+            name: "pythoen-lint",
+            version: "1.0.0",
+            description: "anything the manifest says",
+            enabled: false,
+            tier: PluginTier::Official,
+        });
+        let header = kind.header();
+        assert_eq!(header.name, "pythoen-lint");
+        assert_eq!(header.version, "");
+        assert_eq!(
+            header.meta_text,
+            "\u{26A0} Not loaded \u{00B7} Its name is not allowed"
+        );
+        assert_eq!(header.badge, TrustBadge::Unverified);
+        assert_eq!(row_title(header.name, header.version), "pythoen-lint");
+        assert_eq!(row_title("Python Lint", "1.2.0"), "Python Lint  v1.2.0");
+    }
+
+    /// T0177: the refused row's title on screen is the revealed
+    /// title the entry carries, not the raw directory name; a folder name
+    /// that is not text still gets a title.
+    #[test]
+    fn refused_row_title_is_the_revealed_name() {
+        let shown = refused_title("x\ny");
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "x\ny",
+            refused: Some("It could not be loaded (details in the log)"),
+            name: &shown,
+            version: "",
+            description: "",
+            enabled: false,
+            tier: PluginTier::Manual,
+        });
+        assert_eq!(kind.header().name, "x<U+000A>y");
+        let kind = RowKind::Installed(InstalledPlugin {
+            dir: "",
+            refused: Some("Its folder name is not valid text"),
+            name: "bad\u{FFFD}name",
+            version: "",
+            description: "",
+            enabled: false,
+            tier: PluginTier::Manual,
+        });
+        assert_eq!(kind.header().name, "bad\u{FFFD}name");
+    }
+
+    /// T0177: a refused directory's name is unchecked text in a label.
+    /// It shows on one line, every character visible, and '@' as itself.
+    #[test]
+    fn refused_title_is_one_visible_line() {
+        assert_eq!(refused_title("x\ny"), "x<U+000A>y");
+        assert_eq!(refused_title("\u{202E}gpj.exe"), "<U+202E>gpj.exe");
+        assert_eq!(row_title("a@b", ""), "a@b");
+        assert_eq!(row_title("a@b", "1.0"), "a@b  v1.0");
+        // T0177 + T0176: the row's title is
+        // escaped once, by `row_labels`, never twice.
+        let header = RowHeader {
+            name: "a@b",
+            version: "1.0",
+            description: "",
+            meta_text: String::new(),
+            badge: TrustBadge::Unverified,
+        };
+        let same = |t: &str| t.to_string();
+        assert_eq!(row_labels(&header, same, same).title, "a@@b  v1.0");
+    }
+
     #[test]
     fn installed_header_keeps_name_version_description_apart() {
         let kind = RowKind::Installed(InstalledPlugin {
+            dir: "python-lint",
+            refused: None,
             name: "Python Lint",
             version: "1.2.0",
             description: "Lints Python",

@@ -8,6 +8,20 @@ use std::fs;
 use tempfile::TempDir;
 
 use ferris_pad::app::controllers::plugin::apply_plugin_uninstalls;
+use ferris_pad::ui::dialogs::plugin_manager::UninstalledPlugin;
+
+/// An uninstalled plugin: its directory (what is deleted) and its name (T0177).
+fn u(dir: &str, name: &str) -> UninstalledPlugin {
+    UninstalledPlugin {
+        dir: dir.to_string(),
+        name: name.to_string(),
+    }
+}
+
+/// The directories of `deleted`.
+fn dirs(deleted: &[UninstalledPlugin]) -> Vec<&str> {
+    deleted.iter().map(|p| p.dir.as_str()).collect()
+}
 
 /// Helper: create a fake plugin directory with an init.lua file.
 fn create_fake_plugin(plugins_dir: &std::path::Path, name: &str) {
@@ -26,12 +40,12 @@ fn uninstall_only_deletes_directory() {
 
     let (deleted, errors) = apply_plugin_uninstalls(
         plugins_dir,
-        &[],                          // nothing installed
-        &["python-lint".to_string()], // uninstall this
+        &[],                                // nothing installed
+        &[u("python-lint", "Python Lint")], // uninstall this
     );
 
     assert!(errors.is_empty());
-    assert_eq!(deleted, vec!["python-lint"]);
+    assert_eq!(dirs(&deleted), vec!["python-lint"]);
     assert!(!plugins_dir.join("python-lint").exists());
 }
 
@@ -63,8 +77,8 @@ fn reinstall_same_name_skips_deletion() {
     // User uninstalled then reinstalled — same name format in both lists
     let (deleted, errors) = apply_plugin_uninstalls(
         plugins_dir,
-        &["python-lint".to_string()], // reinstalled
-        &["python-lint".to_string()], // was uninstalled
+        &["python-lint".to_string()],       // reinstalled
+        &[u("python-lint", "python-lint")], // was uninstalled
     );
 
     assert!(errors.is_empty());
@@ -88,7 +102,7 @@ fn reinstall_display_vs_registry_name_skips_deletion() {
     let (deleted, errors) = apply_plugin_uninstalls(
         plugins_dir,
         &["python-lint".to_string()], // reinstalled (registry name)
-        &["Python Lint".to_string()], // was uninstalled (display name)
+        &[u("python-lint", "Python Lint")], // was uninstalled (display name)
     );
 
     assert!(errors.is_empty());
@@ -100,23 +114,25 @@ fn reinstall_display_vs_registry_name_skips_deletion() {
 }
 
 #[test]
-fn reinstall_registry_vs_display_name_skips_deletion() {
+fn reinstall_same_dir_other_case_skips_deletion() {
     let tmp = TempDir::new().unwrap();
     let plugins_dir = tmp.path();
 
     create_fake_plugin(plugins_dir, "python-lint");
 
-    // Reverse scenario: uninstall via registry name, reinstall via display name
+    // `installed` lists the directories installed into (T0177). On a
+    // case-insensitive file system "Python-Lint" is the same directory, so
+    // the uninstall must not delete the fresh install.
     let (deleted, errors) = apply_plugin_uninstalls(
         plugins_dir,
-        &["Python Lint".to_string()], // reinstalled (display name)
-        &["python-lint".to_string()], // was uninstalled (registry name)
+        &["Python-Lint".to_string()], // reinstalled into the same dir
+        &[u("python-lint", "python-lint")], // was uninstalled
     );
 
     assert!(errors.is_empty());
     assert!(
         deleted.is_empty(),
-        "Should normalize names and skip deletion"
+        "Should compare directories without case and skip deletion"
     );
     assert!(plugins_dir.join("python-lint").exists());
 }
@@ -133,12 +149,12 @@ fn mixed_operations() {
     // Uninstall A, reinstall B (with name mismatch), leave C alone
     let (deleted, errors) = apply_plugin_uninstalls(
         plugins_dir,
-        &["plugin-b".to_string()],                         // reinstalled B
-        &["plugin-a".to_string(), "Plugin B".to_string()], // uninstall A + B (display name)
+        &["plugin-b".to_string()], // reinstalled B
+        &[u("plugin-a", "plugin-a"), u("plugin-b", "Plugin B")], // uninstall A + B
     );
 
     assert!(errors.is_empty());
-    assert_eq!(deleted, vec!["plugin-a"]);
+    assert_eq!(dirs(&deleted), vec!["plugin-a"]);
     assert!(
         !plugins_dir.join("plugin-a").exists(),
         "A should be deleted"
@@ -160,7 +176,7 @@ fn uninstall_nonexistent_directory_is_silent() {
 
     // No plugin directory exists — should not error
     let (deleted, errors) =
-        apply_plugin_uninstalls(plugins_dir, &[], &["nonexistent-plugin".to_string()]);
+        apply_plugin_uninstalls(plugins_dir, &[], &[u("nonexistent-plugin", "Nonexistent")]);
 
     assert!(errors.is_empty());
     assert!(deleted.is_empty());
