@@ -1,7 +1,7 @@
 ---
 id: T0180
 title: Make the tab bar's group names and hover × readable on every theme
-status: review
+status: done
 created: 2026-12-11
 severity: moderate
 area: ui
@@ -158,6 +158,10 @@ colors, light and dark, for the user's OK (a visible change).
 - **Scenario** `docs/pr/scenarios/tab-group-colors.sh`: a saved session with
   all seven colors, four groups expanded and three collapsed. Then the
   pointer on a pill, on a chip and on an inactive tab's ×.
+
+## User verification
+
+2026-12-11: the user rejected the first version (darker group fills: yellow to olive, orange to brown) and chose "original colors, hover only". They verified the redone PR #368 ("ok 368") from the tab-bar strips: at rest the bar is identical to before, a group darkens slightly under the pointer, and the hovered close mark reads on dark themes.
 
 ## Notes
 
