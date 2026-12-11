@@ -687,6 +687,7 @@ mod tests {
 
     /// editor:setup_mcp_config() finds the port in the two-line port file,
     /// and the token never reaches the files it writes.
+    #[cfg(unix)]
     #[test]
     fn plugin_mcp_setup_config_reads_the_two_line_port_file() {
         let (_d, root, outside) = root_and_outside();
