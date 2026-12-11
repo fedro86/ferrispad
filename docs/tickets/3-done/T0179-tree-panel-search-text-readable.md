@@ -1,7 +1,7 @@
 ---
 id: T0179
 title: The side panels (tree, diagnostics) follow the theme like the dialogs, with the same guard test
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-11
 severity: minor
 area: ui
@@ -273,6 +273,10 @@ that opens, not only the dialogs, the tree and the diagnostics.
   already reads is unchanged, and that the warning's is no deeper than
   needed and keeps its hue. `compare.sh docs/pr/scenarios/diagnostics-warning.sh`,
   light and dark: white text on the deeper orange.
+
+## User verification
+
+2026-12-11: the user verified PR #340 ("ok 340") after reading the page and the montages: the tree search text, the diagnostics list, the warning bar (white text on a deeper orange, the user's choice), the start page's Wiki buttons and the lighter dim text on dark themes.
 
 ## Notes
 
