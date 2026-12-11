@@ -20,6 +20,8 @@ mod support;
 use ferris_pad::app::GroupColor;
 use ferris_pad::app::Message;
 use ferris_pad::app::domain::settings::{SyntaxTheme, TreePanelPosition};
+use ferris_pad::app::services::terminal::grid::DEFAULT_FG;
+use ferris_pad::app::services::terminal::vte_handler::ansi_to_color;
 use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::ui::color::{ThemeRgb, wcag_contrast};
 use ferris_pad::ui::dialogs::DialogTheme;
@@ -27,6 +29,7 @@ use ferris_pad::ui::dialogs::find::{build_find_dialog, build_replace_dialog};
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::start_page::StartPage;
 use ferris_pad::ui::tab_bar::{close_mark_color, group_fill, theme_colors_from_bg};
+use ferris_pad::ui::terminal_panel::{effective_fg, terminal_background};
 use ferris_pad::ui::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg, menu_foreground};
 use ferris_pad::ui::toast::ToastLevel;
 use fltk::enums::{Color, FrameType};
@@ -51,8 +54,6 @@ const EXCEPTIONS: &[(&[&str], &str)] = &[
         &[": tab bar ", " group name"],
         "tab group pill text: original colors kept by the user's decision (T0180)",
     ),
-    // The ANSI palette on the terminal's background.
-    (&[": terminal ANSI "], "T0181"),
 ];
 
 struct Report {
@@ -285,58 +286,26 @@ fn check_split_lines(theme: PanelTheme, name: &str, report: &mut Report) {
     }
 }
 
-/// What the terminal draws: the default text, and the 16 ANSI colors, on
-/// the terminal's background (`TerminalTheme`, mirrored here).
+/// What the terminal draws: the default text (no color set) and the whole
+/// 256-color palette, on the terminal's background, through the panel's
+/// own functions (T0181).
 fn check_terminal(theme: PanelTheme, name: &str, report: &mut Report) {
-    let (r, g, b) = theme.bg;
-    let bg = if theme.is_dark {
-        (
-            r.saturating_sub(10),
-            g.saturating_sub(10),
-            b.saturating_sub(10),
-        )
-    } else {
-        (
-            r.saturating_sub(15),
-            g.saturating_sub(15),
-            b.saturating_sub(15),
-        )
-    };
-    let bright = |c: (u8, u8, u8)| (c.0 as u32 + c.1 as u32 + c.2 as u32) / 3;
-    // `TerminalTheme::effective_fg`: near-black on dark and near-white on
-    // light are swapped for the readable default.
-    let effective = |fg: (u8, u8, u8)| {
-        if bright(bg) < 100 && bright(fg) < 80 {
-            (220, 220, 220)
-        } else if bright(bg) > 160 && bright(fg) > 180 {
-            (30, 30, 30)
-        } else {
-            fg
-        }
-    };
-    let fg0 = menu_foreground(theme);
-    // ANSI 0 is FLTK's foreground and 7 the default text: named apart from
-    // the "terminal ANSI " colors, so T0181's exception does not cover them.
-    let ansi: [(&str, (u8, u8, u8)); 16] = [
-        ("terminal foreground (ANSI black, 0)", fg0),
-        ("terminal ANSI red (1)", (208, 0, 0)),
-        ("terminal ANSI green (2)", (0, 208, 0)),
-        ("terminal ANSI yellow (3)", (208, 208, 0)),
-        ("terminal ANSI blue (4)", (0, 0, 208)),
-        ("terminal ANSI magenta (5)", (208, 0, 208)),
-        ("terminal ANSI cyan (6)", (0, 208, 208)),
-        ("terminal default text (ANSI white, 7)", (208, 208, 208)),
-        ("terminal ANSI bright black (8)", (85, 85, 85)),
-        ("terminal ANSI bright red (9)", (255, 85, 85)),
-        ("terminal ANSI bright green (10)", (85, 255, 85)),
-        ("terminal ANSI bright yellow (11)", (255, 255, 85)),
-        ("terminal ANSI bright blue (12)", (85, 85, 255)),
-        ("terminal ANSI bright magenta (13)", (255, 85, 255)),
-        ("terminal ANSI bright cyan (14)", (85, 255, 255)),
-        ("terminal ANSI bright white (15)", (255, 255, 255)),
-    ];
-    for (color, fg) in ansi {
-        report.pair(TEXT, &format!("{name}: {color}"), effective(fg), bg);
+    let bg = terminal_background(theme.is_dark, theme.bg);
+    let default_text = effective_fg(DEFAULT_FG, Color::TransparentBg, bg);
+    report.pair(
+        TEXT,
+        &format!("{name}: terminal default text"),
+        default_text.to_rgb(),
+        bg.to_rgb(),
+    );
+    for idx in 0..=255u8 {
+        let fg = effective_fg(ansi_to_color(idx), Color::TransparentBg, bg);
+        report.pair(
+            TEXT,
+            &format!("{name}: terminal ANSI {idx}"),
+            fg.to_rgb(),
+            bg.to_rgb(),
+        );
     }
 }
 

@@ -116,6 +116,56 @@ pub fn push_to_contrast(base: ThemeRgb, bg: ThemeRgb, min: f64, lighter: bool) -
         })
 }
 
+/// The color nearest `base`, in its own hue, that reaches `min` WCAG contrast
+/// on `bg` (T0181): `base` itself when it already does, otherwise `base`
+/// mixed toward white on a background where white reads better than black,
+/// toward black otherwise (the other way when that one cannot get there).
+/// The mix is found by bisection and rounded once, so the hue is kept;
+/// [`push_to_contrast`]'s fixed, truncated steps overshoot and turn a
+/// saturated color's hue near white. White or black, whichever reads
+/// better, when neither direction reaches `min`.
+pub fn nearest_with_contrast(base: ThemeRgb, bg: ThemeRgb, min: f64) -> ThemeRgb {
+    let bg_t = bg.to_tuple();
+    let reaches = |c: ThemeRgb| wcag_contrast(c.to_tuple(), bg_t) >= min;
+    if reaches(base) {
+        return base;
+    }
+    let black = ThemeRgb::new(0, 0, 0);
+    let mix = |toward: ThemeRgb, t: f64| {
+        let ch = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
+        ThemeRgb::new(
+            ch(base.r, toward.r),
+            ch(base.g, toward.g),
+            ch(base.b, toward.b),
+        )
+    };
+    // Moving toward `toward`, the colors that reach `min` are one interval
+    // ending at t = 1: bisect for its start.
+    let search = |toward: ThemeRgb| {
+        if !reaches(mix(toward, 1.0)) {
+            return None;
+        }
+        let (mut lo, mut hi) = (0.0f64, 1.0f64);
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if reaches(mix(toward, mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Some(mix(toward, hi))
+    };
+    let white_reads_better =
+        wcag_contrast(ThemeRgb::WHITE.to_tuple(), bg_t) >= wcag_contrast(black.to_tuple(), bg_t);
+    let (first, second) = if white_reads_better {
+        (ThemeRgb::WHITE, black)
+    } else {
+        (black, ThemeRgb::WHITE)
+    };
+    search(first).or_else(|| search(second)).unwrap_or(first)
+}
+
 /// A fill for white text: `fill` itself when white already reaches `min` on
 /// it, otherwise the lightest darkening of it (scaled toward black, which
 /// keeps the hue) on which white does, found by bisection. White text keeps
@@ -328,5 +378,85 @@ mod tests {
         assert_eq!(ThemeRgb::from_fltk(c.to_fltk()), c);
         assert_eq!(ThemeRgb::from_tuple(c.to_tuple()), c);
         assert_eq!(c.brightness(), 34);
+    }
+
+    /// T0181: `nearest_with_contrast` moves a color only as far as it must.
+    /// For every 256-color sample it moves on the test backgrounds, the mix
+    /// a little short of the result (2% of the way less) stays below the
+    /// minimum, so the result is the nearest one, not merely one that reads.
+    #[test]
+    fn nearest_with_contrast_moves_no_further_than_needed() {
+        const MIN: f64 = 4.5;
+        // The 6x6x6 cube and the gray ramp, as the terminal's palette has them.
+        let mut samples: Vec<ThemeRgb> = Vec::new();
+        for i in 0..216u16 {
+            let level = |v: u16| (v * 51) as u8;
+            samples.push(ThemeRgb::new(level(i / 36), level(i / 6 % 6), level(i % 6)));
+        }
+        for i in 0..24u8 {
+            let g = 8 + i * 10;
+            samples.push(ThemeRgb::new(g, g, g));
+        }
+        let mut moved = 0;
+        let mut failures = Vec::new();
+        for (name, bg) in theme_test_backgrounds() {
+            let bg_c = ThemeRgb::from_tuple(bg);
+            for &base in &samples {
+                let got = nearest_with_contrast(base, bg_c, MIN);
+                if got == base {
+                    continue;
+                }
+                // The direction it moved, and how far along it (from the
+                // channel with the longest way to go, so rounding is small).
+                let toward = if got.r >= base.r && got.g >= base.g && got.b >= base.b {
+                    ThemeRgb::WHITE
+                } else {
+                    ThemeRgb::new(0, 0, 0)
+                };
+                let span = |b: u8, t: u8| t as f64 - b as f64;
+                let pairs = [
+                    (base.r, got.r, toward.r),
+                    (base.g, got.g, toward.g),
+                    (base.b, got.b, toward.b),
+                ];
+                let &(b0, g0, t0) = pairs
+                    .iter()
+                    .max_by(|x, y| span(x.0, x.2).abs().total_cmp(&span(y.0, y.2).abs()))
+                    .unwrap();
+                if span(b0, t0).abs() < 60.0 {
+                    continue;
+                }
+                let t = (g0 as f64 - b0 as f64) / span(b0, t0);
+                if t < 0.02 {
+                    continue;
+                }
+                let short = t - 0.02;
+                let ch = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * short).round() as u8;
+                let less = ThemeRgb::new(
+                    ch(base.r, toward.r),
+                    ch(base.g, toward.g),
+                    ch(base.b, toward.b),
+                );
+                moved += 1;
+                let ratio = wcag_contrast(less.to_tuple(), bg);
+                if ratio >= MIN {
+                    failures.push(format!(
+                        "{name}: {base:?} moved to {got:?}, but {less:?} already reads ({ratio:.2}:1)"
+                    ));
+                }
+            }
+        }
+        assert!(moved > 1000, "only {moved} samples were moved");
+        assert!(
+            failures.is_empty(),
+            "{} moved colors overshoot:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }

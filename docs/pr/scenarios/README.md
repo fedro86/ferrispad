@@ -108,6 +108,7 @@ Coordinates are relative to the main window.
 | `diagnostics-warning.sh` | the diagnostics panel with warnings only, its orange header bar (T0179) | a fixture plugin edited at source time (`sed` on its copy) |
 | `surfaces.sh` | a Warning toast from the fixture plugin `plugins/surfaces-demo`, an inactive tab, then the Find dialog with its dim hint (T0179) | a short-lived toast, shot at the first idle |
 | `tab-group-colors.sh` | every tab group color, four groups expanded and three collapsed, then the pointer on a pill, a chip and an inactive tab's × (T0180) | a saved session with groups, hover shots at `--size 1400x400` |
+| `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

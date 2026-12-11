@@ -6,10 +6,12 @@
 use crate::ui::color::fltk_rgb;
 use fltk::enums::Color;
 
-use super::grid::TerminalGrid;
+use super::grid::{DEFAULT_FG, TerminalGrid};
 
-/// Maps ANSI color index (0-7 normal, 8-15 bright) to FLTK Color
-fn ansi_to_color(idx: u8) -> Color {
+/// The terminal palette: ANSI color index (0-7 normal, 8-15 bright,
+/// 16-231 the 6×6×6 cube, 232-255 the gray ramp) to its FLTK color. The
+/// panel draws it at a readable contrast (`terminal_panel::effective_fg`).
+pub fn ansi_to_color(idx: u8) -> Color {
     match idx {
         0 => Color::XtermBlack,
         1 => Color::XtermRed,
@@ -255,7 +257,7 @@ impl VteHandler<'_> {
                         }
                     }
                 }
-                39 => self.grid.current_fg = Color::XtermWhite, // default fg
+                39 => self.grid.current_fg = DEFAULT_FG,
                 // Background 40-47
                 40..=47 => self.grid.current_bg = ansi_to_color(params[i] as u8 - 40),
                 // Bright background 100-107
@@ -298,6 +300,38 @@ mod tests {
         let mut parser = vte::Parser::new();
         let mut handler = VteHandler::new(grid);
         parser.advance(&mut handler, bytes);
+    }
+
+    /// T0181: SGR 39 and SGR 0 give the default foreground, which the
+    /// panel draws in the theme's text color; SGR 37 and 30 are colors the
+    /// program set.
+    #[test]
+    fn default_foreground_is_not_ansi_white() {
+        let mut grid = TerminalGrid::new(80, 24);
+        process_bytes(&mut grid, b"a\x1b[37mb\x1b[30mc\x1b[39md\x1b[31me\x1b[0mf");
+        let fg: Vec<Color> = grid.cells[0][..6].iter().map(|c| c.fg).collect();
+        assert_eq!(
+            fg,
+            [
+                DEFAULT_FG,
+                Color::XtermWhite,
+                Color::XtermBlack,
+                DEFAULT_FG,
+                Color::XtermRed,
+                DEFAULT_FG
+            ]
+        );
+        assert_eq!(grid.cells[0][6].fg, DEFAULT_FG, "a blank cell");
+    }
+
+    /// Reverse video of the default colors fills the cell as before (ANSI 7),
+    /// with the text in ANSI 0.
+    #[test]
+    fn reverse_video_of_the_default_colors() {
+        let mut grid = TerminalGrid::new(80, 24);
+        process_bytes(&mut grid, b"\x1b[7mr");
+        let cell = grid.cells[0][0];
+        assert_eq!((cell.fg, cell.bg), (Color::XtermBlack, Color::XtermWhite));
     }
 
     #[test]
