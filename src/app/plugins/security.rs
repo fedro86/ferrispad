@@ -266,6 +266,74 @@ pub fn trusted_home_from_env() -> Option<PathBuf> {
     trusted_home(std::env::var_os(var).as_deref())
 }
 
+/// The longest plugin name accepted at load, in characters. The name is shown
+/// whole in the approval prompt, so it bounds the prompt's height.
+pub const MAX_PLUGIN_NAME_CHARS: usize = 64;
+/// The most commands one plugin may request; the rest are dropped at load.
+pub const MAX_REQUESTED_COMMANDS: usize = 8;
+/// The longest requested command accepted at load, in characters.
+pub const MAX_COMMAND_CHARS: usize = 96;
+
+/// Whether a requested command reads exactly as the program that runs, so the
+/// approval prompt shows what is granted: not empty, and no whitespace,
+/// control characters or invisible format characters (bidi overrides,
+/// zero-width characters) that would draw it as something else.
+pub fn is_plain_command_text(cmd: &str) -> bool {
+    !cmd.is_empty()
+        && !cmd
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || is_invisible_char(c))
+}
+
+/// A character that draws as nothing or reorders the text around it: a
+/// format character (Cf), or another default-ignorable one that draws blank
+/// (combining grapheme joiner, Hangul fillers, Khmer inherent vowels,
+/// Mongolian variation selectors, variation selectors).
+pub(crate) fn is_invisible_char(c: char) -> bool {
+    is_format_char(c)
+        || matches!(
+            c,
+            '\u{034F}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180D}'
+                | '\u{180F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FFA0}'
+                | '\u{E0100}'..='\u{E01EF}'
+        )
+}
+
+/// Unicode general category Cf (format characters), which draw as nothing or
+/// reorder the text around them.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
 /// A program given by name only, which the OS looks up on `PATH`. Anything
 /// with a separator or a drive colon is a path.
 pub fn is_bare_program(cmd: &str) -> bool {

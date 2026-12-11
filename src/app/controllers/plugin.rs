@@ -1,12 +1,12 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
 use fltk::{app::Sender, menu::MenuBar};
 
 use crate::app::domain::messages::Message;
-use crate::app::domain::settings::AppSettings;
+use crate::app::domain::settings::{AppSettings, PluginApprovals};
 use crate::app::plugins::{PluginManager, WidgetManager, get_plugin_dir};
 use crate::app::services::shortcut_registry::ShortcutRegistry;
 use crate::ui::dialogs::plugin_manager::{PluginManagerResult, show_plugin_manager_dialog};
@@ -54,6 +54,19 @@ pub fn apply_plugin_uninstalls(
     }
 
     (deleted, errors)
+}
+
+/// Forget the saved command approvals of uninstalled plugins, so a plugin
+/// installed later in the same directory is asked again.
+pub fn forget_uninstalled_approvals(
+    approvals: &mut HashMap<String, PluginApprovals>,
+    deleted: &[String],
+) {
+    for name in deleted {
+        approvals.remove(&crate::app::plugins::approval_key_for_dir(
+            &normalize_plugin_name(name),
+        ));
+    }
 }
 
 /// Manages plugin lifecycle operations (toggle, reload, permissions, config dialogs).
@@ -114,9 +127,10 @@ impl PluginController {
             match show_permission_dialog(&request, theme_bg) {
                 ApprovalResult::Approved(cmds) => {
                     plugin.approved_commands.extend(cmds.clone());
-                    {
+                    // Without a key the approval holds for this session only.
+                    if let Some(key) = plugin.approval_key() {
                         let mut s = settings.borrow_mut();
-                        let approvals = s.plugin_approvals.entry(plugin.name.clone()).or_default();
+                        let approvals = s.plugin_approvals.entry(key).or_default();
                         for cmd in cmds {
                             if !approvals.approved_commands.contains(&cmd) {
                                 approvals.approved_commands.push(cmd);
@@ -293,6 +307,10 @@ impl PluginController {
                 let plugins_dir = crate::app::plugins::loader::get_plugin_dir();
                 let (actually_deleted, errors) =
                     apply_plugin_uninstalls(&plugins_dir, &installed, &uninstalled);
+                forget_uninstalled_approvals(
+                    &mut settings.borrow_mut().plugin_approvals,
+                    &actually_deleted,
+                );
 
                 if !errors.is_empty() {
                     crate::ui::dialogs::show_themed_message(
@@ -469,5 +487,33 @@ impl PluginController {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::plugins::approval_key_for_dir;
+
+    #[test]
+    fn approvals_are_forgotten_on_uninstall() {
+        let mut approvals = HashMap::new();
+        for dir in ["python-lint", "other"] {
+            approvals.insert(
+                approval_key_for_dir(dir),
+                PluginApprovals {
+                    approved_commands: vec!["ruff".to_string()],
+                    denied_commands: Vec::new(),
+                },
+            );
+        }
+        forget_uninstalled_approvals(&mut approvals, &["Python Lint".to_string()]);
+        let mut left: Vec<_> = approvals.keys().cloned().collect();
+        left.sort();
+        assert_eq!(
+            left,
+            vec![approval_key_for_dir("other")],
+            "the uninstalled plugin's approvals were kept"
+        );
     }
 }

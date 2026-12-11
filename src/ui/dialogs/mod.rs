@@ -629,6 +629,80 @@ pub(crate) fn fit_text(text: &str, width: i32, size: i32) -> String {
     }
 }
 
+/// `text` split into lines that each measure at most `width` with
+/// `measure`, breaking after a space when it can and inside a word only when
+/// the word alone is too wide. Concatenating the lines gives `text` back
+/// exactly: nothing is dropped or replaced, so text a dialog grants (a
+/// command, a plugin's name) is always shown whole.
+pub(crate) fn wrap_lines(text: &str, width: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    let fits = |s: &str| measure(s.trim_end()) <= width;
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for token in words_with_spaces(text) {
+        let candidate = format!("{line}{token}");
+        if line.is_empty() || fits(&candidate) {
+            line = candidate;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line = token.to_string();
+        }
+        // A word too wide alone: break it at the longest prefix that fits
+        // (at least one character), found by bisection.
+        while !fits(&line) && line.chars().count() > 1 {
+            let chars: Vec<char> = line.chars().collect();
+            let (mut lo, mut hi) = (1, chars.len() - 1);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if fits(&chars[..mid].iter().collect::<String>()) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            lines.push(chars[..lo].iter().collect());
+            line = chars[lo..].iter().collect();
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// `text` as runs of non-space characters, each with the spaces after it.
+fn words_with_spaces(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    let mut in_space = false;
+    for (i, c) in text.char_indices() {
+        if c == ' ' {
+            in_space = true;
+        } else if in_space {
+            tokens.push(&text[start..i]);
+            start = i;
+            in_space = false;
+        }
+    }
+    if start < text.len() {
+        tokens.push(&text[start..]);
+    }
+    tokens
+}
+
+/// `text` for an FLTK label that must show it literally: '@' starts a
+/// symbol in any label, so it is doubled. (In a button label, '&' also needs
+/// doubling: `crate::ui::menu::escape_label_text`.)
+pub(crate) fn escape_symbols(text: &str) -> String {
+    text.replace('@', "@@")
+}
+
+/// The height of one line of FLTK's default label font at `size`.
+pub(crate) fn line_height(size: i32) -> i32 {
+    let _ = app::screen_size();
+    fltk::draw::set_font(fltk::enums::Font::Helvetica, size);
+    fltk::draw::height()
+}
+
 /// The widest [`label_width`] of `labels`.
 pub(crate) fn max_label_width(labels: &[&str], size: i32) -> i32 {
     labels
@@ -949,6 +1023,46 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Text a prompt grants is wrapped, never cut. A fake measure (7 px a
+    // character) keeps these free of FLTK.
+    fn seven(s: &str) -> i32 {
+        s.chars().count() as i32 * 7
+    }
+
+    #[test]
+    fn wrap_lines_drops_nothing_and_fits() {
+        let long = "y".repeat(200);
+        let cases = [
+            "ruff",
+            "/opt/some vendor/tools with spaces/bin/program --flag",
+            long.as_str(),
+            "a  b   c",
+            "",
+            "R&D@x ünïcødé wörds",
+        ];
+        for text in cases {
+            let lines = wrap_lines(text, 70, seven);
+            assert_eq!(
+                lines.concat(),
+                text,
+                "lines {lines:?} lose text of {text:?}"
+            );
+            for line in &lines {
+                assert!(seven(line.trim_end()) <= 70, "{line:?} wider than 70 px");
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_lines_breaks_after_spaces_then_inside_long_words() {
+        assert_eq!(
+            wrap_lines("aaa bbb ccc", 48, seven),
+            ["aaa ", "bbb ", "ccc"]
+        );
+        assert_eq!(wrap_lines("abcdefghij", 28, seven), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap_lines("short", 700, seven), ["short"]);
+    }
 
     /// T0105: the user-chosen field border reads at >= 3:1 against the
     /// dialog background (WCAG 1.4.11) on every theme.
