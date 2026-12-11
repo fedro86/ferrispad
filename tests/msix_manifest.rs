@@ -22,18 +22,25 @@ fn script() -> PathBuf {
     Path::new(ROOT).join("packaging/msix/render-appx-manifest.sh")
 }
 
-/// Run the render script; the exit status and, on success, the manifest.
-fn try_render(version: &str) -> (bool, String) {
+/// Run the render script for `version` and the processor architecture
+/// `arch`; the exit status and, on success, the manifest.
+fn try_render_arch(version: &str, arch: &str) -> (bool, String) {
     let dir = tempfile::tempdir().expect("temp dir");
     let out = dir.path().join("AppxManifest.xml");
     let output = Command::new("bash")
         .arg(script())
         .arg(version)
+        .arg(arch)
         .arg(&out)
         .output()
         .expect("bash runs");
     let text = std::fs::read_to_string(&out).unwrap_or_default();
     (output.status.success(), text)
+}
+
+/// The x64 package, the one every version-only test checks.
+fn try_render(version: &str) -> (bool, String) {
+    try_render_arch(version, "x64")
 }
 
 fn render(version: &str) -> String {
@@ -83,6 +90,23 @@ fn msix_identity_is_the_partner_center_one() {
         [PUBLISHER_DISPLAY_NAME]
     );
     assert_eq!(attr(&xml, "Identity", "ProcessorArchitecture"), "x64");
+}
+
+/// T0187: one package per architecture, for the Store bundle. The script
+/// takes the architecture and writes it into the identity; anything but
+/// the two built ones is refused.
+#[test]
+fn msix_architecture_is_the_builds_own() {
+    for arch in ["x64", "arm64"] {
+        let (ok, xml) = try_render_arch("0.9.12", arch);
+        assert!(ok, "{arch} was refused");
+        assert_eq!(attr(&xml, "Identity", "ProcessorArchitecture"), arch);
+        assert_eq!(attr(&xml, "Identity", "Name"), IDENTITY_NAME);
+    }
+    for bad in ["x86", "ARM64", "neutral", "", "arm64\"/>"] {
+        let (ok, _) = try_render_arch("0.9.12", bad);
+        assert!(!ok, "{bad:?} was accepted");
+    }
 }
 
 #[test]

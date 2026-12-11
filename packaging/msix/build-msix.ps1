@@ -3,10 +3,11 @@
 #
 #   packaging/msix/build-msix.ps1 -Exe target\release\FerrisPad.exe `
 #     -Notices THIRD-PARTY-NOTICES.md -Manifest <rendered AppxManifest.xml> `
-#     -Out FerrisPad-vX.Y.Z-windows-x64.msix
+#     -Out FerrisPad-vX.Y.Z-windows-<x64|arm64>.msix
 #
-# The manifest comes from render-appx-manifest.sh. The package is unsigned:
-# the Store signs it. sign-test-msix.ps1 signs a test package for winvm.
+# The manifest comes from render-appx-manifest.sh, for the executable's
+# architecture. The package is unsigned: the Store signs it.
+# build-msixbundle.ps1 combines the x64 and arm64 packages (T0187).
 param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Notices,
@@ -16,18 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# The newest x64 build of an SDK tool on the runner.
-function Find-SdkTool([string] $Name) {
-    $root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-    $tool = Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-        Sort-Object { [version] $_.Name } -Descending |
-        ForEach-Object { Join-Path $_.FullName "x64\$Name" } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-    if (-not $tool) { throw "$Name not found under $root" }
-    $tool
-}
+. (Join-Path $PSScriptRoot 'sdk-tool.ps1')
 
 function Invoke-Tool([string] $Tool, [string[]] $Arguments) {
     & $Tool @Arguments

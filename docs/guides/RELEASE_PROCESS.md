@@ -106,11 +106,11 @@ Once the tag is pushed, GitHub Actions will automatically:
 1. **Create a GitHub Release** for the tag
 2. **Build on native runners:**
    - Linux binaries on `ubuntu-latest` (amd64) and `ubuntu-24.04-arm` (arm64)
-   - Windows binary on `windows-latest`
+   - Windows binaries on `windows-latest` (x64) and `windows-11-arm` (ARM64, T0187)
    - macOS universal binary on `macos-latest`
 3. **Upload artifacts** to the GitHub Release:
    - `FerrisPad-v0.1.1-ubuntu-amd64.deb`
-   - `FerrisPad-v0.1.1-windows-x64.zip`
+   - `FerrisPad-v0.1.1-windows-x64.zip` and `FerrisPad-v0.1.1-windows-arm64.zip`
    - `FerrisPad-v0.1.1-macos.dmg`
 
 ### 4. Monitor the Build
@@ -173,7 +173,7 @@ If you want to add additional notes or customize:
 Choose your platform:
 
 - **Linux**: `FerrisPad-v0.1.1-ubuntu-amd64.deb` (Debian/Ubuntu)
-- **Windows**: `FerrisPad-v0.1.1-windows-x64.zip` (Windows 10/11)
+- **Windows**: `FerrisPad-v0.1.1-windows-x64.zip` (Windows 10/11), or `-windows-arm64.zip` for Windows 11 on ARM
 - **macOS**: `FerrisPad-v0.1.1-macos.dmg` (Intel + Apple Silicon)
 
 ### 📝 Installation
@@ -277,8 +277,9 @@ cd ~/code-folder/continuous_learning/ferrispad-plugins/tools/signer
 # Sign macOS binary
 ./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-macos-universal 0.9.1 macos-universal
 
-# Sign Windows binary
+# Sign Windows binaries
 ./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-arm64.exe 0.9.1 windows-arm64.exe
 ```
 
 Then upload the `.sig` files to the GitHub release manually.
@@ -289,7 +290,8 @@ Then upload the `.sig` files to the GitHub release manually.
 | Linux x86_64 | `linux-amd64` |
 | Linux ARM64 | `linux-arm64` |
 | macOS | `macos-universal` |
-| Windows | `windows-x64.exe` |
+| Windows x64 | `windows-x64.exe` |
+| Windows ARM64 | `windows-arm64.exe` |
 
 **Note:** The signing key is stored at `~/.config/ferrispad/signing/plugin_signing_key.bin`. Keep this key secure and backed up. The CI uses a base64-encoded copy stored as a GitHub Secret.
 
@@ -297,7 +299,7 @@ Then upload the `.sig` files to the GitHub release manually.
 
 After signing and uploading:
 
-1. Verify all four binaries (`linux-amd64`, `linux-arm64`, `macos-universal`, `windows-x64.exe`) AND their `.sig` files are attached
+1. Verify all five binaries (`linux-amd64`, `linux-arm64`, `macos-universal`, `windows-x64.exe`, `windows-arm64.exe`) AND their `.sig` files are attached
 2. Download and test each binary on its platform
 3. Test the auto-updater from an older version to verify signature verification works
 4. Check that the release notes render correctly
@@ -306,10 +308,17 @@ After signing and uploading:
 
 ### 8. Submit the Microsoft Store Package (Stable Releases)
 
-A stable tag (no `-`) also attaches `FerrisPad-vX.Y.Z-windows-x64.msix`
-(T0159). It is **unsigned**: the Microsoft Store signs it after its review,
-so a Store install shows no SmartScreen warning. A pre-release tag attaches
-no package, because the Store needs a version `X.Y.Z.0`.
+A stable tag (no `-`) also attaches `FerrisPad-vX.Y.Z-windows.msixbundle`,
+the file for Partner Center: it holds one package per architecture, x64
+and ARM64 (T0187). The x64 package is attached on its own too, as
+`FerrisPad-vX.Y.Z-windows-x64.msix` (T0159), for side-loading. Both are
+**unsigned**: the Microsoft Store signs them after its review, so a Store
+install shows no SmartScreen warning. A pre-release tag attaches no
+package, because the Store needs a version `X.Y.Z.0`. The `package-msix`
+job packs them on x64 from the two `build-windows` executables. The x64
+package needs only the x64 build. The bundle needs both: if the ARM64
+build failed, `package-msix` shows red and the release has no bundle, but
+it still has the x64 package.
 
 The package's identity comes from Partner Center's reservation of the name
 "FerrisPad", in `packaging/msix/AppxManifest.xml.in`:
@@ -338,10 +347,13 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
    installed test package. That proves the manifest's Publisher is
    Partner Center's own.
 3. **Each stable release:** first check that the GitHub release lists
-   `FerrisPad-vX.Y.Z-windows-x64.msix`: `create-release` runs even when
-   the MSIX step failed, so a release can go out without it. Then Apps and
-   games → FerrisPad → Start an update (or "Start your submission" the
-   first time) → Packages → upload the release's `.msix` from GitHub.
+   `FerrisPad-vX.Y.Z-windows.msixbundle`: `create-release` runs even when
+   `package-msix` failed, so a release can go out without it. Then Apps
+   and games → FerrisPad → Start an update (or "Start your submission" the
+   first time) → Packages → upload the release's `.msixbundle` from GitHub.
+   The first submission with a bundle replaces 0.9.11's x64-only `.msix`.
+   Check Partner Center's rules for that move before it: later submissions
+   may have to stay bundles with the same architectures.
    On the first submission, Submission options → Restricted capabilities
    asks why the app needs `runFullTrust`. An answer: "FerrisPad is a
    desktop text editor; it reads and writes the files the user opens,
@@ -363,10 +375,12 @@ settings. Uninstalling the package removes its settings.
 #### A test package for winvm
 
 A manual run on a branch with the `msix_test_version` input (an `X.Y.Z`)
-also packs a test package and signs it with a **throwaway** self-signed
-certificate made in the job (its subject is the manifest's Publisher; the
-private key never leaves the job). The workflow artifact
-`windows-msix-test` holds the `.msix` and the certificate's public `.cer`:
+also packs the packages and the bundle, and signs the bundle with a
+**throwaway** self-signed certificate made in the job (its subject is the
+manifest's Publisher; the private key never leaves the job). The workflow
+artifact `windows-msix-test` holds the `.msixbundle` and the certificate's
+public `.cer`. On an x64 Windows, installing the bundle installs its x64
+package:
 
 ```bash
 gh workflow run release.yml --ref <branch> -f msix_test_version=0.9.11
