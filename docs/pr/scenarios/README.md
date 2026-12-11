@@ -118,6 +118,7 @@ Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 | Scenario | Shows | Model for |
 |---|---|---|
 | `windows/single-instance.sh` | FerrisPad chosen as the `.txt` handler in the "Select an app" dialog, a.txt from Explorer, minimized, b.txt from Explorer, c.txt typed into cmd, with the window list after each step (T0136, #276) | a Windows scenario: the default-app choice made through the system dialog, Explorer opens, a cmd window given the keyboard with `focus` and driven by keys |
+| `windows/store-screenshots.sh` | the Microsoft Store screenshots: the whole 1920x1080 screen with FerrisPad centred on the Bloom wallpaper, the welcome file, Rust highlighting, the tab bar with groups (T0184; `docs/assets/store/README.md`) | a Windows scenario that sets up the desktop (`store-desktop.ps1`, run with `launch`: resolution, wallpaper, light/dark, no icons, no pointer) and starts the app from its own `settings.json` and session per shot; needs `WINVM_SCREEN=1920x1080` |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

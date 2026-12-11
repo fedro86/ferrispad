@@ -325,7 +325,9 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
 2. **Once, before the first submission:** the Store listing (description,
    screenshots, category, age rating) and a privacy policy URL. The Store
    asks for one because FerrisPad connects to the internet (the plugin
-   registry; a Store install has no update check, T0158). Then check
+   registry; a Store install has no update check, T0158). The
+   screenshots are `docs/assets/store/*.png`; that folder's `README.md`
+   says how they are made. Then check
    Partner Center → Product identity: its Package Family Name must be
    `FedericoConticello.FerrisPad_wbmbt0catp90t`, the family of the
    installed test package. That proves the manifest's Publisher is

@@ -47,7 +47,9 @@
 # WINVM_KEEP_FAILED (1: a failed build keeps its base for diagnosis),
 # WINVM_EDITION ("Windows 11 Pro"), WINVM_OVMF_DIR (OVMF with
 # Secure Boot; default: nixpkgs#OVMFFull.fd), WINVM_NIX_FLAGS (extra flags
-# for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs).
+# for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs),
+# WINVM_SCREEN (WIDTHxHEIGHT, e.g. 1920x1080: the screen a run boots
+# with; default the firmware's 1280x800).
 # Tools missing from PATH are taken from nixpkgs with `nix shell`.
 # -E: the ERR trap of build-base (a diagnostic line) fires inside the
 # functions it calls too.
@@ -60,6 +62,7 @@ RUN=$WINVM_HOME/run
 CPUS=${WINVM_CPUS:-4}
 MEM=${WINVM_MEM:-6G}
 DISK_SIZE=${WINVM_DISK:-64G}
+SCREEN=${WINVM_SCREEN:-}
 CMD_TIMEOUT=${WINVM_TIMEOUT:-600}
 EDITION=${WINVM_EDITION:-Windows 11 Pro}
 # It goes into autounattend.xml through sed: letters, digits, spaces and
@@ -142,6 +145,13 @@ qemu_args() {
   # (A build with a way out met Windows Update in OOBE: it installed an
   # update and restarted, and the first-logon setup never ran.)
   local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on"
+  # WINVM_SCREEN: the VGA's preferred mode, which OVMF reads from its EDID
+  # and Windows' basic display driver keeps (it cannot switch modes).
+  local VGA_OPTS=""
+  if [[ -n $SCREEN ]]; then
+    [[ $SCREEN =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $SCREEN)"
+    VGA_OPTS=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]},vgamem_mb=32"
+  fi
   # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
   QEMU_ARGS=(
     -name winvm
@@ -161,7 +171,7 @@ qemu_args() {
     -netdev "$net"
     -device e1000e,netdev=net0
     -device qemu-xhci -device usb-tablet
-    -device VGA
+    -device "VGA$VGA_OPTS"
     -display none -monitor none -serial none -parallel none
     -qmp "unix:$rundir/qmp.sock,server=on,wait=off"
     -pidfile "$rundir/qemu.pid"
