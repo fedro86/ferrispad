@@ -25,7 +25,7 @@ use super::divider::{self, DragAxis};
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
 use crate::app::plugins::widgets::TerminalViewRequest;
-use crate::app::services::terminal::grid::{Cell, TerminalGrid};
+use crate::app::services::terminal::grid::{Cell, DEFAULT_FG, TerminalGrid};
 use crate::app::services::terminal::pty::PtySession;
 
 /// Height of the terminal panel header
@@ -51,6 +51,12 @@ struct TerminalTheme {
 }
 
 impl TerminalTheme {
+    /// The default text on a dark terminal background: ANSI 7, as before
+    /// T0181.
+    const TEXT_ON_DARK: ThemeRgb = ThemeRgb::new(208, 208, 208);
+    /// The default text on a light terminal background.
+    const TEXT_ON_LIGHT: ThemeRgb = ThemeRgb::new(30, 30, 30);
+
     fn from_theme(is_dark: bool, theme_bg: (u8, u8, u8)) -> Self {
         let (r, g, b) = theme_bg;
         let bg = if is_dark {
@@ -89,15 +95,31 @@ fn drawn_on(cell_bg: Color, terminal_bg: Color) -> Color {
     }
 }
 
-/// The color a cell's glyph is drawn in (T0181): `cell_fg` as it is when it
-/// reaches [`TERMINAL_MIN_CONTRAST`] on what it is drawn on, otherwise
-/// moved there, lighter on a dark background and darker on a light one,
-/// keeping its hue ([`nearest_with_contrast`]). One rule for the 16 ANSI colors, the 256-color palette
-/// and 24-bit RGB; it is always on. Colors are compared by their resolved
-/// RGB, so ANSI 0 (`XtermBlack`, FLTK's foreground index) follows the theme.
+/// The color a cell's glyph is drawn in (T0181).
+///
+/// The default text ([`DEFAULT_FG`]) is the theme's terminal text: ANSI 7
+/// on a dark background, near-black on a light one, its look before T0181.
+/// Any color a program sets (the 16 ANSI colors, the 256-color palette,
+/// 24-bit RGB) is drawn as it is when it reaches [`TERMINAL_MIN_CONTRAST`]
+/// on what it is drawn on, and otherwise moved there in its own hue,
+/// lighter on a dark background and darker on a light one
+/// ([`nearest_with_contrast`]). Always on. Colors are compared by their
+/// resolved RGB, so ANSI 0 (`XtermBlack`, FLTK's foreground index) follows
+/// the theme.
 pub fn effective_fg(cell_fg: Color, cell_bg: Color, terminal_bg: Color) -> Color {
-    let fg = ThemeRgb::from_fltk(cell_fg);
     let bg = ThemeRgb::from_fltk(drawn_on(cell_bg, terminal_bg));
+    let (fg, cell_fg) = if cell_fg == DEFAULT_FG {
+        let white_reads_better = wcag_contrast((255, 255, 255), bg.to_tuple())
+            >= wcag_contrast((0, 0, 0), bg.to_tuple());
+        let text = if white_reads_better {
+            TerminalTheme::TEXT_ON_DARK
+        } else {
+            TerminalTheme::TEXT_ON_LIGHT
+        };
+        (text, text.to_fltk())
+    } else {
+        (ThemeRgb::from_fltk(cell_fg), cell_fg)
+    };
     if wcag_contrast(fg.to_tuple(), bg.to_tuple()) >= TERMINAL_MIN_CONTRAST {
         return cell_fg;
     }
@@ -1085,6 +1107,45 @@ mod contrast_tests {
             );
         }
         report(failures);
+    }
+
+    /// The default text keeps its look before T0181 on every built-in
+    /// theme: ANSI 7 swapped to near-black on a light background only.
+    #[test]
+    fn default_text_keeps_its_look_on_every_theme() {
+        use crate::app::domain::settings::SyntaxTheme;
+        // The pre-T0181 rule, applied to the default foreground (ANSI 7).
+        let before = |bg: (u8, u8, u8)| {
+            let bright = (bg.0 as u32 + bg.1 as u32 + bg.2 as u32) / 3;
+            if bright > 160 {
+                (30, 30, 30)
+            } else {
+                (208, 208, 208)
+            }
+        };
+        for theme in SyntaxTheme::all() {
+            for is_dark in [false, true] {
+                let bg = terminal_background(is_dark, theme.background());
+                let got = effective_fg(DEFAULT_FG, Color::TransparentBg, bg).to_rgb();
+                assert_eq!(got, before(bg.to_rgb()), "{theme:?} (dark: {is_dark})");
+            }
+        }
+    }
+
+    /// An explicit SGR 37 or 30 is a color the program set: it goes
+    /// through the contrast rule, unlike the default text.
+    #[test]
+    fn explicit_white_and_black_go_through_the_rule() {
+        let light = fltk_rgb(224, 226, 230);
+        let white = effective_fg(Color::XtermWhite, Color::TransparentBg, light).to_rgb();
+        assert_ne!(white, (30, 30, 30), "SGR 37 is not the default text");
+        assert!(wcag_contrast(white, light.to_rgb()) >= MIN);
+        assert_eq!(hue(white), None, "white stays a gray: {white:?}");
+        let dark = fltk_rgb(33, 36, 43);
+        let black = fltk_rgb(0, 0, 0);
+        let drawn = effective_fg(black, Color::TransparentBg, dark).to_rgb();
+        assert_ne!(drawn, (208, 208, 208), "SGR 30 is not the default text");
+        assert!(wcag_contrast(drawn, dark.to_rgb()) >= MIN);
     }
 
     #[test]
