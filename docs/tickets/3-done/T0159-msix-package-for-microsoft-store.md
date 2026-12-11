@@ -119,8 +119,12 @@ On a real Windows:
 
 ## Acceptance criteria
 
-- [ ] A stable tag attaches an unsigned `.msix` to the release; a tag
-      with `-` attaches none.
+- [x] A stable tag attaches an unsigned `.msix` to the release; a tag
+      with `-` attaches none. (Ticked by T0182: the 0.9.11 tag attached
+      `FerrisPad-v0.9.11-windows-x64.msix`, 5,697,921 bytes. No tag with
+      `-` has run this job yet: 0.9.11-rc.1 and rc.2 came before T0159 and
+      have no `.msix`. For such a tag the job's "MSIX mode" step chooses
+      `none`.)
 - [x] The test package installs, runs, opens files (Explorer, alias,
       running window) and uninstalls cleanly in winvm, with shots.
 - [x] Where settings live in the package is recorded in the ticket, and
