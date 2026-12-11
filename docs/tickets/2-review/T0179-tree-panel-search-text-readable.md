@@ -115,8 +115,19 @@ shots are light and dark, master | branch:
   - each diagnostics list entry, in its `@C` color, on the list.
 
   The diagnostics panel is checked in four states (all passed; errors with
-  every level; warnings; info), with the theme applied before and after the
-  diagnostics arrive.
+  every level; warnings; info). Each state is checked twice:
+  - with the theme applied before the diagnostics arrive;
+  - with the diagnostics filled under a built-in theme of the opposite
+    brightness, then this theme applied (a light ↔ dark switch while they
+    are shown).
+
+  The search box is also checked when it is focused under the opposite
+  theme and this theme is applied while it is focused. Colors are compared
+  as RGB. These two checks are a *review fix* (ferrispad-3a): the first
+  version re-applied the same theme, so a mutant that skipped re-coloring
+  the entries on a theme change survived. It now fails with 42 failures,
+  such as `(198, 40, 40) on (43, 48, 59) is 2.35:1`
+  (`T0179.saved/mut-M1.log`).
 - **Red run** (before the fix, Noto Sans, `--test ui_panels`): 181
   failures, among them:
   - `tree panel, Base16OceanLight: search box text while typing: (220,

@@ -107,35 +107,58 @@ fn browser_contrast(window: &Window, name: &str, failures: &mut Vec<String>) {
     }
 }
 
-/// The tree's search box: typing in it (its focus handler clears the
-/// placeholder) shows the text in the theme's text color, readable on the
-/// box.
-fn search_box_while_typing(
-    window: &Window,
+/// The tree panel's search box.
+fn search_box(window: &Window) -> fltk::input::Input {
+    all_widgets(window)
+        .iter()
+        .find_map(fltk::input::Input::from_dyn_widget)
+        .expect("the tree panel has a search box")
+}
+
+/// The search box shows typed text in the theme's text color, readable on
+/// the box.
+fn check_typed_text(
+    input: &fltk::input::Input,
     name: &str,
     theme: &DialogTheme,
     failures: &mut Vec<String>,
 ) {
-    for w in all_widgets(window) {
-        let Some(mut input) = fltk::input::Input::from_dyn_widget(&w) else {
-            continue;
-        };
-        input.handle_event(Event::Focus);
-        if input.text_color() != theme.text {
-            failures.push(format!(
-                "{name}: search box text while typing {:?} != theme text {:?}",
-                input.text_color().to_rgb(),
-                theme.text.to_rgb()
-            ));
-        }
-        check(
-            failures,
-            format!("{name}: search box text while typing"),
-            input.text_color(),
-            input.color(),
-        );
-        input.handle_event(Event::Unfocus);
+    // Compared as RGB: the same color can be held as an index or a value.
+    if input.text_color().to_rgb() != theme.text.to_rgb() {
+        failures.push(format!(
+            "{name}: search box text while typing {:?} != theme text {:?}",
+            input.text_color().to_rgb(),
+            theme.text.to_rgb()
+        ));
     }
+    check(
+        failures,
+        format!("{name}: search box text while typing"),
+        input.text_color(),
+        input.color(),
+    );
+}
+
+/// The colors of `syntax`'s theme, with its own dark flag.
+fn themes_of(syntax: SyntaxTheme) -> (DialogTheme, PanelTheme) {
+    let bg = syntax.background();
+    let theme = DialogTheme::from_theme_bg(bg);
+    let panel_theme = PanelTheme {
+        is_dark: theme.is_dark(),
+        bg,
+    };
+    (theme, panel_theme)
+}
+
+/// A built-in theme of the opposite brightness: what a theme switch comes
+/// from (review, ferrispad-3a).
+fn opposite_of(theme: &DialogTheme) -> PanelTheme {
+    SyntaxTheme::all()
+        .iter()
+        .map(|s| themes_of(*s))
+        .find(|(other, _)| other.is_dark() != theme.is_dark())
+        .expect("the built-in themes are light and dark")
+        .1
 }
 
 fn diagnostic(level: DiagnosticLevel) -> Diagnostic {
@@ -169,12 +192,8 @@ fn side_panels_follow_the_theme() {
     diag_window.end();
 
     for syntax in SyntaxTheme::all() {
-        let bg = syntax.background();
-        let theme = DialogTheme::from_theme_bg(bg);
-        let panel_theme = PanelTheme {
-            is_dark: theme.is_dark(),
-            bg,
-        };
+        let (theme, panel_theme) = themes_of(*syntax);
+        let other = opposite_of(&theme);
         let name = format!("{syntax:?}");
         // As `dispatch::retheme_panels` does after re-theming the panels.
         let (r, g, b) = ferris_pad::ui::theme::menu_foreground(panel_theme);
@@ -186,7 +205,24 @@ fn side_panels_follow_the_theme() {
             false
         }));
         label_contrast(&tree_window, &tree_name, &mut failures);
-        search_box_while_typing(&tree_window, &tree_name, &theme, &mut failures);
+        // Typing: a click focuses the box, and its handler clears the
+        // placeholder.
+        let mut input = search_box(&tree_window);
+        input.handle_event(Event::Focus);
+        check_typed_text(&input, &tree_name, &theme, &mut failures);
+        input.handle_event(Event::Unfocus);
+        // Typing under the opposite theme, then switching to this one while
+        // the box is focused.
+        tree.apply_theme(other);
+        input.handle_event(Event::Focus);
+        tree.apply_theme(panel_theme);
+        check_typed_text(
+            &input,
+            &format!("{tree_name} (switched while focused)"),
+            &theme,
+            &mut failures,
+        );
+        input.handle_event(Event::Unfocus);
 
         let states: [(&str, Vec<Diagnostic>); 4] = [
             ("all passed", vec![]),
@@ -203,12 +239,16 @@ fn side_panels_follow_the_theme() {
             ("info", vec![diagnostic(DiagnosticLevel::Info)]),
         ];
         for (state, diagnostics) in states {
-            // The diagnostics arrive after the theme, and the theme can
-            // change while they are shown: both orders are checked.
-            diag.apply_theme(panel_theme);
-            diag.update_diagnostics(diagnostics);
+            // The diagnostics arrive after the theme ("theme first"), or the
+            // theme switches from the opposite one while they are shown
+            // ("theme after"): the entries must be re-colored.
             for order in ["theme first", "theme after"] {
-                if order == "theme after" {
+                if order == "theme first" {
+                    diag.apply_theme(panel_theme);
+                    diag.update_diagnostics(diagnostics.clone());
+                } else {
+                    diag.apply_theme(other);
+                    diag.update_diagnostics(diagnostics.clone());
                     diag.apply_theme(panel_theme);
                 }
                 let diag_name = format!("diagnostics panel ({state}, {order}), {name}");
