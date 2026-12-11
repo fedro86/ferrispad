@@ -30,8 +30,9 @@ number. Those servers are GitHub's, under
    `community-plugins.json`) from `raw.githubusercontent.com` and compares
    them with your installed plugins on your computer. It does not send the
    names of your plugins. It runs in every package while plugins are
-   enabled. Turn it off in File → Settings → "Auto-check plugin updates",
-   or turn plugins off in Plugins → General → Enable Plugins.
+   enabled, and only when at least one plugin is installed. Turn it off in
+   File → Settings → "Auto-check plugin updates", or turn plugins off in
+   Plugins → General → Enable Plugins.
 3. **The Plugin Manager.** When you open Plugins → Plugin Manager, it
    downloads the same plugin lists, at most once an hour. When you install
    a plugin, FerrisPad downloads its files from GitHub: from the official

@@ -35,6 +35,23 @@ pub fn should_check_plugin_updates(last_check: i64) -> bool {
     (now - last_check) >= twenty_four_hours
 }
 
+/// Whether to run the plugin update check at startup: plugins on, the
+/// "Auto-check plugin updates" setting on, at least one plugin installed,
+/// and 24 h since `last_check`. `installed_plugins` counts the plugin folders
+/// the loader found, loaded or refused (T0186): with none, the check could
+/// never find an update, so it does not download the plugin lists.
+pub fn startup_plugin_check_due(
+    plugins_enabled: bool,
+    auto_check: bool,
+    installed_plugins: usize,
+    last_check: i64,
+) -> bool {
+    plugins_enabled
+        && auto_check
+        && installed_plugins > 0
+        && should_check_plugin_updates(last_check)
+}
+
 /// Get the current timestamp as i64 (UNIX epoch seconds)
 pub fn current_timestamp() -> i64 {
     SystemTime::now()
@@ -175,6 +192,28 @@ mod tests {
         let now = current_timestamp();
         let twenty_five_hours_ago = now - (25 * 60 * 60);
         assert!(should_check_plugin_updates(twenty_five_hours_ago));
+    }
+
+    /// T0186: with no plugin installed the check cannot find an update, so
+    /// it must not download the registries. Its timestamp stays untouched,
+    /// so the first plugin installed is checked at the next start.
+    #[test]
+    fn plugin_update_check_needs_an_installed_plugin() {
+        let long_ago = current_timestamp() - 25 * 60 * 60;
+        assert!(
+            !startup_plugin_check_due(true, true, 0, long_ago),
+            "no plugin installed: no registry request"
+        );
+        assert!(startup_plugin_check_due(true, true, 1, long_ago));
+        assert!(startup_plugin_check_due(true, true, 1, 0), "never checked");
+        assert!(!startup_plugin_check_due(
+            true,
+            true,
+            1,
+            current_timestamp()
+        ));
+        assert!(!startup_plugin_check_due(false, true, 1, long_ago));
+        assert!(!startup_plugin_check_due(true, false, 1, long_ago));
     }
 
     #[test]

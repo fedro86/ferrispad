@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Windows on ARM**: FerrisPad is built natively for Windows on ARM64 (Snapdragon laptops, Surface Pro on ARM), as `FerrisPad-vX.Y.Z-windows-arm64.zip` and `.exe`. Before, those PCs ran the x64 build under emulation. The built-in updater keeps each build on its own architecture, and the Microsoft Store package now holds both.
 
+### Changed
+- **Plugin Update Check**: When no plugin is installed, FerrisPad no longer downloads the plugin lists at startup to look for plugin updates. Before, it downloaded them once a day even though there was nothing to update. The daily check runs again as soon as a plugin is installed.
+
 ## [0.9.11] - 2026-12-11
 
 FerrisPad 0.9.11 opens files in the window that is already running, adds a recent files list, PowerShell highlighting and a redesigned tab bar with an adjustable text size, and is built as a package for the Microsoft Store. It closes eleven plugin and AI-agent security issues (see Security below) and fixes dialog text that was cut off, text that was hard to read on some panels and themes, unsaved text lost between two windows, and a crash on long file paths with accented characters, along with the other fixes below.

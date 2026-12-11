@@ -79,6 +79,14 @@ $W click 640 400 | dclick X Y | rclick X Y | move X Y   # screen pixels
 $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x800)
 ```
 
+- **A bigger screen.** `WINVM_SCREEN=1920x1080 $W up` (or `scenario`)
+  boots the VGA at that mode: QEMU's `xres`/`yres`, which OVMF takes as
+  its resolution. Windows' basic display driver still shows the base's
+  1280x800 desktop, scaled with black bars, until a program in the
+  session calls `ChangeDisplaySettings` for the new size. FerrisPad's
+  `docs/pr/scenarios/windows/store-desktop.ps1` does it, started with
+  `launch` (T0184). Without `WINVM_SCREEN` the command line is unchanged.
+
 - **`launch`** registers a scheduled task with an *Interactive* principal
   for the test user, unelevated, and starts it: the program runs in the
   desktop session the way a user's start would. Its working folder is the
