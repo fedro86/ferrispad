@@ -111,7 +111,11 @@ request itself):
 **Local only:**
 - MCP: `TcpListener::bind("127.0.0.1:0")` and the bridge's
   `TcpStream::connect("127.0.0.1:<port>")`, with the owner-only secret of
-  T0178 (`app/mcp/mod.rs:60`, `:339`).
+  T0178 (`app/mcp/mod.rs:60`, `:339`). What a connected agent can do
+  (`app/mcp/tools.rs:22-172`): list and read the open documents and the
+  selection, propose edits (`show_diff`, `preview_edit`), and `open_file`
+  any existing path, which it can then read (`tools.rs:250-275` checks only
+  that the path exists).
 - Single instance: a Unix socket in the runtime directory, checked by peer
   UID (`services/single_instance.rs:263-441`), or on Windows a named pipe
   whose DACL grants only the current user, with remote clients refused
@@ -123,7 +127,15 @@ request itself):
 **Plugins:** no network API. The Lua sandbox removes `os`, `io`,
 `require` and the others (`plugins/api/mod.rs:141-146`). File reads and
 writes go through `validate_path` against the project root
-(`plugins/api/filesystem.rs`). A command the user approves runs as a
+(`plugins/api/filesystem.rs`). For a file with no project marker the root
+is the file's own folder, which can be the home folder
+(`plugins/security.rs:392-395`): reads are allowed there, and T0168 blocks
+writes.
+
+**The preview's files:** a page per preview in the temp folder (in the
+Flatpak, the app's cache folder), deleted at exit (`PreviewController::cleanup`,
+`controllers/preview.rs:306`), and leftovers of a crashed run swept later
+(`sweep_stale_previews`, `:63`). A command the user approves runs as a
 normal program and may use the network itself.
 
 **PHILOSOPHY.md:** nothing contradicts it. Both startup checks are the
@@ -160,6 +172,21 @@ as it is, with the setting that turns it off.
   startup (check 3), not only when the Plugin Manager opens.
 - `README.md`: one sentence in the Overview links PRIVACY.md.
 - No code changes.
+- **Review fixes** (ferrispad-f5, 2026-12-11), each one a claim that said
+  less than the code does:
+  - Help → Check for Updates asks `api.github.com` when clicked, outside
+    the Store and Flatpak (`dispatch.rs:394`, `ui/dialogs/update.rs:19-40`).
+    PRIVACY.md now names it.
+  - MCP: an agent can open any file the user can read, not only the open
+    documents. PRIVACY.md says so.
+  - Plugins: the project folder of a file outside any project is its own
+    folder, possibly the home folder, where plugins can read but not write.
+    PRIVACY.md spells it out.
+  - Nit: the preview pages' temp folder and their deletion are named, so
+    "delete the folders above" is complete.
+  - The review also said a GitHub-link install calls
+    `api.github.com/repos/…`. It doesn't today: `fetch_default_branch` is
+    the only code that would, and nothing calls it (row 6).
 
 ## Affected files
 

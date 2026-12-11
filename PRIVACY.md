@@ -21,9 +21,10 @@ number. Those servers are GitHub's, under
 1. **The app's update check.** At most once a day, when FerrisPad starts, it
    asks GitHub's API (`api.github.com`) for the latest release. It downloads
    the new version only if you accept the update. Turn the check off in
-   File → Settings → "Auto-check for updates". The Microsoft Store and
-   Flatpak versions never run this check: their updates come from the Store
-   or from Flatpak.
+   File → Settings → "Auto-check for updates". Help → Check for Updates
+   asks the same when you click it. The Microsoft Store and Flatpak
+   versions never ask: their updates come from the Store or from Flatpak,
+   and Help → Check for Updates only says so.
 2. **The plugin update check.** At most once a day, when FerrisPad starts, it
    downloads the two public plugin lists (`plugins.json` and
    `community-plugins.json`) from `raw.githubusercontent.com` and compares
@@ -51,7 +52,10 @@ the web, your browser loads them, as it would for any page.
 ## Plugins
 
 A plugin runs in a sandbox. It cannot reach the network by itself, and it
-can read and write files only inside the project it works on. A plugin can
+can read and write files only inside the project folder it works on. For a
+file that is not in a project, that is the file's own folder, which can be
+your home folder: a plugin can then read files there, but not write them.
+A plugin can
 run a program, such as `git` or a linter, only after you approve that exact
 command. A program you approve runs like any program you start yourself,
 and it can use the network if it is made to.
@@ -66,7 +70,8 @@ These stay on your computer and never reach the internet:
 - **AI agents (MCP):** FerrisPad's connection for AI agents listens on
   `127.0.0.1` only. Only FerrisPad's own `--mcp-server` bridge can use it,
   with a secret that only your user can read. An agent you connect this way
-  can read the open documents and propose edits. What the agent does with
+  can open files in FerrisPad, any file your user can read, read them and
+  the other open documents, and propose edits. What the agent does with
   them is up to the agent and its provider.
 - **The editor context file:** FerrisPad keeps the current file's path and
   selection in `editor-context.txt`, in its settings folder, so that AI
@@ -87,8 +92,11 @@ computer, in these folders:
 - **Windows, Microsoft Store:** all of it in
   `%LOCALAPPDATA%\Packages\FedericoConticello.FerrisPad_wbmbt0catp90t\LocalCache\Roaming\ferrispad\`.
 
-Uninstalling the Microsoft Store package removes its folder. For the other
-packages, delete the folders above to remove everything FerrisPad kept.
+The Markdown preview's pages go to the system's temporary folder (in the
+Flatpak, `~/.var/app/com.ferrispad.FerrisPad/cache/`), and FerrisPad deletes
+them when it closes. Uninstalling the Microsoft Store package removes its
+folder. For the other packages, delete the folders above to remove
+everything FerrisPad kept.
 
 ## Changes and contact
 
