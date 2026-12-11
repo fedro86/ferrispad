@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #354 · Plugin writes outside home dotfiles</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #354 · ticket/T0168 → master · security</div>
+  <h1>Plugin file writes never reach the home folder's hidden files, FerrisPad's own files or the system's startup and program folders</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · a plugin may write only inside the project root, but the root could be the whole home folder: for a file opened directly in it, and for the Init and Shutdown hooks of a FerrisPad started from a desktop launcher. A plugin could then write anywhere in the home folder, including files that run code outside the sandbox and FerrisPad's own settings.</div>
+    <div><strong>After</strong> · plugins cannot write when the project folder is the home folder or contains it. In any project they never write to hidden entries directly in the home folder, to FerrisPad's own settings and plugins, or to the per-user folders for settings, launchers, autostart entries and programs. Approvals read from <code>settings.json</code> apply only to commands the manifest asks for.</div>
+  </div>
+  <p>Fixed privately and disclosed with 0.9.11. It affects 0.9.10 and earlier, on every platform. The plugin write sandbox (T0090, T0092) keeps every write inside the project root; this ticket narrows what a root can be, and adds one rule for the home folder at the one place every write goes through.</p>
+  <ul>
+    <li>no plugin write when the project root is the home folder or contains it;</li>
+    <li>never a write to a hidden entry of the home folder, FerrisPad's config and data folders, or the platform's config, data, launcher, autostart and program folders, in any project;</li>
+    <li>the Init and Shutdown hooks get a root only from a real project (a folder with a project marker);</li>
+    <li>approvals from <code>settings.json</code>, and approvals kept across a reload, never exceed the manifest.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0168</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>8</strong> files · +570 / −47</span>
+    <span class="chip warn">no plugin writes in a home-folder root</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/354">PR #354 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/342">issue #342</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commit</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td>this commit</td>
+      <td>The write rule at the sandbox's chokepoint, the hook roots, approvals limited to the manifest, and their regression tests, with the ticket in <code>3-done/</code> and this page.</td></tr>
+  </table>
+  </div>
+  <p>The fix was reviewed before disclosure by the project's reviewer and verified by the user, then gated together with the other eleven fixes of the release as one branch. It lands as one commit, the second of the twelve 0.9.11 security fixes in landing order. It builds on T0167 (approvals keyed by plugin folder).</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0168: plugin writes stay out of the home folder's hidden files and the protected folders</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · opening a file that sits directly in the home folder, with no project marker above it, made the home folder the project root, so a plugin could write anywhere in it. The Init and Shutdown hooks used FerrisPad's working directory, usually the home folder.</div>
+    <div><strong>After</strong> · such a root allows no writes at all, the hooks get a root only from a real project, and the protected locations are refused whatever the root.</div>
+  </div>
+  <p>Reviewed before disclosure in three rounds: the first asked that dotfiles linked into the home folder from elsewhere stay protected, the second extended that one level deeper inside the config folder, the third approved. With the rule disabled, the home-folder regression test fails again.</p>
+  <ul>
+    <li><strong>One rule at the one chokepoint:</strong> <code>security::HomeWritePolicy</code> and <code>home_write_refusal</code>, applied in <code>sandbox::resolve_for_write</code>, which every plugin write goes through: write, create, create_dir, rename (both sides), remove, and the files <code>setup_mcp_config</code> writes. Paths are canonicalized and the rule fails closed: no write when the home folder is unknown.</li>
+    <li><strong>What is protected:</strong> a hidden entry directly in the home folder (<code>~/.bashrc</code>, <code>~/.config</code>, <code>~/.ssh</code>, …); FerrisPad's config and data folders; the platform's config, data and executable folders such as <code>~/.local/bin</code>, <code>~/.local/share/applications</code> and <code>~/.config/systemd</code>; Windows <code>AppData</code>; macOS <code>~/Library</code>.</li>
+    <li><strong>Links:</strong> when a protected entry, or a direct child of a protected folder, is a symbolic link, its physical target is protected too, so dotfiles kept elsewhere and linked into place stay protected. Removing or moving a folder that holds a protected folder, or the home folder, is refused.</li>
+    <li><strong>Paths compare by components:</strong> <code>path_starts_with</code>, without case on Windows and macOS.</li>
+    <li><strong>Hook roots:</strong> <code>hook_project_root(cwd)</code> and <code>find_marked_project_root</code>: the Init and Shutdown hooks (startup, reload, quit) get a root only from a project marker found from the working directory. The unused <code>mcp::cwd_as_string</code> is removed.</li>
+    <li><strong>Approvals within the manifest:</strong> <code>approvals_within_manifest(saved, requested)</code> in <code>apply_saved_approvals</code> and <code>reload_all</code>.</li>
+    <li><strong>Cost:</strong> the policy is built on an <code>EditorApi</code>'s first write and cached. <code>EditorApi::write_policy</code> lets the tests use a fake home folder.</li>
+  </ul>
+  <p><strong>No visible change:</strong> plugin writes have no window of their own. A refused write returns an error to the plugin and is logged; the tests below exercise every branch of the rule with a fake home folder.</p>
+  <div class="bad"><strong class="tag">The defect, red first.</strong> Each of these regression tests failed before its fix, for the defect's reason, and passes now:<ul><li><code>plugins::api::tests::a_file_in_home_does_not_open_home_to_plugin_writes</code></li><li><code>plugins::tests::saved_approvals_never_exceed_the_manifest</code></li><li><code>plugins::tests::saved_approvals_by_dir_never_exceed_the_manifest</code></li><li><code>plugins::tests::reload_keeps_approvals_only_within_the_manifest</code></li><li><code>plugins::security::tests::hooks_get_a_root_only_from_a_real_project</code></li><li><code>plugins::security::tests::symlinked_dotfiles_stay_protected</code></li><li><code>plugins::security::tests::stow_links_inside_config_stay_protected</code></li></ul> <code>plugins::security::tests::home_write_rule</code> covers each branch of the pure rule.</div>
+  <div class="why"><strong>Why one rule in the sandbox.</strong> Every plugin write already passes through <code>resolve_for_write</code>, so one check there covers every write call, including the ones added later. Narrowing only the root would have left a project that holds the home folder, and a link from inside a project, uncovered.</div>
+  <div class="followup"><strong class="tag">Consequence.</strong> Reads are unchanged: plugins can still read inside the root. Inside a real project folder, the project stays the plugin's workspace as before.</div>
+  <h3>How to test T0168</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- a_file_in_home_does_not_open_home_to_plugin_writes saved_approvals reload_keeps_approvals_only_within_the_manifest hooks_get_a_root_only_from_a_real_project symlinked_dotfiles_stay_protected stow_links_inside_config_stay_protected home_write_rule</code>, on an Xvfb display of its own as <code>scripts/gates.sh</code> runs it
+      <span class="expect">all ok. Each named regression test failed before the fix; the home-folder test uses a fake home in a temp folder, never yours.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG, Security:</strong> "<strong>Plugin File Writes in the Home Folder</strong>: When FerrisPad treated your home folder as the project, for example for a file opened directly in it or for a plugin's start-up code, a plugin could write files anywhere in your home folder. Plugins can no longer write when the project folder is the home folder or contains it. In any project, they can never write to hidden files and folders directly in the home folder (such as <code>~/.bashrc</code> or <code>~/.config</code>), to FerrisPad's own settings and plugins, or to the folders that hold your per-user settings, launchers, autostart entries and programs. Command approvals read from <code>settings.json</code> apply only to commands the plugin's manifest asks for."</li>
+    <li><strong>CHANGELOG, Changed:</strong> "<strong>Plugin File Writes</strong>: Plugins cannot write files when the project folder is your home folder … A plugin's start-up and shutdown code can write only when FerrisPad is started inside a project folder (one with <code>.git</code>, <code>Cargo.toml</code>, <code>package.json</code>, <code>pyproject.toml</code>, <code>setup.py</code> or <code>.ferrispad</code>)." and "<strong>Approvals After a Reload</strong>: When plugins are reloaded, a plugin keeps its approvals only for commands its manifest still asks for."</li>
+    <li><strong>Plugins:</strong> a plugin that wrote files from its start-up or shutdown code, or for a file opened directly in the home folder, now gets an error for those writes. <code>settings.json</code> is read as before; an approval for a command the manifest no longer asks for is not applied.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Reads:</strong> out of scope: plugins can still read inside the root.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>No in-app scenario: checking the rule by hand would mean letting a plugin write into the tester's real home folder. The regression tests run the real write path against a fake home folder instead, and the full suite shows nothing else changed.
+  From the branch's worktree, with a throwaway config and data directory, so the
+  run never reads or writes your real settings, sessions and plugins.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>git log -1 --format=%s</code> in the branch's worktree
+      <span class="expect">the T0168 commit.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --lib -- plugins::</code>, on an Xvfb display of its own as <code>scripts/gates.sh</code> runs it
+      <span class="expect">every plugin test ok, including the seven regression tests above and <code>home_write_rule</code>.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, and the tests on an Xvfb display of their own)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #354 · branch <code>ticket/T0168</code> · one commit ·
+  ticket <code>docs/tickets/3-done/T0168-plugin-file-writes-in-home-folder.md</code> · issue #342.
+</footer>
+</div>
+</body>
+</html>
