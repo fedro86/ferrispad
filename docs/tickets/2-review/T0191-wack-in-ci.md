@@ -140,6 +140,16 @@ Other findings:
   side-loading is uploaded earlier, as since T0187, so it is not gated.
   The reports are the `windows-msix-wack` artifact, kept 30 days.
 - The probe step is gone.
+- **Review fixes** (f5's nits, the orchestrator asked for all three):
+  - a report that cannot be read (truncated, not XML) is an `::error::`
+    for that package, not an exception: the other packages are still
+    tested, and the final `appcert reset` runs in a `finally`. A test
+    with no `RESULT` reads as `NO-RESULT`, a failure when required. The
+    report is loaded with `XmlDocument.Load`, whose error names the line
+    instead of quoting the file;
+  - a failed required test is annotated once, not twice;
+  - RELEASE_PROCESS §8 says the x64 side-load `.msix` stays on the
+    release when WACK fails.
 - **`docs/guides/RELEASE_PROCESS.md` §8:** a paragraph on the WACK step
   and its artifact, and "a failed WACK test" next to "a failed build" in
   the check before a Store submission.
@@ -181,6 +191,13 @@ ticket. No `resources.pri` or logo finding.
   the test bundle upload was skipped. The break went on its own branch,
   not on `ticket/T0191`, because dropping a pushed commit would need a
   force-push.
+- **After the review fixes** (log `T0191.saved/verdict-local-2.log`,
+  `pwsh -VerdictOnly`): the clean run's three real reports exit 0 with
+  one warning each; a required FAIL, a required test with no `RESULT`, a
+  truncated report, a report with no `OVERALL_RESULT` and one with no test
+  each exit 1 with one `::error::` line; an optional FAIL alone exits 0.
+  Three reports at once (truncated, good, no `RESULT`): all three are read,
+  exit 1.
 - Release mode (a tag) was not run: its packages are unsigned, and the
   probe showed an unsigned `.msix` is tested like the signed bundle.
 

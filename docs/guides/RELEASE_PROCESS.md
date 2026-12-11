@@ -324,7 +324,9 @@ Before the bundle is uploaded, `package-msix` runs the Windows App
 Certification Kit (WACK, `packaging/msix/run-wack.ps1`, T0191) on the
 bundle and on each package: the technical checks the Store runs on a
 submission. A failed **required** test fails the job, and the bundle is
-not uploaded; a failed optional test is only a warning. The reports are
+not uploaded; a failed optional test is only a warning. The x64 `.msix`
+for side-loading is uploaded before the kit runs, so a WACK failure still
+leaves it on the release. The reports are
 the `windows-msix-wack` workflow artifact, kept 30 days; read its warnings
 before submitting. Test runs (`msix_test_version`) run it too.
 

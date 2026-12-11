@@ -21,16 +21,22 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# The verdict of one WACK report: every test with its result, and whether a
-# required test failed. A report the kit did not finish (no OVERALL_RESULT,
-# or no test at all) fails, so a broken run never reads as a pass.
+# The verdict of one WACK report: every test with its result, the required
+# tests that did not pass, and the report's own problems. A report the kit
+# did not finish (no OVERALL_RESULT, no test at all, a test without a
+# RESULT) fails, so a broken run never reads as a pass.
 function Get-WackVerdict([string] $Path) {
-    $xml = [xml] (Get-Content -Raw $Path)
+    # XmlDocument.Load, not an [xml] cast: on a broken report its error
+    # names the line and position instead of quoting the whole file.
+    $xml = [xml]::new()
+    $xml.Load((Resolve-Path $Path).Path)
     $tests = @($xml.SelectNodes('/REPORT/REQUIREMENTS/REQUIREMENT/TEST') | ForEach-Object {
+        $result = $_.SelectSingleNode('RESULT')
         [pscustomobject] @{
             Name     = $_.GetAttribute('NAME')
+            # A test not marked optional counts as required.
             Required = $_.GetAttribute('OPTIONAL') -ne 'TRUE'
-            Result   = "$($_.SelectSingleNode('RESULT').InnerText)".Trim()
+            Result   = if ($result) { $result.InnerText.Trim() } else { 'NO-RESULT' }
             Messages = @($_.SelectNodes('MESSAGES/MESSAGE') | ForEach-Object { $_.GetAttribute('TEXT') })
         }
     })
@@ -38,16 +44,27 @@ function Get-WackVerdict([string] $Path) {
     $problems = @()
     if ($overall -ne 'PASS') { $problems += "overall result '$overall'" }
     if ($tests.Count -eq 0) { $problems += 'no test in the report' }
-    $problems += @($tests | Where-Object { $_.Required -and $_.Result -ne 'PASS' } |
-        ForEach-Object { "required test '$($_.Name)': $($_.Result)" })
-    [pscustomobject] @{ Overall = $overall; Tests = $tests; Problems = $problems }
+    [pscustomobject] @{
+        Overall        = $overall
+        Tests          = $tests
+        RequiredFailed = @($tests | Where-Object { $_.Required -and $_.Result -ne 'PASS' })
+        Problems       = $problems
+    }
 }
 
-# Print one report's verdict as a table and as workflow annotations, and
-# return whether it passed. Write-Host, not Write-Output: the function's
+# Print one report's verdict as a table and as workflow annotations (one
+# per failed test, one per report problem), and return whether it passed.
+# A report that cannot be read is an error, not an exception, so the other
+# reports are still read. Write-Host, not Write-Output: the function's
 # output is its return value, and only the boolean may be in it.
 function Show-WackVerdict([string] $Path, [string] $Label) {
-    $v = Get-WackVerdict $Path
+    try {
+        $v = Get-WackVerdict $Path
+    } catch {
+        $why = $_.Exception.Message -replace '\s+', ' '
+        Write-Host "::error::WACK ${Label}: the report cannot be read: $why"
+        return $false
+    }
     Write-Host "WACK report for ${Label}: overall $($v.Overall), $($v.Tests.Count) tests"
     foreach ($t in $v.Tests) {
         $kind = if ($t.Required) { 'required' } else { 'optional' }
@@ -59,7 +76,7 @@ function Show-WackVerdict([string] $Path, [string] $Label) {
         }
     }
     foreach ($p in $v.Problems) { Write-Host "::error::WACK ${Label}: $p" }
-    $v.Problems.Count -eq 0
+    $v.Problems.Count -eq 0 -and $v.RequiredFailed.Count -eq 0
 }
 
 if ($VerdictOnly) {
@@ -83,28 +100,30 @@ Write-Output "on $($os.Caption), build $($os.BuildNumber), session $([Diagnostic
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 $ok = $true
-foreach ($p in $Package) {
-    $path = (Resolve-Path $p).Path
-    $name = [IO.Path]::GetFileName($path)
-    $xml = Join-Path $OutDir ([IO.Path]::GetFileNameWithoutExtension($path) + '.wack.xml')
+# Each package is tested even when an earlier one failed or threw, and the
+# kit is reset at the end in every case.
+try {
+    foreach ($p in $Package) {
+        $name = Split-Path -Leaf $p
+        try {
+            $path = (Resolve-Path $p).Path
+            $xml = Join-Path $OutDir ([IO.Path]::GetFileNameWithoutExtension($path) + '.wack.xml')
+            & $appcert reset | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "appcert reset failed with exit code $LASTEXITCODE" }
+            Write-Output "=== appcert test $name"
+            & $appcert test -appxpackagepath $path -reportoutputpath $xml
+            # 0 = done. Anything else (1 = needs finalizing, negative = an
+            # error) is not a result we can read as a pass.
+            if ($LASTEXITCODE -ne 0) { throw "appcert test exited with $LASTEXITCODE" }
+            if (-not (Test-Path $xml)) { throw "no report at $xml" }
+            if (-not (Show-WackVerdict $xml $name)) { $ok = $false }
+        } catch {
+            Write-Output "::error::WACK ${name}: $($_.Exception.Message -replace '\s+', ' ')"
+            $ok = $false
+        }
+    }
+} finally {
     & $appcert reset | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "appcert reset failed with exit code $LASTEXITCODE" }
-    Write-Output "=== appcert test $name"
-    & $appcert test -appxpackagepath $path -reportoutputpath $xml
-    # 0 = done. Anything else (1 = needs finalizing, negative = an error)
-    # is not a result we can read as a pass.
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "::error::WACK ${name}: appcert test exited with $LASTEXITCODE"
-        $ok = $false
-        continue
-    }
-    if (-not (Test-Path $xml)) {
-        Write-Output "::error::WACK ${name}: no report at $xml"
-        $ok = $false
-        continue
-    }
-    if (-not (Show-WackVerdict $xml $name)) { $ok = $false }
 }
-& $appcert reset | Out-Null
 if (-not $ok) { throw 'WACK: a required test failed, or the kit did not finish (see the errors above)' }
 Write-Output 'WACK: every required test passed.'

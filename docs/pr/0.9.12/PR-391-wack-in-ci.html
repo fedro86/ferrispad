@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0191</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +374 / −1</span>
+    <span class="chip"><strong>4</strong> files · +412 / −1</span>
     <span class="chip warn">a WACK failure keeps the bundle off</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/391">PR #391 on GitHub</a></span>
@@ -112,8 +112,10 @@
       <td>The WACK step and <code>run-wack.ps1</code>, in place of the probe, and the RELEASE_PROCESS §8 paragraph.</td></tr>
     <tr><td><code class="sha">2be05c4</code></td>
       <td>Docs only. The ticket: the probe's answers, the first report, the verification.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">e504d14</code></td>
       <td>Docs only. This page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix, f5's three nits: a report that cannot be read is an error for that package, not an exception, so the other packages are still tested and the kit is reset at the end; one annotation per failed required test; RELEASE_PROCESS says the x64 side-load package stays on the release. The ticket and this page follow.</td></tr>
   </table>
   </div>
 </section>
@@ -123,7 +125,7 @@
   <div class="flow">
     <div><strong>Pack</strong> · as since T0187: the x64 <code>.msix</code> (uploaded at once on a tag, for side-loading), then the arm64 <code>.msix</code> and the bundle. A test run signs the bundle with the throwaway certificate.</div>
     <div><strong>WACK</strong> · for the bundle, the x64 and the arm64 package, whichever exist: <code>appcert.exe reset</code>, then <code>appcert.exe test -appxpackagepath … -reportoutputpath …</code>. The script prints every test, required or optional, and annotates a failed required test as an error and a failed optional test as a warning.</div>
-    <div><strong>Verdict</strong> · the step fails on a failed required test, an overall result other than <code>PASS</code>, a report with no test, a non-zero <code>appcert</code> exit, or a missing report.</div>
+    <div><strong>Verdict</strong> · the step fails on a failed required test (or one with no result), an overall result other than <code>PASS</code>, a report with no test, a report that cannot be read, a non-zero <code>appcert</code> exit, or a missing report. A problem with one package is reported and the next package is still tested; the kit is reset at the end in every case.</div>
     <div><strong>Upload</strong> · the reports always (<code>windows-msix-wack</code>, 30 days). The bundle (<code>windows-msixbundle</code>, or <code>windows-msix-test</code> in a test run) only when WACK passed.</div>
   </div>
 </section>
@@ -144,11 +146,12 @@
   </ul>
   <p><strong>No visible change:</strong> a CI-only change; the editor and the packages are the same.</p>
   <div class="bad"><strong class="tag">Caught before it shipped.</strong> The first version of the verdict function printed with <code>Write-Output</code>. In PowerShell that output becomes the function's return value, so every report read as a pass and nothing was printed. Running the verdict locally (<code>-VerdictOnly</code>, <code>pwsh</code> from nixpkgs) on the probe's real reports and on two doctored ones showed it: all four exited 0. It now prints with <code>Write-Host</code>. The doctored report with a failed required test exits 1, and so does a report with no test.</div>
+  <div class="bad"><strong class="tag">Review fix (f5's nits, fixed at the orchestrator's request).</strong> A truncated report, or a test with no <code>RESULT</code>, made the verdict throw. It still failed, but with no annotation, and in the real loop the throw skipped the remaining packages and the final <code>appcert reset</code>. Now an unreadable report is one <code>::error::</code> line for its package, each package runs in its own <code>try</code>, and the reset is in a <code>finally</code>. A failed required test was annotated twice; now once. Rerun locally: a required failure, a test with no result, a truncated report, a missing overall result and a report with no test each exit 1 with one error line. Three reports at once (truncated, good, no result) are all read.</div>
   <div class="why"><strong>Why each package, not only the bundle.</strong> WACK tests a bundle as its x64 package only: the bundle's report names <code>ProcessorArchitecture="x64"</code>. The arm64 <code>.msix</code> is tested on its own. The x64 <code>.msix</code> is tested on its own too, so it still gets a report when the ARM64 build failed and there is no bundle.</div>
   <div class="why"><strong>Why the deliberate break ran on a throwaway branch.</strong> The ticket's recipe drops the breaking commit afterwards. On a pushed branch that needs a force-push, which this project does not do. The break went on <code>ticket/T0191-wack-break</code>, deleted after the run.</div>
   <div class="followup"><strong class="tag">The one warning (optional).</strong> "Blocked executables" fails on every package. <code>FerrisPad.exe</code> references <code>CreateProcessW</code>, <code>ShellExecuteA</code>, and the names <code>cmd.exe</code>, <code>PowerShell</code>, <code>bash</code> and a few more. <code>THIRD-PARTY-NOTICES.md</code> mentions PowerShell. These are the integrated terminal's shells and the plugins' approved commands, by design. The test is optional, so the step only warns; nothing is changed.</div>
   <div class="followup"><strong class="tag">Static only, on Server.</strong> The runner checks the package without installing it. Whether Windows 11 would also run the "Supported API" test, or tests that install and launch the app, is not known. Finding out needs a <code>winvm</code> run, which is a separate ticket and needs the user's OK to boot the VM.</div>
-  <div class="followup"><strong class="tag">Not gated: the x64 side-load package.</strong> On a tag, the x64 <code>.msix</code> is uploaded before WACK runs, as T0187 arranged, so a WACK failure does not remove it from the release. WACK gates only the bundle, the Store's file.</div>
+  <div class="followup"><strong class="tag">Not gated: the x64 side-load package.</strong> On a tag, the x64 <code>.msix</code> is uploaded before WACK runs, as T0187 arranged, so a WACK failure does not remove it from the release. WACK gates only the bundle, the Store's file. RELEASE_PROCESS §8 says so too.</div>
   <h3>How to test T0191</h3>
   <ol class="steps">
     <li><code>gh workflow run release.yml --ref ticket/T0191 -f msix_test_version=0.9.12</code>
