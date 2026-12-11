@@ -12,7 +12,7 @@
 
 ## Overview
 
-FerrisPad is a single-binary text editor with syntax highlighting for 50+ languages, tab groups, named multi-project sessions, a Lua plugin system, a built-in terminal, regex find/replace, and an arbitrary system-font picker. It follows a strict [philosophy](PHILOSOPHY.md): 0% CPU when idle, no runtime dependencies, no telemetry.
+FerrisPad is a single-binary text editor with syntax highlighting for 50+ languages, tab groups, named multi-project sessions, a Lua plugin system, a built-in terminal, regex find/replace, and an arbitrary system-font picker. It follows a strict [philosophy](PHILOSOPHY.md): 0% CPU when idle, no runtime dependencies, no telemetry. The [privacy policy](PRIVACY.md) lists every connection the app makes.
 
 **[Website](https://www.ferrispad.com)** | **[Wiki](https://github.com/fedro86/ferrispad/wiki)** | **[Downloads](https://github.com/fedro86/ferrispad/releases)** | **[Changelog](CHANGELOG.md)**
 

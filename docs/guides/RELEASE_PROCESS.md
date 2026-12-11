@@ -323,11 +323,14 @@ In Partner Center (<https://partner.microsoft.com/dashboard>), by hand:
 1. **Once:** the free individual developer account and the reserved name
    (both done 2026-12-10).
 2. **Once, before the first submission:** the Store listing (description,
-   screenshots, category, age rating) and a privacy policy URL. The Store
-   asks for one because FerrisPad connects to the internet (the plugin
-   registry; a Store install has no update check, T0158). The
-   screenshots are `docs/assets/store/*.png`; that folder's `README.md`
-   says how they are made. Then check
+   screenshots, category, age rating) and a privacy policy URL:
+   `https://github.com/fedro86/ferrispad/blob/master/PRIVACY.md` (T0183).
+   The Store asks for one because FerrisPad connects to the internet. A
+   Store install has no update check (T0158), but at startup, at most once
+   a day while plugins are on, it downloads the plugin lists from GitHub to
+   check for plugin updates. The Plugin Manager and plugin installs connect
+   too. The screenshots are `docs/assets/store/*.png`; that folder's
+   `README.md` says how they are made. Then check
    Partner Center → Product identity: its Package Family Name must be
    `FedericoConticello.FerrisPad_wbmbt0catp90t`, the family of the
    installed test package. That proves the manifest's Publisher is
