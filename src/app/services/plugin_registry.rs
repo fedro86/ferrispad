@@ -509,6 +509,18 @@ pub fn fetch_community_plugin_toml(repo_url: &str, branch: &str) -> Result<Strin
     fetch_text(&url, MAX_PLUGIN_TOML_BYTES, "plugin.toml")
 }
 
+/// Fetch the `init.lua` from a community plugin's GitHub repository, capped
+/// at `MAX_INIT_LUA_BYTES` while downloading. The install review scans it,
+/// and the install writes these same bytes (no second download).
+pub fn fetch_community_init_lua(repo_url: &str, branch: &str) -> Result<String, AppError> {
+    let (owner, repo) = parse_github_url(repo_url)?;
+    let url = format!(
+        "https://raw.githubusercontent.com/{}/{}/{}/init.lua",
+        owner, repo, branch
+    );
+    fetch_text(&url, MAX_INIT_LUA_BYTES, "init.lua")
+}
+
 // ---------------------------------------------------------------------------
 // Install-path sanitization
 // ---------------------------------------------------------------------------
@@ -660,46 +672,36 @@ pub fn install_plugin(plugin_info: &AvailablePluginInfo) -> Result<VerificationS
 
 /// Install a community plugin from a GitHub repository.
 ///
-/// Downloads `init.lua` (capped at `MAX_INIT_LUA_BYTES`), verifies checksums if provided,
-/// writes plugin files and a `.source` provenance file.
+/// `plugin_toml_content` and `init_lua_content` are the files the install
+/// review fetched and showed ([`fetch_community_plugin_toml`],
+/// [`fetch_community_init_lua`]): they are written as they are, after the
+/// checksums if provided, so the installed code is the reviewed code. Also
+/// writes the optional README and a `.source` provenance file.
 pub fn install_community_plugin(
     name: &str,
     repo_url: &str,
     branch: &str,
     plugin_toml_content: &str,
+    init_lua_content: &str,
     tier: PluginTier,
     checksums: Option<&PluginChecksums>,
 ) -> Result<(), AppError> {
     let (owner, repo) = parse_github_url(repo_url)?;
-    let init_lua_url = format!(
-        "https://raw.githubusercontent.com/{}/{}/{}/init.lua",
-        owner, repo, branch
-    );
-
-    let init_lua_content = fetch_text(&init_lua_url, MAX_INIT_LUA_BYTES, "init.lua")?;
-
-    // Verify checksums if provided
-    if let Some(cs) = checksums {
-        verify_checksum(init_lua_content.as_bytes(), &cs.init_lua, "init.lua")?;
-        verify_checksum(
-            plugin_toml_content.as_bytes(),
-            &cs.plugin_toml,
-            "plugin.toml",
-        )?;
-    }
 
     // Static Lua analysis is advisory only (see `scan_lua_source`): the sandbox
     // is enforced by the Lua runtime + signatures, not by this text scan, so it
-    // does not gate installation. The community-install review dialog already
-    // surfaces its notes to the user before this download runs (T0006).
+    // does not gate installation. The install review scanned these same
+    // init.lua bytes and showed its notes before the user agreed (T0006).
 
     // Write files. The install name is user/community-controlled, so sanitize
     // it before joining so it cannot escape the plugins directory (T0007).
     let (safe_name, plugin_dir) = sanitize_install_dir(name)?;
-    std::fs::create_dir_all(&plugin_dir)?;
-
-    std::fs::write(plugin_dir.join("init.lua"), &init_lua_content)?;
-    std::fs::write(plugin_dir.join("plugin.toml"), plugin_toml_content)?;
+    write_plugin_files(
+        &plugin_dir,
+        plugin_toml_content,
+        init_lua_content,
+        checksums,
+    )?;
 
     // Try to download README.md (optional)
     let readme_url = format!(
@@ -729,6 +731,29 @@ pub fn install_community_plugin(
         safe_name, version, repo_url
     );
 
+    Ok(())
+}
+
+/// Verify the checksums if provided, then write `init.lua` and `plugin.toml`
+/// into `plugin_dir` exactly as given. Nothing is written when a checksum
+/// fails.
+fn write_plugin_files(
+    plugin_dir: &std::path::Path,
+    plugin_toml_content: &str,
+    init_lua_content: &str,
+    checksums: Option<&PluginChecksums>,
+) -> Result<(), AppError> {
+    if let Some(cs) = checksums {
+        verify_checksum(init_lua_content.as_bytes(), &cs.init_lua, "init.lua")?;
+        verify_checksum(
+            plugin_toml_content.as_bytes(),
+            &cs.plugin_toml,
+            "plugin.toml",
+        )?;
+    }
+    std::fs::create_dir_all(plugin_dir)?;
+    std::fs::write(plugin_dir.join("init.lua"), init_lua_content)?;
+    std::fs::write(plugin_dir.join("plugin.toml"), plugin_toml_content)?;
     Ok(())
 }
 
@@ -956,6 +981,33 @@ mod tests {
         assert!(!is_update_available("1.0.0", "latest"));
         assert!(!is_update_available("garbage", "1.0.0"));
         assert!(!is_update_available("1.0.0", ""));
+    }
+
+    /// The install writes the init.lua the review scanned, byte for byte,
+    /// and nothing at all when a checksum fails.
+    #[test]
+    fn install_writes_the_reviewed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("demo");
+        let init_lua = "function M.on_text_changed() end -- reviewed\n";
+        let toml = "name = \"demo\"\n";
+        write_plugin_files(&plugin_dir, toml, init_lua, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(plugin_dir.join("init.lua")).unwrap(),
+            init_lua
+        );
+        assert_eq!(
+            std::fs::read_to_string(plugin_dir.join("plugin.toml")).unwrap(),
+            toml
+        );
+
+        let other = dir.path().join("other");
+        let wrong = PluginChecksums {
+            init_lua: "sha256:0000".into(),
+            plugin_toml: crate::app::services::plugin_verify::compute_checksum(toml.as_bytes()),
+        };
+        assert!(write_plugin_files(&other, toml, init_lua, Some(&wrong)).is_err());
+        assert!(!other.exists(), "files were written despite a bad checksum");
     }
 
     #[test]

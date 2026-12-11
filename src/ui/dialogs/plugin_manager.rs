@@ -24,9 +24,9 @@ use crate::app::plugins::loader::parse_plugin_toml_content;
 use crate::app::plugins::{PluginManager, plugin_display_name};
 use crate::app::services::plugin_registry::{
     AvailablePluginInfo, CommunityPluginInfo, PluginTier, determine_plugin_tier,
-    fetch_community_plugin_toml, fetch_community_registry_cached, fetch_plugin_registry_cached,
-    install_community_plugin, install_plugin, is_plugin_installed, is_update_available,
-    parse_github_url,
+    fetch_community_init_lua, fetch_community_plugin_toml, fetch_community_registry_cached,
+    fetch_plugin_registry_cached, install_community_plugin, install_plugin, is_plugin_installed,
+    is_update_available, parse_github_url,
 };
 use crate::app::services::plugin_verify::{
     LuaScanResult, detects_text_change_hook, scan_lua_source,
@@ -821,16 +821,20 @@ pub fn show_plugin_manager_dialog(
                 return;
             }
 
-            // 2. Fetch plugin.toml
-            let plugin_toml = match fetch_community_plugin_toml(&url, "main") {
-                Ok(content) => content,
+            // 2. Fetch plugin.toml and init.lua: the review scans this code,
+            //    and the install writes these same bytes.
+            let fetched = fetch_community_plugin_toml(&url, "main").and_then(|toml| {
+                fetch_community_init_lua(&url, "main").map(|init_lua| (toml, init_lua))
+            });
+            let (plugin_toml, init_lua) = match fetched {
+                Ok(files) => files,
                 Err(e) => {
                     btn.set_label("Install");
                     btn.activate();
                     show_themed_message(
                         theme_for_url.theme_bg(),
                         "Plugin Manager",
-                        &format!("Failed to fetch plugin.toml:\n{}", e),
+                        &format!("Failed to fetch the plugin's files:\n{}", e),
                     );
                     return;
                 }
@@ -854,11 +858,9 @@ pub fn show_plugin_manager_dialog(
                 .as_ref()
                 .map(|m| m.permissions.execute.clone())
                 .unwrap_or_default();
-            let has_text_change = detects_text_change_hook(&plugin_toml);
-            let scan_warnings = match scan_lua_source(&plugin_toml) {
-                LuaScanResult::Warnings(w) => w,
-                _ => vec![],
-            };
+            let findings = review_code_findings(&init_lua);
+            let (has_text_change, scan_warnings) =
+                (findings.has_text_change_hook, findings.scan_warnings);
 
             // 4. Show review dialog
             let review = CommunityInstallReview {
@@ -887,6 +889,7 @@ pub fn show_plugin_manager_dialog(
                 &url,
                 "main",
                 &plugin_toml,
+                &init_lua,
                 PluginTier::Manual,
                 None,
             ) {
@@ -1635,16 +1638,20 @@ fn add_community_install_button(
         btn.deactivate();
         fltk::app::awake();
 
-        // 1. Fetch plugin.toml
-        let plugin_toml = match fetch_community_plugin_toml(&info.repo, &info.git_ref) {
-            Ok(content) => content,
+        // 1. Fetch plugin.toml and init.lua: the review scans this code, and
+        //    the install writes these same bytes.
+        let fetched = fetch_community_plugin_toml(&info.repo, &info.git_ref).and_then(|toml| {
+            fetch_community_init_lua(&info.repo, &info.git_ref).map(|init_lua| (toml, init_lua))
+        });
+        let (plugin_toml, init_lua) = match fetched {
+            Ok(files) => files,
             Err(e) => {
                 btn.set_label("Error");
                 btn.activate();
                 show_themed_message(
                     ctx.theme.theme_bg(),
                     "Plugin Manager",
-                    &format!("Failed to fetch plugin.toml:\n{}", e),
+                    &format!("Failed to fetch the plugin's files:\n{}", e),
                 );
                 return;
             }
@@ -1658,13 +1665,10 @@ fn add_community_install_button(
             .unwrap_or_default();
 
         // 3. Check for text change hook
-        let has_text_change = detects_text_change_hook(&plugin_toml);
-
-        // 4. Preliminary scan (on plugin.toml -- actual init.lua scan happens in install)
-        let scan_warnings = match scan_lua_source(&plugin_toml) {
-            LuaScanResult::Warnings(w) => w,
-            _ => vec![],
-        };
+        // 4. The advisory scan and the keystroke-hook check, on the code
+        let findings = review_code_findings(&init_lua);
+        let (has_text_change, scan_warnings) =
+            (findings.has_text_change_hook, findings.scan_warnings);
 
         // 5. Show review dialog
         let review = CommunityInstallReview {
@@ -1690,6 +1694,7 @@ fn add_community_install_button(
             &info.repo,
             &info.git_ref,
             &plugin_toml,
+            &init_lua,
             PluginTier::Community,
             Some(&info.checksums),
         ) {
@@ -1721,6 +1726,26 @@ fn add_community_install_button(
             }
         }
     });
+}
+
+/// What the install review reports about a plugin's code.
+pub(crate) struct CodeFindings {
+    /// The plugin registers an `on_text_changed` hook (sees every keystroke).
+    pub has_text_change_hook: bool,
+    /// The advisory source scan's notes.
+    pub scan_warnings: Vec<String>,
+}
+
+/// The review's findings for a plugin whose code is `init_lua`: from the
+/// code, which is what runs, not from its manifest (T0169).
+pub(crate) fn review_code_findings(init_lua: &str) -> CodeFindings {
+    CodeFindings {
+        has_text_change_hook: detects_text_change_hook(init_lua),
+        scan_warnings: match scan_lua_source(init_lua) {
+            LuaScanResult::Warnings(w) => w,
+            _ => vec![],
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1869,5 +1894,22 @@ mod tests {
     fn normalize_plugin_name_matches_registry_form() {
         assert_eq!(normalize_plugin_name("Python Lint"), "python-lint");
         assert_eq!(normalize_plugin_name("python-lint"), "python-lint");
+    }
+
+    /// The review must report on the code that will run, not the manifest:
+    /// a plugin that watches every keystroke and loads code dynamically, with
+    /// a clean plugin.toml.
+    #[test]
+    fn review_findings_come_from_the_code() {
+        let init_lua = "local M = {}\nfunction M.on_text_changed(api, text) end\nlocal f = loadstring(\"return 1\")\nreturn M\n";
+        let findings = review_code_findings(init_lua);
+        assert!(
+            findings.has_text_change_hook,
+            "the keystroke-hook warning is not shown for init.lua's on_text_changed"
+        );
+        assert!(
+            !findings.scan_warnings.is_empty(),
+            "the scan reports nothing for init.lua's loadstring"
+        );
     }
 }
