@@ -768,7 +768,10 @@ impl SplitPanel {
         self.cached_session_id = session_id;
 
         if !request.title.is_empty() {
-            self.header.set_label(&format!("  {}", request.title));
+            self.header.set_label(&format!(
+                "  {}",
+                crate::ui::dialogs::plugin_text_label(&request.title)
+            ));
         } else {
             self.header.set_label("  Split View");
         }
@@ -952,7 +955,7 @@ impl SplitPanel {
         for action_def in actions {
             let mut btn = Button::default()
                 .with_size(100, 28)
-                .with_label(&action_def.label);
+                .with_label(&crate::ui::dialogs::plugin_button_text(&action_def.label));
             btn.set_frame(FrameType::RFlatBox);
             btn.set_color(theme.button_bg);
             btn.set_label_color(theme.text);

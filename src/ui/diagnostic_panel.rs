@@ -175,25 +175,7 @@ impl DiagnosticPanel {
 
             // Populate browser with diagnostic entries
             for diag in &self.diagnostics {
-                let (icon, color) = match diag.level {
-                    DiagnosticLevel::Error => ("\u{2718}", "@C88"), // Red X
-                    DiagnosticLevel::Warning => ("\u{26A0}", "@C94"), // Orange warning
-                    DiagnosticLevel::Info => ("\u{2139}", "@C12"),  // Blue info
-                    DiagnosticLevel::Hint => ("\u{2022}", "@C8"),   // Gray dot
-                };
-
-                let col_info = if let Some(col) = diag.column {
-                    format!(":{}", col)
-                } else {
-                    String::new()
-                };
-
-                // Format: @C<color> icon Line N:col - message (source)
-                let line = format!(
-                    "{} {} Line {}{}: {} [{}]",
-                    color, icon, diag.line, col_info, diag.message, diag.source
-                );
-                self.browser.add(&line);
+                self.browser.add(&diagnostic_row(diag));
             }
 
             self.browser.show();
@@ -376,5 +358,60 @@ impl Themeable for DiagnosticPanel {
         } else {
             self.browser.set_color(fltk_rgb(250, 250, 250));
         }
+    }
+}
+
+/// One browser row for `diag`: `@C<color> icon Line N:col: message [source]`.
+/// The message and source come from a plugin: each is put on one line
+/// (T0176), so one diagnostic is one row and a row's index is its
+/// diagnostic's. ('@' needs no escape: a browser line's format codes are
+/// only read at its start, before the fixed color code's space.)
+fn diagnostic_row(diag: &Diagnostic) -> String {
+    let (icon, color) = match diag.level {
+        DiagnosticLevel::Error => ("\u{2718}", "@C88"), // Red X
+        DiagnosticLevel::Warning => ("\u{26A0}", "@C94"), // Orange warning
+        DiagnosticLevel::Info => ("\u{2139}", "@C12"),  // Blue info
+        DiagnosticLevel::Hint => ("\u{2022}", "@C8"),   // Gray dot
+    };
+    let col_info = diag.column.map(|col| format!(":{col}")).unwrap_or_default();
+    format!(
+        "{} {} Line {}{}: {} [{}]",
+        color,
+        icon,
+        diag.line,
+        col_info,
+        crate::ui::dialogs::one_line(&diag.message),
+        crate::ui::dialogs::one_line(&diag.source)
+    )
+}
+
+#[cfg(test)]
+mod plugin_text_tests {
+    use super::*;
+
+    /// T0176: each diagnostic is one row. A '\n' in a plugin's message made
+    /// more rows than diagnostics, so the rows below drew over each other
+    /// and a row's index (go to line, open docs) pointed at another one.
+    #[test]
+    fn diagnostic_row_is_one_line() {
+        let diag = Diagnostic {
+            line: 3,
+            column: Some(9),
+            message: "first\nLine 1:1: fake\tcolumn\u{202e}x".to_string(),
+            level: DiagnosticLevel::Warning,
+            source: "lint\n@C1 me".to_string(),
+            fix_message: None,
+            url: None,
+        };
+        let row = diagnostic_row(&diag);
+        assert!(
+            !row.chars()
+                .any(|c| c.is_control() || crate::app::plugins::security::is_invisible_char(c)),
+            "{row:?} is more than one plain line"
+        );
+        assert!(
+            row.starts_with("@C94 \u{26A0} Line 3:9: first Line 1:1: fake column x"),
+            "{row:?}"
+        );
     }
 }

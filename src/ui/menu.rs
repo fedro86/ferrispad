@@ -273,8 +273,18 @@ impl PluginShortcutBinder {
 }
 
 /// Build a plugin command ID from plugin name and action.
+///
+/// The name is the part that can hold a ':' and make two IDs one (T0176), so
+/// its '%' and ':' are percent-encoded: an ordinary name keeps its ID, and
+/// saved overrides keep applying. [`plugin_command_name`] decodes it.
 pub fn plugin_command_id(plugin_name: &str, action: &str) -> String {
-    format!("plugin:{}:{}", plugin_name, action)
+    let name = plugin_name.replace('%', "%25").replace(':', "%3A");
+    format!("plugin:{name}:{action}")
+}
+
+/// The plugin name in a [`plugin_command_id`]'s name part, decoded.
+pub fn plugin_command_name(encoded: &str) -> String {
+    encoded.replace("%3A", ":").replace("%25", "%")
 }
 
 /// Parse a shortcut string like "Ctrl+Shift+P" into an FLTK Shortcut.
@@ -1369,6 +1379,25 @@ mod tests {
                 "{path:?}: an unescaped '&' or '@' changes what is drawn"
             );
         }
+    }
+
+    /// T0176: a plugin's shortcut is stored under `plugin:<name>:<action>`;
+    /// with a ':' in the name, two plugins could share one ID ("a:b" with
+    /// action "c", "a" with action "b:c"), so setting one's shortcut set
+    /// the other's.
+    #[test]
+    fn plugin_command_ids_are_unambiguous() {
+        use super::plugin_command_id;
+        assert_ne!(plugin_command_id("a:b", "c"), plugin_command_id("a", "b:c"));
+        assert_ne!(
+            plugin_command_id("a%3Ab", "c"),
+            plugin_command_id("a:b", "c")
+        );
+        // An ordinary name keeps its ID (saved overrides still apply).
+        assert_eq!(
+            plugin_command_id("python-lint", "lint"),
+            "plugin:python-lint:lint"
+        );
     }
 
     /// T0116 (a3's review): FLTK specials in a file name show as the name.

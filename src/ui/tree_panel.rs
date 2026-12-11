@@ -342,7 +342,10 @@ impl TreePanel {
 
         // Update header title
         if !request.title.is_empty() {
-            self.header.set_label(&format!("  {}", request.title));
+            self.header.set_label(&format!(
+                "  {}",
+                super::dialogs::plugin_text_label(&request.title)
+            ));
         } else {
             self.header.set_label("  Tree View");
         }
