@@ -1,7 +1,7 @@
 ---
 id: T0183
 title: FerrisPad has a privacy policy for the app, with a stable URL for the Microsoft Store
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-11
 severity: ~
 area: process
@@ -193,6 +193,10 @@ as it is, with the setting that turns it off.
 - `PRIVACY.md` (new)
 - `README.md`
 - `docs/guides/RELEASE_PROCESS.md`
+
+## User verification
+
+2026-12-11: the user read PRIVACY.md as rendered on the branch and verified PR #375 ("ok 375"). The contact is the website's privacy address, as the user chose. The user also asked for the follow-up that skips the daily plugin update check when no plugin is installed.
 
 ## Notes
 
