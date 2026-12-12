@@ -114,7 +114,7 @@ set_profile() {
   case $PROFILE in
     linux-x86_64)
       QEMU_BIN=qemu-system-x86_64 GUEST_ARCH=amd64
-      TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum script setsid timeout)
+      TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum script perl timeout)
       TIMEOUT=(timeout)
       ;;
     darwin-arm64)
@@ -126,6 +126,9 @@ set_profile() {
       ;;
     *) return 1 ;;
   esac
+  # The guest's OpenSSH pins, in this shell: build-base checks the MSI
+  # against them after openssh_msi's $(…) subshell has gone.
+  guest_pins
 }
 
 # Re-run inside `nix shell` when a tool is missing (once). On macOS the
@@ -142,7 +145,7 @@ ensure_tools() {
   command -v nix >/dev/null || die "missing tools (${missing[*]}) and no nix"
   log "taking ${missing[*]} from nixpkgs"
   exec nix shell "${NIX_FLAGS[@]}" nixpkgs#qemu_kvm nixpkgs#swtpm nixpkgs#xorriso \
-    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils nixpkgs#util-linux --command env WINVM_IN_NIX=1 bash "$0" "$@"
+    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils nixpkgs#util-linux nixpkgs#perl --command env WINVM_IN_NIX=1 bash "$0" "$@"
 }
 
 # OVMF with Secure Boot and Microsoft's keys enrolled (OVMF_VARS.ms.fd).
@@ -180,15 +183,18 @@ firmware() {
 }
 
 # Host tools that differ: macOS has no setsid, timeout or flock, and its
-# sha256sum has no -c. On Linux these are the usual commands.
-# HOST_SETSID_PL (perl -e … CMD…): CMD in a new session, so it leads a process group of
-# its own (perl's POSIX::setsid; forks first if the caller leads a group).
+# sha256sum has no -c. perl stands in for them there; the launcher's
+# setsid is perl's on both hosts (see launcher).
+# HOST_SETSID_PL (perl -e … CMD…): CMD leads a process group of its own,
+# under the same pid, never a forked child: in a new session (setsid), or,
+# when it already leads its group (a job under set -m, where setsid would
+# fail), in that group as it is.
 # shellcheck disable=SC2016  # perl code: its $ are perl's
-HOST_SETSID_PL='use POSIX (); if (getpgrp() == $$) { my $p = fork() // die "fork: $!"; if ($p) { waitpid($p, 0); exit($? >> 8) } } POSIX::setsid() > 0 or die "setsid: $!"; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!"'
+HOST_SETSID_PL='use POSIX (); if (getpgrp() != $$) { POSIX::setsid() > 0 or die "setsid: $!" } exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!"'
 # HOST_TIMEOUT_PL (perl -e … SECONDS CMD…), macOS's TIMEOUT: as GNU timeout,
-# exit 124 when it ran out.
+# exit 124 when it ran out, and a TERM, INT or HUP passed on to CMD.
 # shellcheck disable=SC2016  # perl code: its $ are perl's
-HOST_TIMEOUT_PL='my $t = shift; my $p = fork() // die "fork: $!"; if (!$p) { exec { $ARGV[0] } @ARGV or exit 127 } local $SIG{ALRM} = sub { kill "TERM", $p; sleep 2; kill "KILL", $p; waitpid($p, 0); exit 124 }; alarm $t; waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
+HOST_TIMEOUT_PL='my $t = shift; my $p = fork() // die "fork: $!"; if (!$p) { exec { $ARGV[0] } @ARGV or exit 127 } my %n = (TERM => 15, INT => 2, HUP => 1); for my $s (keys %n) { $SIG{$s} = sub { kill $s, $p; waitpid($p, 0); exit 128 + $n{$s} } } $SIG{ALRM} = sub { kill "TERM", $p; sleep 2; kill "KILL", $p; waitpid($p, 0); exit 124 }; alarm $t; waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
 # HOST_FLOCK_PL (perl -e … FILE CMD…): CMD holding an exclusive lock on FILE.
 # shellcheck disable=SC2016  # perl code: its $ are perl's
 HOST_FLOCK_PL='use Fcntl qw(:flock); open(my $f, ">>", shift) or die "lock: $!"; flock($f, LOCK_EX) or die "flock: $!"; exec { $ARGV[0] } @ARGV or die "exec: $!"'
@@ -202,9 +208,6 @@ stamp() { if [[ -n ${EPOCHREALTIME:-} ]]; then printf '%s' "${EPOCHREALTIME/[.,]
 # strip_bom: a UTF-8 byte order mark off the first line of stdin (bytes,
 # so BSD sed takes it too).
 strip_bom() { LC_ALL=C sed "1s/^$(printf '\357\273\277')//"; }
-# The profile's variables, for every command (ensure_tools refuses an
-# unsupported host).
-set_profile "$PROFILE" || true
 
 # OpenSSH for the guest: PowerShell's Win32-OpenSSH MSI, at a pinned
 # version and checksum, downloaded on the host (the guest has no way out)
@@ -252,8 +255,12 @@ fetch_pinned() {
   echo "$f"
 }
 
+# The profile's variables, the guest's pins included, for every command
+# (ensure_tools refuses an unsupported host).
+set_profile "$PROFILE" || true
+
 # openssh_msi -> the verified MSI's path on stdout
-openssh_msi() { guest_pins; fetch_pinned "$OPENSSH_URL" "$OPENSSH_SHA256" "the guest's OpenSSH"; }
+openssh_msi() { fetch_pinned "$OPENSSH_URL" "$OPENSSH_SHA256" "the guest's OpenSSH"; }
 
 # ---------------------------------------------------------------------------
 # The QEMU command line and environment (checked by --selftest)
@@ -397,16 +404,15 @@ vm_env() {
 }
 
 # launcher XDG_DIR -> LAUNCH: the cleared environment, then setsid, so what
-# follows runs in a process group of its own. --selftest starts a `sleep`
-# through it and checks that its group is its own. macOS has no setsid:
-# perl's POSIX::setsid does the same (HOST_SETSID_PL).
+# follows runs in a process group of its own, led by the pid the caller
+# records, on both hosts. perl's POSIX::setsid does it (HOST_SETSID_PL):
+# macOS has no setsid, and util-linux's forks away from that pid when the
+# caller has job control on (set -m), leaving the group it would kill.
+# --selftest starts a `sleep` through it, with and without set -m, and
+# checks that it leads the recorded group.
 launcher() {
   vm_env "$1"
-  if [[ $PROFILE == darwin-arm64 ]]; then
-    LAUNCH=("${VM_ENV[@]}" perl -e "$HOST_SETSID_PL")
-  else
-    LAUNCH=("${VM_ENV[@]}" setsid)
-  fi
+  LAUNCH=("${VM_ENV[@]}" perl -e "$HOST_SETSID_PL")
   if [[ ${WINVM_SELFTEST_MUTATE:-} == setsid ]]; then
     LAUNCH=("${VM_ENV[@]}")
   fi
@@ -444,15 +450,23 @@ stop_group() {
   local rundir=$1 pg _
   [[ -s $rundir/group.pid ]] || return 0
   pg=$(cat "$rundir/group.pid")
+  [[ $pg =~ ^[0-9]+$ ]] || die "not a process id in $rundir/group.pid: $pg"
+  # The group, and its recorded leader by pid as well: stopped between
+  # group.pid and its setsid, it is not leading a group yet.
   kill -TERM -- "-$pg" 2>/dev/null || true
-  for _ in $(seq 50); do pgrep -g "$pg" >/dev/null || return 0; sleep 0.2; done
+  kill -TERM "$pg" 2>/dev/null || true
+  for _ in $(seq 50); do group_left "$pg" || return 0; sleep 0.2; done
   kill -KILL -- "-$pg" 2>/dev/null || true
+  kill -KILL "$pg" 2>/dev/null || true
   sleep 0.5
-  if pgrep -g "$pg" >/dev/null; then
-    ps -o pid=,pgid=,command= -p "$(pgrep -g "$pg" | paste -sd , -)" >&2
+  if group_left "$pg"; then
+    ps -o pid=,pgid=,command= -p "$( { pgrep -g "$pg"; echo "$pg"; } | paste -sd , -)" >&2 || true
     die "processes of the run are left (above)"
   fi
 }
+
+# group_left PG: a process of group PG, or PG itself, is still running.
+group_left() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
 
 # remove_tree DIR: delete DIR and everything in it, read-only parts too.
 # Only a path below $WINVM_HOME; anything else is refused.
@@ -1154,7 +1168,10 @@ cmd_montage() {
   [[ $# -eq 3 || $# -eq 5 ]] || die "montage <before dir> <after dir> <outdir> [before label] [after label]"
   local before=$1 after=$2 out=$3 lb=${4:-before} la=${5:-after} b n
   local -a im=()
-  command -v magick >/dev/null || im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  if ! command -v magick >/dev/null; then
+    [[ $PROFILE != darwin-arm64 ]] || die "montage needs ImageMagick: brew install imagemagick"
+    im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  fi
   mkdir -p "$out"
   for b in "$before"/*.png; do
     n=$(basename "$b" .png)
@@ -1284,14 +1301,17 @@ cmd_build_base() {
   if [[ -e $BASE/base.qcow2 ]]; then
     [[ $force == 1 ]] || die "a base exists in $BASE (--force rebuilds it)"
   fi
-  # Before the old base goes: a failed download leaves it as it was.
-  local msi
+  # Everything that can fail before the install comes first: the
+  # firmware and each pinned download (the ARM64 guest's NIC driver is
+  # 840 MB). Only then does the old base go, so a failure leaves it as it
+  # was (checked by --selftest).
+  local msi virtio=""
   msi=$(openssh_msi)
-  remove_tree "$BASE"
   firmware
-  # The ARM64 guest's NIC driver, checked before the old base goes too.
-  local virtio=""
-  [[ $GUEST_ARCH == arm64 ]] && virtio=$(fetch_pinned "$VIRTIO_WIN_URL" "$VIRTIO_WIN_SHA256" "the ARM64 guest's network driver")
+  if [[ $GUEST_ARCH == arm64 ]]; then
+    virtio=$(fetch_pinned "$VIRTIO_WIN_URL" "$VIRTIO_WIN_SHA256" "the ARM64 guest's network driver")
+  fi
+  remove_tree "$BASE"
 
   umask 077
   mkdir -p "$BASE" "$BASE/tpm"
@@ -1608,6 +1628,16 @@ require_person() {
   done
 }
 
+# no_desktop_msg: why view refuses without a desktop, named as this host
+# checks it.
+no_desktop_msg() {
+  if [[ $PROFILE == darwin-arm64 ]]; then
+    echo "no desktop in this shell (SSH_CONNECTION is set: it came in over SSH): run view from a terminal on your Mac"
+  else
+    echo "no desktop in this shell (DISPLAY and WAYLAND_DISPLAY are unset): run view from a terminal on your desktop"
+  fi
+}
+
 # have_desktop: this shell can open a window on the person's desktop. On
 # macOS a desktop has no variable of its own: a shell there has one unless
 # it came in over SSH.
@@ -1668,7 +1698,7 @@ close_viewer() {
 # one can't get it later.
 cmd_view() {
   require_person
-  have_desktop || die "no desktop in this shell (DISPLAY and WAYLAND_DISPLAY are unset): run view from a terminal on your desktop"
+  have_desktop || die "$(no_desktop_msg)"
   if [[ ! -d $RUN ]]; then
     log "view: no run is up; booting one with a display (up --view)"
     cmd_up --view
@@ -2040,6 +2070,89 @@ EOF
   [[ $tr == *" person:opened "* && $tr == *" agent:refused "* && $tr == *" claude:refused "* && $scen_marked == 1 ]] \
     && ok "view: refuses an agent marker (WINVM_AGENT, CLAUDECODE); a scenario exports WINVM_AGENT=1" \
     || bad "view: an agent marker is not refused, or a scenario does not carry it (${tries[*]}, scenario marker $scen_marked)"
+
+  # The guest's pins come with the profile alone: build-base uses them in
+  # this shell, not only in openssh_msi's $(…) subshell (T0195 review).
+  local pins
+  pins=$( unset OPENSSH_URL OPENSSH_SHA256; set_profile "$host"
+    [[ -n ${OPENSSH_URL:-} && ${OPENSSH_SHA256:-} =~ ^[0-9a-f]{64}$ ]] && echo set ) || true
+  [[ $pins == set ]] && ok "build: the OpenSSH pins are set by the profile itself" \
+    || bad "build: the OpenSSH pins are unset after set_profile (build-base dies on OPENSSH_SHA256)"
+
+  # build-base --force keeps the old base until everything that can fail
+  # before the install has passed: the firmware, and each pinned download.
+  local bb why kept=()
+  bb=$(mktemp -d)
+  for why in openssh firmware virtio; do
+    # In the background, not in an `if`: set -e must hold as in a real run.
+    (
+      WINVM_HOME=$bb/home BASE=$bb/home/base RUN=$bb/home/run
+      mkdir -p "$BASE"; : > "$BASE/base.qcow2"; : > "$bb/win.iso"
+      set_profile darwin-arm64
+      fetch_pinned() { [[ $why != virtio ]] || die "stub: the download failed"; echo "$bb/stub"; }
+      openssh_msi() { [[ $why != openssh ]] || die "stub: the download failed"; echo "$bb/stub"; }
+      firmware() { [[ $why != firmware ]] || die "stub: no firmware"; FW_CODE=$bb/code FW_VARS=$bb/vars; }
+      cmd_build_base --iso "$bb/win.iso" --force
+    ) >/dev/null 2>&1 &
+    wait $! || true
+    [[ -f $bb/home/base/base.qcow2 ]] && kept+=("$why")
+    chmod -R u+w "$bb/home" 2>/dev/null; find "$bb/home" -mindepth 1 -delete 2>/dev/null || true
+  done
+  find "$bb" -mindepth 1 -delete; rmdir "$bb"
+  [[ ${kept[*]} == "openssh firmware virtio" ]] && ok "build: a failed download or firmware lookup leaves the old base (--force)" \
+    || bad "build: --force removed the old base before a failure (kept only after: ${kept[*]:-none})"
+
+  # One group even under job control (set -m makes a background job lead
+  # its own group, and setsid would then fork away from the recorded pid).
+  local jl jpid jpg
+  jl=$(mktemp -d)
+  launcher "$jl"
+  set -m
+  "${LAUNCH[@]}" sleep 62.7 &
+  jpid=$!
+  set +m
+  sleep 0.3
+  # The sleep itself must lead the recorded group: killing that group
+  # must end it.
+  jpg=$(pgrep -f '^sleep 62\.7$' | head -1) || jpg=""
+  [[ -n $jpg ]] && jpg=$(ps -o pgid= -p "$jpg" 2>/dev/null | tr -d ' ') || true
+  kill -- "-$jpid" 2>/dev/null || true; sleep 0.2
+  local jleft=0; pgrep -f '^sleep 62\.7$' >/dev/null && jleft=1
+  pkill -f '^sleep 62\.7$' 2>/dev/null || true; wait "$jpid" 2>/dev/null || true; rmdir "$jl"
+  [[ $jpg == "$jpid" && $jleft == 0 ]] && ok "start: own process group under job control (set -m) too" \
+    || bad "start: under set -m the launched sleep is in group ${jpg:-none}, not the recorded $jpid (left after down: $jleft)"
+
+  # stop_group also stops the recorded process before it has its own group
+  # (a TERM between writing group.pid and the setsid).
+  local sg sgp
+  sg=$(mktemp -d)
+  sleep 61.9 & sgp=$!
+  echo "$sgp" > "$sg/group.pid"
+  ( stop_group "$sg" ) >/dev/null 2>&1 || true
+  sleep 0.2
+  if kill -0 "$sgp" 2>/dev/null; then kill "$sgp"; bad "down: a recorded process not yet leading its group is left running"
+  else ok "down: the recorded process goes even before it leads its group"; fi
+  wait "$sgp" 2>/dev/null || true
+  rm -f "$sg/group.pid"; rmdir "$sg"
+
+  # The time limit passes a TERM on to its command, as GNU timeout does.
+  local tp
+  "${TIMEOUT[@]}" 30 sleep 62.3 & tp=$!
+  sleep 0.5; kill -TERM "$tp" 2>/dev/null; wait "$tp" 2>/dev/null || true; sleep 0.3
+  if pgrep -f '^sleep 62\.3$' >/dev/null; then pkill -f '^sleep 62\.3$'; bad "run: a TERM to the time limit leaves its command running"
+  else ok "run: a TERM to the time limit reaches its command"; fi
+
+  # What this host's messages ask for: montage's ImageMagick, and view's
+  # desktop check.
+  local mm
+  mm=$( PATH=/usr/bin:/bin; md=$(mktemp -d); mkdir "$md/a" "$md/b"; : > "$md/a/x.png"; : > "$md/b/x.png"
+    ( cmd_montage "$md/a" "$md/b" "$md/o" ) 2>&1; rm -rf "$md" )
+  if [[ $host == darwin-arm64 ]]; then
+    [[ $mm == *"brew install imagemagick"* ]] && ok "montage: without magick, says brew install imagemagick" \
+      || bad "montage: without magick on macOS: ${mm//$'\n'/ }"
+    [[ $(no_desktop_msg) == *SSH_CONNECTION* ]] && ok "view: the no-desktop message names what macOS checks (SSH_CONNECTION)" \
+      || bad "view: the no-desktop message names $(no_desktop_msg 2>&1 | head -c 80)"
+  fi
 
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"

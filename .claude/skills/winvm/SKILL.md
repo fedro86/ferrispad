@@ -247,6 +247,7 @@ host's command line (it starts nothing).
 
 ```bash
 brew install bash qemu swtpm xorriso socat   # jq, curl, OpenSSH, perl and script are in macOS
+brew install imagemagick                     # optional: only for `montage`
 ```
 
 - **bash 4 or later.** macOS's `/bin/bash` is 3.2; the script re-runs
@@ -254,7 +255,8 @@ brew install bash qemu swtpm xorriso socat   # jq, curl, OpenSSH, perl and scrip
   old one.
 - No nix: `ensure_tools` names the missing formulae instead.
 - **No setsid, timeout or flock** on macOS: the system perl stands in
-  (`POSIX::setsid` for the launcher, an `alarm` for the time limit, a
+  (`POSIX::setsid` for the launcher, which Linux uses too, an `alarm`
+  for the time limit, which passes a TERM, INT or HUP on, a
   `flock` for the self-test's QMP stub). `--selftest` tries the launcher
   and the time limit on this host. Hashes use `shasum -a 256` (macOS's
   `sha256sum` has no `-c`).
@@ -319,8 +321,12 @@ QEMU start goes through one function, which `--selftest` checks:
    with no `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or session bus,
    and a private, empty `XDG_RUNTIME_DIR`.
 3. **One process group.** swtpm and QEMU start through one launcher,
-   the cleared environment then `setsid` (on macOS, which has none, perl's
-   `POSIX::setsid`). `down` kills the group and fails
+   the cleared environment then perl's `POSIX::setsid`, on both hosts:
+   macOS has no `setsid`, and util-linux's forks away from the recorded
+   pid when the caller has job control on (`set -m`). Under `set -m` the
+   launched process already leads its own group and keeps it. `down`
+   kills the group, and the recorded pid itself (stopped before its
+   setsid, it leads no group yet), and fails
    if anything of it is left. A failed or killed (TERM, INT, HUP) `up` or
    `build-base` stops its group and removes its folder too. The self-test starts a `sleep` through the
    same launcher and checks that it leads a group of its own.

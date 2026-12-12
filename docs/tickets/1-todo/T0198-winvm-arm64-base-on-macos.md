@@ -34,9 +34,11 @@ run, and see FerrisPad's `windows-arm64` build on it.
 - FerrisPad's `windows-arm64` build in a run: the 0.9.11 release asset
   `FerrisPad-…-windows-arm64.exe` (downloaded on the host) or `fetch-build`,
   then `put`, `launch`, `wait-window FerrisPad`, `shot`.
-- SKILL.md's *macOS host* section: fill the placeholders `@RAMFB_SIZE@`,
-  `@WIN_BUILD@`, `@COST_DISK@`, `@COST_BUILD@`, `@COST_UP@`, `@COST_DOWN@`
-  with the measured values.
+- SKILL.md's *macOS host* section: replace "the size Windows keeps is
+  measured in T0198" (under *The screen*) with the screen size Windows
+  keeps on ramfb, and the *Cost* paragraph's "Not measured yet" with the
+  Windows build used and the measured figures: the base's disk size,
+  `build-base`'s time, `up`'s time to SSH and `down`'s time.
 
 ## Out of scope
 
@@ -70,8 +72,8 @@ No window appears on the Mac's screen at any point.
 - [ ] `up`/`run`/`put`/`get`/`shot`/`down` work against the ARM64 base;
       `%PROCESSOR_ARCHITECTURE%` is `ARM64`.
 - [ ] FerrisPad's `windows-arm64` build shows its window in the shot.
-- [ ] SKILL.md's macOS cost and screen-size figures are measured, with no
-      placeholder left.
+- [ ] SKILL.md's macOS screen size and cost figures are measured values,
+      with no "measured in T0198" or "Not measured yet" left.
 
 ## Affected files
 

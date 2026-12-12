@@ -155,7 +155,7 @@ On the Mac (`brew install bash qemu swtpm xorriso socat`):
 
 ```bash
 W=.claude/skills/winvm/winvm.sh
-$W --selftest            # 64 "ok" lines, "selftest: all barriers in place", exit 0 (about 14 s)
+$W --selftest            # 71 "ok" lines, "selftest: all barriers in place", exit 0 (64 before the review fixes)
 for m in display fwd disk env net setsid; do WINVM_SELFTEST_MUTATE=$m $W --selftest >/dev/null; echo "$m $?"; done
                          # every seam: exit 1 (display 9 FAIL, fwd 4, disk 2, env 1, net 4, setsid 1)
 $W print-cmd up          # "# profile darwin-arm64", env -i … perl -e 'use POSIX …setsid…' bash -c …,
@@ -171,10 +171,66 @@ after `stop_group` nothing was left.
 
 On Fedora (`ssh fedora`, the script copied to a temporary folder, the
 checkout and the base untouched):
-`--selftest` gives 64 "ok" and exit 0; every mutation seam exits 1.
+`--selftest` gives 69 "ok" (the two macOS-only message checks do not
+run there) and exit 0; every mutation seam exits 1.
 `diff <(master's winvm.sh print-cmd X) <(this one's)` for up, build and
-view differs only by the new `# profile linux-x86_64` line. The rendered
+view: the QEMU command line is identical. The only differences are the new
+`# profile linux-x86_64` line and the launcher, which is now perl's
+`POSIX::setsid` in place of util-linux's `setsid` (review item 4). The rendered
 `autounattend.xml` for amd64 differs from master's only in its comment.
 
 Gates: `scripts/gates.sh` on the Mac (T0194's container), green
 (fmt, clippy, 1092 tests passed), 42 s warm.
+
+## Review fixes (PR #401, CHANGES REQUESTED)
+
+The reviewer found defects that this branch introduced. Each one got a
+`--selftest` check first. On `54fd572` (the reviewed head), that check
+failed for the defect's reason (exit 1, 7 FAIL lines):
+
+```
+FAIL  build: the OpenSSH pins are unset after set_profile (build-base dies on OPENSSH_SHA256)
+FAIL  build: --force removed the old base before a failure (kept only after: openssh)
+FAIL  start: under set -m the launched sleep is in group 51517, not the recorded 51515 (left after down: 1)
+FAIL  down: a recorded process not yet leading its group is left running
+FAIL  run: a TERM to the time limit leaves its command running
+FAIL  montage: without magick on macOS: …: line 1162: nix: command not found …
+FAIL  view: the no-desktop message names …: no_desktop_msg: command not found
+```
+
+(The last one is red because the function it checks did not exist yet.
+The message it replaces named `DISPLAY`/`WAYLAND_DISPLAY` on macOS.)
+
+1. **The OpenSSH pins** were set only inside `openssh_msi`'s `$(…)`
+   subshell. So `build-base`'s check of the MSI on the CD aborted under
+   `set -u` with "OPENSSH_SHA256: unbound variable", on both hosts, after
+   the old base was gone. `set_profile` now sets them (`guest_pins`), and
+   the self-test checks this after `set_profile` alone, in a subshell
+   where they were unset.
+2. **`build-base --force`** removed the old base before `firmware` and
+   before the virtio-win download. Now the old base goes only after the
+   firmware lookup and both pinned downloads have succeeded. The
+   self-test runs `cmd_build_base --force` three times, with each of the
+   three stubbed to fail, and checks every time that the base survived.
+   It runs in the background, not in an `if`, so `set -e` holds.
+3. **`montage`** on macOS without `magick` now says
+   `brew install imagemagick`, where it used to call nix. SKILL.md lists
+   it as optional.
+4. **One group, unconditionally.** `HOST_SETSID_PL` no longer forks. When
+   the process already leads its own group (a job under `set -m`), it
+   execs as it is; otherwise it calls `setsid`. Either way the recorded
+   pid leads the group. Linux uses the same perl launcher now: util-linux's
+   `setsid` forked away from the recorded pid under `set -m` too. perl is
+   in the Linux `TOOLS`, and `nixpkgs#perl` in the nix fallback.
+   `stop_group` also TERMs and KILLs the recorded pid itself, and counts
+   it as left while it lives (`group_left`). That covers a TERM that comes
+   between `group.pid` and the setsid.
+5. **view's no-desktop message** on macOS names what it checks:
+   `SSH_CONNECTION` (`no_desktop_msg`).
+6. **`HOST_TIMEOUT_PL`** passes TERM, INT and HUP on to its command, and
+   exits 128+n, as GNU timeout does.
+7. **T0198** describes the SKILL.md text to replace, not placeholders that
+   do not exist.
+
+After the fixes: `--selftest` gives 71 "ok" and exit 0 on macOS, and 69
+"ok" and exit 0 on Fedora. Every mutation seam still fails on both.
