@@ -90,9 +90,9 @@ if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
     if [[ -n "${!var:-}" ]]; then pass+=(-e "$var"); fi
   done
   "$docker" rm -f "$name" >/dev/null 2>&1 || true
-  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 130' INT
-  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 143' TERM
-  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 129' HUP
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 130' INT
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 143' TERM
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 129' HUP
   # The image's own /nix seeds the empty volume the first time; nix runs
   # single-user, as root, so the store stays the container's.
   #

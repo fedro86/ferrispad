@@ -364,7 +364,7 @@ cat > "$tmp/fake-docker" <<'SH'
 # Like the container: Linux, and only the environment docker run passes in
 # (-e NAME takes the caller's value, -e NAME=VALUE sets it).
 [[ "$1" == info ]] && exit "${FAKE_DOCKER_INFO_EXIT:-0}"
-if [[ "$1" == rm ]]; then echo "$*" >> "$FAKE_DOCKER_LOG.rm"; exit 0; fi
+if [[ "$1" == rm ]]; then echo "$*" >> "$FAKE_DOCKER_LOG.rm"; exit "${FAKE_DOCKER_RM_EXIT:-0}"; fi
 printf '%s\n' "$@" > "$FAKE_DOCKER_LOG"
 # FAKE_DOCKER_PIDFILE: a container that runs until it is killed.
 if [[ -n "${FAKE_DOCKER_PIDFILE:-}" ]]; then echo $$ > "$FAKE_DOCKER_PIDFILE"; exec sleep 30; fi
@@ -435,6 +435,25 @@ if [[ "$got" == 143 && "$rms" == 2 ]]; then
 else
   echo "FAIL 43. TERM: exit $got (want 143), rm -f calls ${rms:-0} (want 2)"
   [[ -f "$dockerlog.rm" ]] && sed 's/^/     | /' "$dockerlog.rm"
+  fail=$((fail + 1))
+fi
+
+# T0194 review round 2: a `docker rm` that fails in the trap (Docker gone)
+# must not change the exit status under set -e: TERM still exits 143.
+rm -f "$dockerlog" "$dockerlog.rm" "$pidfile"
+FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" FAKE_DOCKER_PIDFILE="$pidfile" \
+  FAKE_DOCKER_RM_EXIT=1 "$BASH" "$gates_sh" "$wt_clean" >/dev/null 2>&1 &
+gp=$!
+for _ in $(seq 1 100); do [[ -s "$pidfile" ]] && break; sleep 0.1; done
+kill -TERM "$gp"
+wait "$gp"
+got=$?
+[[ -s "$pidfile" ]] && kill "$(cat "$pidfile")" 2>/dev/null
+if [[ "$got" == 143 ]]; then
+  echo "ok   44. TERM exits 143 even when docker rm fails"
+  pass=$((pass + 1))
+else
+  echo "FAIL 44. TERM with a failing docker rm: exit $got (want 143)"
   fail=$((fail + 1))
 fi
 
