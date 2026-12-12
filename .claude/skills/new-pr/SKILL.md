@@ -216,8 +216,21 @@ worktree, with Docker Desktop running:
   `chrome_shim.py` (Playwright): a full Chromium will not make a window
   narrower than 500 px, and Playwright sets a true 390 px viewport. The
   page's fonts (Open Sans, JetBrains Mono) come from nixpkgs too.
+- **Containers:** each tool runs a container of its own name
+  (`ferrispad-gates-<checkout>-<key>-compare`, `-shoot`, `-visual-check`),
+  so a commit's gates run never stops a comparison in the same checkout.
+  Two runs of the same tool in one checkout do replace each other: run
+  them one after the other, or from two worktrees. A folder given twice
+  (the outdir is the scenario's folder or the checkout) is mounted once.
+- **The outdir** is checked on its physical path before anything is
+  created: a `..` in it, or a link out of `$HOME`, is refused.
 - The first run downloads the tools and builds both refs (several
   minutes); later runs reuse the volumes.
+- **`test-darwin-container.sh`** checks this macOS path on any host,
+  with a stand-in docker (no container starts): the container names, the
+  mounts, the outdir check and the chrome shim. Run it under `bash` and
+  `/bin/bash` after any change to the macOS path of these tools or to
+  `scripts/linux-container.sh`.
 
 ### Windows: shoot it in the VM
 
