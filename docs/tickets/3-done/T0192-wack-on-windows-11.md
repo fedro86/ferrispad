@@ -151,6 +151,16 @@ the same 24 tests:
   The orchestrator decided to keep it out of T0192. The user asked for a
   ticket of its own on 2026-12-12: T0193.
 
+### Correction (T0193)
+
+The cause given above is wrong. The warning does not come from a missing
+declaration. It comes from the kit's own read error: on the deployed app,
+the kit's call that reads the exe's manifest fails with `E_FAIL` on
+`FerrisPad.exe` under `WindowsApps`, and the test then reports the app
+as not DPI aware. It fails the same way on master's exe and on an exe
+that declares PerMonitorV2, so no change to the app removes it. The
+evidence and the manifest are in T0193.
+
 ### A mishap during the boot
 
 The first `Import-Certificate` command ended in `| Format-List`. `winvm

@@ -1,0 +1,17 @@
+<!-- The application manifest of FerrisPad.exe, embedded by build.rs (T0193).
+     It declares only DPI awareness, the mode FLTK already sets at startup:
+     per monitor, V2 on Windows 10 1607 and later, true/pm before. FLTK
+     reads the mode first and sets nothing when it is already per monitor.
+     Every other manifest entry changes other behaviour: add one only with
+     a reason in its ticket. tests/windows_manifest.rs checks the list of
+     entries and the structure: a malformed manifest stops the exe.
+     No <?xml?> declaration: winres writes each line into the resource with
+     a space in front, and a declaration must be the first bytes. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
