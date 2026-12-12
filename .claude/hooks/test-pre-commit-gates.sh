@@ -40,7 +40,10 @@ export FERRISPAD_GATES_CMD='test ! -e BROKEN'
 # The Linux path of gates.sh, on any host; the Darwin cases (39-41) set it.
 export FERRISPAD_GATES_OS=Linux
 # xvfb-run stand-in (T0122): no Xvfb in the tests, only the DISPLAY it sets.
-printf '#!/usr/bin/env bash\nexport DISPLAY=:99\nexec "$@"\n' > "$tmp/fake-xvfb-run"
+# It also records the command line of its parent, gates.sh, so the suite
+# can check which bash ran gates.sh.
+printf '#!/usr/bin/env bash\nps -o args= -p "$PPID" > %q\nexport DISPLAY=:99\nexec "$@"\n' \
+  "$tmp/gates-shell" > "$tmp/fake-xvfb-run"
 chmod +x "$tmp/fake-xvfb-run"
 export FERRISPAD_GATES_XVFB="$tmp/fake-xvfb-run"
 
@@ -128,7 +131,17 @@ expect_log "1. log names the worktree" "$wt"
 check "2. git -C <broken worktree> commit blocks" 2 "git -C $wt commit -m x"
 
 # Ticket case 3: clean worktree passes.
+rm -f "$tmp/gates-shell"
 check "3. clean worktree passes" 0 "git commit -m x" "$wt_clean"
+# T0194 review: gates.sh runs under the hook's own bash, so the /bin/bash
+# run of this suite tests gates.sh on bash 3.2 too.
+if [[ -f "$tmp/gates-shell" && "$(cat "$tmp/gates-shell")" == "$BASH "* ]]; then
+  echo "ok   3. gates.sh runs under the hook's bash ($BASH)"
+  pass=$((pass + 1))
+else
+  echo "FAIL 3. gates.sh ran as '$(cat "$tmp/gates-shell" 2>/dev/null)', not under $BASH"
+  fail=$((fail + 1))
+fi
 
 # Ticket case 4: a non-commit command exits 0 without running any gate.
 FERRISPAD_GATES_CMD=false check "4. non-commit command is not gated" 0 "git status" "$wt"
@@ -328,6 +341,19 @@ PATH="$tmp/badpy:$PATH" FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
 expect_stderr "38. message says the payload could not be read" "could not read the hook payload"
 expect_no_gate "38. no checkout is gated"
 
+# T0194 review: a python3 that prints a line of its own before the parse (a
+# wrapper, a sitecustomize warning) and exits 0. That line is no verdict:
+# the commit is refused, not let through.
+mkdir -p "$tmp/noisypy"
+printf '#!/bin/sh\necho "warning: a wrapper speaks first"\nexec %q "$@"\n' "$(command -v python3)" \
+  > "$tmp/noisypy/python3"
+chmod +x "$tmp/noisypy/python3"
+rm -f "$gated"
+PATH="$tmp/noisypy:$PATH" FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "42. an extra line before the verdict refuses the commit" 2 "git commit -m x" "$wt_clean"
+expect_stderr "42. message says the payload could not be read" "could not read the hook payload"
+expect_no_gate "42. no checkout is gated"
+
 # T0194: on a macOS host, gates.sh runs the gates in a Linux container. A
 # stand-in docker records its arguments, then runs the script it was handed
 # (the gates.sh mounted at /ferrispad-gates.sh) as the container would, on
@@ -338,7 +364,10 @@ cat > "$tmp/fake-docker" <<'SH'
 # Like the container: Linux, and only the environment docker run passes in
 # (-e NAME takes the caller's value, -e NAME=VALUE sets it).
 [[ "$1" == info ]] && exit "${FAKE_DOCKER_INFO_EXIT:-0}"
+if [[ "$1" == rm ]]; then echo "$*" >> "$FAKE_DOCKER_LOG.rm"; exit 0; fi
 printf '%s\n' "$@" > "$FAKE_DOCKER_LOG"
+# FAKE_DOCKER_PIDFILE: a container that runs until it is killed.
+if [[ -n "${FAKE_DOCKER_PIDFILE:-}" ]]; then echo $$ > "$FAKE_DOCKER_PIDFILE"; exec sleep 30; fi
 self="" last="" envs=(FERRISPAD_GATES_OS=Linux "PATH=$PATH" "HOME=$HOME")
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -348,10 +377,10 @@ while [[ $# -gt 0 ]]; do
   last="$1"
   shift
 done
-cd "$last" && env -i "${envs[@]}" bash "$self" "$last"
+cd "$last" && env -i "${envs[@]}" "$FAKE_DOCKER_BASH" "$self" "$last"
 SH
 chmod +x "$tmp/fake-docker"
-export FAKE_DOCKER_LOG="$dockerlog"
+export FAKE_DOCKER_LOG="$dockerlog" FAKE_DOCKER_BASH="$BASH"
 rm -f "$gated" "$dockerlog"
 FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
   FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated") && test ! -e BROKEN" \
@@ -372,13 +401,42 @@ expect_arg "39. Darwin: an arm64 Linux container" "linux/arm64"
 expect_arg "39. Darwin: the worktree is mounted at its own path" "$wt_clean:$wt_clean"
 expect_arg "39. Darwin: the shared .git dir is mounted read-only" "$main/.git:$main/.git:ro"
 expect_arg "39. Darwin: the target dir is the container's own" "CARGO_TARGET_DIR=/ferrispad-target"
-expect_arg "39. Darwin: the Nix store is a cached volume" "ferrispad-gates-nix:/nix"
+expect_arg "39. Darwin: the Nix store is a volume of its image version" "ferrispad-gates-nix-2.36.0:/nix"
+wt_key="$(printf '%s' "$wt_clean" | cksum | cut -d' ' -f1)"
+expect_arg "39. Darwin: the target volume names the checkout" "ferrispad-gates-target-wt-clean-$wt_key:/ferrispad-target"
+expect_arg "39. Darwin: the container is named for the checkout" "ferrispad-gates-wt-clean-$wt_key"
+expect_arg "39. Darwin: the image is pinned by digest" \
+  "nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470"
 expect_arg "39. Darwin: the cargo registry is a cached volume" "ferrispad-gates-cargo:/root/.cargo"
 FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
   check "40. Darwin: broken worktree blocks through the container" 2 "git commit -m x" "$wt"
 FAKE_DOCKER_INFO_EXIT=1 FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
   check "41. Darwin: Docker not running blocks the commit" 2 "git commit -m x" "$wt_clean"
 expect_log "41. the log says to start Docker" "Docker is not running"
+
+# T0194 review: a gates.sh stopped while its container runs (the hook's
+# timeout, a Ctrl-C) removes that container by name, and every run first
+# removes one a SIGKILL left behind.
+gates_sh="$(cd -- "$(dirname -- "$HOOK")/../.." && pwd)/scripts/gates.sh"
+pidfile="$tmp/fake-container-pid"
+rm -f "$dockerlog" "$dockerlog.rm" "$pidfile"
+FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" FAKE_DOCKER_PIDFILE="$pidfile" \
+  "$BASH" "$gates_sh" "$wt_clean" >/dev/null 2>&1 &
+gp=$!
+for _ in $(seq 1 100); do [[ -s "$pidfile" ]] && break; sleep 0.1; done
+kill -TERM "$gp"
+wait "$gp"
+got=$?
+[[ -s "$pidfile" ]] && kill "$(cat "$pidfile")" 2>/dev/null
+rms="$(grep -c "^rm -f ferrispad-gates-wt-clean-$wt_key\$" "$dockerlog.rm" 2>/dev/null)"
+if [[ "$got" == 143 && "$rms" == 2 ]]; then
+  echo "ok   43. TERM removes the named container (before the run and on the signal)"
+  pass=$((pass + 1))
+else
+  echo "FAIL 43. TERM: exit $got (want 143), rm -f calls ${rms:-0} (want 2)"
+  [[ -f "$dockerlog.rm" ]] && sed 's/^/     | /' "$dockerlog.rm"
+  fail=$((fail + 1))
+fi
 
 echo
 echo "$pass passed, $fail failed"

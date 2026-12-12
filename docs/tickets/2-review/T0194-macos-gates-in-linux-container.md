@@ -165,6 +165,62 @@ Disk on the Mac: `ferrispad-gates-nix` 3.7 GB, `ferrispad-gates-cargo`
 Nothing was installed for this ticket (no Homebrew formula, no Nix on the
 host); it uses Docker Desktop and the `nixos/nix:2.36.0` image.
 
+### Review round 1 (PR #400, changes requested)
+
+1. **`xvfb-run` from `flake.lock`:** `gates.sh` takes it with
+   `nix shell --flake-registry "" --inputs-from . nixpkgs#xvfb-run`, so
+   it comes from the flake's locked nixpkgs, not the global registry's
+   floating `nixpkgs-unstable`. Before, every warm run downloaded
+   `flake-registry.json` and `nixexprs.tar.zst`. The warm run went from
+   39 s to 35 s, and its log has no `unpacking … nixexprs.tar.zst` line.
+   With `docker run --network=none` on the cached store, the new form
+   exits 0. The old one fails with "unable to download
+   'https://channels.nixos.org/flake-registry.json'". This is the one
+   change to the Linux commands: the same tool, from the pinned nixpkgs.
+2. **The hook accepts only `commit` and `skip`.** Any other first line
+   (empty, or one that a python3 wrapper or sitecustomize printed first)
+   counts as a failed parse: the commit is refused, with "could not read
+   the hook payload". Before, such a line was taken as the verdict, was not
+   `commit`, and the hook exited 0 (fail open). Case 42 uses a `python3`
+   wrapper that prints a warning, then runs the real one.
+3. **The Nix volume is per image version** (`ferrispad-gates-nix-2.36.0`),
+   and the image is pinned by tag and digest:
+   `nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470`.
+   The old volumes were copied into the new names, then removed.
+4. **The 3.2 run tests 3.2 throughout.** `run_gate` and the test's
+   stand-in docker run `gates.sh` with `"${BASH:-bash}"`, the hook's own
+   bash. Case 3 checks it: the stand-in `xvfb-run` records its parent's
+   command line, which must start with `$BASH`.
+5. **No container is left behind.** It is named
+   `ferrispad-gates-<checkout name>-<cksum>`, and each run first runs
+   `docker rm -f` on that name. The client is no longer `exec`'d: a trap
+   on INT, TERM and HUP removes the container. Case 43 sends TERM to a
+   `gates.sh` whose stand-in container is running: exit 143, two
+   `rm -f <name>` calls (before the run and on the signal). The same leak
+   showed in practice: killing an earlier client left its container
+   running.
+   - **What Claude Code does at a hook timeout** (its hooks doc, read
+     through a summary because the page was cut off; not seen verbatim):
+     the default and the limit set here are 600 s. A command hook that
+     reaches its timeout is cancelled, its output is discarded, and for
+     a PreToolUse hook it "doesn't block the tool call", unless the hook
+     sets `onFailure: "block"`. Exit codes other than 0 and 2 are
+     non-blocking errors in the same way. So **a timeout fails open: the
+     commit runs ungated.** The doc does not say which signal cancels
+     the hook. A SIGKILL skips the trap, and the next run's `rm -f`
+     removes the container.
+   - Not changed here, the user's call: adding `"onFailure": "block"` to
+     the hook in `.claude/settings.json` would make a timeout or a crash
+     refuse the commit. Raising `timeout` above 600 s would cover a cold
+     first run on a slow network (4 min 19 s here).
+7a. **The target volume names the checkout:**
+   `ferrispad-gates-target-<checkout name>-<cksum>` (`docker volume ls`
+   shows which worktree a volume belonged to).
+
+Gates after the fixes: `/bin/bash scripts/gates.sh` exit 0, 1092 passed,
+0 failed, 4 ignored, 35 s warm. Hook tests: 109 passed, 0 failed under
+`/bin/bash` 3.2.57 and under bash 5.3.20.
+
 ## Acceptance criteria
 
 - [x] `scripts/gates.sh` passes on macOS with the UI tests required and run.
@@ -188,3 +244,8 @@ host); it uses Docker Desktop and the `nixos/nix:2.36.0` image.
   container's dev shell.
 - CI is x86_64 Linux; the container is arm64. A test that depends on the
   architecture is a finding to report, not to paper over.
+- Review round 1, noted and not changed here:
+  - the container runs on Docker's bridge network, so the tests have the
+    network a Linux host gives them (the same trust as on Fedora);
+  - malformed JSON on the hook's stdin parses as "skip", as before this
+    ticket.

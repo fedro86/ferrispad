@@ -11,20 +11,29 @@
 #   - the checkout, bind-mounted at its own host path, and the repository's
 #     shared .git dir at its own (read-only unless --git-rw), so a worktree's
 #     .git pointer resolves and the flake sees the tracked files;
-#   - named volumes for the Nix store (ferrispad-gates-nix), cargo's
-#     registry (ferrispad-gates-cargo) and, one per checkout, the target dir
-#     (ferrispad-gates-target-<cksum of the path>, CARGO_TARGET_DIR=
-#     /ferrispad-target), so builds are incremental and the Linux build
-#     never mixes with the host's target/;
+#   - named volumes for the Nix store (ferrispad-gates-nix-<nix version>)
+#     and its fetcher cache (ferrispad-gates-nix-<nix version>-cache),
+#     cargo's registry (ferrispad-gates-cargo) and, one per checkout, the
+#     target dir (ferrispad-gates-target-<checkout name>-<cksum of its
+#     path>, CARGO_TARGET_DIR=/ferrispad-target), so builds are incremental
+#     and the Linux build never mixes with the host's target/;
 #   - -v SPEC: more docker mounts (host:container[:ro]), for example an
 #     output folder at its own path;
 #   - only the environment given with -e, plus FERRISPAD_CONTAINER=1 and
 #     what nix and git need; the working directory is the caller's;
 #   - --with PKG: COMMAND runs in `nix shell nixpkgs#PKG...` (util-linux for
-#     flock and setsid, procps for ps and pgrep, ...).
+#     flock and setsid, procps for ps and pgrep, ...);
+#   - `nixpkgs` (for --with and for any nixpkgs# the command uses) is the
+#     revision in the checkout's flake.lock, and the global flake registry
+#     is off: no floating nixpkgs, no download on every run.
+# The container is named ferrispad-gates-<checkout name>-<cksum>: one per
+# checkout at a time. A leftover one (a SIGKILL) is removed before a run,
+# and INT, TERM or HUP remove the running one, so a hook stopped at its
+# timeout leaves no container holding nix's and cargo's locks. A command
+# that runs its own container per checkout (compare.sh) passes --name.
 # It has no display but the Xvfb a command starts in it, so nothing reaches
-# the Mac's screen. To start over:
-#   docker volume rm ferrispad-gates-nix ferrispad-gates-cargo ferrispad-gates-target-<n>
+# the Mac's screen. To start over: docker volume ls | grep ferrispad-gates,
+# then docker volume rm them.
 #
 # Written for bash 3.2 (macOS's /bin/bash) as well as bash 5.
 # Test seam (.claude/hooks/test-pre-commit-gates.sh), never set it by hand:
@@ -35,12 +44,13 @@ usage() {
   echo "usage: linux-container.sh [-v SPEC]... [-e NAME[=VALUE]]... [--git-rw] [--with PKG]... -- COMMAND [ARG]..." >&2
   exit 2
 }
-extra=() with=() git_mode=ro
+extra=() with=() git_mode=ro suffix=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -v | -e) [[ $# -ge 2 ]] || usage; extra+=("$1" "$2"); shift 2 ;;
     --git-rw) git_mode=rw; shift ;;
     --with) [[ $# -ge 2 ]] || usage; with+=("nixpkgs#$2"); shift 2 ;;
+    --name) [[ $# -ge 2 ]] || usage; suffix="-$2"; shift 2 ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -61,6 +71,14 @@ if ! "$docker" info >/dev/null 2>&1; then
   exit 1
 fi
 key="$(printf '%s' "$checkout" | cksum | cut -d' ' -f1)"
+# The checkout's name goes into the names too, so the volume of a deleted
+# worktree can be found (docker volume ls); docker allows [A-Za-z0-9_.-].
+base="$(printf %s "${checkout##*/}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_')"
+# One volume per image version: a later image must not mount an old /nix
+# under its own rootfs links. The tag says the version, the digest pins it.
+nix_version=2.36.0
+image="nixos/nix:$nix_version@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470"
+name="ferrispad-gates-$base-$key$suffix"
 mounts=(-v "$checkout:$checkout")
 # A main checkout's .git is inside it, already mounted (read-write, as on
 # Linux); a worktree's lives in the main checkout's .git.
@@ -86,18 +104,35 @@ fhs='for f in /root/.nix-profile/bin/*; do
   done
   rm -f /bin/true /usr/bin/true
   printf "#!/bin/sh\nexit 0\n" >/usr/bin/true && chmod 755 /usr/bin/true
-  ln -s /usr/bin/true /bin/true'
-exec "$docker" run --rm --init --platform linux/arm64 \
+  ln -s /usr/bin/true /bin/true
+  # nixpkgs# means the flake.lock revision, with its narHash, so the store
+  # copy that nix develop already holds is used: no download of the global
+  # registry or of a floating nixpkgs on every run, and it works offline.
+  lock=$FERRISPAD_CHECKOUT/flake.lock
+  ref=$(nix eval --raw --impure --expr "let l = (builtins.fromJSON (builtins.readFile \"$lock\")).nodes.nixpkgs.locked;
+    in \"github:\${l.owner}/\${l.repo}/\${l.rev}?narHash=\${l.narHash}\"")
+  nix registry add nixpkgs "$ref"'
+"$docker" rm -f "$name" >/dev/null 2>&1 || true
+trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 130' INT
+trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 143' TERM
+trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 129' HUP
+"$docker" run --rm --init --platform linux/arm64 --name "$name" \
   "${mounts[@]}" \
-  -v ferrispad-gates-nix:/nix \
+  -v "ferrispad-gates-nix-$nix_version:/nix" \
+  -v "ferrispad-gates-nix-$nix_version-cache:/root/.cache/nix" \
   -v ferrispad-gates-cargo:/root/.cargo \
-  -v "ferrispad-gates-target-$key:/ferrispad-target" \
+  -v "ferrispad-gates-target-$base-$key:/ferrispad-target" \
   -e CARGO_TARGET_DIR=/ferrispad-target \
-  -e "NIX_CONFIG=experimental-features = nix-command flakes" \
+  -e "NIX_CONFIG=experimental-features = nix-command flakes
+flake-registry = " \
+  -e "FERRISPAD_CHECKOUT=$checkout" \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
   -e FERRISPAD_CONTAINER=1 \
   ${extra[@]+"${extra[@]}"} \
   -w "$here" \
-  nixos/nix:2.36.0 \
+  "$image" \
   bash -c "set -e; $fhs"'
-    exec "$@"' _ ${shell[@]+"${shell[@]}"} "$@"
+    exec "$@"' _ ${shell[@]+"${shell[@]}"} "$@" &
+# The client is not exec'd, so a signal can remove the container: wait
+# returns early on a trapped signal, else it gives the container's status.
+wait $!

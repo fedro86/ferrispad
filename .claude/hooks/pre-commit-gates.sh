@@ -266,11 +266,17 @@ verdict="" dir="" why=""
 parsed="$(python3 -c "$PARSE" 2>/dev/null)" || parsed=""
 { IFS= read -r verdict; IFS= read -r dir; IFS= read -r why; } <<<"$parsed" || true
 
-# If the hook can't even parse its input, gate rather than let a commit through.
-if [[ -z "$verdict" ]]; then
-  verdict=commit
-  why="could not read the hook payload"
-fi
+# If the hook can't even parse its input, gate rather than let a commit
+# through. Only the two verdicts the parse prints count: anything else (an
+# empty output, or a line some python3 wrapper or sitecustomize printed
+# first) is a parse that failed, and the commit is refused (T0194 review).
+case "$verdict" in
+  commit | skip) ;;
+  *)
+    verdict=commit dir=""
+    why="could not read the hook payload"
+    ;;
+esac
 
 # Only gate real `git commit` invocations; let everything else through.
 [[ "$verdict" == commit ]] || exit 0
@@ -310,7 +316,9 @@ q_gates="$(printf '%q' "$GATES")"
 if [[ -z "${FERRISPAD_GATES_CMD:-}" ]] && command -v flatpak-spawn >/dev/null 2>&1; then
   run_gate() { flatpak-spawn --host bash -lc "bash $q_gates $q_target"; }
 else
-  run_gate() { bash "$GATES" "$TARGET"; }
+  # The bash that runs this hook runs the gates too: under /bin/bash 3.2,
+  # gates.sh is tested on 3.2 (T0194 review).
+  run_gate() { "${BASH:-bash}" "$GATES" "$TARGET"; }
 fi
 
 {

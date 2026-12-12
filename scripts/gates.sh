@@ -30,7 +30,8 @@
 # same nix develop, the same xvfb-run -a, the same private environment. The
 # checkout is mounted at its own path; the Nix store, cargo's registry and
 # a per-checkout target dir are cached volumes, so a second run is
-# incremental and the Linux build never mixes with the host's target/.
+# incremental and the Linux build never mixes with the host's target/. The
+# container is named for the checkout and removed when this run is stopped.
 #
 # Written for bash 3.2 (macOS's /bin/bash) as well as bash 5.
 #
@@ -54,7 +55,7 @@ if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
   for var in FERRISPAD_GATES_CMD FERRISPAD_GATES_XVFB; do
     if [[ -n "${!var:-}" ]]; then pass+=(-e "$var"); fi
   done
-  exec bash "$(dirname -- "$self")/linux-container.sh" -v "$self:/ferrispad-gates.sh:ro" \
+  exec "${BASH:-bash}" "$(dirname -- "$self")/linux-container.sh" -v "$self:/ferrispad-gates.sh:ro" \
     ${pass[@]+"${pass[@]}"} -- bash /ferrispad-gates.sh "$(pwd -P)"
 fi
 
@@ -70,7 +71,10 @@ fi
 if [[ -n "${FERRISPAD_GATES_XVFB:-}" ]]; then
   xvfb=("$FERRISPAD_GATES_XVFB")
 else
-  xvfb=(nix shell nixpkgs#xvfb-run --command xvfb-run -a)
+  # xvfb-run from the flake's own locked nixpkgs (flake.lock), not the
+  # global registry's floating one: no download on every run, works
+  # offline, and pinned (T0194 review).
+  xvfb=(nix shell --flake-registry "" --inputs-from . nixpkgs#xvfb-run --command xvfb-run -a)
 fi
 
 # ${a[@]+"${a[@]}"}: an empty array is "unbound" under set -u in bash 3.2.
