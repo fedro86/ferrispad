@@ -8,12 +8,18 @@
 # cargo gates are replaced by FERRISPAD_GATES_CMD='test ! -e BROKEN', so a
 # directory "fails the gates" exactly when it contains a BROKEN file. That
 # keeps the suite to a second or two and independent of the Rust code.
+#
+# The hook runs under the bash that runs this file ($BASH), so on macOS
+# (T0194) run it twice: `/bin/bash <this>` (bash 3.2) and `bash <this>`.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/pre-commit-gates.sh"
 
-tmp="$(mktemp -d)"
+# pwd -P: on macOS the temp dir is under /var, a symlink to /private/var,
+# and the hook reports the resolved path (git rev-parse --show-toplevel).
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
+echo "hook under $BASH ($BASH_VERSION)"
 
 main="$tmp/main"
 wt="$tmp/wt-broken"
@@ -31,6 +37,8 @@ touch "$wt/BROKEN" "$other/BROKEN"
 
 export CLAUDE_PROJECT_DIR="$main"
 export FERRISPAD_GATES_CMD='test ! -e BROKEN'
+# The Linux path of gates.sh, on any host; the Darwin cases (39-41) set it.
+export FERRISPAD_GATES_OS=Linux
 # xvfb-run stand-in (T0122): no Xvfb in the tests, only the DISPLAY it sets.
 printf '#!/usr/bin/env bash\nexport DISPLAY=:99\nexec "$@"\n' > "$tmp/fake-xvfb-run"
 chmod +x "$tmp/fake-xvfb-run"
@@ -53,7 +61,7 @@ fail=0
 # Leaves the hook's stderr in $tmp/stderr for follow-up assertions.
 check() {
   local name="$1" want="$2" cmd="$3" cwd="${4:-}" got
-  payload "$cmd" "$cwd" | bash "$HOOK" >/dev/null 2>"$tmp/stderr"
+  payload "$cmd" "$cwd" | "$BASH" "$HOOK" >/dev/null 2>"$tmp/stderr"
   got=$?
   if [[ "$got" == "$want" ]]; then
     echo "ok   $name (exit $got)"
@@ -308,6 +316,69 @@ expect_env "15. FLTK is forced onto X11" '^FLTK_BACKEND=x11$' present
 expect_env "15. the gate does not see the caller's XDG_RUNTIME_DIR" '^XDG_RUNTIME_DIR=/run/user/4242$' absent
 expect_env "15. the gate has an XDG_RUNTIME_DIR of its own" '^XDG_RUNTIME_DIR=/' present
 expect_env "15. the gate does not see the caller's session bus" '^DBUS_SESSION_BUS_ADDRESS=' absent
+
+# T0194: the hook's parse fails (no python3, a crash): a commit is refused,
+# never let through. A stand-in python3 that fails comes first on PATH.
+mkdir -p "$tmp/badpy"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/badpy/python3"
+chmod +x "$tmp/badpy/python3"
+rm -f "$gated"
+PATH="$tmp/badpy:$PATH" FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated")" \
+  check "38. a failed parse refuses the commit" 2 "git commit -m x" "$wt_clean"
+expect_stderr "38. message says the payload could not be read" "could not read the hook payload"
+expect_no_gate "38. no checkout is gated"
+
+# T0194: on a macOS host, gates.sh runs the gates in a Linux container. A
+# stand-in docker records its arguments, then runs the script it was handed
+# (the gates.sh mounted at /ferrispad-gates.sh) as the container would, on
+# the Linux path, with only the environment docker is told to pass in.
+dockerlog="$tmp/docker-args"
+cat > "$tmp/fake-docker" <<'SH'
+#!/usr/bin/env bash
+# Like the container: Linux, and only the environment docker run passes in
+# (-e NAME takes the caller's value, -e NAME=VALUE sets it).
+[[ "$1" == info ]] && exit "${FAKE_DOCKER_INFO_EXIT:-0}"
+printf '%s\n' "$@" > "$FAKE_DOCKER_LOG"
+self="" last="" envs=(FERRISPAD_GATES_OS=Linux "PATH=$PATH" "HOME=$HOME")
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -e) case "$2" in *=*) envs+=("$2") ;; *) envs+=("$2=${!2}") ;; esac; shift ;;
+    *:/ferrispad-gates.sh:ro) self="${1%:/ferrispad-gates.sh:ro}" ;;
+  esac
+  last="$1"
+  shift
+done
+cd "$last" && env -i "${envs[@]}" bash "$self" "$last"
+SH
+chmod +x "$tmp/fake-docker"
+export FAKE_DOCKER_LOG="$dockerlog"
+rm -f "$gated" "$dockerlog"
+FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
+  FERRISPAD_GATES_CMD="pwd > $(printf %q "$gated") && test ! -e BROKEN" \
+  check "39. Darwin: clean worktree passes through the container" 0 "git commit -m x" "$wt_clean"
+expect_gated_in "39. Darwin: the clean worktree is the one gated" "$wt_clean"
+# expect_arg <name> <line> — the stand-in docker got this exact argument.
+expect_arg() {
+  if [[ -f "$dockerlog" ]] && grep -Fxq -- "$2" "$dockerlog"; then
+    echo "ok   $1"
+    pass=$((pass + 1))
+  else
+    echo "FAIL $1: docker was not given '$2'"
+    [[ -f "$dockerlog" ]] && sed 's/^/     | /' "$dockerlog"
+    fail=$((fail + 1))
+  fi
+}
+expect_arg "39. Darwin: an arm64 Linux container" "linux/arm64"
+expect_arg "39. Darwin: the worktree is mounted at its own path" "$wt_clean:$wt_clean"
+expect_arg "39. Darwin: the shared .git dir is mounted read-only" "$main/.git:$main/.git:ro"
+expect_arg "39. Darwin: the target dir is the container's own" "CARGO_TARGET_DIR=/ferrispad-target"
+expect_arg "39. Darwin: the Nix store is a cached volume" "ferrispad-gates-nix:/nix"
+expect_arg "39. Darwin: the cargo registry is a cached volume" "ferrispad-gates-cargo:/root/.cargo"
+FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
+  check "40. Darwin: broken worktree blocks through the container" 2 "git commit -m x" "$wt"
+FAKE_DOCKER_INFO_EXIT=1 FERRISPAD_GATES_OS=Darwin FERRISPAD_GATES_DOCKER="$tmp/fake-docker" \
+  check "41. Darwin: Docker not running blocks the commit" 2 "git commit -m x" "$wt_clean"
+expect_log "41. the log says to start Docker" "Docker is not running"
 
 echo
 echo "$pass passed, $fail failed"

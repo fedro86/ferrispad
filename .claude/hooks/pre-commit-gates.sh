@@ -12,7 +12,9 @@
 # The gates themselves are scripts/gates.sh (T0122): fmt, clippy, then the
 # tests on a private Xvfb, never on the user's display. cargo is not on PATH
 # in the VSCode Flatpak terminal; nix is on the host, reached through
-# flatpak-spawn. Wired in .claude/settings.json.
+# flatpak-spawn. On macOS, gates.sh runs them in a Linux container (T0194).
+# The hook itself runs under bash 3.2 (macOS's /bin/bash): no bash-4 syntax.
+# Wired in .claude/settings.json.
 # Tests: .claude/hooks/test-pre-commit-gates.sh.
 set -uo pipefail
 
@@ -258,10 +260,11 @@ print(git_dir or "")
 print(why if found and not git_dir else "")
 PY
 
-mapfile -t parsed < <(python3 -c "$PARSE" 2>/dev/null)
-verdict="${parsed[0]:-}"
-dir="${parsed[1]:-}"
-why="${parsed[2]:-}"
+# Plain `read`, not mapfile: macOS's /bin/bash is 3.2, which has no mapfile
+# (T0194). A parse that fails or prints nothing leaves verdict empty.
+verdict="" dir="" why=""
+parsed="$(python3 -c "$PARSE" 2>/dev/null)" || parsed=""
+{ IFS= read -r verdict; IFS= read -r dir; IFS= read -r why; } <<<"$parsed" || true
 
 # If the hook can't even parse its input, gate rather than let a commit through.
 if [[ -z "$verdict" ]]; then
