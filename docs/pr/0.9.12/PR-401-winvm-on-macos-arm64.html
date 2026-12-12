@@ -85,7 +85,7 @@
     <div><strong>Before</strong> · <code>winvm.sh</code> worked only on a Linux x86_64 host with KVM. On the Mac it found no <code>qemu-system-x86_64</code>, no nix, no <code>setsid</code> and no <code>timeout</code>, and an x64 Windows would have been fully emulated anyway.</div>
     <div><strong>After</strong> · On the Mac it picks a <code>darwin-arm64</code> profile: <code>qemu-system-aarch64 -M virt -accel hvf</code> for an ARM64 Windows 11, with the same commands and the same barriers. <code>--selftest</code> is green on the Mac and on Fedora.</div>
   </div>
-  <p>Development is moving to an M1 Pro Mac. Windows checks there need a guest that runs at native speed under Apple's Hypervisor framework, which means ARM64 Windows. The guest still gets no display, a cleared environment, one process group, no outbound network, and an overlay that is thrown away after each run. This PR depends on T0194 (#400), which makes <code>scripts/gates.sh</code> and the pre-commit hook work on macOS. Its commit is merged into this branch.</p>
+  <p>Development is moving to an M1 Pro Mac. Windows checks there need a guest that runs at native speed under Apple's Hypervisor framework, which means ARM64 Windows. The guest still gets no display, a cleared environment, one process group, no outbound network, and an overlay that is thrown away after each run. This PR depended on T0194 (#400), which makes <code>scripts/gates.sh</code> and the pre-commit hook work on macOS. #400 is on master as <code class="sha">9abd394</code>, and master is merged into this branch, so the PR's diff is T0195 alone.</p>
   <ul>
     <li>a host profile, chosen from <code>uname</code>; the Linux x86_64 QEMU command line is unchanged;</li>
     <li>the ARM64 guest's pinned downloads: the OpenSSH ARM64 MSI, and the NetKVM network driver from virtio-win;</li>
@@ -94,9 +94,9 @@
     <li>the ARM64 base build itself waits for a Windows 11 ARM64 ISO: it is follow-up ticket T0198.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0195</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +904 / −107</span>
-    <span class="chip warn">depends on T0194 (#400)</span>
+    <span class="chip"><strong>T0195</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>6</strong> files · +910 / −107</span>
+    <span class="chip green">verified by the user 2026-12-12</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/401">PR #401 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/399">issue #399</a></span>
@@ -120,9 +120,13 @@
       <td>Merge of <code>origin/ticket/T0194</code> at <code class="sha">126af3c</code>, its review round. Its gates use a Nix volume named by version, and the old shared volume had broken the hook's run. No conflict.</td></tr>
     <tr><td><code class="sha">15b6036</code></td>
       <td>Review fixes, seven items. Each one's <code>--selftest</code> check failed on <code class="sha">54fd572</code>.</td></tr>
+    <tr><td><code class="sha">2d03e42</code></td>
+      <td>Docs only: this page, for the review round.</td></tr>
+    <tr><td><code class="sha">e4060ad</code></td>
+      <td>Merge of <code>origin/master</code> at <code class="sha">9abd394</code>, which has #400 (T0194) squashed. Its four files conflicted with T0194's branch copies, and master's version was kept, so the diff against master is T0195's own files only.</td></tr>
   </table>
   </div>
-  <p>The branch already contains <code>origin/master</code> (801f9f3).</p>
+  <p>The branch contains <code>origin/master</code> (<code class="sha">9abd394</code>). The user verified the PR on 2026-12-12 and gave consent to merge it the same day. The last commit moves T0195 to <code>3-done/</code> and updates this page.</p>
 </section>
 
 <section class="card">
@@ -199,7 +203,6 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>T0198:</strong> <code>build-base</code> with the user's Windows 11 ARM64 ISO, through the verification boot. Then the smoke run (<code>up</code>, <code>run ver</code>, <code>%PROCESSOR_ARCHITECTURE%</code> = ARM64, <code>put</code>/<code>get</code>/<code>shot</code>/<code>down</code>) and FerrisPad's <code>windows-arm64</code> build in a run. The measured costs and the screen size go into SKILL.md. Booting Setup from the USB CD-ROMs and the NetKVM install have not been run against Windows yet.</li>
-    <li><strong>T0194 (#400)</strong> lands first; this PR contains its commit.</li>
   </ul>
 </section>
 
@@ -228,8 +231,8 @@
 </section>
 
 <footer>
-  Presentation of PR #401 · branch <code>ticket/T0195</code> · commits <code>7377520</code> → <code>15b6036</code>, and this page ·
-  ticket <code>docs/tickets/2-review/T0195-winvm-on-macos-arm64.md</code> · issue #399.
+  Presentation of PR #401 · branch <code>ticket/T0195</code> · commits <code>7377520</code> → <code>e4060ad</code>, and the <code>3-done/</code> move with this page ·
+  ticket <code>docs/tickets/3-done/T0195-winvm-on-macos-arm64.md</code> · issue #399.
 </footer>
 </div>
 </body>

@@ -1,7 +1,7 @@
 ---
 id: T0195
 title: Run the winvm Windows test VM on an Apple Silicon macOS host
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -234,3 +234,9 @@ The message it replaces named `DISPLAY`/`WAYLAND_DISPLAY` on macOS.)
 
 After the fixes: `--selftest` gives 71 "ok" and exit 0 on macOS, and 69
 "ok" and exit 0 on Fedora. Every mutation seam still fails on both.
+
+## User verification
+
+Verified by the user on 2026-12-12, on PR #401, who gave consent to merge
+it the same day. The ARM64 base build, the smoke run and FerrisPad's
+`windows-arm64` build in a run remain T0198's work.
