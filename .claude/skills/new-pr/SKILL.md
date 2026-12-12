@@ -21,7 +21,8 @@ user can see gets screenshots of the real app. A ticket card without images
 says "No visible change" and why.
 
 All commands below run from the ticket's worktree, inside the VSCode
-Flatpak sandbox. `nix` and Xvfb are reached through `flatpak-spawn --host`.
+Flatpak sandbox. `nix` and Xvfb are reached through `flatpak-spawn --host`
+(on a macOS host, through a Linux container: *On a macOS host* in §2).
 `gh` needs `GH_CONFIG_DIR=/home/fedro/.config/gh` and
 `PATH=/home/fedro/.nix-profile/bin:$PATH`.
 
@@ -181,6 +182,42 @@ montages. Any of these is a **blocking** defect, never cosmetic:
 Fix it in the ticket before the page goes out. The log next to each shot
 holds the app's stdout/stderr, where fltk-rs debug asserts show up.
 `shoot.sh` fails on a panic, an assert or a crash.
+
+### On a macOS host: the same tools, in the Linux container
+
+On a Mac (T0196) there is no Nix and no Xvfb, and FerrisPad's Cocoa build
+would open on the real screen. So `shoot.sh`, `compare.sh` and
+`visual_check.sh` each re-run themselves inside the arm64 Linux container
+of `scripts/linux-container.sh` (T0194: Docker Desktop, image `nixos/nix`),
+where their Linux path runs unchanged, Xvfb and barriers included. Nothing
+reaches the Mac's display. Run them as on Linux, from the ticket's
+worktree, with Docker Desktop running:
+
+```bash
+.claude/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh ~/<somewhere>/uitest-T<NNNN> [--before <ref>] [--font 18]
+.claude/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
+```
+
+- **Where the files go:** the outdir (and the scenario's folder) is
+  mounted at its own path, so the shots, the logs and the montages land
+  where you named them. The outdir must still be under `$HOME`.
+- **The builds:** the "after" binary is built in the checkout's target
+  volume, the one `scripts/gates.sh` uses, so a gated branch is already
+  mostly built. The "before" worktree and the shared target live in the
+  volume `ferrispad-gates-compare`, not next to the checkout. The shared
+  `.git` is mounted read-write for `git worktree add`. A run killed midway
+  can leave a worktree entry whose folder the host cannot see:
+  `git worktree prune` drops it.
+- **`shoot.sh` alone:** its `<binary>` is a Linux build at a path the
+  container sees, such as `/ferrispad-target/debug/FerrisPad` after
+  `scripts/linux-container.sh -- nix develop -c cargo build`. The Mac's
+  own `target/debug/FerrisPad` cannot run there.
+- **`visual_check.sh`:** Chromium comes from nixpkgs, behind
+  `chrome_shim.py` (Playwright): a full Chromium will not make a window
+  narrower than 500 px, and Playwright sets a true 390 px viewport. The
+  page's fonts (Open Sans, JetBrains Mono) come from nixpkgs too.
+- The first run downloads the tools and builds both refs (several
+  minutes); later runs reuse the volumes.
 
 ### Windows: shoot it in the VM
 

@@ -42,17 +42,44 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$scen" ] || { echo "no scenario: $scen" >&2; exit 2; }
-case "$(realpath -m "$out")" in
-  "$HOME"/*) ;;
-  *) echo "outdir must be under \$HOME (host-visible): $out" >&2; exit 2 ;;
-esac
+
+# On a macOS host (T0196) the whole comparison runs in the arm64 Linux
+# container of scripts/linux-container.sh (T0194): the builds, shoot.sh's
+# Xvfb and the montages. The "after" build is the checkout's own target
+# volume (the gates' one). The "before" worktree and the shared target live
+# in the volume ferrispad-gates-compare, at /ferrispad-compare, not next to
+# the checkout; the shared .git is mounted read-write, since `git worktree
+# add` registers it there. The scenario's folder and <outdir> are mounted
+# at their own paths. (A run killed midway leaves a worktree entry whose
+# folder is gone from the host's view: `git worktree prune` drops it.)
+if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "$(uname -s)" = Darwin ]; then
+  case "$out" in /*) ;; *) out=$PWD/$out ;; esac
+  case "$out" in "$HOME"/*) ;; *) echo "outdir must be under \$HOME: $out" >&2; exit 2 ;; esac
+  mkdir -p "$out"; out=$(cd "$out" && pwd -P)
+  sdir=$(cd "$(dirname "$scen")" && pwd -P)
+  top=$(git rev-parse --show-toplevel)
+  opts=(--before "$before_ref" --font "$font" --size "$size")
+  [ -z "$keep" ] || opts+=(--keep)
+  cd "$top"
+  exec bash "$top/scripts/linux-container.sh" --git-rw -v "$out:$out" -v "$sdir:$sdir:ro" \
+    -v ferrispad-gates-compare:/ferrispad-compare -e COMPARE_WT_ROOT=/ferrispad-compare \
+    --with util-linux --with procps --with gawk --with gnused --with fontconfig \
+    -- bash "$top/.claude/skills/new-pr/compare.sh" "$sdir/$(basename "$scen")" "$out" "${opts[@]}"
+fi
+# The container has no $HOME of the user's; the caller checked it there.
+if [ -z "${FERRISPAD_CONTAINER:-}" ]; then
+  case "$(realpath -m "$out")" in
+    "$HOME"/*) ;;
+    *) echo "outdir must be under \$HOME (host-visible): $out" >&2; exit 2 ;;
+  esac
+fi
 mkdir -p "$out"; out=$(realpath "$out")
 
 top=$(git rev-parse --show-toplevel)
 before_sha=$(git rev-parse --short=7 "$before_ref^{commit}")
 after_sha=$(git rev-parse --short=7 HEAD)
 [ -z "$(git status --porcelain --untracked-files=no)" ] || after_sha="$after_sha+changes"
-wt_root=$(dirname "$top")
+wt_root=${COMPARE_WT_ROOT:-$(dirname "$top")}
 shared_target=$wt_root/compare-target
 
 host() {
@@ -100,12 +127,13 @@ git worktree add --detach "$before_wt" "$before_sha" >/dev/null \
   || { echo "compare.sh: could not create the before worktree at $before_wt" >&2; exit 1; }
 build "$before_wt" "$before_bin" "$shared_target"
 echo "after: $after_sha in $top"
-build "$top" "$top/target/debug/FerrisPad"
+after_bin=${CARGO_TARGET_DIR:-$top/target}/debug/FerrisPad
+build "$top" "$after_bin"
 
 status=0
 for theme in light dark; do
   "$here/shoot.sh" "$before_bin" "$out/before" "$scen" --theme "$theme" --font "$font" --size "$size" || status=1
-  "$here/shoot.sh" "$top/target/debug/FerrisPad" "$out/after" "$scen" --theme "$theme" --font "$font" --size "$size" || status=1
+  "$here/shoot.sh" "$after_bin" "$out/after" "$scen" --theme "$theme" --font "$font" --size "$size" || status=1
 done
 
 # Side-by-side montages, labelled with the refs, in Noto Sans.
