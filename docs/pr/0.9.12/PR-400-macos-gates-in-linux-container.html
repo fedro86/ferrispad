@@ -98,7 +98,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0194</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +353 / −12</span>
+    <span class="chip"><strong>4</strong> files · +514 / −21</span>
     <span class="chip warn">macOS gates need Docker Desktop running</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/400">PR #400 on GitHub</a></span>
@@ -115,6 +115,10 @@
       <td>The hook without <code>mapfile</code>; <code>gates.sh</code>'s Darwin container path; the hook tests under <code>$BASH</code>, with the Darwin and fail-closed cases. Committed through the hook, which ran the container gates.</td></tr>
     <tr><td><code class="sha">5f272e0</code></td>
       <td>Docs only: the ticket to <code>2-review/</code>, with what was done and the verification.</td></tr>
+    <tr><td><code class="sha">3d885ef</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">126af3c</code></td>
+      <td>Review fix, round 1 (see the ticket card): <code>xvfb-run</code> from <code>flake.lock</code>; the hook takes only <code>commit</code>/<code>skip</code>; the Nix volume per image version and the image pinned by digest; <code>gates.sh</code> under the hook's bash; a named container removed on a signal and before each run; the checkout's name in the target volume.</td></tr>
   </table>
   </div>
 </section>
@@ -123,7 +127,7 @@
   <h2>How the gates run on a Mac, now</h2>
   <div class="flow">
     <div><strong>Hook</strong> · <code>bash pre-commit-gates.sh</code> (bash 3.2 or 5) parses the command, finds the checkout, calls <code>bash scripts/gates.sh &lt;checkout&gt;</code>, as on Linux.</div>
-    <div><strong>gates.sh, Darwin</strong> · checks <code>docker info</code>, then <code>exec docker run --rm --init --platform linux/arm64</code> with the checkout at its own path, the shared <code>.git</code> read-only, the three volumes, and the script itself at <code>/ferrispad-gates.sh</code>.</div>
+    <div><strong>gates.sh, Darwin</strong> · checks <code>docker info</code>, removes a leftover container of this checkout, then runs <code>docker run --rm --init --platform linux/arm64 --name ferrispad-gates-&lt;checkout&gt;-&lt;cksum&gt;</code> (removed again on INT, TERM or HUP) with the checkout at its own path, the shared <code>.git</code> read-only, the three volumes, and the script itself at <code>/ferrispad-gates.sh</code>.</div>
     <div><strong>In the container</strong> · links the image's tools into <code>/bin</code> and <code>/usr/bin</code>, then runs <code>gates.sh</code>'s Linux path: <code>nix develop</code>, fmt, clippy, then <code>xvfb-run -a cargo test</code> with <code>FERRISPAD_REQUIRE_UI_TESTS=1</code>.</div>
     <div><strong>Result</strong> · the container's exit status is the gates'; the hook blocks the commit on any failure and points to its log.</div>
   </div>
@@ -141,7 +145,7 @@
   <ul>
     <li><strong>The hook:</strong> <code>verdict</code>, <code>dir</code> and <code>why</code> are read with three <code>IFS= read -r</code> from the parse's output. A parse that fails or prints nothing leaves <code>verdict</code> empty, which the hook already turns into "commit refused: could not read the hook payload". No other bash-4 syntax was in it.</li>
     <li><strong>The worktree's git:</strong> the checkout and the repository's shared <code>.git</code> dir are mounted at their host paths, so a worktree's <code>.git</code> pointer resolves inside the container and the git flake sees the tracked files, with no <code>path:</code> special case.</li>
-    <li><strong>The volumes:</strong> <code>ferrispad-gates-nix</code> (<code>/nix</code>, seeded from the image the first time, 3.7 GB), <code>ferrispad-gates-cargo</code> (164 MB) and <code>ferrispad-gates-target-&lt;cksum of the checkout path&gt;</code> (5.5 GB), so the Linux build never mixes with the host's <code>target/</code>.</li>
+    <li><strong>The volumes:</strong> <code>ferrispad-gates-nix-2.36.0</code> (<code>/nix</code>, one per image version, seeded from the image the first time, 3.7 GB), <code>ferrispad-gates-cargo</code> (164 MB) and <code>ferrispad-gates-target-&lt;checkout name&gt;-&lt;cksum of its path&gt;</code> (5.5 GB), so the Linux build never mixes with the host's <code>target/</code>.</li>
     <li><strong>bash 3.2 in gates.sh:</strong> the possibly empty <code>devshell</code> array is expanded as <code>${devshell[@]+"${devshell[@]}"}</code>. On Linux that gives the same words as before.</li>
     <li><strong>Test seams:</strong> <code>FERRISPAD_GATES_OS</code> replaces <code>uname -s</code> and <code>FERRISPAD_GATES_DOCKER</code> replaces <code>docker</code>. The hook tests set <code>Linux</code> by default, so on a Mac they never start a real container.</li>
   </ul>
@@ -151,6 +155,8 @@
   <div class="why"><strong>Why the script re-runs itself in the container.</strong> The commands inside are the Linux path of the same file, so a later change to the gates applies to both hosts at once. A separate Dockerfile with its own copy of the commands was turned down: it would drift.</div>
   <div class="followup"><strong class="tag">The hook's 600 s timeout.</strong> The first run on a Mac, with empty volumes, downloads the Nix dev shell and builds everything: 4 min 19 s here. On a slow network it can exceed <code>.claude/settings.json</code>'s 600 s, and the hook would then block the commit. Running <code>scripts/gates.sh</code> once by hand first warms the volumes.</div>
   <div class="followup"><strong class="tag">No test depended on the architecture.</strong> CI is x86_64; the container is arm64. The full suite passed there, so there is nothing arm64-specific to report.</div>
+  <div class="bad"><strong class="tag">Review round 1: two fail-open paths and an unpinned tool.</strong> The reviewer found that a <code>python3</code> which printed a line before the verdict made the hook exit 0, and that <code>nix shell nixpkgs#xvfb-run</code> took a floating nixpkgs through the global registry, downloaded it on every run and failed offline. Fixed in <code>126af3c</code>. The hook now refuses anything but <code>commit</code> or <code>skip</code> (case 42), and <code>xvfb-run</code> comes from <code>flake.lock</code> (<code>--flake-registry "" --inputs-from .</code>). With <code>--network=none</code> the new form exits 0 and the old one fails. A killed client left its container running, which happened during this work. The container is now named per checkout and removed on INT, TERM or HUP and before each run (case 43).</div>
+  <div class="followup"><strong class="tag">A hook timeout lets the commit through: the user's call.</strong> Per Claude Code's hooks doc (read through a summary, as the page was cut off), a command hook that reaches its timeout (600 s) is cancelled and does not block the tool call, unless it sets <code>onFailure: "block"</code>. So a cold first run that exceeds 600 s lets the commit through ungated. Adding <code>"onFailure": "block"</code> to the hook in <code>.claude/settings.json</code>, or a longer timeout, would close it. Neither is changed here.</div>
   <h3>How to test T0194</h3>
   <ol class="steps">
     <li>On the Mac, with Docker Desktop running: <code>scripts/gates.sh</code>
@@ -158,11 +164,11 @@
     <li>The same command again, with no change
       <span class="expect">about 25–39 s, against 4 min 19 s for the cold first run.</span></li>
     <li><code>/bin/bash .claude/hooks/test-pre-commit-gates.sh</code>, then <code>bash .claude/hooks/test-pre-commit-gates.sh</code>
-      <span class="expect">"hook under /bin/bash (3.2.57…)" and "hook under /opt/homebrew/bin/bash (5.3.20…)", each <code>101 passed, 0 failed</code>.</span></li>
+      <span class="expect">"hook under /bin/bash (3.2.57…)" and "hook under /opt/homebrew/bin/bash (5.3.20…)", each <code>109 passed, 0 failed</code>.</span></li>
     <li>Stage <code>fn  t0194_fmt_probe( ){}</code> appended to <code>src/lib.rs</code> and run <code>git commit</code>
       <span class="expect">refused: "pre-commit quality gates FAILED … Diff in …/src/lib.rs:3". Revert it: the next commit goes through.</span></li>
     <li>On Fedora, in a fresh clone of the branch: <code>bash .claude/hooks/test-pre-commit-gates.sh</code> and <code>scripts/gates.sh</code>
-      <span class="expect"><code>101 passed, 0 failed</code>; gates exit 0, <code>1092 passed, 0 failed</code>, 183 s.</span></li>
+      <span class="expect"><code>109 passed, 0 failed</code>; gates exit 0, <code>1092 passed, 0 failed</code>, 177 s (at <code>126af3c</code>).</span></li>
   </ol>
 </section>
 
@@ -174,7 +180,8 @@
     <tr><td><code>scripts/gates.sh</code>, cold volumes</td><td>macOS, container</td><td class="n">4 min 19 s</td><td class="n">1 failed (the /bin finding)</td></tr>
     <tr><td><code>scripts/gates.sh</code>, warm</td><td>macOS, container</td><td class="n">39 s</td><td class="n">1092 passed</td></tr>
     <tr><td><code>scripts/gates.sh</code>, warm, no change</td><td>macOS, container</td><td class="n">25 s</td><td class="n">(earlier run)</td></tr>
-    <tr><td><code>scripts/gates.sh</code></td><td>Fedora, fresh clone</td><td class="n">183 s</td><td class="n">1092 passed</td></tr>
+    <tr><td><code>scripts/gates.sh</code>, warm, at <code>126af3c</code> (no registry download)</td><td>macOS, container</td><td class="n">35 s</td><td class="n">1092 passed</td></tr>
+    <tr><td><code>scripts/gates.sh</code></td><td>Fedora, fresh clone</td><td class="n">183 s / 177 s</td><td class="n">1092 passed</td></tr>
   </table>
   </div>
   <p>M1 Pro, 16 GB, macOS 27, Docker 28.2.2 (8 GB, 10 CPUs for its VM); debug test profile. The cold run includes the download of the Nix dev shell and the crates. The 25 s run came before the <code>/bin</code> fix and stopped at a test failure, so 39 s is the full warm figure.</p>
@@ -206,7 +213,7 @@
   <ol class="steps">
     <li><code>docker info</code>
       <span class="expect">Docker Desktop answers (Architecture: aarch64).</span></li>
-    <li>Optionally, to time a cold run: <code>docker volume rm ferrispad-gates-nix ferrispad-gates-cargo ferrispad-gates-target-$(printf %s "$PWD" | cksum | cut -d' ' -f1)</code>
+    <li>Optionally, to time a cold run: <code>docker volume rm ferrispad-gates-nix-2.36.0 ferrispad-gates-cargo ferrispad-gates-target-${PWD##*/}-$(printf %s "$PWD" | cksum | cut -d' ' -f1)</code>
       <span class="expect">the volumes are gone; <code>docker volume ls | grep ferrispad</code> prints nothing.</span></li>
   </ol>
   <h3>The scenario</h3>
@@ -228,7 +235,7 @@
 </section>
 
 <footer>
-  Presentation of PR #400 · branch <code>ticket/T0194</code> · commits <code>41bc070</code> → <code>5f272e0</code> ·
+  Presentation of PR #400 · branch <code>ticket/T0194</code> · commits <code>41bc070</code> → <code>126af3c</code> ·
   ticket <code>docs/tickets/2-review/T0194-macos-gates-in-linux-container.md</code> · issue #398.
 </footer>
 </div>
