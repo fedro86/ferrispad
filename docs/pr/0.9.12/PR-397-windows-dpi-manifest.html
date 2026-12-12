@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip warn"><strong>T0193</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +366 / −0</span>
+    <span class="chip"><strong>5</strong> files · +559 / −0</span>
     <span class="chip">no visible change</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/397">PR #397 on GitHub</a></span>
@@ -114,8 +114,12 @@
       <td>Merge of <code>origin/master</code> (<code class="sha">e438f57</code>, T0192's docs).</td></tr>
     <tr><td><code class="sha">042f917</code></td>
       <td>Docs only. The ticket's goal and criteria rewritten to the Windows 11 results; the "Correction (T0193)" note in T0192.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">7c7f65c</code></td>
       <td>Docs only. This page.</td></tr>
+    <tr><td><code class="sha">eaf566c</code></td>
+      <td>Review fix (f5): tests on the manifest's structure, a comment without an apostrophe, the ticket updated.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. This page, updated for the review fix.</td></tr>
   </table>
   </div>
 </section>
@@ -128,6 +132,7 @@
   </div>
   <ul>
     <li><strong>Only DPI.</strong> No <code>supportedOS</code>, <code>requestedExecutionLevel</code> or common-controls entry: each one changes other behaviour. The manifest's comment says so, and a test checks the list of elements.</li>
+    <li><strong>The structure is tested too.</strong> A malformed manifest makes Windows refuse to start the exe, and a setting in the wrong place or namespace is silently ignored. The Windows CI job only builds, so a small tag walker in the tests checks that the manifest is one well-formed element and that each element sits at its path, once, on its namespace. The reviewer asked for it after four structure mutants survived the first tests; all four fail now.</li>
     <li><strong>No <code>&lt;?xml?&gt;</code> declaration.</strong> winres writes each line of the manifest into the resource with a space in front, and a declaration must be the very first bytes. A test checks that it stays out.</li>
     <li><strong>FLTK does not fight it.</strong> At startup FLTK (fltk-sys 1.5.24, <code>Fl_win32.cxx</code>) first reads the process's awareness. When it is already per monitor, as the manifest makes it, FLTK records it and calls no setter. In the VM the app started normally and reported the same mode as master.</li>
   </ul>
@@ -168,7 +173,9 @@
   <h3>How to test T0193</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test windows_manifest</code>
-      <span class="expect">4 passed: only DPI entries, the mode is PerMonitorV2, no <code>&lt;?xml?&gt;</code> declaration, <code>build.rs</code> embeds the file.</span></li>
+      <span class="expect">7 passed: only DPI entries, the mode is PerMonitorV2, no <code>&lt;?xml?&gt;</code> declaration, <code>build.rs</code> embeds the file, the manifest is well formed, the DPI settings sit at the paths and namespaces Windows reads, and the tag walker rejects broken samples.</span></li>
+    <li>Delete the <code>&lt;/windowsSettings&gt;</code> line from the manifest and run the same command; then undo it.
+      <span class="expect"><code>the_manifest_is_well_formed</code> fails with "<code>&lt;/application&gt;</code> closes <code>&lt;windowsSettings&gt;</code>". Moving <code>&lt;dpiAwareness&gt;</code> out of <code>&lt;windowsSettings&gt;</code>, or putting <code>&lt;application&gt;</code> on <code>asm.v1</code>, fails <code>the_dpi_settings_sit_where_windows_reads_them</code>.</span></li>
     <li>Change <code>PerMonitorV2</code> to <code>PerMonitor</code> in <code>packaging/windows/FerrisPad.exe.manifest</code> and run the same command; then undo it.
       <span class="expect"><code>the_mode_is_per_monitor_v2</code> fails (left <code>"PerMonitor"</code>, right <code>"PerMonitorV2"</code>).</span></li>
     <li>Download the branch's Windows exe from <code>release.yml</code> run 48902024206 and list its resources with <code>7zz l</code>.
@@ -184,7 +191,7 @@
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG:</strong> none. Nothing a user sees or does changes: the mode is the one FLTK already set.</li>
-    <li>None: settings, session files, plugins and themes meet nothing new. Linux and macOS builds are unchanged; the manifest is embedded only in Windows builds.</li>
+    <li>None: settings, session files, plugins and themes meet nothing new. Linux and macOS builds are unchanged. <code>build.rs</code> embeds the manifest, like the icon, when the build runs on Windows, as the release builds do; the local cross-build from Linux gets neither, as before for the icon.</li>
   </ul>
   <div class="followup"><strong class="tag">The implementer's call.</strong> No CHANGELOG line, because the change is invisible. The reviewer or the user may ask for one under <em>Changed</em>.</div>
 </section>
@@ -204,7 +211,7 @@
   <h3>The app, on Linux</h3>
   <ol class="steps">
     <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>, then <code>nix develop -c cargo run</code>.
-      <span class="expect">the start page opens as on master: <code>build.rs</code> embeds the manifest only when the target is Windows.</span></li>
+      <span class="expect">the start page opens as on master: <code>build.rs</code> embeds the manifest only when the build runs on Windows.</span></li>
   </ol>
   <h3>On Windows (optional)</h3>
   <ol class="steps">
