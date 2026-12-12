@@ -31,12 +31,14 @@
 #   - the checkout, bind-mounted at its own host path, and the repository's
 #     shared .git dir (read-only) at its own, so a worktree's .git pointer
 #     resolves and the flake sees the tracked files;
-#   - named volumes for the Nix store (ferrispad-gates-nix), cargo's
-#     registry (ferrispad-gates-cargo) and, one per checkout, the target dir
-#     (ferrispad-gates-target-<cksum of the path>), so a second run is
-#     incremental and the Linux build never mixes with the host's target/.
-# Nothing in it reaches the Mac's display: it has none. To start over:
-#   docker volume rm ferrispad-gates-nix ferrispad-gates-cargo ferrispad-gates-target-<n>
+#   - named volumes for the Nix store (ferrispad-gates-nix-<nix version>),
+#     cargo's registry (ferrispad-gates-cargo) and, one per checkout, the
+#     target dir (ferrispad-gates-target-<checkout name>-<cksum of its
+#     path>), so a second run is incremental and the Linux build never
+#     mixes with the host's target/.
+# The container is named ferrispad-gates-<checkout name>-<cksum>, one per
+# checkout. Nothing in it reaches the Mac's display: it has none. To start
+# over: docker volume ls | grep ferrispad-gates, then docker volume rm them.
 #
 # Written for bash 3.2 (macOS's /bin/bash) as well as bash 5.
 #
@@ -64,6 +66,18 @@ if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
     exit 1
   fi
   key="$(printf '%s' "$checkout" | cksum | cut -d' ' -f1)"
+  # The checkout's name goes into the names too, so the volume of a deleted
+  # worktree can be found (docker volume ls); docker allows [A-Za-z0-9_.-].
+  base="$(printf %s "${checkout##*/}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_')"
+  # One volume per image version: a later image must not mount an old /nix
+  # under its own rootfs links. The tag says the version, the digest pins it.
+  nix_version=2.36.0
+  image="nixos/nix:$nix_version@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470"
+  # One container per checkout, by name: a hook killed at its timeout, or
+  # a Ctrl-C, leaves no container holding nix's and cargo's locks. The
+  # client is not exec'd, so a signal removes the container; a leftover
+  # one (SIGKILL) is removed before the next run.
+  name="ferrispad-gates-$base-$key"
   mounts=(-v "$checkout:$checkout")
   # A main checkout's .git is inside it, already mounted (read-write, as on
   # Linux); a worktree's lives in the main checkout's .git.
@@ -75,6 +89,10 @@ if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
   for var in FERRISPAD_GATES_CMD FERRISPAD_GATES_XVFB; do
     if [[ -n "${!var:-}" ]]; then pass+=(-e "$var"); fi
   done
+  "$docker" rm -f "$name" >/dev/null 2>&1 || true
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 130' INT
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 143' TERM
+  trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 129' HUP
   # The image's own /nix seeds the empty volume the first time; nix runs
   # single-user, as root, so the store stays the container's.
   #
@@ -91,20 +109,24 @@ if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
     rm -f /bin/true /usr/bin/true
     printf "#!/bin/sh\nexit 0\n" >/usr/bin/true && chmod 755 /usr/bin/true
     ln -s /usr/bin/true /bin/true'
-  exec "$docker" run --rm --init --platform linux/arm64 \
+  "$docker" run --rm --init --platform linux/arm64 --name "$name" \
     "${mounts[@]}" \
     -v "$self:/ferrispad-gates.sh:ro" \
-    -v ferrispad-gates-nix:/nix \
+    -v "ferrispad-gates-nix-$nix_version:/nix" \
     -v ferrispad-gates-cargo:/root/.cargo \
-    -v "ferrispad-gates-target-$key:/ferrispad-target" \
+    -v "ferrispad-gates-target-$base-$key:/ferrispad-target" \
     -e CARGO_TARGET_DIR=/ferrispad-target \
     -e "NIX_CONFIG=experimental-features = nix-command flakes" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
     ${pass[@]+"${pass[@]}"} \
     -w "$checkout" \
-    nixos/nix:2.36.0 \
+    "$image" \
     bash -c "set -e; $fhs"'
-      exec bash /ferrispad-gates.sh "$1"' _ "$checkout"
+      exec bash /ferrispad-gates.sh "$1"' _ "$checkout" &
+  # wait returns early on a trapped signal; the trap then removes the
+  # container. Otherwise it gives the container's exit status.
+  wait $!
+  exit
 fi
 
 if [[ -n "${FERRISPAD_GATES_CMD:-}" ]]; then
@@ -119,7 +141,10 @@ fi
 if [[ -n "${FERRISPAD_GATES_XVFB:-}" ]]; then
   xvfb=("$FERRISPAD_GATES_XVFB")
 else
-  xvfb=(nix shell nixpkgs#xvfb-run --command xvfb-run -a)
+  # xvfb-run from the flake's own locked nixpkgs (flake.lock), not the
+  # global registry's floating one: no download on every run, works
+  # offline, and pinned (T0194 review).
+  xvfb=(nix shell --flake-registry "" --inputs-from . nixpkgs#xvfb-run --command xvfb-run -a)
 fi
 
 # ${a[@]+"${a[@]}"}: an empty array is "unbound" under set -u in bash 3.2.
