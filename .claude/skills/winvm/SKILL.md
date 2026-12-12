@@ -1,12 +1,14 @@
 ---
 name: winvm
-description: A headless Windows 11 test VM under KVM/QEMU. Build an unattended base image once from a Windows 11 ISO, then boot throwaway copies of it, copy files in and out, and run commands over SSH, without ever showing anything on the host's desktop (`view`, for a person at a terminal, is the one exception). Use when a change must be checked on real Windows (a Windows-only code path, a cross-built test binary, an installer), not only built for it.
+description: A headless Windows 11 test VM under QEMU (KVM on a Linux x86_64 host, Apple's hvf on an Apple Silicon Mac). Build an unattended base image once from a Windows 11 ISO, then boot throwaway copies of it, copy files in and out, and run commands over SSH, without ever showing anything on the host's desktop (`view`, for a person at a terminal, is the one exception). Use when a change must be checked on real Windows (a Windows-only code path, a cross-built test binary, an installer), not only built for it.
 ---
 
 # winvm: a throwaway Windows 11 VM for tests
 
 `winvm.sh` (next to this file) gives a Claude session a Windows 11 machine
-it can boot, use and throw away, headless, on a Linux host with KVM. It
+it can boot, use and throw away, headless, on a Linux x86_64 host with
+KVM (an x64 Windows) or on an Apple Silicon Mac with Apple's Hypervisor
+framework (an ARM64 Windows; see *macOS host* below). It
 knows nothing about the project that uses it: copy this folder into any
 project or Claude setup as is.
 
@@ -54,7 +56,8 @@ on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/win
 - Missing tools (`qemu-system-x86_64`, `qemu-img`, `swtpm`, `xorriso`,
   `socat`, OpenSSH, `curl`) come from nixpkgs through `nix shell`, and OVMF from
   `nixpkgs#OVMFFull.fd`. `WINVM_NIX_FLAGS="--inputs-from ."` takes them from
-  the current flake's pinned nixpkgs instead of the registry's.
+  the current flake's pinned nixpkgs instead of the registry's. On macOS
+  they come from Homebrew (see *macOS host*).
 
 ## GUI: the guest's desktop, still headless on the host
 
@@ -229,6 +232,78 @@ $W down          # also closes the viewer
   the viewer, the process whose command line names this run's socket,
   then stops the run as always.
 
+## macOS host (Apple Silicon)
+
+On an Apple Silicon Mac (T0195), `winvm.sh` picks the `darwin-arm64`
+profile from `uname`: an **ARM64 Windows 11** under
+`qemu-system-aarch64 -M virt -accel hvf`, at native speed. An x64
+Windows would be fully emulated there (TCG) and unusable, so an x64 base
+from a Linux host is of no use on a Mac: build an ARM64 base from a
+Windows 11 ARM64 ISO. Every command and every barrier is the same.
+`WINVM_PROFILE=linux-x86_64|darwin-arm64 print-cmd up` prints the other
+host's command line (it starts nothing).
+
+**A fresh Mac needs:**
+
+```bash
+brew install bash qemu swtpm xorriso socat   # jq, curl, OpenSSH, perl and script are in macOS
+brew install imagemagick                     # optional: only for `montage`
+```
+
+- **bash 4 or later.** macOS's `/bin/bash` is 3.2; the script re-runs
+  itself with Homebrew's (`/opt/homebrew/bin/bash`) when started by an
+  old one.
+- No nix: `ensure_tools` names the missing formulae instead.
+- **No setsid, timeout or flock** on macOS: the system perl stands in
+  (`POSIX::setsid` for the launcher, which Linux uses too, an `alarm`
+  for the time limit, which passes a TERM, INT or HUP on, a
+  `flock` for the self-test's QMP stub). `--selftest` tries the launcher
+  and the time limit on this host. Hashes use `shasum -a 256` (macOS's
+  `sha256sum` has no `-c`).
+- **Short paths.** A Unix socket's path has room for 103 bytes on macOS:
+  the default `WINVM_HOME` is fine, a deep one is refused with a message.
+- The firmware is the edk2 aarch64 build that Homebrew's qemu ships
+  (`share/qemu/edk2-aarch64-code.fd`, `edk2-arm-vars.fd`;
+  `WINVM_OVMF_DIR` overrides it).
+
+**What differs from the x64 guest:**
+
+- **Devices**, all driven by Windows' own drivers except the NIC: NVMe
+  for the disk, the two CDs as SCSI CD-ROMs on USB (`usb-bot`), a USB
+  keyboard (the virt machine has no PS/2 one) and the USB tablet, a
+  TPM 2.0 from swtpm on the sysbus (`tpm-tis-device,ppi=off`: hvf
+  refuses the PPI's RAM region, which is not 16 KiB aligned), and
+  **virtio-net**.
+- **The NIC driver.** Windows ARM64 has no driver for any of QEMU's
+  emulated NICs. `build-base` downloads the virtio-win ISO (pinned by
+  version and sha256, cached in `$WINVM_HOME/cache`), puts its
+  `NetKVM\w11\ARM64` folder (Microsoft-signed) on the unattend CD, and
+  `winvm-setup.ps1` installs it with `pnputil` before sshd.
+- **OpenSSH** is the ARM64 MSI of the same Win32-OpenSSH release, pinned
+  by its own sha256.
+- **No Secure Boot.** The edk2 aarch64 firmware has no Microsoft keys
+  enrolled; the unattend's `LabConfig` bypass covers Windows 11's check.
+  Device encryption, which needs Secure Boot, does not start either;
+  `PreventDeviceEncryption` is set and checked all the same.
+- **The screen** is `ramfb`, a plain framebuffer that the firmware sets
+  up and Windows' basic display driver keeps: QMP's `screendump` reads
+  it. Its size is the firmware's: 800x600 in the firmware itself; the
+  size Windows keeps is measured in T0198. `WINVM_SCREEN` is refused on
+  this profile, since ramfb has no `xres`/`yres`.
+- **view** opens TigerVNC's `vncviewer` from PATH
+  (`brew install tiger-vnc`), and prints the command without one. A
+  macOS shell has a desktop unless it came in over SSH. The TTY and
+  agent-marker guards are the same.
+- FerrisPad's `windows-arm64` build runs natively; its x64 build runs
+  through Windows' own x64 emulation.
+
+**Cost.** Not measured yet: the ARM64 base build needs a Windows 11
+ARM64 ISO, and ticket T0198 builds it on an M1 Pro (10 cores, 16 GB) and
+records the disk, `build-base`, `up` and `down` figures here. The pinned
+downloads take about 0.9 GB in `$WINVM_HOME/cache` (virtio-win, 840 MB;
+the OpenSSH MSI, 6 MB). While a run is up, the guest has `WINVM_CPUS` (4)
+vCPUs and `WINVM_MEM` (6G) of RAM. Nothing runs while it is down.
+
 ## The barriers: nothing reaches the host's desktop
 
 A Wine run once opened a dialog on a user's real desktop through Wine's
@@ -246,7 +321,12 @@ QEMU start goes through one function, which `--selftest` checks:
    with no `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or session bus,
    and a private, empty `XDG_RUNTIME_DIR`.
 3. **One process group.** swtpm and QEMU start through one launcher,
-   the cleared environment then `setsid`. `down` kills the group and fails
+   the cleared environment then perl's `POSIX::setsid`, on both hosts:
+   macOS has no `setsid`, and util-linux's forks away from the recorded
+   pid when the caller has job control on (`set -m`). Under `set -m` the
+   launched process already leads its own group and keeps it. `down`
+   kills the group, and the recorded pid itself (stopped before its
+   setsid, it leads no group yet), and fails
    if anything of it is left. A failed or killed (TERM, INT, HUP) `up` or
    `build-base` stops its group and removes its folder too. The self-test starts a `sleep` through the
    same launcher and checks that it leads a group of its own.
@@ -267,7 +347,10 @@ QEMU start goes through one function, which `--selftest` checks:
 
 `--selftest` exits 0 with every barrier "ok". Its test seam
 `WINVM_SELFTEST_MUTATE=display|fwd|disk|env|net|setsid` removes one barrier,
-and the self-test must then fail. The `view` guards have no seam, since a
+and the self-test must then fail. It checks the QEMU command lines of
+both host profiles, whichever host it runs on, and the rest (the
+launcher, the time limit, the cleanup paths, `view`'s guards) on this
+host's own. The `view` guards have no seam, since a
 seam would be a way around them. Ticket T0152 lists the edits to a copy
 of `winvm.sh` that turn each of their lines red. `print-cmd build|up|view` prints the exact environment
 and QEMU command line a start would use, without starting anything.

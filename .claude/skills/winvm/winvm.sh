@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# winvm: a headless Windows 11 test VM under KVM/QEMU. Build an unattended
+# winvm: a headless Windows 11 test VM under QEMU (KVM on Linux x86_64,
+# hvf on macOS arm64). Build an unattended
 # base image once, then boot throwaway copies of it, copy files in and out
 # and run commands over SSH. Self-contained: it knows nothing about the
 # project that uses it.
@@ -34,7 +35,8 @@
 #      never on TCP, and a viewer only with a TTY and no agent marker;
 #   2. a cleared environment (env -i): no DISPLAY, WAYLAND_DISPLAY,
 #      WAYLAND_SOCKET or session bus, and a private, empty XDG_RUNTIME_DIR;
-#   3. one process group (setsid) for swtpm and QEMU, killed by `down`,
+#   3. one process group (setsid; perl's POSIX::setsid on macOS) for swtpm
+#      and QEMU, killed by `down`,
 #      which then checks that nothing of the run is left;
 #   4. user-mode networking whose only forward is 127.0.0.1:<port> to the
 #      guest's SSH; no shared folders;
@@ -45,12 +47,28 @@
 # WINVM_CPUS (4), WINVM_MEM (6G), WINVM_DISK (64G), WINVM_TIMEOUT (600 s
 # per command), WINVM_BUILD_HOURS (2: a hard bound on the install),
 # WINVM_KEEP_FAILED (1: a failed build keeps its base for diagnosis),
-# WINVM_EDITION ("Windows 11 Pro"), WINVM_OVMF_DIR (OVMF with
-# Secure Boot; default: nixpkgs#OVMFFull.fd), WINVM_NIX_FLAGS (extra flags
-# for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs),
+# WINVM_EDITION ("Windows 11 Pro"), WINVM_OVMF_DIR (the firmware: OVMF with
+# Secure Boot on Linux, default nixpkgs#OVMFFull.fd; edk2's aarch64 build
+# on macOS, default Homebrew qemu's share/qemu), WINVM_NIX_FLAGS (extra
+# flags for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs),
 # WINVM_SCREEN (WIDTHxHEIGHT, e.g. 1920x1080: the screen a run boots
 # with; default the firmware's 1280x800).
-# Tools missing from PATH are taken from nixpkgs with `nix shell`.
+#
+# Hosts (T0195): Linux x86_64 with KVM (an x64 Windows base), and macOS
+# arm64 with Apple's Hypervisor framework (an ARM64 Windows base). The
+# host profile comes from uname; WINVM_PROFILE=linux-x86_64|darwin-arm64
+# overrides it for print-cmd only. On Linux, tools missing from PATH are
+# taken from nixpkgs with `nix shell`; on macOS they come from Homebrew
+# (brew install qemu swtpm xorriso socat).
+#
+# bash 4 or later (macOS ships 3.2 as /bin/bash): re-run with a newer one.
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [ -x "$b" ] && exec "$b" "$0" "$@"
+  done
+  echo "winvm: needs bash 4 or later (macOS: brew install bash)" >&2
+  exit 1
+fi
 # -E: the ERR trap of build-base (a diagnostic line) fires inside the
 # functions it calls too.
 set -Eeuo pipefail
@@ -78,18 +96,56 @@ log() { echo "winvm: $*" >&2; }
 # Tools
 # ---------------------------------------------------------------------------
 
-TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum script)
+# The host profile (T0195): the QEMU, firmware, devices and guest
+# architecture for this host. linux-x86_64: KVM and an x64 Windows;
+# darwin-arm64: Apple's Hypervisor framework (hvf) and an ARM64 Windows,
+# which runs at native speed there (an x64 guest would be emulated).
+host_profile() {
+  case $(uname -s)/$(uname -m) in
+    Linux/x86_64) echo linux-x86_64 ;;
+    Darwin/arm64) echo darwin-arm64 ;;
+    *) echo "unsupported:$(uname -s)/$(uname -m)" ;;
+  esac
+}
+PROFILE=$(host_profile)
+# set_profile NAME: the variables that differ between the profiles.
+set_profile() {
+  PROFILE=$1
+  case $PROFILE in
+    linux-x86_64)
+      QEMU_BIN=qemu-system-x86_64 GUEST_ARCH=amd64
+      TOOLS=(qemu-system-x86_64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl sha256sum script perl timeout)
+      TIMEOUT=(timeout)
+      ;;
+    darwin-arm64)
+      QEMU_BIN=qemu-system-aarch64 GUEST_ARCH=arm64
+      # setsid, timeout and flock are not on macOS: perl (in the base
+      # system) stands in for them (HOST_SETSID_PL and the two below).
+      TOOLS=(qemu-system-aarch64 qemu-img swtpm xorriso socat jq ssh scp ssh-keygen ssh-keyscan curl shasum script perl)
+      TIMEOUT=(perl -e "$HOST_TIMEOUT_PL")
+      ;;
+    *) return 1 ;;
+  esac
+  # The guest's OpenSSH pins, in this shell: build-base checks the MSI
+  # against them after openssh_msi's $(…) subshell has gone.
+  guest_pins
+}
 
-# Re-run inside `nix shell` when a tool is missing (once).
+# Re-run inside `nix shell` when a tool is missing (once). On macOS the
+# tools come from Homebrew.
 ensure_tools() {
   local t missing=()
+  set_profile "$PROFILE" || die "unsupported host ${PROFILE#unsupported:}: winvm runs on Linux x86_64 (KVM) or macOS arm64 (hvf)"
   for t in "${TOOLS[@]}"; do command -v "$t" >/dev/null || missing+=("$t"); done
   [[ ${#missing[@]} -eq 0 ]] && return 0
+  if [[ $PROFILE == darwin-arm64 ]]; then
+    die "missing tools: ${missing[*]} (brew install qemu swtpm xorriso socat jq)"
+  fi
   [[ -z ${WINVM_IN_NIX:-} ]] || die "missing even inside nix shell: ${missing[*]}"
   command -v nix >/dev/null || die "missing tools (${missing[*]}) and no nix"
   log "taking ${missing[*]} from nixpkgs"
   exec nix shell "${NIX_FLAGS[@]}" nixpkgs#qemu_kvm nixpkgs#swtpm nixpkgs#xorriso \
-    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils nixpkgs#util-linux --command env WINVM_IN_NIX=1 bash "$0" "$@"
+    nixpkgs#socat nixpkgs#jq nixpkgs#openssh nixpkgs#curl nixpkgs#coreutils nixpkgs#util-linux nixpkgs#perl --command env WINVM_IN_NIX=1 bash "$0" "$@"
 }
 
 # OVMF with Secure Boot and Microsoft's keys enrolled (OVMF_VARS.ms.fd).
@@ -104,30 +160,107 @@ ovmf_dir() {
   fi
 }
 
+# firmware -> FW_CODE (read-only) and FW_VARS (the template each base and
+# run copies). Linux: OVMF with Secure Boot and Microsoft's keys. macOS:
+# edk2's aarch64 build that Homebrew's qemu ships (share/qemu), which has
+# no Secure Boot keys enrolled; the unattend's LabConfig bypass covers
+# Windows 11's check, and with no Secure Boot BitLocker does not start
+# device encryption by itself (PreventDeviceEncryption is set anyway).
+firmware() {
+  local dir
+  case $PROFILE in
+    linux-x86_64)
+      dir=$(ovmf_dir); FW_CODE=$dir/OVMF_CODE.fd FW_VARS=$dir/OVMF_VARS.ms.fd ;;
+    darwin-arm64)
+      if [[ -n ${WINVM_OVMF_DIR:-} ]]; then dir=$WINVM_OVMF_DIR
+      else
+        local q; q=$(command -v qemu-system-aarch64) || die "no qemu-system-aarch64 (brew install qemu)"
+        dir=$(cd "$(dirname "$q")/../share/qemu" 2>/dev/null && pwd) || die "no share/qemu beside $q; set WINVM_OVMF_DIR"
+      fi
+      FW_CODE=$dir/edk2-aarch64-code.fd FW_VARS=$dir/edk2-arm-vars.fd ;;
+  esac
+  [[ -f $FW_CODE && -f $FW_VARS ]] || die "no firmware: $FW_CODE / $FW_VARS (set WINVM_OVMF_DIR)"
+}
+
+# Host tools that differ: macOS has no setsid, timeout or flock, and its
+# sha256sum has no -c. perl stands in for them there; the launcher's
+# setsid is perl's on both hosts (see launcher).
+# HOST_SETSID_PL (perl -e … CMD…): CMD leads a process group of its own,
+# under the same pid, never a forked child: in a new session (setsid), or,
+# when it already leads its group (a job under set -m, where setsid would
+# fail), in that group as it is.
+# shellcheck disable=SC2016  # perl code: its $ are perl's
+HOST_SETSID_PL='use POSIX (); if (getpgrp() != $$) { POSIX::setsid() > 0 or die "setsid: $!" } exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!"'
+# HOST_TIMEOUT_PL (perl -e … SECONDS CMD…), macOS's TIMEOUT: as GNU timeout,
+# exit 124 when it ran out, and a TERM, INT or HUP passed on to CMD.
+# shellcheck disable=SC2016  # perl code: its $ are perl's
+HOST_TIMEOUT_PL='my $t = shift; my $p = fork() // die "fork: $!"; if (!$p) { exec { $ARGV[0] } @ARGV or exit 127 } my %n = (TERM => 15, INT => 2, HUP => 1); for my $s (keys %n) { $SIG{$s} = sub { kill $s, $p; waitpid($p, 0); exit 128 + $n{$s} } } $SIG{ALRM} = sub { kill "TERM", $p; sleep 2; kill "KILL", $p; waitpid($p, 0); exit 124 }; alarm $t; waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
+# HOST_FLOCK_PL (perl -e … FILE CMD…): CMD holding an exclusive lock on FILE.
+# shellcheck disable=SC2016  # perl code: its $ are perl's
+HOST_FLOCK_PL='use Fcntl qw(:flock); open(my $f, ">>", shift) or die "lock: $!"; flock($f, LOCK_EX) or die "flock: $!"; exec { $ARGV[0] } @ARGV or die "exec: $!"'
+# sha256_of FILE -> the hex digest; sha256_check SUM FILE.
+sha256_of() {
+  if [[ $PROFILE == darwin-arm64 ]]; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi
+}
+sha256_check() { [[ $(sha256_of "$2") == "$1" ]]; }
+# A unique-enough stamp for task names (BSD date has no %N).
+stamp() { if [[ -n ${EPOCHREALTIME:-} ]]; then printf '%s' "${EPOCHREALTIME/[.,]/}"; else date +%s%N; fi; }
+# strip_bom: a UTF-8 byte order mark off the first line of stdin (bytes,
+# so BSD sed takes it too).
+strip_bom() { LC_ALL=C sed "1s/^$(printf '\357\273\277')//"; }
+
 # OpenSSH for the guest: PowerShell's Win32-OpenSSH MSI, at a pinned
 # version and checksum, downloaded on the host (the guest has no way out)
-# and kept in $WINVM_HOME/cache.
-OPENSSH_URL=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi
-OPENSSH_SHA256=788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9
+# and kept in $WINVM_HOME/cache. One per guest architecture, from the same
+# release (the sha256 values are GitHub's asset digests).
+OPENSSH_URL_AMD64=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi
+OPENSSH_SHA256_AMD64=788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9
+OPENSSH_URL_ARM64=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-ARM64-v10.4.0.0.msi
+OPENSSH_SHA256_ARM64=75fa139d8975eedb706d9180f454e2148af09d417692825f383fe00610b00e21
+# The ARM64 guest's network driver: Windows ARM64 drives none of QEMU's
+# emulated NICs, so its virtio-net card needs NetKVM, from the virtio-win
+# ISO (Fedora's build of Red Hat's drivers), pinned the same way. Only its
+# NetKVM\w11\ARM64 folder goes on the unattend CD.
+VIRTIO_WIN_URL=https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso
+VIRTIO_WIN_SHA256=303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d
+VIRTIO_WIN_NETKVM=/NetKVM/w11/ARM64
+
+# guest_pins -> OPENSSH_URL, OPENSSH_SHA256 for this profile's guest.
+guest_pins() {
+  if [[ $GUEST_ARCH == arm64 ]]; then
+    OPENSSH_URL=$OPENSSH_URL_ARM64 OPENSSH_SHA256=$OPENSSH_SHA256_ARM64
+  else
+    OPENSSH_URL=$OPENSSH_URL_AMD64 OPENSSH_SHA256=$OPENSSH_SHA256_AMD64
+  fi
+}
+
+# fetch_pinned URL SHA256 WHAT -> the verified file's path on stdout, from
+# $WINVM_HOME/cache (downloaded there first if missing). A file that does
+# not match its pin is removed.
+fetch_pinned() {
+  local url=$1 sum=$2 what=$3 cache=$WINVM_HOME/cache f part
+  f=$cache/${url##*/}
+  mkdir -p "$cache"
+  if [[ ! -f $f ]]; then
+    log "downloading ${url##*/} ($what)"
+    part=$f.part
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 1800 -o "$part" "$url" \
+      || { rm -f "$part"; die "cannot download $url"; }
+    mv "$part" "$f"
+  fi
+  if ! sha256_check "$sum" "$f"; then
+    rm -f "$f"
+    die "${f##*/} does not match its pinned sha256; removed it"
+  fi
+  echo "$f"
+}
+
+# The profile's variables, the guest's pins included, for every command
+# (ensure_tools refuses an unsupported host).
+set_profile "$PROFILE" || true
 
 # openssh_msi -> the verified MSI's path on stdout
-openssh_msi() {
-  local cache=$WINVM_HOME/cache msi part
-  msi=$cache/${OPENSSH_URL##*/}
-  mkdir -p "$cache"
-  if [[ ! -f $msi ]]; then
-    log "downloading ${OPENSSH_URL##*/} (the guest's OpenSSH)"
-    part=$msi.part
-    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$part" "$OPENSSH_URL" \
-      || { rm -f "$part"; die "cannot download $OPENSSH_URL"; }
-    mv "$part" "$msi"
-  fi
-  if ! echo "$OPENSSH_SHA256  $msi" | sha256sum -c --status; then
-    rm -f "$msi"
-    die "${msi##*/} does not match its pinned sha256; removed it"
-  fi
-  echo "$msi"
-}
+openssh_msi() { fetch_pinned "$OPENSSH_URL" "$OPENSSH_SHA256" "the guest's OpenSSH"; }
 
 # ---------------------------------------------------------------------------
 # The QEMU command line and environment (checked by --selftest)
@@ -145,6 +278,32 @@ qemu_args() {
   # (A build with a way out met Windows Update in OOBE: it installed an
   # update and restarted, and the first-logon setup never ran.)
   local net="user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on"
+  case $PROFILE in
+    linux-x86_64) qemu_args_x86_64 "$@" ;;
+    darwin-arm64) qemu_args_arm64 "$@" ;;
+    *) die "no QEMU command line for host $PROFILE" ;;
+  esac
+  # The only display in this file: a VNC server on a Unix socket in the
+  # run's own 0700 folder, never on TCP. QEMU can't add one at runtime
+  # ("Can not find vnc display" from display-update, QEMU 11.1), so the
+  # run starts with it.
+  if [[ $mode == view ]]; then
+    QEMU_ARGS+=(-vnc "unix:$rundir/vnc.sock")
+  fi
+  # Test seam for --selftest (never set it by hand).
+  case ${WINVM_SELFTEST_MUTATE:-} in
+    display) local i a=(); for i in "${QEMU_ARGS[@]}"; do [[ $i == none && ${a[-1]:-} == -display ]] && { unset 'a[-1]'; continue; }; a+=("$i"); done; QEMU_ARGS=("${a[@]}") ;;
+    fwd) QEMU_ARGS=("${QEMU_ARGS[@]/hostfwd=tcp:127.0.0.1:/hostfwd=tcp::}") ;;
+    disk) local pat="file=$disk" rep="file=$BASE/base.qcow2"; QEMU_ARGS=("${QEMU_ARGS[@]/"$pat"/"$rep"}") ;;
+    net) QEMU_ARGS=("${QEMU_ARGS[@]/,restrict=on/}") ;;
+  esac
+}
+
+# qemu_args_x86_64 MODE DISK VARS RUNDIR PORT [ISO UNATTEND_ISO]: the Linux
+# x86_64 profile's devices (KVM, q35, OVMF with Secure Boot, AHCI, e1000e,
+# VGA). $net comes from qemu_args.
+qemu_args_x86_64() {
+  local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
   # WINVM_SCREEN: the VGA's preferred mode, which OVMF reads from its EDID
   # and boots with. Windows still shows the base's 1280x800 desktop, scaled,
   # until a program in the session sets the new size (ChangeDisplaySettings).
@@ -165,7 +324,7 @@ qemu_args() {
     -cpu host -smp "$CPUS" -m "$MEM"
     -global driver=cfi.pflash01,property=secure,value=on
     -global ICH9-LPC.disable_s3=1
-    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE"
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$FW_CODE"
     -drive "if=pflash,format=raw,unit=1,file=$vars"
     -chardev "socket,id=chrtpm,path=$rundir/swtpm.sock"
     -tpmdev emulator,id=tpm0,chardev=chrtpm
@@ -190,20 +349,50 @@ qemu_args() {
       -device ide-cd,drive=cd1,bus=ahci.2
     )
   fi
-  # The only display in this file: a VNC server on a Unix socket in the
-  # run's own 0700 folder, never on TCP. QEMU can't add one at runtime
-  # ("Can not find vnc display" from display-update, QEMU 11.1), so the
-  # run starts with it.
-  if [[ $mode == view ]]; then
-    QEMU_ARGS+=(-vnc "unix:$rundir/vnc.sock")
+}
+
+# qemu_args_arm64 MODE DISK VARS RUNDIR PORT [ISO UNATTEND_ISO]: the macOS
+# arm64 profile's devices (T0195), all of which Windows 11 ARM64 drives
+# with its own drivers except the NIC: hvf on the virt machine, edk2's
+# aarch64 firmware, the sysbus TPM (tpm-tis-device), NVMe for the disk,
+# the CDs as SCSI CD-ROMs on USB (usb-bot), virtio-net (NetKVM from the
+# unattend CD), a USB keyboard (virt has no PS/2 one) and tablet, and
+# ramfb: a plain framebuffer that the firmware sets up and Windows'
+# basic display driver keeps using, which QMP's screendump reads.
+qemu_args_arm64() {
+  local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
+  # ramfb has no xres/yres: the firmware picks the mode.
+  [[ -z $SCREEN ]] || die "WINVM_SCREEN is not supported on the macOS profile (ramfb: the firmware sets the mode)"
+  # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
+  QEMU_ARGS=(
+    -name winvm
+    -nodefaults
+    -machine virt,accel=hvf,highmem=on,gic-version=3
+    -cpu host -smp "$CPUS" -m "$MEM"
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$FW_CODE"
+    -drive "if=pflash,format=raw,unit=1,file=$vars"
+    -chardev "socket,id=chrtpm,path=$rundir/swtpm.sock"
+    -tpmdev emulator,id=tpm0,chardev=chrtpm
+    -device tpm-tis-device,tpmdev=tpm0,ppi=off
+    -drive "if=none,id=disk0,format=qcow2,file=$disk"
+    -device nvme,serial=winvm0,drive=disk0,bootindex=1
+    -netdev "$net"
+    -device virtio-net-pci,netdev=net0
+    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
+    -device ramfb
+    -display none -monitor none -serial none -parallel none
+    -qmp "unix:$rundir/qmp.sock,server=on,wait=off"
+    -pidfile "$rundir/qemu.pid"
+  )
+  if [[ $mode == build ]]; then
+    # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
+    QEMU_ARGS+=(
+      -drive "if=none,id=cd0,media=cdrom,readonly=on,file=$iso"
+      -device usb-bot,id=bot0,bus=xhci.0 -device scsi-cd,bus=bot0.0,drive=cd0,bootindex=0
+      -drive "if=none,id=cd1,media=cdrom,readonly=on,file=$uiso"
+      -device usb-bot,id=bot1,bus=xhci.0 -device scsi-cd,bus=bot1.0,drive=cd1
+    )
   fi
-  # Test seam for --selftest (never set it by hand).
-  case ${WINVM_SELFTEST_MUTATE:-} in
-    display) local i a=(); for i in "${QEMU_ARGS[@]}"; do [[ $i == none && ${a[-1]:-} == -display ]] && { unset 'a[-1]'; continue; }; a+=("$i"); done; QEMU_ARGS=("${a[@]}") ;;
-    fwd) QEMU_ARGS=("${QEMU_ARGS[@]/hostfwd=tcp:127.0.0.1:/hostfwd=tcp::}") ;;
-    disk) local pat="file=$disk" rep="file=$BASE/base.qcow2"; QEMU_ARGS=("${QEMU_ARGS[@]/"$pat"/"$rep"}") ;;
-    net) QEMU_ARGS=("${QEMU_ARGS[@]/,restrict=on/}") ;;
-  esac
 }
 
 # vm_env XDG_DIR -> VM_ENV: the only environment QEMU and swtpm get.
@@ -215,11 +404,15 @@ vm_env() {
 }
 
 # launcher XDG_DIR -> LAUNCH: the cleared environment, then setsid, so what
-# follows runs in a process group of its own. --selftest starts a `sleep`
-# through it and checks that its group is its own.
+# follows runs in a process group of its own, led by the pid the caller
+# records, on both hosts. perl's POSIX::setsid does it (HOST_SETSID_PL):
+# macOS has no setsid, and util-linux's forks away from that pid when the
+# caller has job control on (set -m), leaving the group it would kill.
+# --selftest starts a `sleep` through it, with and without set -m, and
+# checks that it leads the recorded group.
 launcher() {
   vm_env "$1"
-  LAUNCH=("${VM_ENV[@]}" setsid)
+  LAUNCH=("${VM_ENV[@]}" perl -e "$HOST_SETSID_PL")
   if [[ ${WINVM_SELFTEST_MUTATE:-} == setsid ]]; then
     LAUNCH=("${VM_ENV[@]}")
   fi
@@ -228,17 +421,20 @@ launcher() {
 # start_vm RUNDIR TPMDIR: swtpm and QEMU in one new process group.
 start_vm() {
   local rundir=$1 tpmdir=$2
+  # A Unix socket's path has room for 103 bytes on macOS (107 on Linux):
+  # say so, rather than QEMU's error after the start.
+  (( ${#rundir} + 12 <= 103 )) || die "the run's folder is too long for its sockets ($rundir): use a shorter WINVM_HOME"
   mkdir -m 700 "$rundir/xdg"
   launcher "$rundir/xdg"
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
   "${LAUNCH[@]}" bash -c '
-    tpm=$1 dir=$2; shift 2
+    tpm=$1 dir=$2 qemu=$3; shift 3
     swtpm socket --tpm2 --tpmstate "dir=$tpm" \
       --ctrl "type=unixio,path=$dir/swtpm.sock" --terminate \
       --log "file=$dir/swtpm.log" &
     for _ in $(seq 100); do [ -S "$dir/swtpm.sock" ] && break; sleep 0.1; done
-    exec qemu-system-x86_64 "$@"
-  ' winvm "$tpmdir" "$rundir" "${QEMU_ARGS[@]}" > "$rundir/qemu.log" 2>&1 < /dev/null &
+    exec "$qemu" "$@"
+  ' winvm "$tpmdir" "$rundir" "$QEMU_BIN" "${QEMU_ARGS[@]}" > "$rundir/qemu.log" 2>&1 < /dev/null &
   echo $! > "$rundir/group.pid"
   local _
   for _ in $(seq 100); do
@@ -254,15 +450,23 @@ stop_group() {
   local rundir=$1 pg _
   [[ -s $rundir/group.pid ]] || return 0
   pg=$(cat "$rundir/group.pid")
+  [[ $pg =~ ^[0-9]+$ ]] || die "not a process id in $rundir/group.pid: $pg"
+  # The group, and its recorded leader by pid as well: stopped between
+  # group.pid and its setsid, it is not leading a group yet.
   kill -TERM -- "-$pg" 2>/dev/null || true
-  for _ in $(seq 50); do pgrep -g "$pg" >/dev/null || return 0; sleep 0.2; done
+  kill -TERM "$pg" 2>/dev/null || true
+  for _ in $(seq 50); do group_left "$pg" || return 0; sleep 0.2; done
   kill -KILL -- "-$pg" 2>/dev/null || true
+  kill -KILL "$pg" 2>/dev/null || true
   sleep 0.5
-  if pgrep -g "$pg" >/dev/null; then
-    pgrep -a -g "$pg" >&2
+  if group_left "$pg"; then
+    ps -o pid=,pgid=,command= -p "$( { pgrep -g "$pg"; echo "$pg"; } | paste -sd , -)" >&2 || true
     die "processes of the run are left (above)"
   fi
 }
+
+# group_left PG: a process of group PG, or PG itself, is still running.
+group_left() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
 
 # remove_tree DIR: delete DIR and everything in it, read-only parts too.
 # Only a path below $WINVM_HOME; anything else is refused.
@@ -354,7 +558,7 @@ fwd() { printf '%s' "${1//\\//}"; }
 cmd_run() {
   [[ $# -gt 0 ]] || die "run: no command"
   local port; port=$(run_port); ssh_opts
-  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+  env -u SSH_AUTH_SOCK "${TIMEOUT[@]}" "$CMD_TIMEOUT" \
     ssh "${SSH_OPTS[@]}" -p "$port" "$GUEST_USER@127.0.0.1" -- "$*"
 }
 
@@ -369,14 +573,14 @@ cmd_put() {
   if [[ $dir != "$win" && -n $dir ]]; then
     cmd_run "if not exist \"$dir\" mkdir \"$dir\""
   fi
-  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+  env -u SSH_AUTH_SOCK "${TIMEOUT[@]}" "$CMD_TIMEOUT" \
     scp "${SSH_OPTS[@]}" -P "$port" "$1" "$GUEST_USER@127.0.0.1:$(fwd "$2")"
 }
 
 cmd_get() {
   [[ $# -eq 2 ]] || die "get <remote> <local>"
   local port; port=$(run_port); ssh_opts
-  env -u SSH_AUTH_SOCK timeout "$CMD_TIMEOUT" \
+  env -u SSH_AUTH_SOCK "${TIMEOUT[@]}" "$CMD_TIMEOUT" \
     scp "${SSH_OPTS[@]}" -P "$port" "$GUEST_USER@127.0.0.1:$(fwd "$1")" "$2"
 }
 
@@ -612,7 +816,7 @@ win_arg() {
 # winvm, so a bare "winvm" does not resolve.
 in_session() {
   local exe=$1 args=$2 wait=${3:-0} name dir=""
-  name="winvm-$(date +%s%N)"
+  name="winvm-$(stamp)"
   [[ $exe == *\\* ]] && dir=${exe%\\*}
   run_ps "\$ErrorActionPreference = 'Stop'
 \$a = New-ScheduledTaskAction -Execute $(ps_quote "$exe")$([[ -n $args ]] && printf ' -Argument %s' "$(ps_quote "$args")")$([[ -n $dir ]] && printf ' -WorkingDirectory %s' "$(ps_quote "$dir")")
@@ -651,7 +855,7 @@ WINDOWS_LIST='C:\Users\Public\winvm-windows.txt'
 WINDOWS_FG='C:\Users\Public\winvm-foreground.txt'
 cmd_windows() {
   list_windows
-  cmd_run "type $WINDOWS_LIST" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+  cmd_run "type $WINDOWS_LIST" | tr -d '\r' | strip_bom
 }
 
 # foreground: the foreground window, as "fg<TAB>title<TAB>rect<TAB>pid=N
@@ -661,7 +865,7 @@ cmd_windows() {
 # as `windows`.
 cmd_foreground() {
   list_windows
-  cmd_run "type $WINDOWS_FG" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//'
+  cmd_run "type $WINDOWS_FG" | tr -d '\r' | strip_bom
 }
 
 # list_windows: run the lister in the session; it writes WINDOWS_LIST and
@@ -818,7 +1022,7 @@ cmd_close() {
 Set-Content -Encoding UTF8 -Path $(ps_quote "$pattern") -Value $(ps_quote "$1")
 Remove-Item -Force -ErrorAction SilentlyContinue $(ps_quote "$result")" >/dev/null
   in_session 'C:\Windows\System32\conhost.exe' "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $closer" 1 >/dev/null
-  out=$(cmd_run "type $result" 2>/dev/null | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')
+  out=$(cmd_run "type $result" 2>/dev/null | tr -d '\r' | strip_bom)
   [[ -n $out ]] || { log "close: no visible window matches /$1/"; return 1; }
   [[ $out != ERROR* ]] || { log "close: ${out#ERROR }: /$1/"; return 1; }
   echo "closed: $out"
@@ -964,7 +1168,10 @@ cmd_montage() {
   [[ $# -eq 3 || $# -eq 5 ]] || die "montage <before dir> <after dir> <outdir> [before label] [after label]"
   local before=$1 after=$2 out=$3 lb=${4:-before} la=${5:-after} b n
   local -a im=()
-  command -v magick >/dev/null || im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  if ! command -v magick >/dev/null; then
+    [[ $PROFILE != darwin-arm64 ]] || die "montage needs ImageMagick: brew install imagemagick"
+    im=(nix shell "${NIX_FLAGS[@]}" nixpkgs#imagemagick --command)
+  fi
   mkdir -p "$out"
   for b in "$before"/*.png; do
     n=$(basename "$b" .png)
@@ -1094,12 +1301,17 @@ cmd_build_base() {
   if [[ -e $BASE/base.qcow2 ]]; then
     [[ $force == 1 ]] || die "a base exists in $BASE (--force rebuilds it)"
   fi
-  # Before the old base goes: a failed download leaves it as it was.
-  local msi
+  # Everything that can fail before the install comes first: the
+  # firmware and each pinned download (the ARM64 guest's NIC driver is
+  # 840 MB). Only then does the old base go, so a failure leaves it as it
+  # was (checked by --selftest).
+  local msi virtio=""
   msi=$(openssh_msi)
+  firmware
+  if [[ $GUEST_ARCH == arm64 ]]; then
+    virtio=$(fetch_pinned "$VIRTIO_WIN_URL" "$VIRTIO_WIN_SHA256" "the ARM64 guest's network driver")
+  fi
   remove_tree "$BASE"
-  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
-  [[ -f $OVMF/OVMF_VARS.ms.fd ]] || die "no OVMF_VARS.ms.fd in $OVMF"
 
   umask 077
   mkdir -p "$BASE" "$BASE/tpm"
@@ -1114,19 +1326,27 @@ cmd_build_base() {
   password="Wv$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)9"
   printf '%s\n' "$password" > "$BASE/password"
   sed -e "s/@USER@/$GUEST_USER/g" -e "s/@PASSWORD@/$password/g" \
-    -e "s/@EDITION@/$EDITION/g" "$HERE/autounattend.xml.in" > "$build/cd/autounattend.xml"
+    -e "s/@EDITION@/$EDITION/g" -e "s/@ARCH@/$GUEST_ARCH/g" "$HERE/autounattend.xml.in" > "$build/cd/autounattend.xml"
   cp "$HERE/winvm-setup.ps1" "$build/cd/winvm-setup.ps1"
   cp "$HERE/winvm-account.ps1" "$build/cd/winvm-account.ps1"
   printf '%s' "$GUEST_USER" > "$build/cd/winvm-user.txt"
   printf '%s' "$password" > "$build/cd/winvm-password.txt"
   cp "$BASE/id_ed25519.pub" "$build/cd/winvm.pub"
   cp "$msi" "$build/cd/openssh.msi"
-  echo "$OPENSSH_SHA256  $build/cd/openssh.msi" | sha256sum -c --status \
+  sha256_check "$OPENSSH_SHA256" "$build/cd/openssh.msi" \
     || die "the OpenSSH MSI on the unattend CD does not match its pinned sha256"
+  if [[ -n $virtio ]]; then
+    # NetKVM for Windows 11 ARM64; winvm-setup.ps1 installs it (pnputil)
+    # before sshd.
+    xorriso -osirrox on -indev "$virtio" -extract "$VIRTIO_WIN_NETKVM" "$build/cd/netkvm" >/dev/null 2>&1 \
+      || die "cannot extract $VIRTIO_WIN_NETKVM from ${virtio##*/}"
+    chmod -R u+w "$build/cd/netkvm"
+    [[ -f $build/cd/netkvm/netkvm.inf ]] || die "no netkvm.inf in $VIRTIO_WIN_NETKVM of ${virtio##*/}"
+  fi
   xorriso -as mkisofs -quiet -J -R -V WINVM -o "$build/unattend.iso" "$build/cd"
 
   qemu-img create -q -f qcow2 "$BASE/base.qcow2" "$DISK_SIZE"
-  install -m 600 "$OVMF/OVMF_VARS.ms.fd" "$BASE/OVMF_VARS.fd"
+  install -m 600 "$FW_VARS" "$BASE/OVMF_VARS.fd"
 
   local port; port=$(free_port)
   qemu_args build "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$build" "$port" "$iso" "$build/unattend.iso"
@@ -1268,7 +1488,7 @@ cmd_build_base() {
 
   # The unattend CD holds the password: it goes with the build directory.
   remove_tree "$build"
-  sha256sum "$BASE/base.qcow2" | cut -d' ' -f1 > "$BASE/base.sha256"
+  sha256_of "$BASE/base.qcow2" > "$BASE/base.sha256"
   chmod 444 "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$BASE/base.sha256" "$BASE/known_hosts"
   chmod -R a-w "$BASE/tpm"
   trap - EXIT ERR TERM INT HUP
@@ -1279,24 +1499,34 @@ cmd_build_base() {
 # use, from the same functions, without starting anything.
 cmd_print() {
   local mode=${1:-up}
-  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
+  # WINVM_PROFILE: print another host's command line (nothing is started).
+  if [[ -n ${WINVM_PROFILE:-} ]]; then
+    set_profile "$WINVM_PROFILE" || die "WINVM_PROFILE: linux-x86_64 or darwin-arm64"
+  fi
+  set_profile "$PROFILE" || die "unsupported host ${PROFILE#unsupported:}"
+  if [[ -n ${WINVM_PROFILE:-} && $WINVM_PROFILE != "$(host_profile)" ]]; then
+    FW_CODE="<$PROFILE firmware code>"
+  else
+    firmware
+  fi
   case $mode in
     build) qemu_args build "$BASE/base.qcow2" "$BASE/OVMF_VARS.fd" "$WINVM_HOME/build" 22200 \
              "${2:-<Win11.iso>}" "$WINVM_HOME/build/unattend.iso"
-           vm_env "$WINVM_HOME/build/xdg" ;;
+           launcher "$WINVM_HOME/build/xdg" ;;
     up|view) qemu_args "$mode" "$RUN/overlay.qcow2" "$RUN/OVMF_VARS.fd" "$RUN" 22200
-        vm_env "$RUN/xdg" ;;
+        launcher "$RUN/xdg" ;;
     *) die "print-cmd build|up|view" ;;
   esac
-  printf '%q ' "${VM_ENV[@]}" setsid bash -c '<swtpm socket --tpm2 … --terminate &; exec qemu-system-x86_64 "$@">' winvm
+  echo "# profile $PROFILE"
+  printf '%q ' "${LAUNCH[@]}" bash -c "<swtpm socket --tpm2 … --terminate &; exec $QEMU_BIN \"\$@\">" winvm
   echo
-  printf '  %q' qemu-system-x86_64 "${QEMU_ARGS[@]}"
+  printf '  %q' "$QEMU_BIN" "${QEMU_ARGS[@]}"
   echo
 }
 
 cmd_verify_base() {
   [[ -f $BASE/base.sha256 ]] || die "no base"
-  local now; now=$(sha256sum "$BASE/base.qcow2" | cut -d' ' -f1)
+  local now; now=$(sha256_of "$BASE/base.qcow2")
   [[ $now == "$(cat "$BASE/base.sha256")" ]] || die "the base changed: $now"
   echo "base unchanged: $now"
 }
@@ -1335,7 +1565,7 @@ cmd_up() {
   mkdir "$RUN" 2>/dev/null || die "a run is already up ($RUN); winvm.sh down"
   up_traps
   chmod 700 "$RUN"
-  OVMF=$(ovmf_dir); OVMF_CODE=$OVMF/OVMF_CODE.fd
+  firmware
   qemu-img create -q -f qcow2 -F qcow2 -b "$BASE/base.qcow2" "$RUN/overlay.qcow2"
   install -m 600 "$BASE/OVMF_VARS.fd" "$RUN/OVMF_VARS.fd"
   cp -r "$BASE/tpm" "$RUN/tpm"; chmod -R u+w "$RUN/tpm"
@@ -1398,8 +1628,22 @@ require_person() {
   done
 }
 
-# have_desktop: this shell can open a window on the person's desktop.
-have_desktop() { [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; }
+# no_desktop_msg: why view refuses without a desktop, named as this host
+# checks it.
+no_desktop_msg() {
+  if [[ $PROFILE == darwin-arm64 ]]; then
+    echo "no desktop in this shell (SSH_CONNECTION is set: it came in over SSH): run view from a terminal on your Mac"
+  else
+    echo "no desktop in this shell (DISPLAY and WAYLAND_DISPLAY are unset): run view from a terminal on your desktop"
+  fi
+}
+
+# have_desktop: this shell can open a window on the person's desktop. On
+# macOS a desktop has no variable of its own: a shell there has one unless
+# it came in over SSH.
+have_desktop() {
+  if [[ $PROFILE == darwin-arm64 ]]; then [[ -z ${SSH_CONNECTION:-} ]]; else [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; fi
+}
 
 # open_viewer SOCKET: TigerVNC's vncviewer (nixpkgs#tigervnc), which takes
 # a Unix socket path as its server; remote-viewer and gvncviewer take only
@@ -1408,7 +1652,16 @@ have_desktop() { [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; }
 open_viewer() {
   local sock=$1
   local args=(-RemoteResize=0 -ReconnectOnError=0 -AlertOnFatalError=0 "$sock")
-  if ! command -v nix >/dev/null; then
+  local viewer=(nix shell "${NIX_FLAGS[@]}" nixpkgs#tigervnc --command vncviewer)
+  # macOS: TigerVNC's viewer from Homebrew (brew install tiger-vnc), if any.
+  if [[ $PROFILE == darwin-arm64 ]]; then
+    if command -v vncviewer >/dev/null; then viewer=(vncviewer)
+    else
+      log "no vncviewer; install TigerVNC's (brew install tiger-vnc) and run:"
+      printf '  vncviewer'; printf ' %q' "${args[@]}"; echo
+      return 0
+    fi
+  elif ! command -v nix >/dev/null; then
     log "no nix to fetch a viewer; run TigerVNC's (1.11 or later) yourself:"
     printf '  vncviewer'; printf ' %q' "${args[@]}"; echo
     return 0
@@ -1416,7 +1669,7 @@ open_viewer() {
   log "view: TigerVNC's vncviewer on $sock; closing its window leaves the VM running (winvm.sh down ends it)"
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
   bash -c 'echo $$ > "$1"; shift; exec "$@"' winvm-view "$RUN/viewer.pid" \
-    nix shell "${NIX_FLAGS[@]}" nixpkgs#tigervnc --command vncviewer "${args[@]}" || true
+    "${viewer[@]}" "${args[@]}" || true
   rm -f "$RUN/viewer.pid"
 }
 
@@ -1428,7 +1681,13 @@ close_viewer() {
   [[ -s $RUN/viewer.pid ]] || return 0
   pid=$(cat "$RUN/viewer.pid")
   [[ $pid =~ ^[0-9]+$ ]] || return 0
-  tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$RUN/vnc.sock" || return 0
+  if [[ -r /proc/$pid/cmdline ]]; then
+    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$RUN/vnc.sock" || return 0
+  else
+    # No /proc (macOS): ps gives the arguments joined by spaces, so the
+    # socket must be the last one, whole (as open_viewer puts it).
+    [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *" $RUN/vnc.sock" ]] || return 0
+  fi
   kill -TERM "$pid" 2>/dev/null || true
   for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
   kill -KILL "$pid" 2>/dev/null || true
@@ -1439,7 +1698,7 @@ close_viewer() {
 # one can't get it later.
 cmd_view() {
   require_person
-  have_desktop || die "no desktop in this shell (DISPLAY and WAYLAND_DISPLAY are unset): run view from a terminal on your desktop"
+  have_desktop || die "$(no_desktop_msg)"
   if [[ ! -d $RUN ]]; then
     log "view: no run is up; booting one with a display (up --view)"
     cmd_up --view
@@ -1459,13 +1718,21 @@ cmd_selftest() {
   has() { local w=$1 a; shift; for a in "$@"; do [[ $a == "$w" ]] && return 0; done; return 1; }
   pair() { local k=$1 v=$2 i; shift 2; local a=("$@"); for ((i = 0; i + 1 < ${#a[@]}; i++)); do [[ ${a[i]} == "$k" && ${a[i+1]} == "$v" ]] && return 0; done; return 1; }
 
-  OVMF_CODE=/selftest/OVMF_CODE.fd
-  local mode
+  FW_CODE=/selftest/OVMF_CODE.fd
+  # Both hosts' command lines carry every barrier, whichever host this is
+  # (T0195); the rest of the self-test runs this host's profile. WINVM_SCREEN
+  # is left out: the arm64 profile has no screen size to set.
+  local SCREEN="" host prof mode
+  host=$(host_profile)
+  set_profile "$host" || die "unsupported host ${host#unsupported:}"
+  for prof in linux-x86_64 darwin-arm64; do
+  set_profile "$prof"
   for mode in up build; do
     local disk=$RUN/overlay.qcow2
     [[ $mode == build ]] && disk=$BASE/base.qcow2
     qemu_args "$mode" "$disk" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
     local all=" ${QEMU_ARGS[*]} "
+    [[ $prof == "$host" ]] || mode="$prof $mode"
     pair -display none "${QEMU_ARGS[@]}" && ok "$mode: -display none" || bad "$mode: no -display none"
     [[ $(grep -o -- ' -display ' <<< "$all" | wc -l) -eq 1 ]] && ok "$mode: one -display" || bad "$mode: another -display"
     if grep -Eq -- ' -(vnc|spice|sdl|curses|nographic) |gtk|egl-headless|dbus' <<< "$all"; then bad "$mode: a display backend is named"; else ok "$mode: no VNC/SPICE/GTK/SDL"; fi
@@ -1477,12 +1744,17 @@ cmd_selftest() {
     else bad "$mode: the forward is not 127.0.0.1-only"; fi
     if grep -Eq -- ' -(virtfs|fsdev) |smb=|guestfwd' <<< "$all"; then bad "$mode: a shared folder or guest forward"; else ok "$mode: no shared folders"; fi
     grep -q "unix:/selftest/run/qmp.sock" <<< "$all" && ok "$mode: QMP on the run's own socket" || bad "$mode: QMP elsewhere"
-    if [[ $mode == up ]]; then
+    if [[ $mode == *up ]]; then
       if grep -q "file=$RUN/overlay.qcow2" <<< "$all" && ! grep -q "file=$BASE/base.qcow2" <<< "$all"; then
-        ok "up: the disk is the run's overlay, never the base"
-      else bad "up: the disk is not the overlay"; fi
+        ok "$mode: the disk is the run's overlay, never the base"
+      else bad "$mode: the disk is not the overlay"; fi
+      [[ $all == *",restrict=on "* ]] && ok "$mode: restrict=on (no outbound network)" || bad "$mode: the guest can reach out"
+    else
+      [[ $all == *",restrict=on "* ]] && ok "$mode: restrict=on (OpenSSH comes on the CD)" || bad "$mode: the guest can reach out"
     fi
   done
+  done
+  set_profile "$host"
 
   vm_env /selftest/run/xdg
   local env_all=" ${VM_ENV[*]} "
@@ -1505,14 +1777,21 @@ cmd_selftest() {
   rmdir "$lx"
   [[ $lpgid == "$lpid" ]] && ok "start: own process group (a sleep through the launcher leads its group)" \
     || bad "start: the launcher's child is in group $lpgid, not its own ($lpid)"
+  # A command's time limit (GNU timeout, or its perl stand-in on macOS):
+  # 124 when it runs out, the command's own status otherwise.
+  local t1=0 t2=0
+  "${TIMEOUT[@]}" 1 sleep 5 || t1=$?
+  "${TIMEOUT[@]}" 5 sh -c 'exit 3' || t2=$?
+  [[ $t1 == 124 && $t2 == 3 ]] && ok "run: the time limit exits 124, else the command's status" \
+    || bad "run: the time limit gave $t1 (want 124) and $t2 (want 3)"
 
-  # The network: the guest reaches nothing outward, in a run or a build.
-  qemu_args up "$RUN/overlay.qcow2" /selftest/vars.fd /selftest/run 22222
-  [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "up: restrict=on (no outbound network)" || bad "up: the guest can reach out"
-  qemu_args build "$BASE/base.qcow2" /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
-  [[ " ${QEMU_ARGS[*]} " == *",restrict=on "* ]] && ok "build: restrict=on (OpenSSH comes on the CD)" || bad "build: the guest can reach out"
-  [[ $OPENSSH_URL == https://github.com/PowerShell/Win32-OpenSSH/releases/download/* && $OPENSSH_SHA256 =~ ^[0-9a-f]{64}$ ]] \
-    && ok "OpenSSH MSI: pinned release URL and sha256" || bad "OpenSSH MSI: not pinned"
+  # What the guest gets comes from pinned downloads: OpenSSH for both
+  # architectures, and the ARM64 guest's NIC driver.
+  [[ $OPENSSH_URL_AMD64 == https://github.com/PowerShell/Win32-OpenSSH/releases/download/*/OpenSSH-Win64-* && $OPENSSH_SHA256_AMD64 =~ ^[0-9a-f]{64}$ \
+      && $OPENSSH_URL_ARM64 == https://github.com/PowerShell/Win32-OpenSSH/releases/download/*/OpenSSH-ARM64-* && $OPENSSH_SHA256_ARM64 =~ ^[0-9a-f]{64}$ \
+      && $VIRTIO_WIN_URL == https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/* && $VIRTIO_WIN_SHA256 =~ ^[0-9a-f]{64}$ ]] \
+    && ok "OpenSSH MSIs (x64, ARM64) and virtio-win: pinned release URLs and sha256" || bad "a guest download is not pinned"
+  guest_pins
   # The pin, tried: a cached MSI with the wrong content is refused and
   # removed. The file is there, so nothing is downloaded.
   local mt mres
@@ -1574,7 +1853,11 @@ while IFS= read -r line; do
   printf '{"return": {}}\n'
 done
 STUB
-    socat "UNIX-LISTEN:$RUN/qmp.sock,fork" "EXEC:flock $g/one bash $g/qmp-stub.sh $g/qmp.log" >/dev/null 2>&1 &
+    # socat's EXEC splits its command on spaces, with no quoting: the
+    # lock (flock, or perl's on macOS) goes in a file.
+    lockcmd=flock
+    if [[ $PROFILE == darwin-arm64 ]]; then printf '%s\n' "$HOST_FLOCK_PL" > "$g/flock.pl"; lockcmd="perl $g/flock.pl"; fi
+    socat "UNIX-LISTEN:$RUN/qmp.sock,fork" "EXEC:$lockcmd $g/one bash $g/qmp-stub.sh $g/qmp.log" >/dev/null 2>&1 &
     sp=$!
     for _ in $(seq 50); do [[ -S $RUN/qmp.sock ]] && break; sleep 0.05; done
     ( cmd_move 639 399 ) >"$g/move.out" 2>&1 &
@@ -1764,7 +2047,11 @@ EOF
     local log=$vs/$name.log
     local vcmd=(env -u WINVM_AGENT -u CLAUDECODE "$@" bash "$vs/try.sh" "$self" "$vs/run" "$log")
     if [[ $tty == 1 ]]; then
-      script -qec "$(printf '%q ' "${vcmd[@]}")" /dev/null < /dev/null >/dev/null 2>&1 || true
+      if [[ $PROFILE == darwin-arm64 ]]; then
+        script -q /dev/null "${vcmd[@]}" < /dev/null >/dev/null 2>&1 || true   # BSD script
+      else
+        script -qec "$(printf '%q ' "${vcmd[@]}")" /dev/null < /dev/null >/dev/null 2>&1 || true
+      fi
     else
       "${vcmd[@]}" < /dev/null >/dev/null 2>&1 || true
     fi
@@ -1784,6 +2071,89 @@ EOF
     && ok "view: refuses an agent marker (WINVM_AGENT, CLAUDECODE); a scenario exports WINVM_AGENT=1" \
     || bad "view: an agent marker is not refused, or a scenario does not carry it (${tries[*]}, scenario marker $scen_marked)"
 
+  # The guest's pins come with the profile alone: build-base uses them in
+  # this shell, not only in openssh_msi's $(…) subshell (T0195 review).
+  local pins
+  pins=$( unset OPENSSH_URL OPENSSH_SHA256; set_profile "$host"
+    [[ -n ${OPENSSH_URL:-} && ${OPENSSH_SHA256:-} =~ ^[0-9a-f]{64}$ ]] && echo set ) || true
+  [[ $pins == set ]] && ok "build: the OpenSSH pins are set by the profile itself" \
+    || bad "build: the OpenSSH pins are unset after set_profile (build-base dies on OPENSSH_SHA256)"
+
+  # build-base --force keeps the old base until everything that can fail
+  # before the install has passed: the firmware, and each pinned download.
+  local bb why kept=()
+  bb=$(mktemp -d)
+  for why in openssh firmware virtio; do
+    # In the background, not in an `if`: set -e must hold as in a real run.
+    (
+      WINVM_HOME=$bb/home BASE=$bb/home/base RUN=$bb/home/run
+      mkdir -p "$BASE"; : > "$BASE/base.qcow2"; : > "$bb/win.iso"
+      set_profile darwin-arm64
+      fetch_pinned() { [[ $why != virtio ]] || die "stub: the download failed"; echo "$bb/stub"; }
+      openssh_msi() { [[ $why != openssh ]] || die "stub: the download failed"; echo "$bb/stub"; }
+      firmware() { [[ $why != firmware ]] || die "stub: no firmware"; FW_CODE=$bb/code FW_VARS=$bb/vars; }
+      cmd_build_base --iso "$bb/win.iso" --force
+    ) >/dev/null 2>&1 &
+    wait $! || true
+    [[ -f $bb/home/base/base.qcow2 ]] && kept+=("$why")
+    chmod -R u+w "$bb/home" 2>/dev/null; find "$bb/home" -mindepth 1 -delete 2>/dev/null || true
+  done
+  find "$bb" -mindepth 1 -delete; rmdir "$bb"
+  [[ ${kept[*]} == "openssh firmware virtio" ]] && ok "build: a failed download or firmware lookup leaves the old base (--force)" \
+    || bad "build: --force removed the old base before a failure (kept only after: ${kept[*]:-none})"
+
+  # One group even under job control (set -m makes a background job lead
+  # its own group, and setsid would then fork away from the recorded pid).
+  local jl jpid jpg
+  jl=$(mktemp -d)
+  launcher "$jl"
+  set -m
+  "${LAUNCH[@]}" sleep 62.7 &
+  jpid=$!
+  set +m
+  sleep 0.3
+  # The sleep itself must lead the recorded group: killing that group
+  # must end it.
+  jpg=$(pgrep -f '^sleep 62\.7$' | head -1) || jpg=""
+  [[ -n $jpg ]] && jpg=$(ps -o pgid= -p "$jpg" 2>/dev/null | tr -d ' ') || true
+  kill -- "-$jpid" 2>/dev/null || true; sleep 0.2
+  local jleft=0; pgrep -f '^sleep 62\.7$' >/dev/null && jleft=1
+  pkill -f '^sleep 62\.7$' 2>/dev/null || true; wait "$jpid" 2>/dev/null || true; rmdir "$jl"
+  [[ $jpg == "$jpid" && $jleft == 0 ]] && ok "start: own process group under job control (set -m) too" \
+    || bad "start: under set -m the launched sleep is in group ${jpg:-none}, not the recorded $jpid (left after down: $jleft)"
+
+  # stop_group also stops the recorded process before it has its own group
+  # (a TERM between writing group.pid and the setsid).
+  local sg sgp
+  sg=$(mktemp -d)
+  sleep 61.9 & sgp=$!
+  echo "$sgp" > "$sg/group.pid"
+  ( stop_group "$sg" ) >/dev/null 2>&1 || true
+  sleep 0.2
+  if kill -0 "$sgp" 2>/dev/null; then kill "$sgp"; bad "down: a recorded process not yet leading its group is left running"
+  else ok "down: the recorded process goes even before it leads its group"; fi
+  wait "$sgp" 2>/dev/null || true
+  rm -f "$sg/group.pid"; rmdir "$sg"
+
+  # The time limit passes a TERM on to its command, as GNU timeout does.
+  local tp
+  "${TIMEOUT[@]}" 30 sleep 62.3 & tp=$!
+  sleep 0.5; kill -TERM "$tp" 2>/dev/null; wait "$tp" 2>/dev/null || true; sleep 0.3
+  if pgrep -f '^sleep 62\.3$' >/dev/null; then pkill -f '^sleep 62\.3$'; bad "run: a TERM to the time limit leaves its command running"
+  else ok "run: a TERM to the time limit reaches its command"; fi
+
+  # What this host's messages ask for: montage's ImageMagick, and view's
+  # desktop check.
+  local mm
+  mm=$( PATH=/usr/bin:/bin; md=$(mktemp -d); mkdir "$md/a" "$md/b"; : > "$md/a/x.png"; : > "$md/b/x.png"
+    ( cmd_montage "$md/a" "$md/b" "$md/o" ) 2>&1; rm -rf "$md" )
+  if [[ $host == darwin-arm64 ]]; then
+    [[ $mm == *"brew install imagemagick"* ]] && ok "montage: without magick, says brew install imagemagick" \
+      || bad "montage: without magick on macOS: ${mm//$'\n'/ }"
+    [[ $(no_desktop_msg) == *SSH_CONNECTION* ]] && ok "view: the no-desktop message names what macOS checks (SSH_CONNECTION)" \
+      || bad "view: the no-desktop message names $(no_desktop_msg 2>&1 | head -c 80)"
+  fi
+
   [[ $fails -eq 0 ]] || { echo "selftest: $fails barrier(s) missing"; return 1; }
   echo "selftest: all barriers in place"
 }
@@ -1792,7 +2162,7 @@ EOF
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;

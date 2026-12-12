@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>winvm on macOS arm64</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #401 · ticket/T0195 → master · process</div>
+  <h1>The winvm Windows test VM runs on an Apple Silicon Mac, with an ARM64 Windows guest</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>winvm.sh</code> worked only on a Linux x86_64 host with KVM. On the Mac it found no <code>qemu-system-x86_64</code>, no nix, no <code>setsid</code> and no <code>timeout</code>, and an x64 Windows would have been fully emulated anyway.</div>
+    <div><strong>After</strong> · On the Mac it picks a <code>darwin-arm64</code> profile: <code>qemu-system-aarch64 -M virt -accel hvf</code> for an ARM64 Windows 11, with the same commands and the same barriers. <code>--selftest</code> is green on the Mac and on Fedora.</div>
+  </div>
+  <p>Development is moving to an M1 Pro Mac. Windows checks there need a guest that runs at native speed under Apple's Hypervisor framework, which means ARM64 Windows. The guest still gets no display, a cleared environment, one process group, no outbound network, and an overlay that is thrown away after each run. This PR depended on T0194 (#400), which makes <code>scripts/gates.sh</code> and the pre-commit hook work on macOS. #400 is on master as <code class="sha">9abd394</code>, and master is merged into this branch, so the PR's diff is T0195 alone.</p>
+  <ul>
+    <li>a host profile, chosen from <code>uname</code>; the Linux x86_64 QEMU command line is unchanged;</li>
+    <li>the ARM64 guest's pinned downloads: the OpenSSH ARM64 MSI, and the NetKVM network driver from virtio-win;</li>
+    <li>stand-ins for the GNU and util-linux tools macOS lacks, in the system perl;</li>
+    <li>a <em>macOS host</em> section in <code>SKILL.md</code>;</li>
+    <li>the ARM64 base build itself waits for a Windows 11 ARM64 ISO: it is follow-up ticket T0198.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0195</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>6</strong> files · +910 / −107</span>
+    <span class="chip green">verified by the user 2026-12-12</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/401">PR #401 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/399">issue #399</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">41bc070</code></td>
+      <td>T0194's commit, merged in (fast-forward): the gates and the pre-commit hook on macOS. It is reviewed in its own PR. The file count above leaves it out.</td></tr>
+    <tr><td><code class="sha">7377520</code></td>
+      <td>The <code>darwin-arm64</code> profile in <code>winvm.sh</code>, the ARM64 unattend and NetKVM install, and the self-test over both profiles.</td></tr>
+    <tr><td><code class="sha">99b03d3</code></td>
+      <td>Docs only: the <em>macOS host</em> section of <code>SKILL.md</code>, T0195 moved to <code>2-review/</code>, and follow-up ticket T0198 added.</td></tr>
+    <tr><td><code class="sha">54fd572</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">3580247</code></td>
+      <td>Merge of <code>origin/ticket/T0194</code> at <code class="sha">126af3c</code>, its review round. Its gates use a Nix volume named by version, and the old shared volume had broken the hook's run. No conflict.</td></tr>
+    <tr><td><code class="sha">15b6036</code></td>
+      <td>Review fixes, seven items. Each one's <code>--selftest</code> check failed on <code class="sha">54fd572</code>.</td></tr>
+    <tr><td><code class="sha">2d03e42</code></td>
+      <td>Docs only: this page, for the review round.</td></tr>
+    <tr><td><code class="sha">e4060ad</code></td>
+      <td>Merge of <code>origin/master</code> at <code class="sha">9abd394</code>, which has #400 (T0194) squashed. Its four files conflicted with T0194's branch copies, and master's version was kept, so the diff against master is T0195's own files only.</td></tr>
+  </table>
+  </div>
+  <p>The branch contains <code>origin/master</code> (<code class="sha">9abd394</code>). The user verified the PR on 2026-12-12 and gave consent to merge it the same day. The last commit moves T0195 to <code>3-done/</code> and updates this page.</p>
+</section>
+
+<section class="card">
+  <h2>How a start works on each host</h2>
+  <div class="flow">
+    <div><strong>Profile</strong> · <code>uname -s</code>/<code>-m</code>: <code>Linux/x86_64</code> → <code>linux-x86_64</code>, <code>Darwin/arm64</code> → <code>darwin-arm64</code>, anything else refused.</div>
+    <div><strong>Command line</strong> · <code>qemu_args</code> keeps the shared barrier (<code>restrict=on</code> networking, one <code>127.0.0.1</code> forward) and calls <code>qemu_args_x86_64</code> or <code>qemu_args_arm64</code> for the devices.</div>
+    <div><strong>Launcher</strong> · <code>env -i</code>, then perl's <code>POSIX::setsid</code> on both hosts. It never forks: the recorded pid leads the group, even under <code>set -m</code>. swtpm and QEMU share that group, and <code>down</code> stops the group and the pid itself.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0195: winvm on an Apple Silicon macOS host</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · No Windows VM on the Mac: the script assumed Linux, KVM, nix and GNU tools.</div>
+    <div><strong>After</strong> · <code>--selftest</code>, <code>print-cmd</code> and a headless firmware boot work on the Mac. <code>build-base</code> is ready for a Windows 11 ARM64 ISO.</div>
+  </div>
+  <p>The coordinator asked for the port. Its last step needs the user's Windows 11 ARM64 ISO, and agents never download Windows. There was no ISO on the Mac, and the coordinator stopped without naming one. So I (the executor) took the ticket's own out-of-scope rule: the build-and-verify run, the smoke run and FerrisPad's <code>windows-arm64</code> build in a run moved to T0198.</p>
+  <ul>
+    <li><strong>The arm64 devices:</strong> <code>-machine virt,accel=hvf,highmem=on,gic-version=3 -cpu host</code>; the edk2 aarch64 firmware from Homebrew's qemu; NVMe for the disk; both CDs as <code>usb-bot</code> + <code>scsi-cd</code>; a USB keyboard and tablet; <code>ramfb</code> (QMP <code>screendump</code> reads it); swtpm on <code>tpm-tis-device,ppi=off</code>; and <code>virtio-net-pci</code>.</li>
+    <li><strong>The guest's downloads:</strong> <code>OpenSSH-ARM64-v10.4.0.0.msi</code>, pinned to GitHub's asset digest, and virtio-win 0.1.302, pinned by sha256. Its <code>NetKVM\w11\ARM64</code> folder (Microsoft-signed) goes on the unattend CD, and <code>winvm-setup.ps1</code> installs it with <code>pnputil</code> before sshd.</li>
+    <li><strong>macOS gaps:</strong> under <code>/bin/bash</code> 3.2 the script re-runs itself with Homebrew's bash. perl stands in for <code>setsid</code>, <code>timeout</code> and <code>flock</code>, and <code>shasum -a 256</code> for <code>sha256sum -c</code>. Other fixes: BSD <code>script</code>, <code>$EPOCHREALTIME</code>, a byte-wise BOM strip, <code>ps</code> in place of <code>/proc</code>, and a clear refusal of a run folder too long for macOS's 104-byte socket paths.</li>
+    <li><strong>The self-test:</strong> it now checks both profiles' command lines on either host, and checks that the time limit exits 124.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a skill's script and its docs only. FerrisPad's code and UI are untouched.</p>
+  <div class="bad"><strong class="tag">Dropped: the TPM's default PPI.</strong> The first headless boot failed with <code>-device tpm-tis-device,tpmdev=tpm0: Error: ret = HV_BAD_ARGUMENT</code>. The device's PPI RAM region is not 16 KiB-aligned, and hvf refuses to map it, so the arm64 profile sets <code>ppi=off</code>.</div>
+  <div class="why"><strong>Why NetKVM.</strong> Windows ARM64 drives none of QEMU's emulated NICs (e1000e, rtl8139). Without a NIC driver sshd is unreachable and the base can never be verified. A <code>usb-net</code> NIC with Windows' own RNDIS driver was the alternative: it is untried, so I did not use it.</div>
+  <div class="followup"><strong class="tag">Decisions the reviewer may overturn (mine).</strong> The perl stand-ins rather than Homebrew's <code>coreutils</code> and <code>util-linux</code>: a fresh Mac then needs nothing beyond <code>bash qemu swtpm xorriso socat</code>. <code>WINVM_SCREEN</code> is refused on macOS, because ramfb has no <code>xres</code>/<code>yres</code>. The firmware has no Secure Boot keys, and the unattend's existing LabConfig bypass is relied on.</div>
+  <div class="bad"><strong class="tag">Review round 1: defects this branch had.</strong> The reviewer (CHANGES REQUESTED on <code class="sha">54fd572</code>) found seven. Each got a <code>--selftest</code> check first, and all seven failed on <code class="sha">54fd572</code>:
+    (1) <code>build-base</code> died on every host with "OPENSSH_SHA256: unbound variable", after the old base was already gone: the pins were set only in <code>openssh_msi</code>'s subshell;
+    (2) <code>--force</code> removed the old base before the firmware lookup and the 840 MB virtio-win download ("kept only after: openssh");
+    (3) <code>montage</code> without ImageMagick called nix on the Mac;
+    (4) under <code>set -m</code> the setsid forked away from the recorded pid, and <code>down</code> left the child ("in group 51517, not the recorded 51515 (left after down: 1)"); a TERM before the setsid left the process running;
+    (5) <code>view</code>'s no-desktop message named <code>DISPLAY</code> on the Mac;
+    (6) a TERM to the time limit left its command running;
+    (7) T0198 named placeholders that SKILL.md did not have.
+    Fixed in <code class="sha">15b6036</code>: <code>set_profile</code> sets the pins; the old base goes only after everything that can fail; the perl launcher never forks and serves both hosts; <code>stop_group</code> also stops the recorded pid; the time limit passes TERM/INT/HUP on; the messages name <code>brew install imagemagick</code> and <code>SSH_CONNECTION</code>.</div>
+  <h3>How to test T0195</h3>
+  <ol class="steps">
+    <li>On the Mac: <code>brew install bash qemu swtpm xorriso socat</code>, then <code>.claude/skills/winvm/winvm.sh --selftest</code>
+      <span class="expect">71 "ok" lines and <code>selftest: all barriers in place</code>, exit 0.</span></li>
+    <li><code>for m in display fwd disk env net setsid; do WINVM_SELFTEST_MUTATE=$m .claude/skills/winvm/winvm.sh --selftest &gt;/dev/null; echo "$m $?"; done</code>
+      <span class="expect">exit 1 for each seam (FAIL counts: display 9, fwd 4, disk 2, env 1, net 4, setsid 1).</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh print-cmd up</code>
+      <span class="expect"><code># profile darwin-arm64</code>, <code>env -i … perl -e 'use POSIX …'</code>, then <code>qemu-system-aarch64 … -machine virt,accel=hvf,… -display none</code>, with no <code>-vnc</code>.</span></li>
+    <li>On Fedora (<code>ssh fedora</code>): copy the script folder to a temporary directory, then run <code>--selftest</code> and <code>diff</code> each <code>print-cmd up|build|view</code> against master's script.
+      <span class="expect">69 "ok" (the two macOS-only message checks do not run there), exit 0. The QEMU command line is identical. The differences are the new <code># profile linux-x86_64</code> line, and the launcher: perl's <code>POSIX::setsid</code> where util-linux's <code>setsid</code> was.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Measurements</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Case</th><th>Host</th><th class="n">time</th></tr>
+    <tr><td><code>--selftest</code></td><td>M1 Pro, macOS 27.0.1</td><td class="n">14 s</td></tr>
+    <tr><td><code>--selftest</code></td><td>Fedora x86_64</td><td class="n">5 s</td></tr>
+    <tr><td><code>scripts/gates.sh</code> (warm container, 1092 tests)</td><td>M1 Pro</td><td class="n">42 s</td></tr>
+    <tr><td>firmware to the UEFI shell, headless (hvf)</td><td>M1 Pro</td><td class="n">under 25 s</td></tr>
+  </table>
+  </div>
+  <p>The costs of the ARM64 base (disk, <code>build-base</code>, <code>up</code>, <code>down</code>) are not measured yet: T0198. The cache holds about 0.9 GB of pinned downloads.</p>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only (a development skill).</li>
+    <li>The Linux x86_64 profile's QEMU command line, environment and unattend file are unchanged. Its launcher is now perl's <code>setsid</code> (review item 4), so perl joins its tools; nix's fallback brings <code>nixpkgs#perl</code>. An existing x64 base on a Linux host keeps working as it is. <code>print-cmd</code> adds one <code># profile</code> line.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>T0198:</strong> <code>build-base</code> with the user's Windows 11 ARM64 ISO, through the verification boot. Then the smoke run (<code>up</code>, <code>run ver</code>, <code>%PROCESSOR_ARCHITECTURE%</code> = ARM64, <code>put</code>/<code>get</code>/<code>shot</code>/<code>down</code>) and FerrisPad's <code>windows-arm64</code> build in a run. The measured costs and the screen size go into SKILL.md. Booting Setup from the USB CD-ROMs and the NetKVM install have not been run against Windows yet.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>On the Mac: from the tools installed to a headless check of every barrier, with no window on the screen and nothing left running. Run from the branch's worktree. Nothing reads or writes your FerrisPad settings: winvm uses only <code>~/.local/share/winvm</code>, and the self-test uses temporary folders.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>brew install bash qemu swtpm xorriso socat</code>
+      <span class="expect"><code>qemu-system-aarch64 --version</code> prints 11.x.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>/bin/bash .claude/skills/winvm/winvm.sh --selftest</code> (started with macOS's bash 3.2 on purpose)
+      <span class="expect">the script re-runs itself with Homebrew's bash, and every line reads "ok".</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh print-cmd build ~/Downloads/x.iso</code>
+      <span class="expect">two <code>usb-bot</code> + <code>scsi-cd</code> pairs, with <code>bootindex=0</code> on the ISO; <code>restrict=on</code>; no display.</span></li>
+    <li><code>.claude/skills/winvm/winvm.sh status; pgrep -fl 'qemu|swtpm'</code>
+      <span class="expect"><code>down</code>, <code>no base</code>; <code>pgrep</code> prints nothing.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (on macOS it runs in T0194's container)
+      <span class="expect">fmt, clippy <code>-D warnings</code> and the tests all green.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #401 · branch <code>ticket/T0195</code> · commits <code>7377520</code> → <code>e4060ad</code>, and the <code>3-done/</code> move with this page ·
+  ticket <code>docs/tickets/3-done/T0195-winvm-on-macos-arm64.md</code> · issue #399.
+</footer>
+</div>
+</body>
+</html>
