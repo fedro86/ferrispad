@@ -131,8 +131,10 @@ dup_case() { # dup_case NAME RW-PATH TOOL ARGS...
 cp "$tmp/scen/s.sh" "$tmp/out/s.sh"
 dup_case "compare outdir = scenario folder" "$tmp/out" \
   .claude/skills/new-pr/compare.sh "$tmp/out/s.sh" "$tmp/out"
-dup_case "compare outdir = checkout" "$top" \
-  .claude/skills/new-pr/compare.sh "$tmp/scen/s.sh" "$top"
+# shoot.sh, not compare.sh: compare.sh refuses an outdir outside $HOME,
+# and a fresh clone in /tmp is one.
+dup_case "shoot outdir = checkout" "$top" \
+  .claude/skills/new-pr/shoot.sh /bin/true "$top" "$tmp/scen/s.sh"
 dup_case "shoot outdir = scenario folder" "$tmp/out" \
   .claude/skills/new-pr/shoot.sh /bin/true "$tmp/out" "$tmp/out/s.sh"
 cp "$tmp/page/p.html" "$tmp/out/p.html"
