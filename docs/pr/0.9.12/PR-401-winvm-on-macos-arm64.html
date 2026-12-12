@@ -87,7 +87,7 @@
   </div>
   <p>Development is moving to an M1 Pro Mac. Windows checks there need a guest that runs at native speed under Apple's Hypervisor framework, which means ARM64 Windows. The guest still gets no display, a cleared environment, one process group, no outbound network, and an overlay that is thrown away after each run. This PR depends on T0194 (#400), which makes <code>scripts/gates.sh</code> and the pre-commit hook work on macOS. Its commit is merged into this branch.</p>
   <ul>
-    <li>a host profile, chosen from <code>uname</code>; the Linux x86_64 command line is unchanged;</li>
+    <li>a host profile, chosen from <code>uname</code>; the Linux x86_64 QEMU command line is unchanged;</li>
     <li>the ARM64 guest's pinned downloads: the OpenSSH ARM64 MSI, and the NetKVM network driver from virtio-win;</li>
     <li>stand-ins for the GNU and util-linux tools macOS lacks, in the system perl;</li>
     <li>a <em>macOS host</em> section in <code>SKILL.md</code>;</li>
@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0195</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>6</strong> files · +719 / −99</span>
+    <span class="chip"><strong>6</strong> files · +904 / −107</span>
     <span class="chip warn">depends on T0194 (#400)</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/401">PR #401 on GitHub</a></span>
@@ -114,6 +114,12 @@
       <td>The <code>darwin-arm64</code> profile in <code>winvm.sh</code>, the ARM64 unattend and NetKVM install, and the self-test over both profiles.</td></tr>
     <tr><td><code class="sha">99b03d3</code></td>
       <td>Docs only: the <em>macOS host</em> section of <code>SKILL.md</code>, T0195 moved to <code>2-review/</code>, and follow-up ticket T0198 added.</td></tr>
+    <tr><td><code class="sha">54fd572</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">3580247</code></td>
+      <td>Merge of <code>origin/ticket/T0194</code> at <code class="sha">126af3c</code>, its review round. Its gates use a Nix volume named by version, and the old shared volume had broken the hook's run. No conflict.</td></tr>
+    <tr><td><code class="sha">15b6036</code></td>
+      <td>Review fixes, seven items. Each one's <code>--selftest</code> check failed on <code class="sha">54fd572</code>.</td></tr>
   </table>
   </div>
   <p>The branch already contains <code>origin/master</code> (801f9f3).</p>
@@ -124,7 +130,7 @@
   <div class="flow">
     <div><strong>Profile</strong> · <code>uname -s</code>/<code>-m</code>: <code>Linux/x86_64</code> → <code>linux-x86_64</code>, <code>Darwin/arm64</code> → <code>darwin-arm64</code>, anything else refused.</div>
     <div><strong>Command line</strong> · <code>qemu_args</code> keeps the shared barrier (<code>restrict=on</code> networking, one <code>127.0.0.1</code> forward) and calls <code>qemu_args_x86_64</code> or <code>qemu_args_arm64</code> for the devices.</div>
-    <div><strong>Launcher</strong> · <code>env -i</code>, then <code>setsid</code> on Linux or perl's <code>POSIX::setsid</code> on macOS; swtpm and QEMU share the new group.</div>
+    <div><strong>Launcher</strong> · <code>env -i</code>, then perl's <code>POSIX::setsid</code> on both hosts. It never forks: the recorded pid leads the group, even under <code>set -m</code>. swtpm and QEMU share that group, and <code>down</code> stops the group and the pid itself.</div>
   </div>
 </section>
 
@@ -145,16 +151,25 @@
   <div class="bad"><strong class="tag">Dropped: the TPM's default PPI.</strong> The first headless boot failed with <code>-device tpm-tis-device,tpmdev=tpm0: Error: ret = HV_BAD_ARGUMENT</code>. The device's PPI RAM region is not 16 KiB-aligned, and hvf refuses to map it, so the arm64 profile sets <code>ppi=off</code>.</div>
   <div class="why"><strong>Why NetKVM.</strong> Windows ARM64 drives none of QEMU's emulated NICs (e1000e, rtl8139). Without a NIC driver sshd is unreachable and the base can never be verified. A <code>usb-net</code> NIC with Windows' own RNDIS driver was the alternative: it is untried, so I did not use it.</div>
   <div class="followup"><strong class="tag">Decisions the reviewer may overturn (mine).</strong> The perl stand-ins rather than Homebrew's <code>coreutils</code> and <code>util-linux</code>: a fresh Mac then needs nothing beyond <code>bash qemu swtpm xorriso socat</code>. <code>WINVM_SCREEN</code> is refused on macOS, because ramfb has no <code>xres</code>/<code>yres</code>. The firmware has no Secure Boot keys, and the unattend's existing LabConfig bypass is relied on.</div>
+  <div class="bad"><strong class="tag">Review round 1: defects this branch had.</strong> The reviewer (CHANGES REQUESTED on <code class="sha">54fd572</code>) found seven. Each got a <code>--selftest</code> check first, and all seven failed on <code class="sha">54fd572</code>:
+    (1) <code>build-base</code> died on every host with "OPENSSH_SHA256: unbound variable", after the old base was already gone: the pins were set only in <code>openssh_msi</code>'s subshell;
+    (2) <code>--force</code> removed the old base before the firmware lookup and the 840 MB virtio-win download ("kept only after: openssh");
+    (3) <code>montage</code> without ImageMagick called nix on the Mac;
+    (4) under <code>set -m</code> the setsid forked away from the recorded pid, and <code>down</code> left the child ("in group 51517, not the recorded 51515 (left after down: 1)"); a TERM before the setsid left the process running;
+    (5) <code>view</code>'s no-desktop message named <code>DISPLAY</code> on the Mac;
+    (6) a TERM to the time limit left its command running;
+    (7) T0198 named placeholders that SKILL.md did not have.
+    Fixed in <code class="sha">15b6036</code>: <code>set_profile</code> sets the pins; the old base goes only after everything that can fail; the perl launcher never forks and serves both hosts; <code>stop_group</code> also stops the recorded pid; the time limit passes TERM/INT/HUP on; the messages name <code>brew install imagemagick</code> and <code>SSH_CONNECTION</code>.</div>
   <h3>How to test T0195</h3>
   <ol class="steps">
     <li>On the Mac: <code>brew install bash qemu swtpm xorriso socat</code>, then <code>.claude/skills/winvm/winvm.sh --selftest</code>
-      <span class="expect">64 "ok" lines and <code>selftest: all barriers in place</code>, exit 0, about 14 s.</span></li>
+      <span class="expect">71 "ok" lines and <code>selftest: all barriers in place</code>, exit 0.</span></li>
     <li><code>for m in display fwd disk env net setsid; do WINVM_SELFTEST_MUTATE=$m .claude/skills/winvm/winvm.sh --selftest &gt;/dev/null; echo "$m $?"; done</code>
       <span class="expect">exit 1 for each seam (FAIL counts: display 9, fwd 4, disk 2, env 1, net 4, setsid 1).</span></li>
     <li><code>.claude/skills/winvm/winvm.sh print-cmd up</code>
       <span class="expect"><code># profile darwin-arm64</code>, <code>env -i … perl -e 'use POSIX …'</code>, then <code>qemu-system-aarch64 … -machine virt,accel=hvf,… -display none</code>, with no <code>-vnc</code>.</span></li>
     <li>On Fedora (<code>ssh fedora</code>): copy the script folder to a temporary directory, then run <code>--selftest</code> and <code>diff</code> each <code>print-cmd up|build|view</code> against master's script.
-      <span class="expect">64 "ok", exit 0. The only difference is the new <code># profile linux-x86_64</code> line.</span></li>
+      <span class="expect">69 "ok" (the two macOS-only message checks do not run there), exit 0. The QEMU command line is identical. The differences are the new <code># profile linux-x86_64</code> line, and the launcher: perl's <code>POSIX::setsid</code> where util-linux's <code>setsid</code> was.</span></li>
   </ol>
 </section>
 
@@ -176,7 +191,7 @@
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG:</strong> none: process only (a development skill).</li>
-    <li>The Linux x86_64 profile's QEMU command line, environment and unattend file are unchanged. An existing x64 base on a Linux host keeps working as it is. <code>print-cmd</code> adds one <code># profile</code> line.</li>
+    <li>The Linux x86_64 profile's QEMU command line, environment and unattend file are unchanged. Its launcher is now perl's <code>setsid</code> (review item 4), so perl joins its tools; nix's fallback brings <code>nixpkgs#perl</code>. An existing x64 base on a Linux host keeps working as it is. <code>print-cmd</code> adds one <code># profile</code> line.</li>
   </ul>
 </section>
 
@@ -213,7 +228,7 @@
 </section>
 
 <footer>
-  Presentation of PR #401 · branch <code>ticket/T0195</code> · commits <code>7377520</code> → <code>99b03d3</code> ·
+  Presentation of PR #401 · branch <code>ticket/T0195</code> · commits <code>7377520</code> → <code>15b6036</code>, and this page ·
   ticket <code>docs/tickets/2-review/T0195-winvm-on-macos-arm64.md</code> · issue #399.
 </footer>
 </div>
