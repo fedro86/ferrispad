@@ -171,7 +171,7 @@
   <!-- From the ticket's "How to test": the tests, then the manual repro in the app,
        each step with what is seen. -->
   <ol class="steps">
-    <li><code>nix develop -c cargo test {{the ticket's test names}}</code>
+    <li><code>nix develop -c cargo test {{the ticket's test names}}</code> (macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test …</code>)
       <span class="expect">{{ok, and which cases name the rule; before the fix: the red failure}}</span></li>
     <li>{{A click-path in the app (menu → item → field) that shows this ticket's change}}
       <span class="expect">{{what the reviewer sees}}</span></li>
@@ -214,9 +214,9 @@
   run never reads or writes your real settings and sessions.</p>
   <h3>Starting state</h3>
   <ol class="steps">
-    <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>{{, plus the fixture files or settings.json the scenario needs}}
+    <li>Linux: <code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>; macOS (which ignores them): a fresh <code>HOME</code> for the binary only, in the next step{{, plus the fixture files or settings.json the scenario needs}}
       <span class="expect">{{how to see that the starting state is right}}</span></li>
-    <li><code>nix develop -c cargo run</code>
+    <li>Linux: <code>nix develop -c cargo run</code>; macOS: <code>cargo build &amp;&amp; HOME=$(mktemp -d) target/debug/FerrisPad</code>
       <span class="expect">{{what the window shows at start}}</span></li>
   </ol>
   <h3>The scenario</h3>
@@ -228,7 +228,7 @@
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
-    <li><code>nix develop -c cargo test</code>, <code>nix develop -c cargo clippy --all-targets --all-features -- -D warnings</code>, <code>nix develop -c cargo fmt --check</code>
+    <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
       <span class="expect">all green, zero warnings.</span></li>
   </ol>
 </section>
