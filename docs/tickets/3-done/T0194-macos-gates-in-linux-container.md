@@ -1,7 +1,7 @@
 ---
 id: T0194
 title: Run the quality gates and the pre-commit hook on a macOS host
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -247,6 +247,12 @@ Gates after the fixes: `/bin/bash scripts/gates.sh` exit 0, 1092 passed,
   The timed-out hook was killed: the line it writes after its
   `sleep 20` never appeared, and no `sleep` process was left.
 - Gates and hook tests: see the round-2 commit's verification below.
+
+## User verification
+
+- Verified by the user on 2026-12-12, on PR #400 (head `4f1777a`, after
+  review rounds 1 and 2). The user gave explicit consent to merge it the
+  same day.
 
 ## Acceptance criteria
 
