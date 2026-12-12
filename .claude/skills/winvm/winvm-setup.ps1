@@ -25,6 +25,23 @@ if (-not ($accountLog -match ' password set$')) {
     throw 'winvm-account.ps1 did not set the password (C:\Windows\Temp\winvm-account.log)'
 }
 
+# An ARM64 guest's NIC is virtio-net, which Windows has no driver for: the
+# unattend CD carries NetKVM (virtio-win, Microsoft-signed), installed
+# here, before sshd. An x64 guest's e1000e needs nothing.
+$netkvm = Join-Path $src 'netkvm\netkvm.inf'
+if (Test-Path $netkvm) {
+    Write-Output 'winvm-setup: installing NetKVM (virtio-net) from the CD'
+    pnputil.exe /add-driver $netkvm /install
+    if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "pnputil NetKVM failed: $LASTEXITCODE" }
+    $nic = $null
+    for ($i = 0; $i -lt 60 -and -not $nic; $i++) {
+        $nic = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'VirtIO' }
+        if (-not $nic) { Start-Sleep -Seconds 1 }
+    }
+    if (-not $nic) { throw 'NetKVM installed, but no VirtIO network adapter came up' }
+    Write-Output "winvm-setup: network adapter: $($nic.InterfaceDescription) ($($nic.Status))"
+}
+
 # OpenSSH comes from the MSI on the unattend CD: the guest has no network
 # way out (build-base downloads the MSI on the host, at a pinned checksum).
 Write-Output 'winvm-setup: elevated; installing the OpenSSH server from the CD'
