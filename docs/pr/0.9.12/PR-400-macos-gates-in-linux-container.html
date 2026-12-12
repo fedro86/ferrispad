@@ -98,7 +98,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0194</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>4</strong> files · +514 / −21</span>
+    <span class="chip"><strong>5</strong> files · +562 / −22</span>
     <span class="chip warn">macOS gates need Docker Desktop running</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/400">PR #400 on GitHub</a></span>
@@ -119,6 +119,10 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">126af3c</code></td>
       <td>Review fix, round 1 (see the ticket card): <code>xvfb-run</code> from <code>flake.lock</code>; the hook takes only <code>commit</code>/<code>skip</code>; the Nix volume per image version and the image pinned by digest; <code>gates.sh</code> under the hook's bash; a named container removed on a signal and before each run; the checkout's name in the target volume.</td></tr>
+    <tr><td><code class="sha">ef946b9</code></td>
+      <td>Docs only: this page, round 1.</td></tr>
+    <tr><td><code class="sha">d111d53</code></td>
+      <td>Round 2, the user's decision: the hook gets <code>"onFailure": "block"</code> and a 1200 s timeout, proved by a probe; the traps ignore a failing <code>docker rm</code> (case 44).</td></tr>
   </table>
   </div>
 </section>
@@ -153,10 +157,18 @@
   <div class="bad"><strong class="tag">Two tests assume a distribution's /bin, not an architecture.</strong> In the bare <code>nixos/nix</code> image, <code>plugin_run_accepts_venv_symlink_to_system_binary</code> panicked "a system `true`" (it looks for <code>/usr/bin/true</code> or <code>/bin/true</code>), and <code>live_resize_relayouts_without_the_main_loop</code> failed "terminal grid still None after the window lost 200 px of height", because the terminal panel spawns <code>/bin/cat</code>. Both pass on Fedora and in CI, and would fail the same way on a NixOS host. The container now links the image's tools into <code>/bin</code> and <code>/usr/bin</code>; the tests are unchanged.</div>
   <div class="bad"><strong class="tag">A link to the image's <code>true</code> was not enough.</strong> The image's coreutils is one multi-call binary that reads its name from <code>argv[0]</code>: run through the test's <code>.venv/bin/ruff</code> link, it exited 1 (<code>left: Ok(false)</code>). So <code>/usr/bin/true</code> is a two-line <code>sh</code> script that exits 0.</div>
   <div class="why"><strong>Why the script re-runs itself in the container.</strong> The commands inside are the Linux path of the same file, so a later change to the gates applies to both hosts at once. A separate Dockerfile with its own copy of the commands was turned down: it would drift.</div>
-  <div class="followup"><strong class="tag">The hook's 600 s timeout.</strong> The first run on a Mac, with empty volumes, downloads the Nix dev shell and builds everything: 4 min 19 s here. On a slow network it can exceed <code>.claude/settings.json</code>'s 600 s, and the hook would then block the commit. Running <code>scripts/gates.sh</code> once by hand first warms the volumes.</div>
+  <div class="followup"><strong class="tag">The hook's timeout: 1200 s.</strong> The first run on a Mac, with empty volumes, downloads the Nix dev shell and builds everything: 4 min 19 s here. The user raised the hook's timeout from 600 s to 1200 s in round 2. A run that still exceeds it now refuses the commit (see below). Running <code>scripts/gates.sh</code> once by hand first warms the volumes.</div>
   <div class="followup"><strong class="tag">No test depended on the architecture.</strong> CI is x86_64; the container is arm64. The full suite passed there, so there is nothing arm64-specific to report.</div>
   <div class="bad"><strong class="tag">Review round 1: two fail-open paths and an unpinned tool.</strong> The reviewer found that a <code>python3</code> which printed a line before the verdict made the hook exit 0, and that <code>nix shell nixpkgs#xvfb-run</code> took a floating nixpkgs through the global registry, downloaded it on every run and failed offline. Fixed in <code>126af3c</code>. The hook now refuses anything but <code>commit</code> or <code>skip</code> (case 42), and <code>xvfb-run</code> comes from <code>flake.lock</code> (<code>--flake-registry "" --inputs-from .</code>). With <code>--network=none</code> the new form exits 0 and the old one fails. A killed client left its container running, which happened during this work. The container is now named per checkout and removed on INT, TERM or HUP and before each run (case 43).</div>
-  <div class="followup"><strong class="tag">A hook timeout lets the commit through: the user's call.</strong> Per Claude Code's hooks doc (read through a summary, as the page was cut off), a command hook that reaches its timeout (600 s) is cancelled and does not block the tool call, unless it sets <code>onFailure: "block"</code>. So a cold first run that exceeds 600 s lets the commit through ungated. Adding <code>"onFailure": "block"</code> to the hook in <code>.claude/settings.json</code>, or a longer timeout, would close it. Neither is changed here.</div>
+  <div class="why"><strong>Round 2: a timeout or a crash of the hook now refuses the commit.</strong> Before, a hook that timed out let the commit through ungated. The user decided to add <code>"onFailure": "block"</code> and a 1200 s timeout to the hook in <code>.claude/settings.json</code>. A probe proved it with Claude Code 2.1.340: a throwaway repo, a PreToolUse Bash hook with a 5 s timeout, and one <code>claude -p</code> run per case asking for <code>git status</code>.</div>
+  <div class="scroll">
+  <table>
+    <tr><th>Hook</th><th><code>onFailure</code> unset</th><th><code>"onFailure": "block"</code></th></tr>
+    <tr><td><code>sleep 20</code> (times out)</td><td><code>git status</code> ran; warning "A hook didn't answer in time, so it didn't check this action."</td><td>blocked: "timed out; blocking because onFailure is "block""</td></tr>
+    <tr><td><code>exit 1</code></td><td><code>git status</code> ran</td><td>blocked: "failed; blocking because onFailure is "block""</td></tr>
+  </table>
+  </div>
+  <p>The timed-out hook was killed: the line it writes after its <code>sleep</code> never appeared. The reviewer's round-2 nit is fixed too: the traps run <code>docker rm -f … || true</code>, so a signal exits 143 even when <code>docker rm</code> fails (case 44; exit 1 without the fix).</p>
   <h3>How to test T0194</h3>
   <ol class="steps">
     <li>On the Mac, with Docker Desktop running: <code>scripts/gates.sh</code>
@@ -164,7 +176,7 @@
     <li>The same command again, with no change
       <span class="expect">about 25–39 s, against 4 min 19 s for the cold first run.</span></li>
     <li><code>/bin/bash .claude/hooks/test-pre-commit-gates.sh</code>, then <code>bash .claude/hooks/test-pre-commit-gates.sh</code>
-      <span class="expect">"hook under /bin/bash (3.2.57…)" and "hook under /opt/homebrew/bin/bash (5.3.20…)", each <code>109 passed, 0 failed</code>.</span></li>
+      <span class="expect">"hook under /bin/bash (3.2.57…)" and "hook under /opt/homebrew/bin/bash (5.3.20…)", each <code>110 passed, 0 failed</code>.</span></li>
     <li>Stage <code>fn  t0194_fmt_probe( ){}</code> appended to <code>src/lib.rs</code> and run <code>git commit</code>
       <span class="expect">refused: "pre-commit quality gates FAILED … Diff in …/src/lib.rs:3". Revert it: the next commit goes through.</span></li>
     <li>On Fedora, in a fresh clone of the branch: <code>bash .claude/hooks/test-pre-commit-gates.sh</code> and <code>scripts/gates.sh</code>
@@ -235,7 +247,7 @@
 </section>
 
 <footer>
-  Presentation of PR #400 · branch <code>ticket/T0194</code> · commits <code>41bc070</code> → <code>126af3c</code> ·
+  Presentation of PR #400 · branch <code>ticket/T0194</code> · commits <code>41bc070</code> → <code>d111d53</code> ·
   ticket <code>docs/tickets/2-review/T0194-macos-gates-in-linux-container.md</code> · issue #398.
 </footer>
 </div>

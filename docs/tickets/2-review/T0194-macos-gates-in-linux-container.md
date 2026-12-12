@@ -137,9 +137,11 @@ bash .claude/hooks/test-pre-commit-gates.sh   # all cases ok, with /bin/bash 3.2
   exited 1 (`Ok(false)`). So `/usr/bin/true` is a two-line `sh` script.
 - No test depended on arm64 vs x86_64: the full suite passed in the arm64
   container.
-- The hook's timeout is 600 s (`.claude/settings.json`). The very first
-  container run on a Mac (cold volumes) took 4 min 19 s here, under it;
-  on a slow network it may not be.
+- The hook's timeout is 1200 s, with `"onFailure": "block"`
+  (`.claude/settings.json`, review round 2, the user's decision). The very
+  first container run on a Mac (cold volumes) took 4 min 19 s here. A run
+  that still exceeds the timeout refuses the commit; it no longer lets it
+  through (see *Review round 2*).
 
 ### Verification (2026-12-12)
 
@@ -201,7 +203,8 @@ host); it uses Docker Desktop and the `nixos/nix:2.36.0` image.
    running.
    - **What Claude Code does at a hook timeout** (its hooks doc, read
      through a summary because the page was cut off; not seen verbatim):
-     the default and the limit set here are 600 s. A command hook that
+     the default, and the limit set here before round 2, are 600 s. A
+     command hook that
      reaches its timeout is cancelled, its output is discarded, and for
      a PreToolUse hook it "doesn't block the tool call", unless the hook
      sets `onFailure: "block"`. Exit codes other than 0 and 2 are
@@ -209,10 +212,8 @@ host); it uses Docker Desktop and the `nixos/nix:2.36.0` image.
      commit runs ungated.** The doc does not say which signal cancels
      the hook. A SIGKILL skips the trap, and the next run's `rm -f`
      removes the container.
-   - Not changed here, the user's call: adding `"onFailure": "block"` to
-     the hook in `.claude/settings.json` would make a timeout or a crash
-     refuse the commit. Raising `timeout` above 600 s would cover a cold
-     first run on a slow network (4 min 19 s here).
+   - Left to the user in round 1: adding `"onFailure": "block"`, and a
+     longer timeout. Both were done in round 2 (below).
 7a. **The target volume names the checkout:**
    `ferrispad-gates-target-<checkout name>-<cksum>` (`docker volume ls`
    shows which worktree a volume belonged to).
@@ -220,6 +221,32 @@ host); it uses Docker Desktop and the `nixos/nix:2.36.0` image.
 Gates after the fixes: `/bin/bash scripts/gates.sh` exit 0, 1092 passed,
 0 failed, 4 ignored, 35 s warm. Hook tests: 109 passed, 0 failed under
 `/bin/bash` 3.2.57 and under bash 5.3.20.
+
+### Review round 2 (the user's decision, and a reviewer nit)
+
+- **`.claude/settings.json`:** the gates hook has `"timeout": 1200` (was
+  600) and `"onFailure": "block"`. A hook that times out, crashes or
+  exits with a code other than 0 or 2 now refuses the command; before,
+  it let it run. The hook itself only exits 0 or 2.
+- **`gates.sh` traps:** `docker rm -f "$name" >/dev/null 2>&1 || true;
+  exit <code>`, so a signal always exits 130, 143 or 129 under `set -e`,
+  even when `docker rm` fails. Case 44: a stand-in `docker rm` that
+  fails, then TERM: exit 143. Without the `|| true` it exited 1.
+- **The `onFailure` probe** (Claude Code 2.1.340, 2026-12-12). A
+  throwaway git repo in the scratchpad, with its own
+  `.claude/settings.json`: a PreToolUse Bash hook with `"if": "Bash(git
+  *)"` and `"timeout": 5`. One `claude -p --model haiku` run per case,
+  asking for exactly `git status --short`, with `--output-format
+  stream-json`:
+
+  | Hook | `onFailure` unset | `"onFailure": "block"` |
+  |---|---|---|
+  | `sleep 20` (times out) | `git status` ran; warning "A hook didn't answer in time, so it didn't check this action." (`hook_no_verdict`, `timed_out: true`) | blocked: "PreToolUse:Bash hook error: […]: timed out; blocking because onFailure is \"block\"" |
+  | `exit 1` at once | `git status` ran (output `?? .claude/`, `?? f`) | blocked: "[…]: failed; blocking because onFailure is \"block\" No stderr output" |
+
+  The timed-out hook was killed: the line it writes after its
+  `sleep 20` never appeared, and no `sleep` process was left.
+- Gates and hook tests: see the round-2 commit's verification below.
 
 ## Acceptance criteria
 

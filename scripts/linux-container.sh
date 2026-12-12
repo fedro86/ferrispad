@@ -113,9 +113,9 @@ fhs='for f in /root/.nix-profile/bin/*; do
     in \"github:\${l.owner}/\${l.repo}/\${l.rev}?narHash=\${l.narHash}\"")
   nix registry add nixpkgs "$ref"'
 "$docker" rm -f "$name" >/dev/null 2>&1 || true
-trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 130' INT
-trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 143' TERM
-trap '"$docker" rm -f "$name" >/dev/null 2>&1; exit 129' HUP
+trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 130' INT
+trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 143' TERM
+trap '"$docker" rm -f "$name" >/dev/null 2>&1 || true; exit 129' HUP
 "$docker" run --rm --init --platform linux/arm64 --name "$name" \
   "${mounts[@]}" \
   -v "ferrispad-gates-nix-$nix_version:/nix" \
