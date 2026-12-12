@@ -285,8 +285,9 @@ brew install bash qemu swtpm xorriso socat   # jq, curl, OpenSSH, perl and scrip
   `PreventDeviceEncryption` is set and checked all the same.
 - **The screen** is `ramfb`, a plain framebuffer that the firmware sets
   up and Windows' basic display driver keeps: QMP's `screendump` reads
-  it. Its size is the firmware's (@RAMFB_SIZE@); `WINVM_SCREEN` is
-  refused on this profile, since ramfb has no `xres`/`yres`.
+  it. Its size is the firmware's: 800x600 in the firmware itself; the
+  size Windows keeps is measured in T0198. `WINVM_SCREEN` is refused on
+  this profile, since ramfb has no `xres`/`yres`.
 - **view** opens TigerVNC's `vncviewer` from PATH
   (`brew install tiger-vnc`), and prints the command without one. A
   macOS shell has a desktop unless it came in over SSH. The TTY and
@@ -294,13 +295,12 @@ brew install bash qemu swtpm xorriso socat   # jq, curl, OpenSSH, perl and scrip
 - FerrisPad's `windows-arm64` build runs natively; its x64 build runs
   through Windows' own x64 emulation.
 
-**Cost**, measured on an M1 Pro (10 cores, 16 GB) with @WIN_BUILD@:
-
-- disk: @COST_DISK@;
-- `build-base`: @COST_BUILD@;
-- `up`: @COST_UP@; `down`: @COST_DOWN@;
-- while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and
-  `WINVM_MEM` (6G) of RAM. Nothing runs while it is down.
+**Cost.** Not measured yet: the ARM64 base build needs a Windows 11
+ARM64 ISO, and ticket T0198 builds it on an M1 Pro (10 cores, 16 GB) and
+records the disk, `build-base`, `up` and `down` figures here. The pinned
+downloads take about 0.9 GB in `$WINVM_HOME/cache` (virtio-win, 840 MB;
+the OpenSSH MSI, 6 MB). While a run is up, the guest has `WINVM_CPUS` (4)
+vCPUs and `WINVM_MEM` (6G) of RAM. Nothing runs while it is down.
 
 ## The barriers: nothing reaches the host's desktop
 
