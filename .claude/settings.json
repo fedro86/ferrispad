@@ -8,7 +8,8 @@
             "type": "command",
             "if": "Bash(git *)",
             "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-commit-gates.sh",
-            "timeout": 600,
+            "timeout": 1200,
+            "onFailure": "block",
             "statusMessage": "Running cargo gates before commit…"
           }
         ]
