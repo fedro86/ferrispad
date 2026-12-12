@@ -53,8 +53,11 @@ finding made public too early cannot be taken back.
     from its last number. Never rewrite the file.
 - **Supporting files** stay in `docs/internal/security/` too: screenshot
   scenarios, before/after montages, a manual recipe. Red-test and gate
-  outputs go to `~/Code/personal/ferrispad-wt/<worktree>.saved/`, next to
-  the worktrees and outside the repository; the S ticket names the file.
+  outputs go to `<worktrees>/<worktree>.saved/`, next to the worktrees and
+  outside the repository; the S ticket names the file. `<worktrees>` is
+  the private worktrees folder, a sibling of the main checkout:
+  `~/PersonalProjects/ferrispad-wt/` on the Mac,
+  `~/Code/personal/ferrispad-wt/` on the Linux host.
 - **Words that may travel:**
   - commit messages, branch names, test names and peer messages name the
     *area* (for example "session files" or "the file dialog"), never the way
@@ -81,8 +84,13 @@ The usual ticket loop, in the private workspace:
 4. **Review** by the reviewer, in the named worktree, by message. Verdicts
    come back by message only: no PR, no review comment.
 5. **The user verifies** locally, with a recipe that runs blind. A throwaway
-   config (`XDG_CONFIG_HOME` and the other XDG directories in a fresh temp
-   folder) keeps the user's real settings out of it.
+   config keeps the user's real settings out of it: on Linux,
+   `XDG_CONFIG_HOME` and the other XDG directories in a fresh temp folder;
+   on macOS, where FerrisPad's folders are under `~/Library/Application
+   Support` and `~/Library/Caches` and the XDG variables are ignored, a
+   fresh `HOME` for the built binary
+   (`cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`: not for
+   `cargo` itself, which needs the real `HOME` for rustup).
 6. **Integration dry run.** Before the release, all approved `sec/`
    branches are merged together on top of `master`, locally, following
    MERGE-NOTES, and the gates run on the result.

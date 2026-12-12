@@ -27,7 +27,8 @@ the PR's English HTML presentation, `docs/pr/<release>/PR-<n>-<slug>.html`,
 in the folder of the release the ticket is planned for (its `release:`
 field). Its
 `shoot.sh` and `compare.sh` launch, drive and screenshot FerrisPad in an
-isolated Xvfb, with before|after montages. Never hand-write an Xvfb script:
+isolated Xvfb (on the Mac, inside the Linux container), with before|after
+montages. Never hand-write an Xvfb script:
 on 2026-11-27 one opened file dialogs on the user's real desktop. The skill
 copies the page to the main checkout's `docs/internal/pr/<release>/` for the user. It also holds the merge
 conditions: the ticket in `3-done/`, all checks green on the head SHA, and
@@ -38,30 +39,104 @@ repo. Only personal overrides stay gitignored — `.claude/settings.local.json`,
 root `CLAUDE.md`, and `.mcp.json`. Each worked ticket also gets a GitHub issue
 (see `.claude/rules/work-sequence.md` → *GitHub issue tracking*).
 
-The gates (must be green before a commit; `cargo` is reached via the Nix dev
-shell since it is not on the VSCode Flatpak-terminal PATH) are one script:
+## Hosts: macOS first, Linux too
+
+Personal development runs on an **Apple Silicon Mac** (macOS, Homebrew,
+rustup, Docker Desktop, no Nix). A Linux host with Nix (the earlier Fedora
+machine, reached from VSCode's Flatpak terminal) still works the same way.
+Every tool below takes the right path from `uname`; the Linux-only lines are
+marked as such.
+
+| Task | macOS host | Linux host |
+|------|------------|------------|
+| Gates | `scripts/gates.sh` (Docker Desktop running) | `scripts/gates.sh`; from the Flatpak terminal `flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"` |
+| One test | `scripts/linux-container.sh -- nix develop -c cargo test <name>` (a UI test: see below) | `nix develop -c cargo test <name>` (a UI test: only through `scripts/gates.sh`, which hides the user's X and Wayland displays) |
+| Screenshots | `new-pr`'s `compare.sh` / `shoot.sh`, which run in the Linux container (T0196) | the same scripts, on the host's private Xvfb |
+| Windows VM | `.claude/skills/winvm/winvm.sh` (`darwin-arm64`: ARM64 Windows under hvf, Homebrew's qemu; T0195) | the same script (`linux-x86_64`: x64 Windows under KVM) |
+| Worktrees | `~/PersonalProjects/ferrispad-wt/`, or the Orca workspace folder | `~/Code/personal/ferrispad-wt/` |
+
+**Never put a window on the user's screen.** On the Mac a bare `cargo test`
+or `cargo run` builds FerrisPad for Cocoa and its windows open on the real
+display; on a Linux desktop shell a bare `nix develop -c cargo test` does the
+same on X or Wayland. Agents run tests only through `scripts/gates.sh` or
+`scripts/linux-container.sh`, screenshots only through `shoot.sh` /
+`compare.sh`, and never `winvm.sh view` or a VNC viewer. `cargo run` is for
+a person at the keyboard.
+
+One UI test on the Mac, on the container's private Xvfb (checked by the
+test itself with `FERRISPAD_REQUIRE_UI_TESTS=1`):
 
 ```bash
-scripts/gates.sh                                                # on the host
-flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # from the VSCode Flatpak terminal
+FERRISPAD_REQUIRE_UI_TESTS=1 scripts/linux-container.sh -e FERRISPAD_REQUIRE_UI_TESTS \
+  -e FLTK_BACKEND=x11 --with xvfb-run -- xvfb-run -a nix develop -c cargo test --test ui_dialogs <name>
+```
+
+**The Linux container on the Mac** (`scripts/linux-container.sh`, T0194,
+T0196): `docker run --rm --init --platform linux/arm64` on the `nixos/nix`
+image pinned by digest. The checkout and its shared `.git` are mounted at
+their own host paths. Named volumes cache the Nix store
+(`ferrispad-gates-nix-<version>` and `-cache`), cargo's registry
+(`ferrispad-gates-cargo`), one target dir per checkout
+(`ferrispad-gates-target-<checkout name>-<cksum>`, at
+`/ferrispad-target`) and `compare.sh`'s before worktree
+(`ferrispad-gates-compare`). Its only display is the Xvfb a command starts
+inside it. What its executors found on this Mac:
+
+- the first run in a new checkout builds everything (several minutes); a
+  warm gates run takes about 30 s;
+- **Docker Desktop's file sharing can serve a stale file right after a
+  host-side rename** (`sed -i`, a git index rewrite): twice a container
+  saw "No such file or directory", once during the hook's run, which
+  blocked the commit. Running the same command again worked both times;
+- a target dir built in the container is not visible on the host: a
+  Linux binary for `shoot.sh` is `/ferrispad-target/debug/FerrisPad`.
+
+**`git push` on the Mac:** the system git's only credential helper is
+Xcode's `osxkeychain`, and the first push from this Mac did not
+authenticate through it. It needed gh as git's credential helper:
+`gh auth setup-git` once, or per command
+`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push`.
+
+**Clean up after every merge** (`.claude/rules/work-sequence.md` step 3,
+`new-pr` §8): the Mac has less RAM and disk than the Linux host, so a
+merged ticket's worktree, local branch, target volume and worker go at once.
+
+## The gates
+
+The gates (must be green before a commit) are one script, on either host:
+
+```bash
+scripts/gates.sh                                                # macOS (Docker Desktop running) or Linux with Nix
+flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # Linux only: from the VSCode Flatpak terminal
 ```
 
 It runs `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D
-warnings` and `cargo test` in the Nix dev shell. The tests run on a private
+warnings` and `cargo test` in the Nix dev shell. On macOS (T0194) it re-runs
+itself inside the Linux container above, where the same Linux path runs
+unchanged. The tests run on a private
 Xvfb (`xvfb-run -a`), as in CI. The caller's `DISPLAY`, `WAYLAND_DISPLAY`,
 `WAYLAND_SOCKET` and session bus are removed. `FLTK_BACKEND=x11` and an
-empty private `XDG_RUNTIME_DIR` keep FLTK off the user's Wayland compositor.
+empty private `XDG_RUNTIME_DIR` keep FLTK off a Wayland compositor.
 The UI tests are required, and they check that the X display FLTK opened is
 the private one. They build real windows, which must never open on the
 user's screen (T0122).
-Never run a bare `nix develop -c cargo test` from the host shell for a gate:
-that shell has the user's display.
+Never run a bare `cargo test` on the Mac, or a bare `nix develop -c cargo
+test` from a Linux desktop shell, for a gate: both have the user's display.
 
 The pre-commit hook (`.claude/hooks/pre-commit-gates.sh`, wired in
-`.claude/settings.json`) runs this script automatically and blocks the commit
-on any failure.
+`.claude/settings.json` as a `PreToolUse` hook on `git` commands) runs this
+script before every `git commit` Claude Code runs. Its `timeout` is 1200 s
+and its `"onFailure": "block"`: a failing gate or a timeout blocks the
+commit (a cold first build in a new checkout fits in it). It runs under macOS's `/bin/bash` 3.2 as well as bash 5.
+It gates only commits made through Claude Code.
 
 ## Commands
+
+These are the plain cargo commands. On the Mac, an agent runs them through
+`scripts/linux-container.sh -- nix develop -c <command>` (the ones that open
+no window: build, clippy, fmt, a non-UI test); `cargo run` and the UI tests
+are for a person, or for the gates and `shoot.sh`. On Linux, prefix them
+with `nix develop -c`.
 
 ```bash
 cargo build --release          # Release build → target/release/FerrisPad
@@ -75,7 +150,7 @@ cargo fmt --check              # Format check
 
 Before submitting changes, `cargo test`, `cargo clippy`, and `cargo fmt --check` must all pass with **zero warnings**.
 
-**Linux build deps:** `libfltk1.3-dev libfontconfig1-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev libgl1-mesa-dev libglu1-mesa-dev`. A `shell.nix` / `.envrc` is present for Nix users. Local distribution packaging for testing is driven by `./scripts/build-releases.sh`; see `docs/guides/BUILD_GUIDE.md`.
+**Linux build deps:** `libfltk1.3-dev libfontconfig1-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev libgl1-mesa-dev libglu1-mesa-dev`. A `shell.nix` / `.envrc` (and `flake.nix`) is present for Nix users. **macOS:** Xcode's command-line tools, rustup and Homebrew's `cmake` build it natively (CI's `macos-gates.yml` does); the Linux build for the gates needs nothing on the Mac but Docker Desktop. Local distribution packaging for testing is driven by `./scripts/build-releases.sh`; see `docs/guides/BUILD_GUIDE.md`.
 
 ## Releases
 
