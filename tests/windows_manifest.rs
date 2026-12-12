@@ -65,6 +65,169 @@ fn element_text(text: &str, name: &str) -> String {
         .to_string()
 }
 
+/// One element of the manifest: its path from the root, and its `xmlns`.
+#[derive(Debug, PartialEq)]
+struct Element {
+    path: String,
+    xmlns: Option<String>,
+}
+
+/// The value of the attribute `key` in a tag's text (`name a="1" b='2'`).
+fn attribute(tag: &str, key: &str) -> Option<String> {
+    let mut rest = tag.split_once(char::is_whitespace)?.1;
+    while let Some(eq) = rest.find('=') {
+        let name = rest[..eq].trim();
+        let after = rest[eq + 1..].trim_start();
+        let quote = after.chars().next().filter(|&q| q == '"' || q == '\'')?;
+        let end = after[1..].find(quote)?;
+        if name == key {
+            return Some(after[1..1 + end].to_string());
+        }
+        rest = &after[1 + end + 1..];
+    }
+    None
+}
+
+/// Every element of `text`, in document order, found by walking its tags
+/// with a stack (comments removed first, `<x/>` handled). An `Err` says
+/// why the text is not one well-formed element: a tag that never closes or
+/// closes out of order, a second root, text outside the root, or a `<?…?>`
+/// or `<!…>` that has no place here. Windows refuses to start an exe whose
+/// manifest is malformed, and Linux CI only reads this file as text.
+fn elements(text: &str) -> Result<Vec<Element>, String> {
+    let body = without_comments(text);
+    let mut rest = body.as_str();
+    let mut stack: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    let mut roots = 0;
+    loop {
+        let lt = rest.find('<').unwrap_or(rest.len());
+        if stack.is_empty() && !rest[..lt].trim().is_empty() {
+            return Err(format!("text outside the root: {:?}", rest[..lt].trim()));
+        }
+        if lt == rest.len() {
+            break;
+        }
+        let Some(gt) = rest[lt..].find('>') else {
+            return Err("a tag without its '>'".into());
+        };
+        let tag = &rest[lt + 1..lt + gt];
+        rest = &rest[lt + gt + 1..];
+        if let Some(name) = tag.strip_prefix('/') {
+            let name = name.trim();
+            match stack.pop() {
+                Some(open) if open == name => continue,
+                Some(open) => return Err(format!("</{name}> closes <{open}>")),
+                None => return Err(format!("</{name}> closes nothing")),
+            }
+        }
+        if tag.starts_with('?') || tag.starts_with('!') {
+            return Err(format!("<{tag}> has no place in this manifest"));
+        }
+        let self_closing = tag.ends_with('/');
+        let tag = tag.trim_end_matches('/');
+        let name = tag
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        if name.is_empty() {
+            return Err("a tag without a name".into());
+        }
+        if stack.is_empty() {
+            roots += 1;
+        }
+        let mut path = stack.clone();
+        path.push(name.clone());
+        found.push(Element {
+            path: path.join("/"),
+            xmlns: attribute(tag, "xmlns"),
+        });
+        if !self_closing {
+            stack.push(name);
+        }
+    }
+    if let Some(open) = stack.last() {
+        return Err(format!("<{open}> never closes"));
+    }
+    if roots != 1 {
+        return Err(format!("{roots} root elements, not 1"));
+    }
+    Ok(found)
+}
+
+/// The walker itself rejects the broken shapes it exists to catch.
+#[test]
+fn the_walker_rejects_broken_structure() {
+    for (broken, why) in [
+        ("<a><b></b>", "<a> never closes"),
+        ("<a><b></a></b>", "</a> closes <b>"),
+        ("<a></a><a></a>", "2 root elements, not 1"),
+        ("<a></a></a>", "</a> closes nothing"),
+        ("x<a></a>", "text outside the root: \"x\""),
+        (
+            "<?xml version=\"1.0\"?><a></a>",
+            "<?xml version=\"1.0\"?> has no place in this manifest",
+        ),
+    ] {
+        assert_eq!(elements(broken), Err(why.to_string()), "{broken}");
+    }
+    assert_eq!(
+        elements("<a x='1'><b/></a>"),
+        Ok(vec![
+            Element {
+                path: "a".into(),
+                xmlns: None
+            },
+            Element {
+                path: "a/b".into(),
+                xmlns: None
+            },
+        ])
+    );
+}
+
+/// The manifest is one well-formed element: a malformed one makes Windows
+/// refuse to start FerrisPad.exe ("side-by-side configuration is
+/// incorrect").
+#[test]
+fn the_manifest_is_well_formed() {
+    if let Err(why) = elements(&manifest()) {
+        panic!("the manifest is not well formed: {why}");
+    }
+}
+
+/// Windows reads the DPI settings only at these paths and on these
+/// namespaces: anywhere else they are silently ignored. Each element
+/// appears once.
+#[test]
+fn the_dpi_settings_sit_where_windows_reads_them() {
+    let found = elements(&manifest()).expect("a well-formed manifest");
+    let expected: Vec<Element> = [
+        ("assembly", Some("urn:schemas-microsoft-com:asm.v1")),
+        (
+            "assembly/application",
+            Some("urn:schemas-microsoft-com:asm.v3"),
+        ),
+        ("assembly/application/windowsSettings", None),
+        (
+            "assembly/application/windowsSettings/dpiAware",
+            Some("http://schemas.microsoft.com/SMI/2005/WindowsSettings"),
+        ),
+        (
+            "assembly/application/windowsSettings/dpiAwareness",
+            Some("http://schemas.microsoft.com/SMI/2016/WindowsSettings"),
+        ),
+    ]
+    .into_iter()
+    .map(|(path, xmlns)| Element {
+        path: path.into(),
+        xmlns: xmlns.map(String::from),
+    })
+    .collect();
+    assert_eq!(found, expected);
+}
+
 /// Only DPI awareness: any other entry (supportedOS, requestedExecutionLevel,
 /// a common-controls dependency…) changes other behaviour and needs its own
 /// reason in a ticket.

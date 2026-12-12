@@ -73,10 +73,23 @@ What it does and does not do for the Windows App Certification Kit
 nix develop -c cargo test --test windows_manifest
 ```
 
-Expect 4 passed: the manifest declares only DPI awareness, the mode is
-PerMonitorV2, it has no `<?xml?>` declaration (winres would break it), and
-`build.rs` embeds it. Changing `PerMonitorV2` to `PerMonitor` in the
-manifest fails `the_mode_is_per_monitor_v2`.
+Expect 7 passed: the manifest declares only DPI awareness, the mode is
+PerMonitorV2, it has no `<?xml?>` declaration (winres would break it),
+`build.rs` embeds it, the manifest is one well-formed element, and the
+DPI settings sit at the paths and on the namespaces Windows reads. A
+seventh test checks the tag walker itself on broken samples.
+
+Mutants on the manifest, each one restored afterwards, all fail a test:
+
+- `PerMonitorV2` → `PerMonitor`: `the_mode_is_per_monitor_v2` (left
+  `"PerMonitor"`, right `"PerMonitorV2"`).
+- `</windowsSettings>` deleted (malformed: Windows would refuse to start
+  the exe): `the_manifest_is_well_formed` ("`</application>` closes
+  `<windowsSettings>`") and `the_dpi_settings_sit_where_windows_reads_them`.
+- A second, empty `<application><windowsSettings/></application>`;
+  `<dpiAwareness>` moved out of `<windowsSettings>`; `<application>` on
+  `asm.v1` instead of `asm.v3` (Windows would ignore the setting):
+  `the_dpi_settings_sit_where_windows_reads_them`.
 
 ### Build
 
@@ -116,8 +129,10 @@ manifest fails `the_mode_is_per_monitor_v2`.
       raises no error.
 - [x] No visible change: 0 differing pixels in the window area, master vs
       branch, at 100% and 125%.
-- [ ] The CI WACK step (T0191) stays green, and `scripts/gates.sh` passes
-      (CI on the PR head).
+- [x] The CI WACK step (T0191) stays green, and `scripts/gates.sh` passes.
+      The WACK run (48902024206) was on 01426b2; the later commits change
+      only the manifest's comment, the tests and docs. The gates are green
+      at every commit and in CI on the PR head.
 
 ## What was done
 
@@ -129,8 +144,14 @@ manifest fails `the_mode_is_per_monitor_v2`.
   must be the first bytes.
 - `build.rs`: `res.set_manifest(include_str!(...))` in the Windows block,
   and `cargo:rerun-if-changed` on the file.
-- `tests/windows_manifest.rs`: four tests on the file and on `build.rs`
+- `tests/windows_manifest.rs`: seven tests on the file and on `build.rs`
   (see How to test). They run on every platform, since they read text.
+  A small tag walker (a stack, comments removed, `<x/>` handled) checks
+  that the manifest is well formed and that each element sits at its
+  path, once, on its namespace. The Windows CI job only builds, so these
+  tests are what catches a broken manifest before a release. This was
+  asked for by the reviewer (f5), whose mutants of the structure survived
+  the first four tests.
 - **FLTK's own call** (fltk-sys 1.5.24,
   `cfltk/fltk/src/Fl_win32.cxx`, `open_display_platform`): it first reads
   the process's awareness with `GetProcessDpiAwareness`. When that is
@@ -184,6 +205,8 @@ All in `~/Code/personal/ferrispad-wt/T0193.saved/`:
   `out/trace-dpi-file-master.txt`: True for the branch, False plus the
   API-call fallback for master.
 - `out/probe-{master,branch}-{100,125}.txt`: runtime awareness and DPI.
+- `test-manifest-structure.log`: the 7 tests green;
+  `mutants-M8-M11.log`: the four structure mutants, each failing.
 - `montage/ferrispad-100-compare.png`, `montage/ferrispad-125-compare.png`:
   master | branch; `montage/diff-100.png`, `montage/diff-125.png`: the
   pixel differences (the clock only).
@@ -207,5 +230,11 @@ All in `~/Code/personal/ferrispad-wt/T0193.saved/`:
   kit's `E_FAIL` warning would turn the job red. CI does not see it today
   because it tests the package file without deployment. T0193 does not
   change `run-wack.ps1`.
+- `build.rs` embeds the resources under `#[cfg(target_os = "windows")]`,
+  which is the build host's OS, not the target's. So the release builds,
+  made on Windows runners, get the manifest; the local cross-build from
+  Linux in `scripts/build-releases.sh` (`x86_64-pc-windows-gnu`) gets
+  neither the manifest nor the icon. That is older than this ticket for
+  the icon, and harmless for DPI: FLTK sets the mode at runtime.
 - Microsoft: "Setting the default DPI awareness for a process"
   (https://learn.microsoft.com/en-us/windows/win32/hidpi/setting-the-default-dpi-awareness-for-a-process).
