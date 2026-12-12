@@ -73,11 +73,12 @@ What it does and does not do for the Windows App Certification Kit
 nix develop -c cargo test --test windows_manifest
 ```
 
-Expect 7 passed: the manifest declares only DPI awareness, the mode is
+Expect 9 passed: the manifest declares only DPI awareness, the mode is
 PerMonitorV2, it has no `<?xml?>` declaration (winres would break it),
-`build.rs` embeds it, the manifest is one well-formed element, and the
-DPI settings sit at the paths and on the namespaces Windows reads. A
-seventh test checks the tag walker itself on broken samples.
+`build.rs` embeds it, the manifest is one well-formed element, the DPI
+settings sit at the paths and on the namespaces Windows reads, the root
+has `manifestVersion="1.0"`, and no comment holds "--". One more test
+checks the tag walker itself on broken samples.
 
 Mutants on the manifest, each one restored afterwards, all fail a test:
 
@@ -90,6 +91,9 @@ Mutants on the manifest, each one restored afterwards, all fail a test:
   `<dpiAwareness>` moved out of `<windowsSettings>`; `<application>` on
   `asm.v1` instead of `asm.v3` (Windows would ignore the setting):
   `the_dpi_settings_sit_where_windows_reads_them`.
+- "--" inside the comment (invalid XML): `the_comments_have_no_double_dash`.
+- `manifestVersion="2.0"` (the side-by-side loader takes only 1.0):
+  `the_manifest_version_is_1_0` (left `"2.0"`, right `"1.0"`).
 
 ### Build
 
@@ -144,14 +148,16 @@ Mutants on the manifest, each one restored afterwards, all fail a test:
   must be the first bytes.
 - `build.rs`: `res.set_manifest(include_str!(...))` in the Windows block,
   and `cargo:rerun-if-changed` on the file.
-- `tests/windows_manifest.rs`: seven tests on the file and on `build.rs`
+- `tests/windows_manifest.rs`: nine tests on the file and on `build.rs`
   (see How to test). They run on every platform, since they read text.
   A small tag walker (a stack, comments removed, `<x/>` handled) checks
   that the manifest is well formed and that each element sits at its
   path, once, on its namespace. The Windows CI job only builds, so these
   tests are what catches a broken manifest before a release. This was
   asked for by the reviewer (f5), whose mutants of the structure survived
-  the first four tests.
+  the first four tests. Two more checks, the root's `manifestVersion` and
+  "--" in a comment, followed f5's second pass; the orchestrator asked
+  for them, since either edit would stop the exe from starting.
 - **FLTK's own call** (fltk-sys 1.5.24,
   `cfltk/fltk/src/Fl_win32.cxx`, `open_display_platform`): it first reads
   the process's awareness with `GetProcessDpiAwareness`. When that is
@@ -206,7 +212,9 @@ All in `~/Code/personal/ferrispad-wt/T0193.saved/`:
   API-call fallback for master.
 - `out/probe-{master,branch}-{100,125}.txt`: runtime awareness and DPI.
 - `test-manifest-structure.log`: the 7 tests green;
-  `mutants-M8-M11.log`: the four structure mutants, each failing.
+  `mutants-M8-M11.log`: the four structure mutants, each failing;
+  `mutants-M14-M18.log`: the 9 tests green, then the "--" and
+  `manifestVersion` mutants, each failing.
 - `montage/ferrispad-100-compare.png`, `montage/ferrispad-125-compare.png`:
   master | branch; `montage/diff-100.png`, `montage/diff-125.png`: the
   pixel differences (the clock only).

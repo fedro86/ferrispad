@@ -197,6 +197,38 @@ fn the_manifest_is_well_formed() {
     }
 }
 
+/// The side-by-side loader takes only `manifestVersion="1.0"` on the root
+/// `<assembly>`; another value stops the exe from starting.
+#[test]
+fn the_manifest_version_is_1_0() {
+    let body = without_comments(&manifest());
+    let start = body.find("<assembly").expect("an <assembly> root");
+    let end = start + body[start..].find('>').expect("the tag closes");
+    assert_eq!(
+        attribute(&body[start + 1..end], "manifestVersion").as_deref(),
+        Some("1.0")
+    );
+}
+
+/// XML forbids "--" inside a comment, and a comment ending in "-" (as in
+/// "--->"): the manifest would be malformed, and the exe would not start.
+/// `without_comments` cannot see this, so the comments are checked here.
+#[test]
+fn the_comments_have_no_double_dash() {
+    let text = manifest();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("<!--") {
+        let after = &rest[start + 4..];
+        let end = after.find("-->").expect("the comment closes");
+        let comment = &after[..end];
+        assert!(
+            !comment.contains("--") && !comment.ends_with('-'),
+            "a comment with \"--\": {comment:?}"
+        );
+        rest = &after[end + 3..];
+    }
+}
+
 /// Windows reads the DPI settings only at these paths and on these
 /// namespaces: anywhere else they are silently ignored. Each element
 /// appears once.

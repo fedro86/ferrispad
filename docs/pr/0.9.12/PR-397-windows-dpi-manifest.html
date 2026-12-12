@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip warn"><strong>T0193</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +559 / −0</span>
+    <span class="chip"><strong>5</strong> files · +599 / −0</span>
     <span class="chip">no visible change</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/397">PR #397 on GitHub</a></span>
@@ -118,8 +118,10 @@
       <td>Docs only. This page.</td></tr>
     <tr><td><code class="sha">eaf566c</code></td>
       <td>Review fix (f5): tests on the manifest's structure, a comment without an apostrophe, the ticket updated.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">dd25c5d</code></td>
       <td>Docs only. This page, updated for the review fix.</td></tr>
+    <tr><td>this commit</td>
+      <td>Two more manifest checks after f5's second pass, asked for by the orchestrator: <code>manifestVersion="1.0"</code> and no "--" in a comment; the ticket and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -132,7 +134,7 @@
   </div>
   <ul>
     <li><strong>Only DPI.</strong> No <code>supportedOS</code>, <code>requestedExecutionLevel</code> or common-controls entry: each one changes other behaviour. The manifest's comment says so, and a test checks the list of elements.</li>
-    <li><strong>The structure is tested too.</strong> A malformed manifest makes Windows refuse to start the exe, and a setting in the wrong place or namespace is silently ignored. The Windows CI job only builds, so a small tag walker in the tests checks that the manifest is one well-formed element and that each element sits at its path, once, on its namespace. The reviewer asked for it after four structure mutants survived the first tests; all four fail now.</li>
+    <li><strong>The structure is tested too.</strong> A malformed manifest makes Windows refuse to start the exe, and a setting in the wrong place or namespace is silently ignored. The Windows CI job only builds, so a small tag walker in the tests checks that the manifest is one well-formed element and that each element sits at its path, once, on its namespace. The reviewer asked for it after four structure mutants survived the first tests; all four fail now. Two more checks keep the root's <code>manifestVersion</code> at 1.0, the only value the side-by-side loader takes, and keep "--" out of the comment, which XML forbids: either edit would stop the exe from starting.</li>
     <li><strong>No <code>&lt;?xml?&gt;</code> declaration.</strong> winres writes each line of the manifest into the resource with a space in front, and a declaration must be the very first bytes. A test checks that it stays out.</li>
     <li><strong>FLTK does not fight it.</strong> At startup FLTK (fltk-sys 1.5.24, <code>Fl_win32.cxx</code>) first reads the process's awareness. When it is already per monitor, as the manifest makes it, FLTK records it and calls no setter. In the VM the app started normally and reported the same mode as master.</li>
   </ul>
@@ -173,7 +175,7 @@
   <h3>How to test T0193</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --test windows_manifest</code>
-      <span class="expect">7 passed: only DPI entries, the mode is PerMonitorV2, no <code>&lt;?xml?&gt;</code> declaration, <code>build.rs</code> embeds the file, the manifest is well formed, the DPI settings sit at the paths and namespaces Windows reads, and the tag walker rejects broken samples.</span></li>
+      <span class="expect">9 passed: only DPI entries, the mode is PerMonitorV2, no <code>&lt;?xml?&gt;</code> declaration, <code>build.rs</code> embeds the file, the manifest is well formed, the DPI settings sit at the paths and namespaces Windows reads, <code>manifestVersion</code> is 1.0, no comment holds "--", and the tag walker rejects broken samples.</span></li>
     <li>Delete the <code>&lt;/windowsSettings&gt;</code> line from the manifest and run the same command; then undo it.
       <span class="expect"><code>the_manifest_is_well_formed</code> fails with "<code>&lt;/application&gt;</code> closes <code>&lt;windowsSettings&gt;</code>". Moving <code>&lt;dpiAwareness&gt;</code> out of <code>&lt;windowsSettings&gt;</code>, or putting <code>&lt;application&gt;</code> on <code>asm.v1</code>, fails <code>the_dpi_settings_sit_where_windows_reads_them</code>.</span></li>
     <li>Change <code>PerMonitorV2</code> to <code>PerMonitor</code> in <code>packaging/windows/FerrisPad.exe.manifest</code> and run the same command; then undo it.
