@@ -1,7 +1,7 @@
 ---
 id: T0193
 title: Declare per-monitor DPI awareness in FerrisPad.exe's application manifest
-status: review
+status: done
 created: 2026-12-12
 severity: minor
 area: process
@@ -226,6 +226,11 @@ All in `~/Code/personal/ferrispad-wt/T0193.saved/`:
 - `tests/windows_manifest.rs` (new): its tests.
 - `docs/tickets/3-done/T0192-wack-on-windows-11.md`: a short "Correction
   (T0193)" note on the warning's cause (the user's decision, 2026-12-12).
+
+## User verification
+
+- 2026-12-12: the user read the PR #397 page at head 535c37c and approved
+  it ("ok 397"). The ticket moves to `3-done/`.
 
 ## Notes
 
