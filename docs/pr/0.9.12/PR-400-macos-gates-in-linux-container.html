@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #400 · T0194: the gates and the hook on macOS</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #400 · ticket/T0194 → master · process</div>
+  <h1>The quality gates and the pre-commit hook run on a macOS host</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · on the Mac, <code>scripts/gates.sh</code> could not run (no Nix, no Xvfb), and the hook, under macOS's <code>/bin/bash</code> 3.2, refused every <code>git</code> command it looked at: <code>mapfile: command not found</code>.</div>
+    <div><strong>After</strong> · <code>scripts/gates.sh</code> runs fmt, clippy <code>-D warnings</code> and the full test suite, UI tests required, in an arm64 Linux container with its own Xvfb. The hook works under bash 3.2 and bash 5, and blocks a bad commit.</div>
+  </div>
+  <p>Development moves from the Fedora host to an Apple Silicon Mac. A bare
+  <code>cargo test</code> there would open the UI tests' FLTK windows on the
+  user's real screen, which T0122 forbids. So the gates run in a Linux
+  container that has no display but a private Xvfb. Linux hosts run the
+  same commands as before.</p>
+  <ul>
+    <li>the hook reads its parse with <code>read</code>, not <code>mapfile</code>, and still refuses a commit when the parse fails;</li>
+    <li><code>gates.sh</code> on Darwin re-runs itself in <code>docker run --platform linux/arm64 nixos/nix:2.36.0</code>, where its Linux path runs unchanged;</li>
+    <li>the Nix store, cargo's registry and a per-checkout target dir are named volumes: a warm run takes about 30 s;</li>
+    <li>the hook's test suite runs under the bash that runs it, and has cases for the Darwin path.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0194</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>4</strong> files · +353 / −12</span>
+    <span class="chip warn">macOS gates need Docker Desktop running</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/400">PR #400 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/398">issue #398</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">41bc070</code></td>
+      <td>The hook without <code>mapfile</code>; <code>gates.sh</code>'s Darwin container path; the hook tests under <code>$BASH</code>, with the Darwin and fail-closed cases. Committed through the hook, which ran the container gates.</td></tr>
+    <tr><td><code class="sha">5f272e0</code></td>
+      <td>Docs only: the ticket to <code>2-review/</code>, with what was done and the verification.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>How the gates run on a Mac, now</h2>
+  <div class="flow">
+    <div><strong>Hook</strong> · <code>bash pre-commit-gates.sh</code> (bash 3.2 or 5) parses the command, finds the checkout, calls <code>bash scripts/gates.sh &lt;checkout&gt;</code>, as on Linux.</div>
+    <div><strong>gates.sh, Darwin</strong> · checks <code>docker info</code>, then <code>exec docker run --rm --init --platform linux/arm64</code> with the checkout at its own path, the shared <code>.git</code> read-only, the three volumes, and the script itself at <code>/ferrispad-gates.sh</code>.</div>
+    <div><strong>In the container</strong> · links the image's tools into <code>/bin</code> and <code>/usr/bin</code>, then runs <code>gates.sh</code>'s Linux path: <code>nix develop</code>, fmt, clippy, then <code>xvfb-run -a cargo test</code> with <code>FERRISPAD_REQUIRE_UI_TESTS=1</code>.</div>
+    <div><strong>Result</strong> · the container's exit status is the gates'; the hook blocks the commit on any failure and points to its log.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0194: the gates and the hook on macOS</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · no gate could run on the Mac, and no commit could be made through the hook.</div>
+    <div><strong>After</strong> · <code>scripts/gates.sh</code> passes on the Mac with the UI tests required and run; the hook gates commits there as on Fedora.</div>
+  </div>
+  <p>The orchestrator dispatched the ticket with the user's choice of
+  approach: a Linux container through Docker Desktop, the project's flake dev
+  shell inside it, no Nix on the host.</p>
+  <ul>
+    <li><strong>The hook:</strong> <code>verdict</code>, <code>dir</code> and <code>why</code> are read with three <code>IFS= read -r</code> from the parse's output. A parse that fails or prints nothing leaves <code>verdict</code> empty, which the hook already turns into "commit refused: could not read the hook payload". No other bash-4 syntax was in it.</li>
+    <li><strong>The worktree's git:</strong> the checkout and the repository's shared <code>.git</code> dir are mounted at their host paths, so a worktree's <code>.git</code> pointer resolves inside the container and the git flake sees the tracked files, with no <code>path:</code> special case.</li>
+    <li><strong>The volumes:</strong> <code>ferrispad-gates-nix</code> (<code>/nix</code>, seeded from the image the first time, 3.7 GB), <code>ferrispad-gates-cargo</code> (164 MB) and <code>ferrispad-gates-target-&lt;cksum of the checkout path&gt;</code> (5.5 GB), so the Linux build never mixes with the host's <code>target/</code>.</li>
+    <li><strong>bash 3.2 in gates.sh:</strong> the possibly empty <code>devshell</code> array is expanded as <code>${devshell[@]+"${devshell[@]}"}</code>. On Linux that gives the same words as before.</li>
+    <li><strong>Test seams:</strong> <code>FERRISPAD_GATES_OS</code> replaces <code>uname -s</code> and <code>FERRISPAD_GATES_DOCKER</code> replaces <code>docker</code>. The hook tests set <code>Linux</code> by default, so on a Mac they never start a real container.</li>
+  </ul>
+  <p><strong>No visible change:</strong> the ticket changes the gate scripts and the hook only; no pixel of the app changes.</p>
+  <div class="bad"><strong class="tag">Two tests assume a distribution's /bin, not an architecture.</strong> In the bare <code>nixos/nix</code> image, <code>plugin_run_accepts_venv_symlink_to_system_binary</code> panicked "a system `true`" (it looks for <code>/usr/bin/true</code> or <code>/bin/true</code>), and <code>live_resize_relayouts_without_the_main_loop</code> failed "terminal grid still None after the window lost 200 px of height", because the terminal panel spawns <code>/bin/cat</code>. Both pass on Fedora and in CI, and would fail the same way on a NixOS host. The container now links the image's tools into <code>/bin</code> and <code>/usr/bin</code>; the tests are unchanged.</div>
+  <div class="bad"><strong class="tag">A link to the image's <code>true</code> was not enough.</strong> The image's coreutils is one multi-call binary that reads its name from <code>argv[0]</code>: run through the test's <code>.venv/bin/ruff</code> link, it exited 1 (<code>left: Ok(false)</code>). So <code>/usr/bin/true</code> is a two-line <code>sh</code> script that exits 0.</div>
+  <div class="why"><strong>Why the script re-runs itself in the container.</strong> The commands inside are the Linux path of the same file, so a later change to the gates applies to both hosts at once. A separate Dockerfile with its own copy of the commands was turned down: it would drift.</div>
+  <div class="followup"><strong class="tag">The hook's 600 s timeout.</strong> The first run on a Mac, with empty volumes, downloads the Nix dev shell and builds everything: 4 min 19 s here. On a slow network it can exceed <code>.claude/settings.json</code>'s 600 s, and the hook would then block the commit. Running <code>scripts/gates.sh</code> once by hand first warms the volumes.</div>
+  <div class="followup"><strong class="tag">No test depended on the architecture.</strong> CI is x86_64; the container is arm64. The full suite passed there, so there is nothing arm64-specific to report.</div>
+  <h3>How to test T0194</h3>
+  <ol class="steps">
+    <li>On the Mac, with Docker Desktop running: <code>scripts/gates.sh</code>
+      <span class="expect">exit 0: fmt and clippy green, then <code>1092 passed, 0 failed, 4 ignored</code> over 35 test binaries, including <code>ui_dialogs</code> 6, <code>ui_panels</code> 4, <code>ui_surfaces</code> 4, <code>start_page_layout</code> 4, <code>settings_dialog_layout</code> 4, <code>fltk_main_thread</code> 37. No window on the Mac's screen.</span></li>
+    <li>The same command again, with no change
+      <span class="expect">about 25–39 s, against 4 min 19 s for the cold first run.</span></li>
+    <li><code>/bin/bash .claude/hooks/test-pre-commit-gates.sh</code>, then <code>bash .claude/hooks/test-pre-commit-gates.sh</code>
+      <span class="expect">"hook under /bin/bash (3.2.57…)" and "hook under /opt/homebrew/bin/bash (5.3.20…)", each <code>101 passed, 0 failed</code>.</span></li>
+    <li>Stage <code>fn  t0194_fmt_probe( ){}</code> appended to <code>src/lib.rs</code> and run <code>git commit</code>
+      <span class="expect">refused: "pre-commit quality gates FAILED … Diff in …/src/lib.rs:3". Revert it: the next commit goes through.</span></li>
+    <li>On Fedora, in a fresh clone of the branch: <code>bash .claude/hooks/test-pre-commit-gates.sh</code> and <code>scripts/gates.sh</code>
+      <span class="expect"><code>101 passed, 0 failed</code>; gates exit 0, <code>1092 passed, 0 failed</code>, 183 s.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Measurements</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Run</th><th>Host</th><th class="n">Time</th><th class="n">Result</th></tr>
+    <tr><td><code>scripts/gates.sh</code>, cold volumes</td><td>macOS, container</td><td class="n">4 min 19 s</td><td class="n">1 failed (the /bin finding)</td></tr>
+    <tr><td><code>scripts/gates.sh</code>, warm</td><td>macOS, container</td><td class="n">39 s</td><td class="n">1092 passed</td></tr>
+    <tr><td><code>scripts/gates.sh</code>, warm, no change</td><td>macOS, container</td><td class="n">25 s</td><td class="n">(earlier run)</td></tr>
+    <tr><td><code>scripts/gates.sh</code></td><td>Fedora, fresh clone</td><td class="n">183 s</td><td class="n">1092 passed</td></tr>
+  </table>
+  </div>
+  <p>M1 Pro, 16 GB, macOS 27, Docker 28.2.2 (8 GB, 10 CPUs for its VM); debug test profile. The cold run includes the download of the Nix dev shell and the crates. The 25 s run came before the <code>/bin</code> fix and stopped at a test failure, so 39 s is the full warm figure.</p>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>Nothing changes for <code>settings.json</code>, session files, plugins or themes. On Linux hosts the gates run the same commands as before.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>T0195:</strong> the Windows VM on the Mac, which commits through this branch's gates.</li>
+    <li><strong>T0196:</strong> <code>shoot.sh</code> and <code>compare.sh</code> on macOS.</li>
+    <li><strong>T0197:</strong> CLAUDE.md and the rules reworded for a macOS host.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From a clean Docker state to a commit gated on the Mac. From the
+  branch's worktree; nothing here reads your FerrisPad settings, and no
+  window opens on your screen.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>docker info</code>
+      <span class="expect">Docker Desktop answers (Architecture: aarch64).</span></li>
+    <li>Optionally, to time a cold run: <code>docker volume rm ferrispad-gates-nix ferrispad-gates-cargo ferrispad-gates-target-$(printf %s "$PWD" | cksum | cut -d' ' -f1)</code>
+      <span class="expect">the volumes are gone; <code>docker volume ls | grep ferrispad</code> prints nothing.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>time scripts/gates.sh</code>
+      <span class="expect">the Nix paths download, the crates build, then the tests run; exit 0 with <code>0 failed</code> in every <code>test result</code> line; about 4–5 min cold.</span></li>
+    <li><code>time scripts/gates.sh</code> again
+      <span class="expect">exit 0 in well under a minute.</span></li>
+    <li>Stage a badly formatted line in <code>src/lib.rs</code> and ask Claude Code to <code>git commit</code>
+      <span class="expect">the hook blocks it and shows the <code>cargo fmt</code> diff; <code>git checkout -- src/lib.rs</code>, and a real commit goes through.</span></li>
+    <li><code>docker ps</code>
+      <span class="expect">no container left running.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, <code>cargo test</code> on a private Xvfb, in the container on macOS)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #400 · branch <code>ticket/T0194</code> · commits <code>41bc070</code> → <code>5f272e0</code> ·
+  ticket <code>docs/tickets/2-review/T0194-macos-gates-in-linux-container.md</code> · issue #398.
+</footer>
+</div>
+</body>
+</html>
