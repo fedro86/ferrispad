@@ -209,8 +209,9 @@ if (cd "$r" && "$BASH" scripts/install-git-hooks.sh >/dev/null 2>&1) &&
 else bad "23. migration from core.hooksPath"; fi
 git -C "$r" config core.hooksPath /elsewhere
 if (cd "$r" && "$BASH" scripts/install-git-hooks.sh >/dev/null 2>&1); then bad "24. installed over a foreign core.hooksPath"
-elif (cd "$r" && "$BASH" scripts/install-git-hooks.sh --check >/dev/null 2>&1); then bad "24. --check passes with a foreign core.hooksPath"
-else ok "24. a foreign core.hooksPath is refused, and --check fails"; fi
+elif (cd "$r" && "$BASH" scripts/install-git-hooks.sh --check >"$tmp/out" 2>&1); then bad "24. --check passes with a foreign core.hooksPath"
+elif ! grep -qF 'git config --unset core.hooksPath' "$tmp/out" || grep -qF 'run scripts/install-git-hooks.sh again' "$tmp/out"; then bad "24. --check does not say to unset the foreign core.hooksPath: $(cat "$tmp/out")"
+else ok "24. a foreign core.hooksPath is refused, and --check says to unset it"; fi
 r="$tmp/r25"; mkrepo "$r"
 printf '#!/bin/sh\nexit 0\n' >"$r/.git/hooks/pre-commit"; chmod +x "$r/.git/hooks/pre-commit"
 if (cd "$r" && "$BASH" scripts/install-git-hooks.sh >/dev/null 2>&1) || grep -q ferrispad "$r/.git/hooks/pre-commit"; then bad "25. a foreign pre-commit hook was overwritten"
@@ -226,12 +227,22 @@ elif "$BASH" "$r/scripts/gates-stamp.sh" fresh "$r" 2>"$tmp/err"; then bad "26. 
 elif [[ -s $tmp/err ]]; then bad "26. an unreadable stamp prints: $(cat "$tmp/err")"
 else ok "26. an unreadable stamp: not fresh, silently"; fi
 chmod 600 "$sf"
-itmp="$tmp/r26-tmp"; mkdir -p "$itmp"
-for i in 1 2 3 4 5; do printf '%s\n' "$i" >"$r/f$i.txt"; done
-TMPDIR=$itmp "$BASH" "$r/scripts/gates-stamp.sh" key "$r" >/dev/null & pid=$!
+# 27: a git stand-in that pauses in `add -A`, so the TERM lands while the
+#     throwaway index exists; the subshell drops this script's EXIT trap,
+#     which would delete $tmp under bash 3.2.
+itmp="$tmp/r27-tmp" sig="$tmp/r27-in-add" gbin="$tmp/r27-bin"; mkdir -p "$itmp" "$gbin"
+real_git=$(command -v git)
+printf '#!/bin/sh\ncase " $* " in *" add -A "*) : >%s; sleep 2 ;; esac\nexec %s "$@"\n' \
+  "$(printf %q "$sig")" "$(printf %q "$real_git")" >"$gbin/git"
+chmod +x "$gbin/git"
+(trap - EXIT; PATH="$gbin:$PATH" TMPDIR=$itmp exec "$BASH" "$r/scripts/gates-stamp.sh" key "$r" >/dev/null) & pid=$!
+i=0
+while [[ ! -e $sig && $i -lt 100 ]]; do sleep 0.1; i=$((i + 1)); done
+before27=$(ls -A "$itmp")
 kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-if [[ -z "$(ls -A "$itmp")" ]]; then ok "27. an interrupted key leaves no throwaway index"
-else bad "27. left behind: $(ls "$itmp")"; fi
+if [[ ! -e $sig || -z $before27 ]]; then bad "27. the throwaway index never appeared (in add: $([[ -e $sig ]] && echo yes || echo no))"
+elif [[ -d $itmp && -z "$(ls -A "$itmp")" ]]; then ok "27. an interrupted key leaves no throwaway index"
+else bad "27. left behind: $(ls -A "$itmp" 2>&1)"; fi
 
 echo
 echo "$pass passed, $fail failed ($BASH)"

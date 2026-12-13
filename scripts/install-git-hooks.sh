@@ -52,10 +52,12 @@ is_ours() { [[ -f $1 ]] && grep -qxF -- "$marker" "$1"; }
 
 if [[ $mode == check ]]; then
   problems=()
-  [[ -z $have_path ]] || problems+=("core.hooksPath=$have_path overrides $common/hooks (run the installer again)")
+  if [[ $have_path == "$old_path" ]]; then problems+=("core.hooksPath=$have_path (an earlier install) overrides $common/hooks: run scripts/install-git-hooks.sh again")
+  elif [[ -n $have_path ]]; then problems+=("core.hooksPath=$have_path overrides $common/hooks: unset it (git config --unset core.hooksPath), then run scripts/install-git-hooks.sh")
+  fi
   for h in "${hooks[@]}"; do
-    if ! is_ours "$common/hooks/$h" || [[ ! -x $common/hooks/$h ]]; then problems+=("$common/hooks/$h is not installed")
-    elif [[ ! -x $main/.githooks/$h ]]; then problems+=("$main/.githooks/$h is missing: the main checkout is on a commit without .githooks/, so every commit is refused")
+    if ! is_ours "$common/hooks/$h" || [[ ! -x $common/hooks/$h ]]; then problems+=("$common/hooks/$h is not installed: run scripts/install-git-hooks.sh")
+    elif [[ ! -x $main/.githooks/$h ]]; then problems+=("$main/.githooks/$h is missing: the main checkout is on a commit without .githooks/, so every commit is refused: check out a branch that has it in $main")
     fi
   done
   if [[ ${#problems[@]} -eq 0 ]]; then
@@ -64,7 +66,6 @@ if [[ $mode == check ]]; then
   fi
   echo "git hooks NOT working:" >&2
   for p in "${problems[@]}"; do echo "  - $p" >&2; done
-  echo "fix: check out a branch with .githooks/ in $main, then scripts/install-git-hooks.sh" >&2
   exit 1
 fi
 

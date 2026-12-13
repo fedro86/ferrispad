@@ -263,8 +263,8 @@ FAIL 47. a red run left the earlier green stamp in place
    `cat 2>/dev/null` and still counts as not fresh. On d9adeac the
    unreadable case printed `cat: …: Permission denied` and gave exit 1.
    It now prints nothing and gives exit 1 (case 26). Case 27 kills a key
-   computation and checks that no index is left behind. It is a smoke
-   test: the kill can land before `mktemp`.
+   computation and checks that no index is left behind (made real in
+   round 2, below).
 5. **winvm (nit).** "a Claude session" and "Claude setup" now read "an
    agent session" and "agent setup".
 
@@ -272,6 +272,35 @@ Verification, after the fixes: `.githooks/test-git-hooks.sh` 27 passed,
 0 failed, and `.claude/hooks/test-pre-commit-gates.sh` 117 passed, 0
 failed, under both `/opt/homebrew/bin/bash` (5.3) and `/bin/bash` (3.2).
 The gates are green too: the pre-commit hook ran them on this commit.
+
+## Review round 2 (PR #409, approved at 9ff3c63)
+
+1. **Case 27 gave a false pass.** It passed on d9adeac as well. Under
+   bash 5.3 the TERM arrived before `mktemp` ran. Under `/bin/bash` 3.2
+   the background subshell ran the test's own EXIT trap, which removed
+   the temp dir before `ls`. The case now works like this:
+   - a stand-in `git` on `PATH` pauses for 2 s in `add -A`;
+   - the test waits until that pause has started and the throwaway index
+     exists, and only then sends the TERM;
+   - the subshell runs `trap - EXIT`;
+   - the case passes only when the dir still exists and is empty.
+2. **`--check` with a foreign `core.hooksPath`.** It now says to unset it
+   (`git config --unset core.hooksPath`) and then run the installer. Only
+   for an earlier install's own path (`<main>/.githooks`) does it still
+   say to run the installer again. Each problem now carries its own fix.
+   Case 24 now checks the wording too.
+3. The size chip on the PR page is refreshed.
+
+Red run, with the `trap` lines deleted from `gates-stamp.sh` and the 9ff3c63
+`install-git-hooks.sh`, under both bashes (25 passed, 2 failed):
+
+```
+FAIL 24. --check does not say to unset the foreign core.hooksPath: git hooks NOT working:
+FAIL 27. left behind: ferrispad-gates-idx.QVdEfU
+```
+
+With the fixes: `.githooks/test-git-hooks.sh` gives 27 passed, 0 failed,
+under `/opt/homebrew/bin/bash` and `/bin/bash`.
 
 ## Acceptance criteria
 
