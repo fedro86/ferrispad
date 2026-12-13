@@ -1,7 +1,7 @@
 ---
 id: T0199
 title: Keep one agent harness that Claude Code, Antigravity/Gemini and Cursor all read
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -301,6 +301,14 @@ FAIL 27. left behind: ferrispad-gates-idx.QVdEfU
 
 With the fixes: `.githooks/test-git-hooks.sh` gives 27 passed, 0 failed,
 under `/opt/homebrew/bin/bash` and `/bin/bash`.
+
+## User verification
+
+- Verified by the user on 2026-12-13, on PR #409 (after review rounds 1
+  and 2, head `8794c4e`). The user gave explicit consent to merge it the
+  same day. Before the move, `origin/master` (#403, #407, #406) was merged
+  in (`8da17dc`); `.githooks/test-git-hooks.sh` then gave 27 passed, 0
+  failed, under bash 5.3 and `/bin/bash` 3.2.
 
 ## Acceptance criteria
 

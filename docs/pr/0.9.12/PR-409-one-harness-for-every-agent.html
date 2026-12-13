@@ -97,10 +97,9 @@
     <li><code>.githooks/pre-commit</code> and <code>pre-merge-commit</code>, <code>scripts/install-git-hooks.sh</code>, <code>scripts/gates-stamp.sh</code>: the gates for every commit, run once per commit.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0199</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>43</strong> files · +1757 / −654</span>
-    <span class="chip warn">depends on #406 and #403</span>
-    <span class="chip warn">run install-git-hooks.sh once</span>
+    <span class="chip green"><strong>T0199</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>43</strong> files · +1765 / −654</span>
+        <span class="chip warn">run install-git-hooks.sh once</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/409">PR #409 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/408">issue #408</a></span>
@@ -120,10 +119,12 @@
       <td>Docs only: the ticket to <code>2-review/</code>, with the quoted docs, the choice and the verification.</td></tr>
     <tr><td><code class="sha">d9adeac</code></td><td>This page.</td></tr>
     <tr><td><code class="sha">9ff3c63</code></td><td>Review round 1: the install script's arguments and <code>--uninstall</code>, a fail-closed stub in place of <code>core.hooksPath</code>, no stamp after a red run, the stamp script's trap, winvm's wording. Red tests first: cases 16-27 and 47.</td></tr>
-    <tr><td>this commit</td><td>Review round 2: case 27 now interrupts a real key computation (it passed without the trap before), and <code>--check</code> says to unset a foreign <code>core.hooksPath</code>.</td></tr>
+    <tr><td><code class="sha">8794c4e</code></td><td>Review round 2: case 27 now interrupts a real key computation (it passed without the trap before), and <code>--check</code> says to unset a foreign <code>core.hooksPath</code>.</td></tr>
+    <tr><td><code class="sha">8da17dc</code></td><td>Merge of <code>origin/master</code> (#403, #407, #406). This branch already held T0196 and T0197; master's new content (T0198's winvm text, the pages, the tickets in <code>3-done/</code>) went into the moved <code>.agents/</code> files.</td></tr>
+    <tr><td>this commit</td><td>Verified by the user on 2026-12-13, with consent to merge: the ticket to <code>3-done/</code>, and this page.</td></tr>
   </table>
   </div>
-  <p>The size chip counts this ticket's changes from <code>ticket/T0197</code> on, without this page. Most of the 654 deletions are moves of rules and skills; the files also show as additions.</p>
+  <p>The size chip counts this ticket's changes against <code>master</code>, without this page. Most of the 654 deletions are moves of rules and skills; the files also show as additions.</p>
 </section>
 
 <section class="card ticket">
@@ -179,7 +180,6 @@
   <ul>
     <li><strong>Cursor / Grok Build:</strong> confirm in an interactive session, after approving the folder, that it loads <code>AGENTS.md</code> and the skills.</li>
     <li><strong>A commit made by an Antigravity session:</strong> not run (the checks were read-only). Git's hook does not depend on who runs <code>git commit</code>.</li>
-    <li><strong>Merge order:</strong> #403, then #406, then this PR, merging each into the next.</li>
   </ul>
 </section>
 
@@ -216,8 +216,8 @@
 </section>
 
 <footer>
-  Presentation of PR #409 · branch <code>ticket/T0199</code> · commits <code>fa3e8d7</code> → <code>bdb8173</code> and this page ·
-  ticket <code>docs/tickets/2-review/T0199-one-harness-for-every-agent.md</code> · issue #408.
+  Presentation of PR #409 · branch <code>ticket/T0199</code> · commits <code>fa3e8d7</code> → <code>8da17dc</code> and the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0199-one-harness-for-every-agent.md</code> · issue #408.
 </footer>
 </div>
 </body>
