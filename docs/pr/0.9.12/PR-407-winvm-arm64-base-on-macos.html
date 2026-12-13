@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0198</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>3</strong> files · +203 / −99</span>
+    <span class="chip"><strong>3</strong> files · +210 / −99</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/407">PR #407 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/404">issue #404</a></span>
@@ -108,9 +108,11 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">5d72493</code></td>
       <td>Docs only: measured macOS ARM64 screen size (<code>800x600</code>), Windows 11 26H2 build (<code>10.0.26300.9457</code>) and cost figures in <code>.claude/skills/winvm/SKILL.md</code>; T0198 updated with verification evidence and moved to <code>docs/tickets/2-review/</code>.</td></tr>
+    <tr><td><code class="sha">a55faa6</code></td>
+      <td>Docs only: this page.</td></tr>
   </table>
   </div>
-  <p>Branched from <code>origin/master</code> (<code class="sha">bade2c3</code>). The next commit adds this presentation page.</p>
+  <p>Branched from <code>origin/master</code> (<code class="sha">bade2c3</code>). The latest commit addresses the reviewer's nit on the GA retail build evidence in T0198 and this page.</p>
 </section>
 
 <section class="card ticket">
@@ -121,7 +123,7 @@
   </div>
   <p>T0198 is the follow-up specified by T0195 (#401). No fixes to <code>winvm.sh</code>, <code>autounattend.xml.in</code> or the PowerShell scripts were needed: Setup booted from the <code>usb-bot</code> + <code>scsi-cd</code> ISO (<code>55,177,216</code> bytes read before key presses stopped), loaded <code>autounattend.xml</code> from the second USB CD, installed to NVMe, created the <code>winvm</code> administrator with a random password, installed the Microsoft-signed NetKVM driver from <code>virtio-win-0.1.302.iso</code> via <code>pnputil</code> (<code>Red Hat VirtIO Ethernet Adapter (Up)</code>), installed <code>OpenSSH-ARM64-v10.4.0.0.msi</code> (status <code>0</code>, <code>sshd: Running</code>), confirmed BitLocker <code>Fully Decrypted</code>, removed the unattend copies and logs, and shut down. The verification boot passed every check: <code>password_scan</code> hit only the canary across 630 read / 57 skipped files, <code>password_check</code> returned <code>password=True empty=False/1326</code>, <code>winlogon_check</code> returned <code>DefaultUserName=winvm AutoLogonCount=0x0 AutoAdminLogon=1 DefaultPassword=absent</code>, and the console session was active.</p>
   <ul>
-    <li><strong>Windows build:</strong> <code>Windows11_Client_arm64_en-us_26300_9457.iso</code> (8.5 GB, volume <code>CCCOMA_A64FRE_EN-US_DV9</code>) installed <strong>Windows 11 Pro 26H2</strong>, <code>ver</code> = <code>Microsoft Windows [Version 10.0.26300.9457]</code> (<code>DisplayVersion: 26H2</code>, <code>BuildLabEx: 26100.1.arm64fre.ge_release.240331-1435</code>, <code>OSArchitecture: ARM 64-bit Processor</code>). <code>WindowsSelfHost\Applicability</code> is absent: this is the General Availability (GA) retail Windows 11 26H2 release (September 2026), not an Insider/preview build. It matches what Windows 11 26H2 users run — one annual release ahead of the Fedora x64 base's 25H2 build <code>26200</code> on the same <code>ge_release</code> servicing branch.</li>
+    <li><strong>Windows build:</strong> <code>Windows11_Client_arm64_en-us_26300_9457.iso</code> (8.5 GB, volume <code>CCCOMA_A64FRE_EN-US_DV9</code>) installed <strong>Windows 11 Pro 26H2</strong>, <code>ver</code> = <code>Microsoft Windows [Version 10.0.26300.9457]</code> (<code>DisplayVersion=26H2</code>, <code>CurrentBuild=26300</code>, <code>UBR=9457</code>, <code>BuildLabEx=26100.1.arm64fre.ge_release.240331-1435</code>, <code>OSArchitecture: ARM 64-bit Processor</code>). On the guest, <code>reg query "HKLM\SOFTWARE\Microsoft\WindowsSelfHost\Applicability"</code> exits 0 with empty output: the key exists, with no flighting values (no <code>EnablePreviewBuilds</code>, <code>BranchName</code> or <code>Ring</code>), and there is no Insider watermark on the desktop. Together with <code>DisplayVersion=26H2</code>, <code>CurrentBuild=26300</code>, <code>UBR=9457</code> and <code>BuildLabEx=26100.1.arm64fre.ge_release.240331-1435</code>, this confirms the General Availability (GA) retail Windows 11 26H2 release (September 2026), not an Insider/preview build. It matches what Windows 11 26H2 users run — one annual release ahead of the Fedora x64 base's 25H2 build <code>26200</code> on the same <code>ge_release</code> servicing branch.</li>
     <li><strong>Screen on <code>ramfb</code>:</strong> Windows keeps the firmware's <code>800x600</code> framebuffer (<code>pixelWidth: 800, pixelHeight: 600</code>; <code>Program Manager 0,0,800,600</code>).</li>
     <li><strong>FerrisPad <code>windows-arm64</code>:</strong> the <code>0.9.11</code> GitHub release shipped only <code>windows-x64</code> (Windows ARM64 packaging landed after <code>0.9.11</code>, for <code>0.9.12</code>). Fetched the <code>master</code> CI release artifact via <code>winvm.sh fetch-build</code> (<code>WINVM_FETCH_WORKFLOW=release.yml</code>, <code>WINVM_FETCH_ARTIFACT=windows-bin-arm64</code>, run <code>48896682466</code> for <code class="sha">88df2f7e</code>, digest <code>sha256:0dc063a2…</code>): <code>FerrisPad-v0.9.11-dev.88df2f7-windows-arm64.exe</code> (<code>PE32+ executable (GUI) Aarch64, for MS Windows</code>).</li>
     <li><strong>GUI helpers verified:</strong> <code>put</code>, <code>launch</code>, <code>wait-window FerrisPad 60</code> (<code>92,41,748,560</code>), <code>shot</code>, <code>focus FerrisPad</code> (<code>active=FerrisPad:FerrisPad focus=FerrisPad:FerrisPad</code>) and <code>close '^FerrisPad$'</code> all succeeded.</li>
@@ -207,7 +209,7 @@
 </section>
 
 <footer>
-  Presentation of PR #407 · branch <code>ticket/T0198</code> · commit <code>5d72493</code> (plus this page) ·
+  Presentation of PR #407 · branch <code>ticket/T0198</code> · commits <code>5d72493</code> → <code>a55faa6</code> (plus the review-nit fix) ·
   ticket <code>docs/tickets/2-review/T0198-winvm-arm64-base-on-macos.md</code> · issue #404.
 </footer>
 </div>

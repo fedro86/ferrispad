@@ -110,14 +110,21 @@ No window appears on the Mac's screen at any point.
 - **Windows build recorded.** The ISO
   `Windows11_Client_arm64_en-us_26300_9457.iso` (8.5 GB, volume
   `CCCOMA_A64FRE_EN-US_DV9`) installed **Windows 11 Pro 26H2**, `ver` =
-  `Microsoft Windows [Version 10.0.26300.9457]` (`DisplayVersion: 26H2`,
-  `BuildLabEx: 26100.1.arm64fre.ge_release.240331-1435`,
-  `OSArchitecture: ARM 64-bit Processor`). `WindowsSelfHost\Applicability`
-  is absent: this is the General Availability (GA) retail Windows 11
-  26H2 release (shipped September 2026), not an Insider/preview build.
-  It matches what Windows 11 26H2 users run — one annual release ahead
-  of the Fedora x64 base's 25H2 build `26200` on the same `ge_release`
-  servicing branch.
+  `Microsoft Windows [Version 10.0.26300.9457]` (`DisplayVersion=26H2`,
+  `CurrentBuild=26300`, `UBR=9457`,
+  `BuildLabEx=26100.1.arm64fre.ge_release.240331-1435`,
+  `OSArchitecture: ARM 64-bit Processor`). On the guest,
+  `reg query "HKLM\SOFTWARE\Microsoft\WindowsSelfHost\Applicability"`
+  exits 0 with empty output: the key exists, with no flighting values
+  (no `EnablePreviewBuilds`, `BranchName` or `Ring`), and there is no
+  Insider watermark on the desktop. Together with `DisplayVersion=26H2`,
+  `CurrentBuild=26300`, `UBR=9457` and
+  `BuildLabEx=26100.1.arm64fre.ge_release.240331-1435`, this confirms
+  the General Availability (GA) retail Windows 11 26H2 release (shipped
+  September 2026), not an Insider/preview build. It matches what
+  Windows 11 26H2 users run — one annual release ahead of the Fedora
+  x64 base's 25H2 build `26200` on the same `ge_release` servicing
+  branch.
 - **Smoke run and FerrisPad `windows-arm64`.** Verified `up`, `run ver`,
   `run "echo %PROCESSOR_ARCHITECTURE%"` (`ARM64`), `put`/`get`/`cmp`,
   `shot` (desktop at `800x600`, `Program Manager 0,0,800,600`), `down`
