@@ -17,6 +17,46 @@ set -euo pipefail
 
 page=${1:?usage: visual_check.sh <page.html> <out-dir>}
 out=${2:?usage: visual_check.sh <page.html> <out-dir>}
+
+# On a macOS host (T0196) the renders run in the arm64 Linux container of
+# scripts/linux-container.sh (T0194), where Chromium comes from nixpkgs. It
+# has no chrome-headless-shell, and a full Chromium will not make a window
+# narrower than 500 px, headless or not (nor will the Mac's own Chrome).
+# So there CHROME is chrome_shim.py: Playwright, which sets the viewport
+# itself, behind the few Chrome flags this script uses. The page's folder
+# and <out-dir> are mounted at their own paths.
+# FERRISPAD_GATES_OS replaces `uname -s` (test-darwin-container.sh).
+if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "${FERRISPAD_GATES_OS:-$(uname -s)}" = Darwin ]; then
+  self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+  repo=$(cd "$(dirname "$self")" && git rev-parse --show-toplevel)
+  [ -f "$page" ] || { echo "visual_check.sh: no such page: $page" >&2; exit 2; }
+  pdir=$(cd "$(dirname "$page")" && pwd -P)
+  mkdir -p "$out"; out=$(cd "$out" && pwd -P)
+  cd "$repo"
+  exec bash "$repo/scripts/linux-container.sh" --name visual-check -v "$out:$out" -v "$pdir:$pdir:ro" \
+    --with python3 --with gnused -- bash "$self" "$pdir/$(basename "$page")" "$out"
+fi
+if [ -n "${FERRISPAD_CONTAINER:-}" ] && [ -z "${CHROME:-}" ]; then
+  # Playwright and its browsers from nixpkgs, and the page's own fonts
+  # (Open Sans, JetBrains Mono) with Noto for the rest: the container has
+  # no fonts of its own.
+  py=$(nix build --no-link --print-out-paths --impure --expr \
+    'let pkgs = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem};
+     in pkgs.python3.withPackages (p: [ p.playwright ])')/bin/python3
+  PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#playwright-driver.browsers)
+  export PLAYWRIGHT_BROWSERS_PATH
+  mkdir -p "$out"
+  # Both paths single-quoted for sh (a ' inside one becomes '\'').
+  sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+  printf '#!/bin/sh\nexec %s %s "$@"\n' "$(sq "$py")" "$(sq "$(cd "$(dirname "$0")" && pwd -P)/chrome_shim.py")" > "$out/chrome-shim"
+  chmod +x "$out/chrome-shim"
+  CHROME=$out/chrome-shim
+  fontdirs=$(nix build --no-link --print-out-paths nixpkgs#open-sans nixpkgs#jetbrains-mono nixpkgs#noto-fonts |
+    sed 's|.*|  <dir>&/share/fonts</dir>|')
+  printf '<?xml version="1.0"?>\n<fontconfig>\n%s\n  <cachedir>%s</cachedir>\n</fontconfig>\n' \
+    "$fontdirs" "$out/fc-cache" > "$out/fonts.conf"
+  export FONTCONFIG_FILE=$out/fonts.conf
+fi
 chrome=${CHROME:-$(command ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | sort -V | tail -1)}
 [ -x "$chrome" ] || { echo "no chrome-headless-shell found; set CHROME" >&2; exit 2; }
 
