@@ -1,7 +1,7 @@
 ---
 id: T0196
 title: Take the new-pr screenshots on a macOS host
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -184,6 +184,12 @@ failed that case on Fedora only.
 | macOS | gates (hook on commit, then `/bin/bash scripts/gates.sh`) | exit 0, 1092 passed, 0 warnings |
 | Fedora, fresh `/tmp` clone of `197ee76` | `test-darwin-container.sh` and `test-page-dir.sh` (`/bin/bash`, `bash`), hook tests, `test-shoot-errors.sh`, `shoot.sh --selftest` | all ok; 110 passed; 21 ok, 0 FAIL |
 | Fedora | the same `compare.sh` call | exit 0 in 236 s, 6 montages (read one: correct); no Xvfb or FerrisPad left; clone and outputs removed |
+
+## User verification
+
+- Verified by the user on 2026-12-13, on PR #403 (head `16ce406`, after
+  review round 1). The user gave explicit consent to merge it the same
+  day.
 
 ## Acceptance criteria
 
