@@ -7,9 +7,11 @@
 #
 # Enabled once per clone (every worktree shares it) with
 #   scripts/install-git-hooks.sh
-# which points core.hooksPath at the main checkout's .githooks/, so every
-# worktree, whatever branch it has, runs this copy and the main checkout's
-# gates.sh, as Claude Code's hook does (.claude/hooks/pre-commit-gates.sh).
+# which puts a stub in <main checkout>/.git/hooks/ that runs the main
+# checkout's .githooks/<hook>, so every worktree, whatever branch it has,
+# runs this copy and the main checkout's gates.sh, as Claude Code's hook
+# does (.claude/hooks/pre-commit-gates.sh). The stub refuses the commit when
+# this file is missing (the main checkout on a commit without .githooks/).
 #
 # When Claude Code's hook has just run the gates green on this very working
 # tree (scripts/gates-stamp.sh), they are not run a second time.
@@ -36,6 +38,9 @@ if [[ -n "${FERRISPAD_GIT_HOOK_FORCE:-}" ]] || ! "${BASH:-bash}" "$stamp" fresh 
   key=$("${BASH:-bash}" "$stamp" key "$top" || true)
   log="${TMPDIR:-/tmp}/ferrispad-git-hook-$(basename -- "$top")-$(printf '%s' "$top" | cksum | cut -d' ' -f1).log"
   echo "$name: running the gates in $top (log: $log)" >&2
+  # No stamp survives a run that has not passed: removed before it starts,
+  # and so still absent after a red one.
+  "${BASH:-bash}" "$stamp" clear "$top" || true
   # GIT_* from git must not reach gates.sh's own git calls (nix's flake
   # fetcher reads the checkout through git).
   if ! (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX; "${BASH:-bash}" "$gates" "$top") >"$log" 2>&1; then
@@ -45,6 +50,7 @@ if [[ -n "${FERRISPAD_GIT_HOOK_FORCE:-}" ]] || ! "${BASH:-bash}" "$stamp" fresh 
       echo
       tail -n 40 "$log"
     } >&2
+    "${BASH:-bash}" "$stamp" clear "$top" || true
     exit 1
   fi
   if [[ -n $key ]]; then "${BASH:-bash}" "$stamp" write "$top" "$key" || true; fi

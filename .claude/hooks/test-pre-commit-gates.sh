@@ -478,6 +478,17 @@ else
   echo "FAIL 46. a red run left a stamp"
   fail=$((fail + 1))
 fi
+# T0199 review round 1: a red run on a tree stamped green removes the stamp,
+# so git's hook does not skip the gates for it afterwards.
+check "47. clean worktree passes" 0 "git commit -m x" "$wt_clean"
+FERRISPAD_GATES_CMD=false check "47. the same tree, a failing gate, blocks" 2 "git commit -m x" "$wt_clean"
+if [[ ! -e "$(stamp_of "$wt_clean")" ]]; then
+  echo "ok   47. a red run removes the earlier green stamp"
+  pass=$((pass + 1))
+else
+  echo "FAIL 47. a red run left the earlier green stamp in place"
+  fail=$((fail + 1))
+fi
 
 echo
 echo "$pass passed, $fail failed"

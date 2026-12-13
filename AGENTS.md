@@ -169,13 +169,31 @@ commit. Enable it **once per clone**, from any checkout (every worktree
 shares it):
 
 ```bash
-scripts/install-git-hooks.sh            # core.hooksPath = <main checkout>/.githooks
-scripts/install-git-hooks.sh --check    # is it installed?
+scripts/install-git-hooks.sh               # install
+scripts/install-git-hooks.sh --check       # installed, and working? (scripts/leftovers.sh runs it too)
+scripts/install-git-hooks.sh --uninstall   # turn git's gate off for this clone
 ```
 
-The path is absolute and names the main checkout, so a worktree on an old
-branch is gated by the current hook and `gates.sh`. `git commit --no-verify`
-skips every git hook: never use it.
+It writes a small stub, `pre-commit` and `pre-merge-commit`, into the
+shared `<main checkout>/.git/hooks/`, which git runs for the main checkout
+and every worktree. The stub runs the **main checkout's**
+`.githooks/<hook>`, so a worktree on an old branch is gated by the current
+hook and `gates.sh`. It finds the main checkout from its own place in
+`.git/`, not from a stored path:
+
+- **moving the main checkout** moves the stubs with it: commits stay gated
+  (worktrees then need `git worktree repair`, as after any move);
+- **the main checkout on a commit without `.githooks/`** (an old branch, a
+  bisect): the stub refuses every commit, in the main checkout and in every
+  worktree, and `--check` says why. Keep the main checkout on a branch that
+  has `.githooks/`, or run `--uninstall` to turn the gate off.
+
+A stub, not `core.hooksPath`: git skips hooks without a word when an
+absolute `core.hooksPath` no longer exists, so a move or an old branch
+would have turned the gate off silently. The install refuses to overwrite
+a hook that is not its stub, or to run under another `core.hooksPath`
+(which would override the stubs); an earlier install's `core.hooksPath`
+is removed. `git commit --no-verify` skips every git hook: never use it.
 
 Claude Code also runs the gates **before** the `git commit` command starts:
 `.claude/hooks/pre-commit-gates.sh`, a `PreToolUse` hook on `git` commands in
@@ -184,8 +202,9 @@ Claude Code also runs the gates **before** the `git commit` command starts:
 so a cold build does not hit the Bash tool's own time limit. After a green
 run it stamps the working tree (`scripts/gates-stamp.sh`, in the worktree's
 git dir), and git's hook skips a tree stamped green: one commit is gated
-once. Both hooks run under macOS's `/bin/bash` 3.2 as well as bash 5; their
-tests are `.githooks/test-git-hooks.sh` and
+once; a run that does not pass removes the stamp (before it starts, so a
+red run leaves none). Both hooks run under macOS's `/bin/bash` 3.2 as well
+as bash 5; their tests are `.githooks/test-git-hooks.sh` and
 `.claude/hooks/test-pre-commit-gates.sh`.
 
 ## Commands

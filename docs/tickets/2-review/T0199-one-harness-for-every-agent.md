@@ -80,11 +80,12 @@ git ls-files -s | awk '$1=="120000"'                       # the symlinks are tr
   Cursor in that clone and ask each: "what are this project's gates and
   which skill opens a ticket?" Each answers from the shared files (record
   the answers).
-- `git commit` from a plain terminal (no agent) with a staged fmt error is
+- `scripts/install-git-hooks.sh`, then `--check`: installed. `git commit`
+  from a plain terminal (no agent) with a staged fmt error is
   refused by the git hook; reverting it lets the commit through. The same
   from an Antigravity session.
-- `bash .claude/hooks/test-pre-commit-gates.sh` (or its new path) passes
-  under `/bin/bash` and `bash`.
+- `bash .claude/hooks/test-pre-commit-gates.sh` and
+  `bash .githooks/test-git-hooks.sh` pass under `/bin/bash` and `bash`.
 
 ## What was done
 
@@ -136,10 +137,11 @@ From the official docs quoted in *Notes*:
     committed and refuses the commit on a failure or a missing script;
     `.githooks/pre-merge-commit` is a link to it, since a `git merge`
     that commits runs that hook, not `pre-commit`;
-  - `scripts/install-git-hooks.sh` sets `core.hooksPath` to the **main
-    checkout's** `.githooks` (absolute, shared by every worktree), like
-    Claude's hook, which runs the main checkout's `gates.sh`; `--check`
-    says whether it is installed;
+  - `scripts/install-git-hooks.sh` makes every worktree run the **main
+    checkout's** `.githooks/` hooks, like Claude's hook, which runs the
+    main checkout's `gates.sh`; `--check` says whether it is installed
+    (first as an absolute `core.hooksPath`, replaced in review round 1 by
+    stubs in `.git/hooks/`: see below);
   - `scripts/gates-stamp.sh`: Claude Code's `PreToolUse` hook runs the
     gates before the command starts (its 1200 s limit, not the Bash tool's)
     and, when green, stamps the working tree's key (the tree `git add -A`
@@ -206,6 +208,70 @@ they came from. If nothing was loaded, say so."
 - Not done: a commit made **by** an Antigravity session (the runs were
   read-only, as asked). git's hook does not depend on who runs
   `git commit`; the plain-terminal run above is the same path.
+
+## Review round 1 (PR #409, approved at d9adeac)
+
+Three items and two nits. Items 1 and 3 are defects, and item 2 is a
+silent-off case. Each got its red test first, run on d9adeac's scripts:
+
+```
+$ bash .githooks/test-git-hooks.sh              # 15 passed, 7 failed
+FAIL 16. --bogus: exit 0, hooks set: yes
+FAIL 17. --help: exit 0, hooks set: yes
+FAIL 18. installed without pre-merge-commit
+FAIL 19. --uninstall: exit 0
+FAIL 20. a tree that failed its last run skipped the gates (stale stamp)
+FAIL 21. after a move of the main checkout, a broken commit went through ungated
+FAIL 22. main checkout without .githooks/: a worktree commit went through ungated
+$ bash .claude/hooks/test-pre-commit-gates.sh   # 116 passed, 1 failed
+FAIL 47. a red run left the earlier green stamp in place
+```
+
+1. **`install-git-hooks.sh` arguments.** Any unknown argument printed
+   nothing, installed the hook and exited 0. Now an unknown argument, or
+   more than one, prints the usage and exits 2. `--help` prints it and
+   exits 0, and `--uninstall` removes the hooks. The install checks both
+   `pre-commit` and `pre-merge-commit` before it writes anything (cases
+   16-19).
+2. **A gate that turns itself off.** With an absolute `core.hooksPath`,
+   git ran no hook, silently, once the main checkout had moved or was on a
+   commit without `.githooks/`. Instead of only detecting this, the gate
+   now fails closed. The install writes a stub, `pre-commit` and
+   `pre-merge-commit`, into the shared `<main>/.git/hooks/` and leaves
+   `core.hooksPath` unset. The stub finds the main checkout from its own
+   location (`$(dirname "$0")/../..`). It runs `<main>/.githooks/<hook>`,
+   or **refuses the commit** when that hook is missing. So:
+   - a moved checkout stays gated: the stubs move with `.git/` (case 21);
+   - with the main checkout on an old commit, every commit is refused,
+     with a message that says why and how to turn it off (case 22);
+   - `--check` names both cases, and `scripts/leftovers.sh` runs it in a
+     new `== git hooks` section.
+
+   The install refuses to overwrite a hook that is not its stub, or to
+   install under a foreign `core.hooksPath`. It removes an earlier
+   install's `core.hooksPath=<main>/.githooks` (cases 23-25).
+   `AGENTS.md` documents all of this, including `--uninstall` to turn
+   the gate off.
+3. **A stale stamp.** Before this fix, a red run left the stamp of an
+   earlier green run in place. Both hooks now remove
+   `<git dir>/ferrispad-gates-ok` before a run starts and again after a
+   red one. git's hook calls the new `gates-stamp.sh clear`. Claude's
+   hook removes the file itself, so a main checkout without
+   `gates-stamp.sh` still drops it (cases 20 and 47).
+4. **`gates-stamp.sh` (nit).** A trap now removes the temporary index on
+   exit, INT, TERM and HUP. An unreadable stamp is read with
+   `cat 2>/dev/null` and still counts as not fresh. On d9adeac the
+   unreadable case printed `cat: …: Permission denied` and gave exit 1.
+   It now prints nothing and gives exit 1 (case 26). Case 27 kills a key
+   computation and checks that no index is left behind. It is a smoke
+   test: the kill can land before `mktemp`.
+5. **winvm (nit).** "a Claude session" and "Claude setup" now read "an
+   agent session" and "agent setup".
+
+Verification, after the fixes: `.githooks/test-git-hooks.sh` 27 passed,
+0 failed, and `.claude/hooks/test-pre-commit-gates.sh` 117 passed, 0
+failed, under both `/opt/homebrew/bin/bash` (5.3) and `/bin/bash` (3.2).
+The gates are green too: the pre-commit hook ran them on this commit.
 
 ## Acceptance criteria
 

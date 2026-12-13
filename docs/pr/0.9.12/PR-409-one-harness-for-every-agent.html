@@ -118,7 +118,8 @@
       <td>Merge of <code>origin/ticket/T0197</code> (#406 review round 1). Its edits to <code>.claude/rules/work-sequence.md</code> and <code>.claude/CLAUDE.md</code> were applied to the moved files.</td></tr>
     <tr><td><code class="sha">bdb8173</code></td>
       <td>Docs only: the ticket to <code>2-review/</code>, with the quoted docs, the choice and the verification.</td></tr>
-    <tr><td>this commit</td><td>This page.</td></tr>
+    <tr><td><code class="sha">d9adeac</code></td><td>This page.</td></tr>
+    <tr><td>this commit</td><td>Review round 1: the install script's arguments and <code>--uninstall</code>, a fail-closed stub in place of <code>core.hooksPath</code>, no stamp after a red run, the stamp script's trap, winvm's wording. Red tests first: cases 16-27 and 47.</td></tr>
   </table>
   </div>
   <p>The size chip counts this ticket's changes from <code>ticket/T0197</code> on, without this page. Most of the 650 deletions are moves of rules and skills; the files also show as additions.</p>
@@ -141,23 +142,24 @@
   </div>
   <ul>
     <li><strong>Rules' front matter:</strong> <code>trigger: always_on</code> (Antigravity silently drops a rule without it) and <code>alwaysApply: true</code> (Cursor). Claude Code loads a rule without <code>paths</code> at launch.</li>
-    <li><strong>Git's hook:</strong> <code>.githooks/pre-commit</code> runs <code>scripts/gates.sh</code> on the checkout being committed. <code>pre-merge-commit</code> links to it, because a <code>git merge</code> runs that hook instead. <code>core.hooksPath</code> names the main checkout's <code>.githooks</code>, so every worktree uses the current hook.</li>
-    <li><strong>Gated once:</strong> Claude Code's hook still runs before the command, within its own 1200 s limit, not the Bash tool's. When green, it stamps the working tree, and git's hook skips that exact tree. Any change, a red run or an error means no skip.</li>
+    <li><strong>Git's hook:</strong> <code>.githooks/pre-commit</code> runs <code>scripts/gates.sh</code> on the checkout being committed. <code>pre-merge-commit</code> links to it, because a <code>git merge</code> runs that hook instead. A stub in the shared <code>.git/hooks/</code> runs the main checkout's <code>.githooks/</code> hook, so every worktree uses the current hook.</li>
+    <li><strong>Fails closed, not silently off (review round 1):</strong> the stub finds the main checkout from its own place in <code>.git/</code>, so a moved checkout stays gated. With the main checkout on a commit without <code>.githooks/</code>, every commit is refused with the reason. An absolute <code>core.hooksPath</code> would have turned the gate off without a word in both cases. <code>--check</code> names both, <code>scripts/leftovers.sh</code> runs it, and <code>--uninstall</code> turns the gate off.</li>
+    <li><strong>Gated once:</strong> Claude Code's hook still runs before the command, within its own 1200 s limit, not the Bash tool's. When green, it stamps the working tree, and git's hook skips that exact tree. Any change, a red run or an error means no skip. Both hooks remove the stamp before a run and after a red one.</li>
     <li><strong>Agent-neutral words:</strong> "What the agent does", attribution per agent; <code>/GEMINI.md</code> and <code>.agents/mcp_config.json</code> are gitignored personal overrides.</li>
   </ul>
   <p><strong>No visible change:</strong> agent configuration, git hooks and docs only; no pixel of the app changes.</p>
   <div class="bad"><strong class="tag">Not verified: Cursor / Grok Build.</strong> Its print mode (<code>agent -p</code>, grok 2.0.15) loaded no project file, and a control on a clone of <code>master</code> answered the same, so this is about the folder, not the layout. The CLI needs an interactive approval of the folder, which was skipped as the orchestrator asked. Its docs say it reads <code>AGENTS.md</code>, <code>.agents/skills/</code> and <code>.claude/skills/</code>.</div>
   <div class="why"><strong>Why <code>.agents/</code> is the real folder.</strong> Claude Code's docs state that both <code>.claude/rules</code> and <code>.claude/skills</code> follow symlinks. Antigravity's docs say nothing about symlinks and read only <code>.agents/</code>, so its files must be real.</div>
-  <div class="followup"><strong class="tag">For the user, after the merge.</strong> Run <code>scripts/install-git-hooks.sh</code> once in the main checkout: until then git's hook does not run, and only Claude Code's commits are gated. <code>git commit --no-verify</code> still skips any git hook; the rules forbid it.</div>
+  <div class="followup"><strong class="tag">For the user, after the merge.</strong> Run <code>scripts/install-git-hooks.sh</code> once in the main checkout: until then git's hook does not run, and only Claude Code's commits are gated. Keep the main checkout on a branch that has <code>.githooks/</code>: on an older one every commit is refused (<code>--uninstall</code> turns the gate off). <code>git commit --no-verify</code> still skips any git hook; the rules forbid it.</div>
   <div class="followup"><strong class="tag">Found on the way.</strong> Claude Code loads no project file from a session's scratchpad folder (its debug log says so), so the agent checks ran in a <code>/tmp</code> clone, removed afterwards.</div>
   <h3>How to test T0199</h3>
   <ol class="steps">
     <li><code>git clone --branch ticket/T0199 https://github.com/fedro86/ferrispad.git /tmp/t0199 &amp;&amp; cd /tmp/t0199 &amp;&amp; git ls-files -s | awk '$1=="120000"'</code>
       <span class="expect">the nine harness links, the <code>pre-merge-commit</code> link, <code>install.sh</code> and <code>uninstall.sh</code>.</span></li>
     <li><code>bash .githooks/test-git-hooks.sh</code> and <code>/bin/bash .githooks/test-git-hooks.sh</code>
-      <span class="expect">15 passed, 0 failed.</span></li>
+      <span class="expect">27 passed, 0 failed.</span></li>
     <li><code>bash .claude/hooks/test-pre-commit-gates.sh</code>, and with <code>/bin/bash</code>
-      <span class="expect">114 passed, 0 failed.</span></li>
+      <span class="expect">117 passed, 0 failed.</span></li>
     <li><code>claude -p --model haiku --tools "" -- "What are this project's gates and which skill opens a ticket? …"</code> in the clone
       <span class="expect"><code>scripts/gates.sh</code> …, <code>new-ticket</code>, from <code>AGENTS.md</code> and <code>.agents/rules/</code>.</span></li>
   </ol>
@@ -190,7 +192,7 @@
     <li><code>git clone --branch ticket/T0199 https://github.com/fedro86/ferrispad.git /tmp/t0199 &amp;&amp; cd /tmp/t0199</code>, then start Docker Desktop
       <span class="expect">a clone outside any agent's scratchpad.</span></li>
     <li><code>scripts/install-git-hooks.sh &amp;&amp; scripts/install-git-hooks.sh --check</code>
-      <span class="expect"><code>git hooks installed: /private/tmp/t0199/.githooks</code>.</span></li>
+      <span class="expect"><code>git hooks installed: /private/tmp/t0199/.git/hooks -&gt; /private/tmp/t0199/.githooks</code>.</span></li>
   </ol>
   <h3>The scenario</h3>
   <ol class="steps">

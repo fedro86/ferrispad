@@ -5,12 +5,12 @@ description: A headless Windows 11 test VM under QEMU (KVM on a Linux x86_64 hos
 
 # winvm: a throwaway Windows 11 VM for tests
 
-`winvm.sh` (next to this file) gives a Claude session a Windows 11 machine
+`winvm.sh` (next to this file) gives an agent session a Windows 11 machine
 it can boot, use and throw away, headless, on a Linux x86_64 host with
 KVM (an x64 Windows) or on an Apple Silicon Mac with Apple's Hypervisor
 framework (an ARM64 Windows; see *macOS host* below). It
 knows nothing about the project that uses it: copy this folder into any
-project or Claude setup as is.
+project or agent setup as is.
 
 **`view` is for a person only. Agents never call `view` and never
 start `vncviewer`**: they put a window on the person's desktop. `view`

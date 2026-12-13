@@ -80,4 +80,5 @@ CI runs them too (`ci.yml`, T0036, on pull requests and on pushes to
 `master`; `macos-gates.yml` on pull requests), but only after the push. The
 pre-commit hook is the gate before a commit: never bypass it
 (`--no-verify`). It is git's own hook (`.githooks/`, T0199), so it gates
-every committer once `scripts/install-git-hooks.sh` has run in the clone.
+every committer once `scripts/install-git-hooks.sh` has run in the clone
+(`--check` says whether it works).

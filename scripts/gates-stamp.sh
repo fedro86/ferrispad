@@ -7,6 +7,7 @@
 #   scripts/gates-stamp.sh key   <checkout>         # print the working tree's key
 #   scripts/gates-stamp.sh fresh <checkout>         # exit 0 if the stamp is the current key
 #   scripts/gates-stamp.sh write <checkout> <key>   # stamp <key> if it is still the current key
+#   scripts/gates-stamp.sh clear <checkout>         # remove the stamp (before a gate run, after a red one)
 #
 # The key is the tree object id of the working tree as `git add -A` would
 # stage it (tracked files with their edits, plus untracked files that are not
@@ -23,8 +24,16 @@ set -uo pipefail
 # hook's directory); they must not leak into `git -C <checkout>`.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 
+# The throwaway index goes on any exit, an interruption included.
+idx=""
+cleanup() { if [[ -n $idx ]]; then rm -f "$idx"; fi; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 129' HUP
+
 key() {
-  local top=$1 gitdir idx out
+  local top=$1 gitdir out
   gitdir=$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null) || return 1
   idx=$(mktemp "${TMPDIR:-/tmp}/ferrispad-gates-idx.XXXXXX") || return 1
   # Start from the real index: its stat data lets git skip unchanged files.
@@ -33,6 +42,7 @@ key() {
     GIT_INDEX_FILE=$idx git -C "$top" write-tree 2>/dev/null)
   local rc=$?
   rm -f "$idx"
+  idx=""
   [[ $rc -eq 0 && -n $out ]] || return 1
   printf '%s\n' "$out"
 }
@@ -45,14 +55,15 @@ stamp_file() {
 
 cmd=${1:-}
 top=${2:-}
-[[ -n $top ]] || { echo "usage: gates-stamp.sh key|fresh|write <checkout> [<key>]" >&2; exit 2; }
+[[ -n $top ]] || { echo "usage: gates-stamp.sh key|fresh|write|clear <checkout> [<key>]" >&2; exit 2; }
 case "$cmd" in
   key) key "$top" ;;
   fresh)
     f=$(stamp_file "$top") || exit 1
     [[ -f $f ]] || exit 1
     k=$(key "$top") || exit 1
-    [[ "$(cat "$f")" == "$k" ]]
+    # An unreadable stamp reads as empty: not fresh.
+    [[ "$(cat "$f" 2>/dev/null)" == "$k" ]]
     ;;
   write)
     want=${3:-}
@@ -63,5 +74,9 @@ case "$cmd" in
     [[ $k == "$want" ]] || { rm -f "$f"; exit 1; }
     printf '%s\n' "$k" >"$f"
     ;;
-  *) echo "usage: gates-stamp.sh key|fresh|write <checkout> [<key>]" >&2; exit 2 ;;
+  clear)
+    f=$(stamp_file "$top") || exit 1
+    rm -f "$f"
+    ;;
+  *) echo "usage: gates-stamp.sh key|fresh|write|clear <checkout> [<key>]" >&2; exit 2 ;;
 esac
