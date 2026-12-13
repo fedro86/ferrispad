@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness link check</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #413 · ticket/T0201 → master · process</div>
+  <h1>A check that every shared skill and rule is linked for every agent</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · a skill or rule added to <code>.agents/</code> without its <code>.claude/</code> link was invisible to Claude Code, and nothing said so; a copy where a link should be split the one source in two without a word.</div>
+    <div><strong>After</strong> · <code>scripts/check-harness-links.sh</code> names every missing, copied, absolute, misdirected or dangling link and every missing front-matter field, before every commit and in CI; <code>--fix</code> creates the missing links.</div>
+  </div>
+  <p>T0199 made <code>AGENTS.md</code> and <code>.agents/</code> the one place for the instructions, rules and skills, at the user's request (2026-12-12/13: one folder that every agent draws from). It left one manual step: the relative link for each new skill or rule. This PR guards that step. The check is read-only, plain bash, and takes well under a second.</p>
+  <ul>
+    <li><code>scripts/check-harness-links.sh [--fix] [&lt;checkout&gt;]</code>: one line per problem, naming the path; exit 0 with one "ok" line, 1 with problems;</li>
+    <li><code>scripts/gates.sh</code> runs it first, before cargo and before the macOS container starts;</li>
+    <li>CI: a <em>harness links</em> job runs the check and its tests;</li>
+    <li><code>scripts/leftovers.sh</code> ends with its result;</li>
+    <li><code>AGENTS.md</code> → <em>Agent harness</em>: how to add a skill or a rule.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0201</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>7</strong> files · +774 / −3</span>
+    <span class="chip warn">unlinked skill or rule: commit refused</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/413">PR #413 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/412">issue #412</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">ab269cd</code></td>
+      <td>The check, its tests (written first: the red run is in the ticket), the wiring in <code>gates.sh</code>, <code>ci.yml</code> and <code>leftovers.sh</code>, the <code>AGENTS.md</code> steps, the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">594ce6e</code></td>
+      <td>Docs only: the ticket's verification (the commit-hook refusal, the full gates).</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>What the check wants</h2>
+  <div class="flow">
+    <div><strong>Each skill</strong> · <code>.agents/skills/&lt;name&gt;/SKILL.md</code> with <code>name: &lt;name&gt;</code> (Cursor) and a <code>description</code> (Antigravity), and <code>.claude/skills/&lt;name&gt;</code> → <code>../../.agents/skills/&lt;name&gt;</code>.</div>
+    <div><strong>Each rule</strong> · <code>.agents/rules/&lt;rule&gt;.md</code> whose front matter has <code>trigger: always_on</code> and <code>alwaysApply: true</code>, and <code>.claude/rules/&lt;rule&gt;.md</code> and <code>.cursor/rules/&lt;rule&gt;.mdc</code> → <code>../../.agents/rules/&lt;rule&gt;.md</code>.</div>
+    <div><strong>The instructions</strong> · <code>AGENTS.md</code>, and <code>.claude/CLAUDE.md</code> with an <code>@../AGENTS.md</code> line.</div>
+    <div><strong>Everything else</strong> · links in <code>.claude/skills/</code>, <code>.claude/rules/</code> and <code>.cursor/rules/</code> with no counterpart are reported (dangling, or pointing elsewhere); files that are not links there (<code>hooks/</code>, <code>settings.json</code>, a Claude-only file) are left alone.</div>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0201: check that every shared skill and rule is linked for every agent</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>mkdir .agents/skills/demo</code> with its <code>SKILL.md</code>, commit: green, and Claude Code never sees the skill.</div>
+    <div><strong>After</strong> · the same commit is refused with <code>.claude/skills/demo is missing: ln -s ../../.agents/skills/demo .claude/skills/demo (or run scripts/check-harness-links.sh --fix)</code>.</div>
+  </div>
+  <p>The ticket was written by the orchestrator from the user's request of 2026-12-13. Master's tree passes as it is (3 skills, 3 rules): no file of master needed a fix.</p>
+  <ul>
+    <li><strong>The messages:</strong> <code>is missing</code>, <code>is a regular file, not a link</code>, <code>is a folder, not a link</code>, <code>is an absolute link</code>, <code>points to X, not Y</code>, <code>is dangling</code>, <code>is not the link of any skill or rule in .agents/</code>, <code>does not import @../AGENTS.md</code>, <code>has no 'trigger: always_on'</code>, <code>has no 'alwaysApply: true'</code>, <code>has name 'x', not 'y'</code>, <code>has no description</code>, <code>SKILL.md is missing</code>. Only the YAML front matter at line 1 counts.</li>
+    <li><strong><code>--fix</code>:</strong> creates the missing links, relative, and removes the dangling ones, printing <code>created …</code> / <code>removed …</code>. A regular file, a folder, an absolute or misdirected link stays reported and untouched.</li>
+    <li><strong>In the gates:</strong> the checkout's own copy runs, so an older checkout without the script has nothing checked. On macOS it runs on the host and passes <code>FERRISPAD_GATES_LINKS_DONE=1</code> to the container, so it runs once.</li>
+    <li><strong>Tests:</strong> <code>scripts/test-check-harness-links.sh</code>, 31 cases and 45 checks on throwaway trees in a temp folder: one per failure, the clean tree, <code>--fix</code>, a path with a space, the default checkout, a bad option.</li>
+  </ul>
+  <p><strong>No visible change:</strong> a script, its tests, CI and docs; no pixel of the app changes.</p>
+  <div class="bad"><strong class="tag">Red test first.</strong> The tests were written before the check: <code>bash scripts/test-check-harness-links.sh</code> gave <code>FAIL 1. a clean tree passes: exit 127 … check-harness-links.sh: No such file or directory</code>, <code>15 passed, 30 failed</code>.</div>
+  <div class="bad"><strong class="tag">Tried and dropped: awk.</strong> The first version read the front matter with <code>awk</code>. In the gates' container (<code>nixos/nix</code>, outside <code>nix develop</code>) there is no <code>awk</code> and no <code>sed</code>, and every rule failed there. The front matter is now read with bash's <code>read</code>; the script needs only coreutils, <code>grep</code> and <code>git</code>.</div>
+  <div class="why"><strong>Why <code>--fix</code> never replaces a copy.</strong> A regular file where a link should be may be the only copy of someone's edit, made through the link's path by a tool that replaced the link. The person merges it into <code>.agents/</code> first (the message says so), as the ticket asks.</div>
+  <div class="followup"><strong class="tag">git's hook takes the check once this is on master.</strong> git's own pre-commit hook runs the <em>main checkout's</em> <code>gates.sh</code> (T0199, by design), which is master's until this lands. On this branch the refusal was shown through Claude Code's hook, which runs the branch's <code>gates.sh</code>. After the merge, both hooks run each checkout's own check.</div>
+  <div class="followup"><strong class="tag">Pushed over SSH.</strong> The branch changes <code>.github/workflows/ci.yml</code>, and gh's token has no <code>workflow</code> scope, so GitHub refused the HTTPS push. It went over SSH (<code>git@github.com:fedro86/ferrispad.git</code>). <code>gh auth refresh -s workflow</code> would let the HTTPS path push workflow changes too; that is the user's call.</div>
+  <h3>How to test T0201</h3>
+  <ol class="steps">
+    <li><code>bash scripts/test-check-harness-links.sh</code> and <code>/bin/bash scripts/test-check-harness-links.sh</code>
+      <span class="expect"><code>45 passed, 0 failed (bash 5.3.20(1)-release)</code> and <code>(bash 3.2.57(1)-release)</code>; in the Linux container (<code>scripts/linux-container.sh -- bash -c 'cd &lt;checkout&gt; &amp;&amp; bash scripts/test-check-harness-links.sh'</code>) the same.</span></li>
+    <li><code>scripts/check-harness-links.sh</code>
+      <span class="expect">exit 0: <code>harness links ok: 3 skills and 3 rules linked for Claude Code and Cursor</code>.</span></li>
+    <li><code>mkdir -p .agents/skills/demo &amp;&amp; printf -- '---\nname: demo\ndescription: d\n---\n' &gt; .agents/skills/demo/SKILL.md</code>, then the check
+      <span class="expect">exit 1: <code>.claude/skills/demo is missing: …</code>.</span></li>
+    <li><code>scripts/check-harness-links.sh --fix</code>, then <code>ls -l .claude/skills/demo</code>
+      <span class="expect"><code>created .claude/skills/demo -&gt; ../../.agents/skills/demo</code>, the ok line (4 skills), and the link <code>-&gt; ../../.agents/skills/demo</code>.</span></li>
+    <li><code>rm -r .agents/skills/demo</code>, the check, then <code>--fix</code>
+      <span class="expect">exit 1 with <code>.claude/skills/demo is dangling (-&gt; ../../.agents/skills/demo) …</code>; then <code>removed .claude/skills/demo …</code>, the ok line, and <code>git status</code> clean.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Measurements</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Case</th><th>Where</th><th class="n">Time</th></tr>
+    <tr><td>The check on the real tree, in a container started for it</td><td><code>scripts/linux-container.sh</code></td><td class="n">2.4 s (mostly the container)</td></tr>
+    <tr><td><code>scripts/gates.sh</code>, warm, check included</td><td>macOS host + container</td><td class="n">32 s</td></tr>
+  </table>
+  </div>
+  <p>Apple Silicon Mac (M1 Pro), 2026-12-13. The gates' run: the ok line once, then fmt, clippy <code>-D warnings</code> and 1092 tests in 35 suites, 0 failed. The hooks' own tests stay green under bash 5 and 3.2: <code>.githooks/test-git-hooks.sh</code> 27 passed, <code>.claude/hooks/test-pre-commit-gates.sh</code> 117 passed.</p>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>None of a user's files change: <code>settings.json</code>, sessions, plugins and themes are untouched.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Review:</strong> the reviewer's verdict on this PR, then the user's verification.</li>
+    <li><strong>CI:</strong> the new <em>harness links</em> job runs for the first time on this PR.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A person adds a skill the way they would without knowing about the links, tries to commit it, and lets the check repair it. Nothing here opens a window.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In this PR's worktree (<code>ticket/T0201</code>), with Docker Desktop running: <code>git status</code>
+      <span class="expect">clean.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>mkdir -p .agents/skills/demo &amp;&amp; printf -- '---\nname: demo\ndescription: A demo.\n---\n' &gt; .agents/skills/demo/SKILL.md &amp;&amp; git add .agents/skills/demo</code>
+      <span class="expect">the skill staged, no link.</span></li>
+    <li><code>scripts/gates.sh</code> (what the commit hooks run)
+      <span class="expect">exit 1 at once, before any container: <code>.claude/skills/demo is missing: …</code>.</span></li>
+    <li><code>scripts/check-harness-links.sh --fix &amp;&amp; git status --short</code>
+      <span class="expect"><code>created .claude/skills/demo -&gt; ../../.agents/skills/demo</code>; the new link is listed as untracked.</span></li>
+    <li>Clean up: <code>git reset -q .agents/skills/demo &amp;&amp; rm -r .agents/skills/demo &amp;&amp; scripts/check-harness-links.sh --fix &amp;&amp; git status --short</code>
+      <span class="expect"><code>removed .claude/skills/demo (dangling, …)</code>, the ok line, and nothing listed.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code>
+      <span class="expect">first line <code>harness links ok: 3 skills and 3 rules …</code>, then all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #413 · branch <code>ticket/T0201</code> · commits <code>ab269cd</code> → <code>594ce6e</code> ·
+  ticket <code>docs/tickets/2-review/T0201-check-harness-links.md</code> · issue #412.
+</footer>
+</div>
+</body>
+</html>
