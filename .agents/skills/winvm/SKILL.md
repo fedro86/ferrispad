@@ -289,9 +289,9 @@ brew install imagemagick                     # optional: only for `montage`
   `PreventDeviceEncryption` is set and checked all the same.
 - **The screen** is `ramfb`, a plain framebuffer that the firmware sets
   up and Windows' basic display driver keeps: QMP's `screendump` reads
-  it. Its size is the firmware's: 800x600 in the firmware itself; the
-  size Windows keeps is measured in T0198. `WINVM_SCREEN` is refused on
-  this profile, since ramfb has no `xres`/`yres`.
+  it. Its size is the firmware's: 800x600 in the firmware itself, and
+  Windows keeps 800x600 on the logged-on desktop. `WINVM_SCREEN` is
+  refused on this profile, since ramfb has no `xres`/`yres`.
 - **view** opens TigerVNC's `vncviewer` from PATH
   (`brew install tiger-vnc`), and prints the command without one. A
   macOS shell has a desktop unless it came in over SSH. The TTY and
@@ -299,12 +299,25 @@ brew install imagemagick                     # optional: only for `montage`
 - FerrisPad's `windows-arm64` build runs natively; its x64 build runs
   through Windows' own x64 emulation.
 
-**Cost.** Not measured yet: the ARM64 base build needs a Windows 11
-ARM64 ISO, and ticket T0198 builds it on an M1 Pro (10 cores, 16 GB) and
-records the disk, `build-base`, `up` and `down` figures here. The pinned
-downloads take about 0.9 GB in `$WINVM_HOME/cache` (virtio-win, 840 MB;
-the OpenSSH MSI, 6 MB). While a run is up, the guest has `WINVM_CPUS` (4)
-vCPUs and `WINVM_MEM` (6G) of RAM. Nothing runs while it is down.
+**Cost**, measured with Windows 11 Pro 26H2 (`10.0.26300.9457`, retail
+Client ARM64 ISO — General Availability, not an Insider/preview build;
+one annual release ahead of the Linux x86_64 base's 25H2 build 26200 on
+the same `ge_release` servicing branch, matching what Windows 11 26H2
+users run) on an Apple M1 Pro (10 cores, 16 GB RAM), with `WINVM_CPUS`
+(4) and `WINVM_MEM=4G` (the default is 6G):
+
+- disk: the base takes 12.4 GiB (`base.qcow2`, 13.3 GB), and can grow
+  sparsely up to `WINVM_DISK` (64G). The pinned downloads take about
+  0.9 GB in `$WINVM_HOME/cache` (`virtio-win`, 840 MB; the OpenSSH MSI,
+  6 MB). A run's overlay starts empty and holds only that run's writes:
+  about 110 MB for a short SSH smoke run, up to ~1 GB for a GUI run;
+- `build-base`: 46 min (46m 54s wall: ~45 min unattended install from
+  the 8.5 GB ISO over USB-BOT plus ~1.5 min verification boot; with no
+  network, Windows fetches no updates);
+- `up`: 21 s to SSH (`21–22 s` wall); `down`: under 1 s (`0.06–0.10 s`);
+- while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and
+  `WINVM_MEM` (6G default; 4G works well when memory is shared) of RAM.
+  Nothing runs while it is down.
 
 ## The barriers: nothing reaches the host's desktop
 

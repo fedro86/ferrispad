@@ -97,8 +97,8 @@
     <li>inside the container, <code>nixpkgs#</code> is the <code>flake.lock</code> revision: no floating nixpkgs, no download on every run.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0196</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +501 / −92</span>
+    <span class="chip green"><strong>T0196</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>8</strong> files · +580 / −92</span>
     <span class="chip">builds on #400 (T0194, merged)</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/403">PR #403 on GitHub</a></span>
@@ -125,8 +125,10 @@
       <td>Review round 1: a container of its own per tool, the outdir checked on its physical path, a folder mounted once, <code>shoot.sh</code> with no argument on bash 3.2, the shim's paths quoted. New self-test <code>test-darwin-container.sh</code>.</td></tr>
     <tr><td><code class="sha">197ee76</code></td>
       <td>The self-test's "outdir = checkout" case goes through <code>shoot.sh</code>, so it also passes in a clone outside <code>$HOME</code> (Fedora's <code>/tmp</code>).</td></tr>
-    <tr><td>next</td>
+    <tr><td><code class="sha">16ce406</code></td>
       <td>Docs only: the ticket's and this page's round-1 sections.</td></tr>
+    <tr><td>next</td>
+      <td>Docs only: verified by the user on 2026-12-13, consent to merge given the same day. The ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The branch started from <code>ticket/T0194</code>. #400 is merged (9abd394), and <code>origin/master</code> is merged here, so the PR no longer depends on an open PR. Its diff against <code>master</code> is this ticket's alone.</p>
@@ -279,8 +281,9 @@
 </section>
 
 <footer>
-  Presentation of PR #403 · branch <code>ticket/T0196</code> · commits <code>89c4db6</code> → <code>d6e0118</code> ·
-  ticket <code>docs/tickets/2-review/T0196-new-pr-shots-on-macos.md</code> · issue #402.
+  Presentation of PR #403 · branch <code>ticket/T0196</code> · commits <code>89c4db6</code> → <code>16ce406</code>, then the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0196-new-pr-shots-on-macos.md</code> · issue #402 ·
+  verified by the user on 2026-12-13.
 </footer>
 </div>
 </body>
