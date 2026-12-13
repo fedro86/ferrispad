@@ -1,7 +1,7 @@
 ---
 id: T0197
 title: Make CLAUDE.md, the rules and the skills describe the macOS host too
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -125,6 +125,12 @@ grep -rnE 'flatpak-spawn|/home/fedro|Code/personal' .claude docs/tickets/README.
 | `scripts/linux-container.sh -- nix develop -c cargo test shorten_middle_keeps_a_short_string` | 1 passed |
 | the one-UI-test recipe in CLAUDE.md, `new_dialog_windows_build` | 1 passed, with `FERRISPAD_REQUIRE_UI_TESTS=1` (the test checked the private display) |
 | `bash scripts/leftovers.sh`, and `/bin/bash` | 4 sections, 2-4 s; listed this run's gates container and another session's winvm build |
+
+## User verification
+
+- Verified by the user on 2026-12-13, on PR #406 (head `abef2da`, after
+  review round 1). The user gave explicit consent to merge it the same
+  day.
 
 ## Acceptance criteria
 
