@@ -36,6 +36,8 @@
 # Written for bash 3.2 (macOS's /bin/bash) as well as bash 5.
 #
 # Test seams (.claude/hooks/test-pre-commit-gates.sh), never set them by hand:
+#   FERRISPAD_GATES_LINKS_DONE  set: the harness-link check already ran (on
+#                           the macOS host, before the container).
 #   FERRISPAD_GATES_CMD     replaces the cargo gates; it runs as the test step,
 #                           in the private-display environment, outside nix.
 #   FERRISPAD_GATES_XVFB    replaces `xvfb-run -a` (from nixpkgs).
@@ -45,18 +47,27 @@ set -euo pipefail
 
 cd "${1:-.}"
 
+# The harness links first (T0201): every .agents/ skill and rule linked for
+# Claude Code and Cursor. Well under a second, so a broken link fails before
+# a container or a build starts. The checkout's own copy judges its own
+# layout; an older checkout without it has nothing to check. On a macOS host
+# it runs here, on the host, and not again in the container.
+if [[ -z "${FERRISPAD_GATES_LINKS_DONE:-}" && -f scripts/check-harness-links.sh ]]; then
+  "${BASH:-bash}" scripts/check-harness-links.sh "$(pwd -P)"
+fi
+
 if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
   # scripts/linux-container.sh (next to this file) holds the container: the
   # mounts, the cache volumes, the Docker check. This file goes in at
   # /ferrispad-gates.sh, since the hook runs the copy that ships with it,
   # which need not be in the checkout.
   self="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
-  pass=()
+  pass=(-e FERRISPAD_GATES_LINKS_DONE=1)
   for var in FERRISPAD_GATES_CMD FERRISPAD_GATES_XVFB; do
     if [[ -n "${!var:-}" ]]; then pass+=(-e "$var"); fi
   done
   exec "${BASH:-bash}" "$(dirname -- "$self")/linux-container.sh" -v "$self:/ferrispad-gates.sh:ro" \
-    ${pass[@]+"${pass[@]}"} -- bash /ferrispad-gates.sh "$(pwd -P)"
+    "${pass[@]}" -- bash /ferrispad-gates.sh "$(pwd -P)"
 fi
 
 if [[ -n "${FERRISPAD_GATES_CMD:-}" ]]; then
