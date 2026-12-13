@@ -65,20 +65,26 @@ ID, never reused or renumbered. Copy `docs/tickets/_template.md` for new tickets
    Conventional-Commits subject names the ticket, and its body ends in
    `Closes #<issue>` plus the `Co-Authored-By` trailer. The squash commit is the ticket's single commit on
    `master`, and reaching `master` is what closes the issue.
-4. **Clean up, as soon as the PR is merged** (user's rule, 2026-12-12: the
-   Mac has less RAM and disk than the Linux host). The session that confirms
-   `MERGED` on GitHub, normally the orchestrator, removes in this order:
-   1. the ticket's worktree: `git worktree remove <path>` (never `--force`
+4. **Clean up, as soon as the PR is merged, and never before** (user's rule,
+   2026-12-12: the Mac has less RAM and disk than the Linux host). Only once
+   GitHub reports the PR `MERGED` (`gh pr view <n> --json state`), the
+   session that confirms it, normally the orchestrator, does in this order:
+   1. **release the ticket's worker** (the agent session that worked it),
+      so nothing of it still runs or writes in the worktree;
+   2. **check that its containers and VMs are stopped:** `docker ps` lists
+      no container of that worktree (names start with
+      `ferrispad-gates-<worktree name>-<cksum>`), and
+      `pgrep -fl 'qemu|swtpm'` is empty unless another ticket's VM is up;
+   3. note the exact name of its Docker target volume (macOS), while the
+      worktree still exists:
+      `printf 'ferrispad-gates-target-%s-%s\n' "$(basename <path>)" "$(printf %s "$(cd <path> && pwd -P)" | cksum | cut -d' ' -f1)"`;
+   4. remove the worktree: `git worktree remove <path>` (never `--force`
       on a worktree with uncommitted changes: ask first);
-   2. its local branch: `git branch -D ticket/T<NNNN>` (the merge deletes
-      the remote one; `git fetch --prune` drops its tracking ref);
-   3. its Docker target volume, on the Mac:
-      `docker volume rm ferrispad-gates-target-<worktree name>-<cksum>`
-      (`docker volume ls | grep ferrispad-gates-target-<worktree name>-`);
-   4. its worker (the agent session that worked it);
-   5. then checks that nothing of it still runs: `docker ps` lists no
-      `ferrispad-gates-*` container of that worktree, and
-      `pgrep -fl 'qemu|swtpm'` is empty unless another ticket's VM is up.
+   5. delete its local branch: `git branch -D ticket/T<NNNN>` (the merge
+      deletes the remote one; `git fetch --prune` drops its tracking ref);
+   6. remove that volume by its exact name: `docker volume rm <name>`.
+      Never by a prefix or a `--filter name=`, which is a substring match:
+      worktree `fix` would also take `fix-ui`'s volume.
 
    The shared volumes stay: `ferrispad-gates-nix-*`, `ferrispad-gates-cargo`
    and `ferrispad-gates-compare` serve every checkout. A security `sec/`

@@ -193,9 +193,13 @@ short here:
     card 194 px &lt; 222 px needed".</div>
   <h3>How to test T0114</h3>
   <ol class="steps">
-    <li><code>nix develop -c cargo test changelog_card_shows_every_entry</code>
+    <li>Linux: <code>nix develop -c cargo test changelog_card_shows_every_entry</code>;
+      macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test changelog_card_shows_every_entry</code>
       <span class="expect">ok (failed before the fix with 194 px &lt; 222 px).</span></li>
-    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
+    <li>Linux: <code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
+      docs/pr/scenarios/start-page.sh --theme dark --font 18</code>;
+      macOS, with the container's Linux build (<code>scripts/linux-container.sh -- nix develop -c cargo build</code>):
+      <code>.claude/skills/new-pr/shoot.sh /ferrispad-target/debug/FerrisPad &lt;outdir&gt;
       docs/pr/scenarios/start-page.sh --theme dark --font 18</code>
       <span class="expect">six entries and "more..." inside the card.</span></li>
   </ol>

@@ -101,7 +101,7 @@ authenticate through it. It needed gh as git's credential helper:
 `gh auth setup-git` once, or per command
 `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push`.
 
-**Clean up after every merge** (`.claude/rules/work-sequence.md` step 3,
+**Clean up after every merge** (`.claude/rules/work-sequence.md` step 4,
 `new-pr` §8): the Mac has less RAM and disk than the Linux host, so a
 merged ticket's worktree, local branch, target volume and worker go at once.
 

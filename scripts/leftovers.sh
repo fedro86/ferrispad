@@ -3,11 +3,12 @@
 #
 #   scripts/leftovers.sh
 #
-# The cleanup after a merge (.claude/rules/work-sequence.md, step 3 point 4)
-# removes the ticket's worktree, its local branch, its Docker target volume
-# and its worker. This script shows what is still there, in four sections:
+# The cleanup after a merge (.claude/rules/work-sequence.md, step 4)
+# releases the ticket's worker, then removes its worktree, its local branch
+# and its Docker target volume. This script shows what is still there, in four sections:
 #   - worktrees and local branches of ticket/* whose pull request GitHub
-#     reports MERGED or CLOSED (one `gh pr list` call; skipped without gh);
+#     reports MERGED or CLOSED and that has no open PR (one `gh pr list`
+#     call for every PR, open or not; skipped without gh);
 #   - ferrispad-gates-target-* volumes of no worktree of this repository
 #     (the name ends in the cksum of the checkout's path, as in
 #     scripts/linux-container.sh);
@@ -24,9 +25,12 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 1
 
 echo "== ticket worktrees and branches whose PR is merged or closed"
-if done_heads=$(gh pr list --state all --limit 300 --json headRefName,state \
-  --jq '.[] | select(.state != "OPEN") | .headRefName' 2>/dev/null); then
-  open_heads=$(gh pr list --state open --limit 300 --json headRefName --jq '.[].headRefName' 2>/dev/null || true)
+# One call for all PRs: "<state> <head>" per line. The limit is far above
+# the repository's PR count (222 on 2026-12-13); gh stops at the last PR.
+if prs=$(gh pr list --state all --limit 5000 --json headRefName,state \
+  --jq '.[] | "\(.state) \(.headRefName)"' 2>/dev/null); then
+  open_heads=$(printf '%s\n' "$prs" | awk '$1 == "OPEN" { print $2 }')
+  done_heads=$(printf '%s\n' "$prs" | awk '$1 != "OPEN" { print $2 }')
   found=0
   for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/ticket/*'); do
     # A branch name can have an older closed PR and a newer open one.

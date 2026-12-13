@@ -520,17 +520,19 @@ reports as `MERGED` or `CLOSED`.
 **Then clean up the ticket's resources, at once** (user's rule,
 2026-12-12: the Mac has less RAM and disk than the Linux host). The
 session that confirmed `MERGED`, normally the orchestrator, does
-`.claude/rules/work-sequence.md` step 3 point 4:
+`.claude/rules/work-sequence.md` step 4, in its order: first release the
+ticket's worker, then
 
 ```bash
-git worktree remove <worktree>                                   # never --force over uncommitted work: ask
+docker ps; pgrep -fl 'qemu|swtpm'                                # none of this ticket's left running
+w=<worktree>; vol="ferrispad-gates-target-$(basename "$w")-$(printf %s "$(cd "$w" && pwd -P)" | cksum | cut -d' ' -f1)"
+git worktree remove "$w"                                         # never --force over uncommitted work: ask
 git branch -D ticket/T<NNNN> && git fetch --prune                # the merge deleted the remote branch
-docker volume ls -q --filter name=ferrispad-gates-target-<worktree name>- | xargs docker volume rm   # macOS
-docker ps; pgrep -fl 'qemu|swtpm'                                # none of this ticket's left
+docker volume rm "$vol"                                          # macOS: the exact name, never a prefix
 scripts/leftovers.sh                                             # what is still left, from any ticket
 ```
 
-and releases the ticket's worker. The shared volumes
+The shared volumes
 (`ferrispad-gates-nix-*`, `ferrispad-gates-cargo`,
 `ferrispad-gates-compare`) stay. A `CLOSED` PR's worktree and branch stay
 until the user says the work is dropped.
