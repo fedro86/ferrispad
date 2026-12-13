@@ -42,6 +42,32 @@ if (Test-Path $netkvm) {
     Write-Output "winvm-setup: network adapter: $($nic.InterfaceDescription) ($($nic.Status))"
 }
 
+# An ARM64 guest's screen is virtio-gpu, which Windows has no driver for
+# either: viogpudo (virtio-win, Microsoft-signed) from the CD. The
+# specialize pass installed it already; this checks that it
+# drives the screen, since without it every run's screen is blank. It
+# installs it only if not: pnputil exits 3 for a driver that is already
+# up to date (T0200's first build stopped here on that).
+$viogpudo = Join-Path $src 'viogpudo\viogpudo.inf'
+if (Test-Path $viogpudo) {
+    $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'VirtIO GPU' }
+    if ($gpu) {
+        Write-Output "winvm-setup: viogpudo is installed already: $($gpu.Name)"
+    } else {
+        Write-Output 'winvm-setup: installing viogpudo (virtio-gpu) from the CD'
+        pnputil.exe /add-driver $viogpudo /install
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "pnputil viogpudo failed: $LASTEXITCODE" }
+    }
+    $gpu = $null
+    for ($i = 0; $i -lt 60 -and -not $gpu; $i++) {
+        $gpu = Get-CimInstance Win32_VideoController |
+            Where-Object { $_.Name -match 'VirtIO GPU' -and $_.Status -eq 'OK' }
+        if (-not $gpu) { Start-Sleep -Seconds 1 }
+    }
+    if (-not $gpu) { throw 'viogpudo installed, but the VirtIO GPU does not drive the screen' }
+    Write-Output "winvm-setup: display: $($gpu.Name), $($gpu.CurrentHorizontalResolution)x$($gpu.CurrentVerticalResolution)"
+}
+
 # OpenSSH comes from the MSI on the unattend CD: the guest has no network
 # way out (build-base downloads the MSI on the host, at a pinned checksum).
 Write-Output 'winvm-setup: elevated; installing the OpenSSH server from the CD'
