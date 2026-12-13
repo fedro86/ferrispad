@@ -457,6 +457,28 @@ else
   fail=$((fail + 1))
 fi
 
+# T0199: a green run stamps the working tree, so git's own pre-commit hook
+# (.githooks/) does not run the gates again; a red run stamps nothing.
+stamp_tool="$(cd -- "$(dirname -- "$HOOK")/../.." && pwd)/scripts/gates-stamp.sh"
+stamp_of() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/ferrispad-gates-ok"; }
+rm -f "$(stamp_of "$wt_clean")" "$(stamp_of "$wt")"
+check "45. clean worktree passes" 0 "git commit -m x" "$wt_clean"
+if [[ "$(cat "$(stamp_of "$wt_clean")" 2>/dev/null)" == "$("$BASH" "$stamp_tool" key "$wt_clean")" ]]; then
+  echo "ok   45. a green run stamps the worktree's tree for git's hook"
+  pass=$((pass + 1))
+else
+  echo "FAIL 45. no stamp, or not the tree, after a green run"
+  fail=$((fail + 1))
+fi
+check "46. broken worktree blocks" 2 "git commit -m x" "$wt"
+if [[ ! -e "$(stamp_of "$wt")" ]]; then
+  echo "ok   46. a red run stamps nothing"
+  pass=$((pass + 1))
+else
+  echo "FAIL 46. a red run left a stamp"
+  fail=$((fail + 1))
+fi
+
 echo
 echo "$pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

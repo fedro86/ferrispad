@@ -2,7 +2,7 @@
 
 Every FerrisPad PR has one **presentation** here: an HTML page written in
 **English** from `_template.html`. The `new-pr` skill
-(`.claude/skills/new-pr/SKILL.md`) is the procedure; this README describes
+(`.agents/skills/new-pr/SKILL.md`) is the procedure; this README describes
 the layout the skill relies on. One kind of PR has no page: the
 annotation-only PR, described under *Lifecycle*.
 
@@ -22,7 +22,7 @@ docs/pr/
 A page lives in the folder of the release its ticket is planned for: the
 ticket's `release:` frontmatter field (`X.Y.Z`, e.g. `0.9.11`; a ticket
 that ships in `0.9.11-rc.1` is still planned for `0.9.11`).
-`.claude/skills/new-pr/page_dir.sh <ticket>` prints the folder and fails
+`.agents/skills/new-pr/page_dir.sh <ticket>` prints the folder and fails
 loudly when the field is missing. The release is the only level:
 FerrisPad is one crate, so there are no app folders, and there are no
 symlinks. Whether a PR is open or merged is GitHub's state, not the file's.
@@ -148,7 +148,7 @@ on a fresh install. Its scenario is `scenarios/start-page.sh`, and these
 montages come straight from:
 
 ```bash
-.claude/skills/new-pr/compare.sh docs/pr/scenarios/start-page.sh \
+.agents/skills/new-pr/compare.sh docs/pr/scenarios/start-page.sh \
     ~/.cache/ferrispad-uitest-T0114 --before 0.9.10-rc.2
 ```
 
@@ -195,7 +195,7 @@ short here:
   <ol class="steps">
     <li><code>nix develop -c cargo test changelog_card_shows_every_entry</code>
       <span class="expect">ok (failed before the fix with 194 px &lt; 222 px).</span></li>
-    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
+    <li><code>.agents/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
       docs/pr/scenarios/start-page.sh --theme dark --font 18</code>
       <span class="expect">six entries and "more..." inside the card.</span></li>
   </ol>

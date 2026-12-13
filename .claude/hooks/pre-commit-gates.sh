@@ -326,7 +326,16 @@ fi
   echo
 } >"$LOG"
 
+# The working tree's key before the run (scripts/gates-stamp.sh): stamped
+# after a green run, so git's own pre-commit hook (.githooks/, T0199) does
+# not run the gates again for this commit. No key, no stamp: git's hook
+# then runs them, which only costs time.
+STAMP="$(dirname -- "$GATES")/gates-stamp.sh"
+key=""
+if [[ -f "$STAMP" ]]; then key="$("${BASH:-bash}" "$STAMP" key "$TARGET" 2>/dev/null || true)"; fi
+
 if run_gate >>"$LOG" 2>&1; then
+  if [[ -n "$key" ]]; then "${BASH:-bash}" "$STAMP" write "$TARGET" "$key" >/dev/null 2>&1 || true; fi
   exit 0
 fi
 

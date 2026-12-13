@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Git pre-commit hook (T0199): the quality gates (scripts/gates.sh: fmt,
+# clippy -D warnings, the tests on a private display) for every commit,
+# whoever makes it: a person in a terminal, Antigravity, Cursor/Grok Build,
+# Claude Code. pre-merge-commit is a link to this file, so a `git merge`
+# that commits is gated too.
+#
+# Enabled once per clone (every worktree shares it) with
+#   scripts/install-git-hooks.sh
+# which points core.hooksPath at the main checkout's .githooks/, so every
+# worktree, whatever branch it has, runs this copy and the main checkout's
+# gates.sh, as Claude Code's hook does (.claude/hooks/pre-commit-gates.sh).
+#
+# When Claude Code's hook has just run the gates green on this very working
+# tree (scripts/gates-stamp.sh), they are not run a second time.
+#
+# Fails closed: no gates script, no checkout, a failing gate: the commit is
+# refused. `git commit --no-verify` skips every git hook; the rules forbid it.
+# Written for bash 3.2 (macOS's /bin/bash) as well as bash 5.
+set -uo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(cd -- "$here/.." && pwd -P)
+gates="$repo/scripts/gates.sh"
+stamp="$repo/scripts/gates-stamp.sh"
+name=$(basename -- "$0")
+
+# git runs the hook at the top of the working tree being committed.
+top=$(pwd -P)
+if [[ ! -f $gates || ! -f $stamp ]]; then
+  echo "$name: $gates or $stamp is missing: commit refused (run scripts/install-git-hooks.sh from an up-to-date main checkout)" >&2
+  exit 1
+fi
+
+if [[ -n "${FERRISPAD_GIT_HOOK_FORCE:-}" ]] || ! "${BASH:-bash}" "$stamp" fresh "$top"; then
+  key=$("${BASH:-bash}" "$stamp" key "$top" || true)
+  log="${TMPDIR:-/tmp}/ferrispad-git-hook-$(basename -- "$top")-$(printf '%s' "$top" | cksum | cut -d' ' -f1).log"
+  echo "$name: running the gates in $top (log: $log)" >&2
+  # GIT_* from git must not reach gates.sh's own git calls (nix's flake
+  # fetcher reads the checkout through git).
+  if ! (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX; "${BASH:-bash}" "$gates" "$top") >"$log" 2>&1; then
+    {
+      echo "── pre-commit quality gates FAILED in $top — commit blocked ──"
+      echo "(full log: $log)"
+      echo
+      tail -n 40 "$log"
+    } >&2
+    exit 1
+  fi
+  if [[ -n $key ]]; then "${BASH:-bash}" "$stamp" write "$top" "$key" || true; fi
+  echo "$name: gates green" >&2
+else
+  echo "$name: gates already green for this working tree" >&2
+fi
+exit 0

@@ -1,7 +1,8 @@
-# Claude — the AI-assisted overlay (.claude/ rules, skills, hooks, CLAUDE.md and
-# docs/tickets/) is TRACKED in git; FerrisPad is an AI-assisted project. Only
-# personal, machine-local overrides stay out (see also /CLAUDE.md and .mcp.json
-# lower down).
+# The agent harness (AGENTS.md, .agents/, the .claude/ and .cursor/ links,
+# .claude/hooks and settings.json, .githooks/) and docs/tickets/ are TRACKED in
+# git; FerrisPad is an AI-assisted project (T0199). Only personal,
+# machine-local overrides stay out (see also /CLAUDE.md, /GEMINI.md and the
+# MCP configs lower down).
 .claude/settings.local.json
 
 # macOS system files
@@ -35,7 +36,11 @@ FerrisPad.iconset/
 
 # Sh excluded files
 scripts/trigger_build_gh_worflow.sh
-# Root-only CLAUDE.md (personal notes); the tracked instructions live in
-# .claude/CLAUDE.md, which the leading slash here deliberately does NOT match.
+# Root-only CLAUDE.md / GEMINI.md (personal notes, read by Claude Code /
+# Antigravity next to the shared AGENTS.md); the tracked .claude/CLAUDE.md,
+# which only imports AGENTS.md, is deliberately NOT matched (leading slash).
 /CLAUDE.md
+/GEMINI.md
+# MCP server configs are per machine: Claude Code's, Antigravity's.
 .mcp.json
+.agents/mcp_config.json

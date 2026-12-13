@@ -4,7 +4,7 @@ This directory is the **tracked, in-repo** work-tracking workspace for FerrisPad
 an AI-assisted project. It holds the tickets opened from the 2026-08-24 security
 + quality audit and everything since. Each ticket we actively work also gets a
 GitHub issue (opened at the start of implementation, closed via `Closes #<n>`
-when it lands) — see `.claude/rules/work-sequence.md` → *GitHub issue tracking*.
+when it lands) — see `.agents/rules/work-sequence.md` → *GitHub issue tracking*.
 
 Every implementation change lands through a ticket that moves through three
 states. The state is encoded in the directory the ticket file lives in.
@@ -17,7 +17,7 @@ docs/tickets/
 └── 3-done/        # verified by the user, cleared to land on master
 ```
 
-## Rules (short form — full rules in `.claude/rules/`)
+## Rules (short form — full rules in `.agents/rules/`)
 
 1. **Small.** One ticket = one sitting = one diff. Past ~5 in-scope bullets,
    split into dependent tickets.
@@ -37,7 +37,7 @@ docs/tickets/
    worktree, local branch and Docker target volume are removed and its
    worker released (`work-sequence.md` step 3; `scripts/leftovers.sh` lists
    what is left). The gates run the same way on the macOS and the Linux
-   host: `.claude/CLAUDE.md` → *Hosts*.
+   host: `AGENTS.md` → *Hosts*.
 
 ## State machine
 
