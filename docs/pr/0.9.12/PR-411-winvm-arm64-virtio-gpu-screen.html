@@ -93,8 +93,8 @@
     <li>the self-test checks both display rules; SKILL.md documents them.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0200</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +633 / −30</span>
+    <span class="chip"><strong>T0200</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>5</strong> files · +652 / −30</span>
     <span class="chip warn">older bases: run <code>upgrade-base</code></span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/411">PR #411 on GitHub</a></span>
@@ -115,8 +115,10 @@
       <td>Docs only: SKILL.md (the screen, the build's ramfb, <code>upgrade-base</code>, costs) and the ticket, to <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">2583913</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">945aa93</code></td>
       <td>Review fixes: <code>upgrade_cleanup</code> restores <code>base.sha256</code>'s mode and removes its stray copy when stopped before the old base moved (new self-test case, red before); <code>WINVM_SCREEN</code> refuses a leading zero; this page's figure text.</td></tr>
+    <tr><td>this commit</td>
+      <td>The user verified the PR at <code class="sha">945aa93</code> (2026-12-13): the ticket to <code>3-done/</code> with the user's note, SKILL.md's rule to shoot an app both widened and narrowed, and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -197,6 +199,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
+    <li><strong>The user's rule, from the verification:</strong> FerrisPad checked on Windows is shot both widened (maximized, or a large <code>WINVM_SCREEN</code>) and narrowed, since at the default size its window is a bit narrow and some elements reflow. SKILL.md now says how, with <code>focus</code> and <code>key super+Up</code> / <code>super+Down</code>.</li>
     <li><strong>FerrisPad's ARM64 build:</strong> the shots use T0198's CI artifact (88df2f7), since 0.9.11 ships no <code>windows-arm64</code> asset and current master has no release.yml run yet.</li>
   </ul>
 </section>
@@ -228,8 +231,8 @@
 </section>
 
 <footer>
-  Presentation of PR #411 · branch <code>ticket/T0200</code> · commits <code>5202791</code> → <code>74dab98</code> ·
-  ticket <code>docs/tickets/2-review/T0200-winvm-arm64-virtio-gpu-screen.md</code> · issue #410.
+  Presentation of PR #411 · branch <code>ticket/T0200</code> · commits <code>5202791</code> → the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0200-winvm-arm64-virtio-gpu-screen.md</code> · issue #410.
 </footer>
 </div>
 </body>

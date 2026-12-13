@@ -96,6 +96,13 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   without it), and Windows' viogpudo driver follows that mode by itself:
   the desktop comes up at the new size, with no `ChangeDisplaySettings`
   (T0200).
+- **Shoot an app both widened and narrowed.** When FerrisPad (or any
+  app) is checked in a run, take one shot of its window widened and one
+  narrowed: at its default size the window is a bit narrow and some
+  elements reflow, as they should. There is no resize command: widen it
+  with `focus` then `key super+Up` (maximize) or a large `WINVM_SCREEN`,
+  and narrow it again with `key super+Down` or its default size (the
+  user's rule, T0200).
 
 - **`launch`** registers a scheduled task with an *Interactive* principal
   for the test user, unelevated, and starts it: the program runs in the

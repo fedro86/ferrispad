@@ -1,7 +1,7 @@
 ---
 id: T0200
 title: Give the macOS winvm guest a real screen size with virtio-gpu and viogpudo
-status: review
+status: done
 created: 2026-12-13
 severity: ~
 area: process
@@ -277,3 +277,15 @@ pgrep -fl 'qemu|swtpm'                                # nothing
 - **Windows follows virtio-gpu's preferred mode by itself.** No
   `ChangeDisplaySettings` was needed at logon for 1920x1080, unlike the
   x64 profile's VGA.
+
+## User verification
+
+Verified by the user on 2026-12-13, on PR #411 at `945aa93`, who gave
+explicit consent to merge it the same day.
+
+- **The user's note:** when FerrisPad is checked on Windows, it is shot
+  both widened (maximized, or a large `WINVM_SCREEN`) and narrowed: at
+  the default size the window is a bit narrow and some elements reflow,
+  as they should. The winvm skill's SKILL.md now says so, with the ways
+  to get both sizes (`WINVM_SCREEN`, `focus` then `key super+Up` /
+  `super+Down`), since winvm has no resize command.
