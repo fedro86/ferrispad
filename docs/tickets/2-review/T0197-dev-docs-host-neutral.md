@@ -110,6 +110,11 @@ grep -rnE 'flatpak-spawn|/home/fedro|Code/personal' .claude docs/tickets/README.
   (`shoot.sh`, `compare.sh`) are in the Linux Flatpak branch; scripts are
   out of scope here.
 
+- **2026-12-13, #403 review round 1** (`16ce406`) merged in again: the
+  new-pr conflict keeps T0196's new bullets (per-tool containers, outdir
+  check, `test-darwin-container.sh`) next to this ticket's; CLAUDE.md's
+  *Hosts* names the per-tool container suffixes.
+
 ### Verification (2026-12-13, macOS host)
 
 | Check | Result |

@@ -88,7 +88,8 @@ self=$(realpath "$0")
 # FerrisPad (the checkout's target volume, built with
 # `scripts/linux-container.sh -- nix develop -c cargo build`), or a file
 # under the checkout or the outdir.
-if [ -z "${SHOOT_INNER:-}" ] && [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "$(uname -s)" = Darwin ]; then
+# FERRISPAD_GATES_OS replaces `uname -s` (test-darwin-container.sh).
+if [ -z "${SHOOT_INNER:-}" ] && [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "${FERRISPAD_GATES_OS:-$(uname -s)}" = Darwin ]; then
   repo=$(cd "$(dirname "$self")" && git rev-parse --show-toplevel) ||
     { echo "shoot.sh: $self is not in a git checkout" >&2; exit 2; }
   mounts=() args=("$@")
@@ -106,9 +107,10 @@ if [ -z "${SHOOT_INNER:-}" ] && [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "$(uname 
     args[0]=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
   fi
   cd "$repo"
-  exec bash "$repo/scripts/linux-container.sh" ${mounts[@]+"${mounts[@]}"} \
+  # With no argument, args is empty: bash 3.2 calls "${args[@]}" unbound.
+  exec bash "$repo/scripts/linux-container.sh" --name shoot ${mounts[@]+"${mounts[@]}"} \
     --with util-linux --with procps --with gawk --with gnused --with fontconfig \
-    -- bash "$self" "${args[@]}"
+    -- bash "$self" ${args[@]+"${args[@]}"}
 fi
 
 if [ -z "${SHOOT_INNER:-}" ]; then

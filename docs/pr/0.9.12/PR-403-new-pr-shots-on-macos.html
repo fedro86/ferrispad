@@ -121,6 +121,12 @@
       <td>Docs only: the ticket to <code>2-review/</code>, with what was done and the verification.</td></tr>
     <tr><td><code class="sha">d6e0118</code></td>
       <td>Merge of <code>origin/master</code>, now with #400 (9abd394). Conflicts: #400's page (master's final kept) and <code>scripts/gates.sh</code> (this branch's call to the helper kept). The stale <code>2-review/</code> copy of T0194's ticket was removed: master has it in <code>3-done/</code>.</td></tr>
+    <tr><td><code class="sha">daad61a</code></td>
+      <td>Review round 1: a container of its own per tool, the outdir checked on its physical path, a folder mounted once, <code>shoot.sh</code> with no argument on bash 3.2, the shim's paths quoted. New self-test <code>test-darwin-container.sh</code>.</td></tr>
+    <tr><td><code class="sha">197ee76</code></td>
+      <td>The self-test's "outdir = checkout" case goes through <code>shoot.sh</code>, so it also passes in a clone outside <code>$HOME</code> (Fedora's <code>/tmp</code>).</td></tr>
+    <tr><td>next</td>
+      <td>Docs only: the ticket's and this page's round-1 sections.</td></tr>
   </table>
   </div>
   <p>The branch started from <code>ticket/T0194</code>. #400 is merged (9abd394), and <code>origin/master</code> is merged here, so the PR no longer depends on an open PR. Its diff against <code>master</code> is this ticket's alone.</p>
@@ -167,13 +173,47 @@
       <span class="expect">exit 0, six <code>montage:</code> lines; 2 min 12 s here with warm volumes. No window on the Mac's screen.</span></li>
     <li>Open the six <code>*-compare.png</code>
       <span class="expect">labelled "before · origin/master (…)" and "after · &lt;sha&gt;", light and dark: the editor, the View menu, the Find dialog.</span></li>
-    <li><code>bash .claude/skills/new-pr/test-shoot-errors.sh</code>, <code>bash .claude/skills/new-pr/test-page-dir.sh</code>, <code>bash .claude/skills/new-pr/shoot.sh --selftest ~/.cache/t0196-self</code>
-      <span class="expect">"all ok", "all ok", and 21 <code>ok</code> lines with no <code>FAIL</code>.</span></li>
+    <li><code>bash .claude/skills/new-pr/test-shoot-errors.sh</code>, <code>bash .claude/skills/new-pr/test-page-dir.sh</code>, <code>/bin/bash .claude/skills/new-pr/test-darwin-container.sh</code>, <code>bash .claude/skills/new-pr/shoot.sh --selftest ~/.cache/t0196-self</code>
+      <span class="expect">"all ok" three times, and 21 <code>ok</code> lines with no <code>FAIL</code>.</span></li>
     <li><code>.claude/skills/new-pr/visual_check.sh docs/pr/0.9.12/PR-403-new-pr-shots-on-macos.html ~/.cache/t0196-vc</code>
       <span class="expect">four <code>ok</code> lines; at 390 px, <code>scrollWidth=390 innerWidth=390</code>.</span></li>
     <li>On Fedora, in a fresh clone: the same three self-tests and the same <code>compare.sh</code> call
       <span class="expect">all ok; compare exit 0 (239 s here) with the same six montages, the same sizes.</span></li>
   </ol>
+</section>
+
+<section class="card">
+  <h2>Review round 1</h2>
+  <p>The review asked for five changes. Each now has a case in the new
+  <code>test-darwin-container.sh</code>. It takes the macOS path on any host
+  (<code>FERRISPAD_GATES_OS=Darwin</code>), with a stand-in docker that
+  records its arguments, so no container starts. On <code>52a114c</code> it
+  failed 12 cases under <code>/bin/bash</code> and 11 under bash 5, each for
+  the reason under review. On <code>197ee76</code> it passes all of them,
+  on the Mac and on Fedora.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Item</th><th>Red on 52a114c</th><th>Now</th></tr>
+    <tr><td>1. One container name for the four tools: a commit's gates run removed (SIGKILLed) a running <code>compare.sh</code></td>
+      <td>all four named <code>ferrispad-gates-T0196-1075748129</code></td>
+      <td><code>--name compare</code>, <code>shoot</code>, <code>visual-check</code>. A <code>compare.sh</code> and a <code>visual_check.sh</code> in this checkout at once: both exit 0 (218 s and 101 s). The compare container stayed up throughout. No worktree left.</td></tr>
+    <tr><td>2. <code>shoot.sh</code> with no argument under bash 3.2</td>
+      <td>"args[@]: unbound variable", exit 1</td>
+      <td>the container prints the usage, exit 2</td></tr>
+    <tr><td>3. <code>compare.sh</code> checked the raw outdir against <code>$HOME</code></td>
+      <td><code>$HOME/../x</code> reached <code>mkdir</code>; <code>$HOME/&lt;link out&gt;/x</code> was created and mounted</td>
+      <td>checked on its physical path first; <code>..</code> and links out are refused, exit 2, nothing created</td></tr>
+    <tr><td>4. A folder given twice: "Duplicate mount point"</td>
+      <td>four cases mounted a path twice</td>
+      <td><code>linux-container.sh</code> mounts each container path once, read-write if any of its specs is</td></tr>
+    <tr><td>5. (nit) The chrome shim's paths, unquoted</td>
+      <td>a path with a space broke the shim</td>
+      <td>single-quoted for <code>sh</code></td></tr>
+  </table>
+  </div>
+  <p>Two runs of the <em>same</em> tool in one checkout still replace each
+  other, as the gates always have. SKILL.md now says so, and
+  that two worktrees run side by side.</p>
 </section>
 
 <section class="card">

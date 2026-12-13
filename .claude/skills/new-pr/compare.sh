@@ -52,16 +52,38 @@ done
 # add` registers it there. The scenario's folder and <outdir> are mounted
 # at their own paths. (A run killed midway leaves a worktree entry whose
 # folder is gone from the host's view: `git worktree prune` drops it.)
-if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "$(uname -s)" = Darwin ]; then
+#
+# macOS has no `realpath -m`: physical() resolves the part of a path that
+# exists (links included) and appends the rest, refusing a `..` (which
+# could leave the folder it names) and a link among the parts still to be
+# created. So $HOME/../x and $HOME/<link to elsewhere>/x are refused before
+# anything is created or mounted.
+physical() { # physical PATH — the physical form of PATH, or fail
+  local p=$1 rest=""
+  case "/$p/" in */../*) return 1 ;; esac
+  while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done
+  while [ ! -d "$p" ]; do
+    { [ -e "$p" ] || [ -L "$p" ]; } && return 1
+    rest=/${p##*/}$rest
+    p=${p%/*}
+    [ -n "$p" ] || p=/
+  done
+  p=$(cd "$p" && pwd -P) || return 1
+  printf '%s%s\n' "${p%/}" "$rest"
+}
+# FERRISPAD_GATES_OS replaces `uname -s` (test-darwin-container.sh).
+if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "${FERRISPAD_GATES_OS:-$(uname -s)}" = Darwin ]; then
   case "$out" in /*) ;; *) out=$PWD/$out ;; esac
-  case "$out" in "$HOME"/*) ;; *) echo "outdir must be under \$HOME: $out" >&2; exit 2 ;; esac
-  mkdir -p "$out"; out=$(cd "$out" && pwd -P)
+  home=$(cd "$HOME" && pwd -P)
+  phys=$(physical "$out") || phys=""
+  case "$phys" in "$home"/*) ;; *) echo "outdir must be under \$HOME, with no '..': $out" >&2; exit 2 ;; esac
+  mkdir -p "$phys"; out=$(cd "$phys" && pwd -P)
   sdir=$(cd "$(dirname "$scen")" && pwd -P)
   top=$(git rev-parse --show-toplevel)
   opts=(--before "$before_ref" --font "$font" --size "$size")
   [ -z "$keep" ] || opts+=(--keep)
   cd "$top"
-  exec bash "$top/scripts/linux-container.sh" --git-rw -v "$out:$out" -v "$sdir:$sdir:ro" \
+  exec bash "$top/scripts/linux-container.sh" --name compare --git-rw -v "$out:$out" -v "$sdir:$sdir:ro" \
     -v ferrispad-gates-compare:/ferrispad-compare -e COMPARE_WT_ROOT=/ferrispad-compare \
     --with util-linux --with procps --with gawk --with gnused --with fontconfig \
     -- bash "$top/.claude/skills/new-pr/compare.sh" "$sdir/$(basename "$scen")" "$out" "${opts[@]}"

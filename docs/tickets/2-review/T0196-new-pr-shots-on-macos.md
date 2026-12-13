@@ -132,6 +132,59 @@ whose only display is its own Xvfb.
 - **`--keep` on the Mac** keeps the before worktree in the compare
   volume, where the host cannot see it.
 
+## Review round 1 (2026-12-13)
+
+Verdict on `52a114c`: changes requested. Fixed in `daad61a` and
+`197ee76`.
+
+**Red first.** `.claude/skills/new-pr/test-darwin-container.sh` (new)
+takes the macOS path on any host (`FERRISPAD_GATES_OS=Darwin`, now a seam
+of the three tools as of `gates.sh`). A stand-in docker
+(`FERRISPAD_GATES_DOCKER`) records the `docker run` arguments, so no
+container starts. Run against `52a114c`'s tools on the Mac, it failed
+12 cases under `/bin/bash` and 11 under bash 5 (the no-argument case only
+breaks on 3.2):
+
+```
+FAIL names: two tools share a container name: ferrispad-gates-T0196-1075748129 (x4)
+FAIL name of compare / shoot / visual-check: 'ferrispad-gates-T0196-1075748129' does not end in -<tool>
+FAIL shoot no args: exit 1, no docker run; stderr: shoot.sh: line 109: args[@]: unbound variable
+FAIL outdir ..: exit 1 ... mkdir: /Users/f.conticello/../ferrispad-escape-90541: Permission denied
+FAIL outdir link: exit 0, docker run: .../run.1          (created and mounted outside $HOME)
+FAIL compare outdir = scenario folder: mounted twice: .../out
+FAIL compare outdir = checkout: mounted twice: .../T0196
+FAIL shoot outdir = scenario folder: mounted twice: .../out
+FAIL visual_check outdir = page folder: mounted twice: .../out
+FAIL chrome shim: python3 got '', not '.../new pr/chrome_shim.py'
+12 failed
+```
+
+| # | Item | Fix |
+|---|---|---|
+| 1 | The four tools shared `ferrispad-gates-<base>-<key>`: a gates run's `docker rm -f` killed a running `compare.sh` | `compare.sh`, `shoot.sh`, `visual_check.sh` pass `--name compare` / `shoot` / `visual-check`. The helper's header says why. Two runs of the *same* tool in one checkout still replace each other, as stated in SKILL.md |
+| 2 | `shoot.sh` with no argument, bash 3.2: "args[@]: unbound variable", exit 1 | `${args[@]+"${args[@]}"}`. In the real container: the usage, exit 2 |
+| 3 | `compare.sh` on macOS checked the raw outdir: `$HOME/../x` escaped | `physical()` resolves the existing part of the path (links included) and appends the rest, refusing `..` and a link among the missing parts. The `$HOME` check runs on that, against `$HOME`'s physical path, before `mkdir` |
+| 4 | "Duplicate mount point" when a folder is given twice | `linux-container.sh` keeps one mount per container path, read-write if any of its specs is (fixed for every caller, not per tool); `visual_check.sh` lists the outdir first |
+| 5 | (nit) the shim's paths unquoted | single-quoted for `sh` (`'` becomes `'\''`) |
+
+`197ee76` routes the self-test's "outdir = checkout" case through
+`shoot.sh`: `compare.sh` rightly refuses a `/tmp` clone as outdir, which
+failed that case on Fedora only.
+
+### Verification, round 1
+
+| Where | Check | Result |
+|---|---|---|
+| macOS, `52a114c` | `test-darwin-container.sh`, `/bin/bash` and `bash` | 12 and 11 failed (above) |
+| macOS, `197ee76` | `test-darwin-container.sh`, `test-page-dir.sh`, hook tests, each under `/bin/bash` and `bash` | all ok, all ok, 110 passed / 0 failed |
+| macOS | `test-shoot-errors.sh`, `/bin/bash` and `bash` | all ok (12-14 s) |
+| macOS | `shoot.sh --selftest` | exit 0, 21 ok, 0 FAIL |
+| macOS | `/bin/bash shoot.sh` (no argument, real container) | the usage, exit 2 |
+| macOS | `compare.sh docs/pr/scenarios/editor.sh` with `visual_check.sh` on this PR's page started 25 s later, same checkout | both exit 0 (218 s, 101 s); `docker ps` showed `…-compare` up throughout; 6 montages read (before origin/master bade2c3, after the branch), correct; 4 page checks ok, 390 = 390; no compare worktree left, no container of ours left |
+| macOS | gates (hook on commit, then `/bin/bash scripts/gates.sh`) | exit 0, 1092 passed, 0 warnings |
+| Fedora, fresh `/tmp` clone of `197ee76` | `test-darwin-container.sh` and `test-page-dir.sh` (`/bin/bash`, `bash`), hook tests, `test-shoot-errors.sh`, `shoot.sh --selftest` | all ok; 110 passed; 21 ok, 0 FAIL |
+| Fedora | the same `compare.sh` call | exit 0 in 236 s, 6 montages (read one: correct); no Xvfb or FerrisPad left; clone and outputs removed |
+
 ## Acceptance criteria
 
 - [x] `shoot.sh`/`compare.sh` produce the same montages on macOS as on Linux.
@@ -141,8 +194,8 @@ whose only display is its own Xvfb.
 ## Affected files
 
 - `.claude/skills/new-pr/shoot.sh`, `compare.sh`, `visual_check.sh`,
-  `SKILL.md` (the tests needed no change)
-- `.claude/skills/new-pr/chrome_shim.py` (new)
+  `SKILL.md` (the existing tests needed no change)
+- `.claude/skills/new-pr/chrome_shim.py`, `test-darwin-container.sh` (new)
 - `scripts/linux-container.sh` (new), `scripts/gates.sh` (calls it)
 
 ## Notes

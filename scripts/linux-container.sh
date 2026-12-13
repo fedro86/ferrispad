@@ -18,7 +18,9 @@
 #     path>, CARGO_TARGET_DIR=/ferrispad-target), so builds are incremental
 #     and the Linux build never mixes with the host's target/;
 #   - -v SPEC: more docker mounts (host:container[:ro]), for example an
-#     output folder at its own path;
+#     output folder at its own path. A container path mounted already (the
+#     checkout, or an earlier -v) is mounted once, read-write if any of its
+#     specs is: docker refuses a duplicate mount point;
 #   - only the environment given with -e, plus FERRISPAD_CONTAINER=1 and
 #     what nix and git need; the working directory is the caller's;
 #   - --with PKG: COMMAND runs in `nix shell nixpkgs#PKG...` (util-linux for
@@ -29,8 +31,11 @@
 # The container is named ferrispad-gates-<checkout name>-<cksum>: one per
 # checkout at a time. A leftover one (a SIGKILL) is removed before a run,
 # and INT, TERM or HUP remove the running one, so a hook stopped at its
-# timeout leaves no container holding nix's and cargo's locks. A command
-# that runs its own container per checkout (compare.sh) passes --name.
+# timeout leaves no container holding nix's and cargo's locks. Each other
+# tool passes --name NAME (compare, shoot, visual-check), for a container
+# ferrispad-gates-<checkout name>-<cksum>-NAME of its own: else a commit's
+# gates run would remove, and so kill, a compare.sh running in the same
+# checkout. Two runs of one tool in one checkout still replace each other.
 # It has no display but the Xvfb a command starts in it, so nothing reaches
 # the Mac's screen. To start over: docker volume ls | grep ferrispad-gates,
 # then docker volume rm them.
@@ -44,10 +49,11 @@ usage() {
   echo "usage: linux-container.sh [-v SPEC]... [-e NAME[=VALUE]]... [--git-rw] [--with PKG]... -- COMMAND [ARG]..." >&2
   exit 2
 }
-extra=() with=() git_mode=ro suffix=""
+extra=() vols=() with=() git_mode=ro suffix=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -v | -e) [[ $# -ge 2 ]] || usage; extra+=("$1" "$2"); shift 2 ;;
+    -v) [[ $# -ge 2 ]] || usage; vols+=("$2"); shift 2 ;;
+    -e) [[ $# -ge 2 ]] || usage; extra+=("$1" "$2"); shift 2 ;;
     --git-rw) git_mode=rw; shift ;;
     --with) [[ $# -ge 2 ]] || usage; with+=("nixpkgs#$2"); shift 2 ;;
     --name) [[ $# -ge 2 ]] || usage; suffix="-$2"; shift 2 ;;
@@ -79,13 +85,30 @@ base="$(printf %s "${checkout##*/}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_')"
 nix_version=2.36.0
 image="nixos/nix:$nix_version@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470"
 name="ferrispad-gates-$base-$key$suffix"
-mounts=(-v "$checkout:$checkout")
+# specs[i] is the mount of container path ctrs[i]: one per path.
+specs=() ctrs=()
+add_mount() { # add_mount HOST:CONTAINER[:ro]
+  local spec=$1 rest ctr i
+  rest=${spec#*:}
+  ctr=${rest%%:*}
+  for ((i = 0; i < ${#ctrs[@]}; i++)); do
+    if [[ ${ctrs[i]} == "$ctr" ]]; then
+      [[ $spec == *:ro ]] || specs[i]=${spec%:rw}
+      return
+    fi
+  done
+  ctrs+=("$ctr") specs+=("$spec")
+}
+add_mount "$checkout:$checkout"
 # A main checkout's .git is inside it, already mounted (read-write, as on
 # Linux); a worktree's lives in the main checkout's .git.
 case "$git_common/" in
   "$checkout"/*) ;;
-  *) if [[ $git_mode == ro ]]; then mounts+=(-v "$git_common:$git_common:ro"); else mounts+=(-v "$git_common:$git_common"); fi ;;
+  *) if [[ $git_mode == ro ]]; then add_mount "$git_common:$git_common:ro"; else add_mount "$git_common:$git_common"; fi ;;
 esac
+for v in ${vols[@]+"${vols[@]}"}; do add_mount "$v"; done
+mounts=()
+for v in "${specs[@]}"; do mounts+=(-v "$v"); done
 shell=()
 if [[ ${#with[@]} -gt 0 ]]; then shell=(nix shell "${with[@]}" --command); fi
 

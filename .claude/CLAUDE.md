@@ -79,8 +79,12 @@ their own host paths. Named volumes cache the Nix store
 (`ferrispad-gates-cargo`), one target dir per checkout
 (`ferrispad-gates-target-<checkout name>-<cksum>`, at
 `/ferrispad-target`) and `compare.sh`'s before worktree
-(`ferrispad-gates-compare`). Its only display is the Xvfb a command starts
-inside it. What its executors found on this Mac:
+(`ferrispad-gates-compare`). The container is
+`ferrispad-gates-<checkout name>-<cksum>` for the gates, with a suffix of
+its own for each new-pr tool (`-compare`, `-shoot`, `-visual-check`), so a
+commit's gates never stop a comparison in the same checkout; two runs of
+one tool in one checkout replace each other. Its only display is the Xvfb
+a command starts inside it. What its executors found on this Mac:
 
 - the first run in a new checkout builds everything (several minutes); a
   warm gates run takes about 30 s;

@@ -25,14 +25,15 @@ out=${2:?usage: visual_check.sh <page.html> <out-dir>}
 # So there CHROME is chrome_shim.py: Playwright, which sets the viewport
 # itself, behind the few Chrome flags this script uses. The page's folder
 # and <out-dir> are mounted at their own paths.
-if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "$(uname -s)" = Darwin ]; then
+# FERRISPAD_GATES_OS replaces `uname -s` (test-darwin-container.sh).
+if [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "${FERRISPAD_GATES_OS:-$(uname -s)}" = Darwin ]; then
   self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
   repo=$(cd "$(dirname "$self")" && git rev-parse --show-toplevel)
   [ -f "$page" ] || { echo "visual_check.sh: no such page: $page" >&2; exit 2; }
   pdir=$(cd "$(dirname "$page")" && pwd -P)
   mkdir -p "$out"; out=$(cd "$out" && pwd -P)
   cd "$repo"
-  exec bash "$repo/scripts/linux-container.sh" -v "$pdir:$pdir:ro" -v "$out:$out" \
+  exec bash "$repo/scripts/linux-container.sh" --name visual-check -v "$out:$out" -v "$pdir:$pdir:ro" \
     --with python3 --with gnused -- bash "$self" "$pdir/$(basename "$page")" "$out"
 fi
 if [ -n "${FERRISPAD_CONTAINER:-}" ] && [ -z "${CHROME:-}" ]; then
@@ -45,7 +46,9 @@ if [ -n "${FERRISPAD_CONTAINER:-}" ] && [ -z "${CHROME:-}" ]; then
   PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#playwright-driver.browsers)
   export PLAYWRIGHT_BROWSERS_PATH
   mkdir -p "$out"
-  printf '#!/bin/sh\nexec %s %s "$@"\n' "$py" "$(cd "$(dirname "$0")" && pwd -P)/chrome_shim.py" > "$out/chrome-shim"
+  # Both paths single-quoted for sh (a ' inside one becomes '\'').
+  sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+  printf '#!/bin/sh\nexec %s %s "$@"\n' "$(sq "$py")" "$(sq "$(cd "$(dirname "$0")" && pwd -P)/chrome_shim.py")" > "$out/chrome-shim"
   chmod +x "$out/chrome-shim"
   CHROME=$out/chrome-shim
   fontdirs=$(nix build --no-link --print-out-paths nixpkgs#open-sans nixpkgs#jetbrains-mono nixpkgs#noto-fonts |
