@@ -40,7 +40,7 @@ nix develop -c cargo test <test_name>                                 # Linux ho
 ```
 
 (A UI test needs a private display: on either host it runs in
-`scripts/gates.sh`; one UI test alone on the Mac is in `.claude/CLAUDE.md`
+`scripts/gates.sh`; one UI test alone on the Mac is in `AGENTS.md`
 → *Hosts*.)
 
 - Before the fix: the new test FAILS for the bug's reason (record the panic /

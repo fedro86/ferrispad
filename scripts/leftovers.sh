@@ -5,7 +5,8 @@
 #
 # The cleanup after a merge (.claude/rules/work-sequence.md, step 4)
 # releases the ticket's worker, then removes its worktree, its local branch
-# and its Docker target volume. This script shows what is still there, in four sections:
+# and its Docker target volume. This script shows what is still there, in
+# four sections, then whether git's pre-commit gate works (T0199):
 #   - worktrees and local branches of ticket/* whose pull request GitHub
 #     reports MERGED or CLOSED and that has no open PR (one `gh pr list`
 #     call for every PR, open or not; skipped without gh);
@@ -13,7 +14,9 @@
 #     (the name ends in the cksum of the checkout's path, as in
 #     scripts/linux-container.sh);
 #   - running ferrispad-gates-* containers;
-#   - QEMU and swtpm processes (a winvm run left up).
+#   - QEMU and swtpm processes (a winvm run left up);
+#   - scripts/install-git-hooks.sh --check: not installed, or the main
+#     checkout on a commit without .githooks/ (every commit refused).
 # sec/* branches and their worktrees are private security work
 # (.claude/rules/security-fixes.md): never listed, never touched.
 # Read-only: every line it prints is a candidate for a person or the
@@ -74,4 +77,11 @@ fi
 
 echo "== QEMU / swtpm processes"
 pgrep -fl 'qemu-system|swtpm' | cut -c1-150 | grep . || echo "none"
+
+echo "== git hooks"
+if [[ -f scripts/install-git-hooks.sh ]]; then
+  "${BASH:-bash}" scripts/install-git-hooks.sh --check 2>&1
+else
+  echo "skipped: no scripts/install-git-hooks.sh in this checkout"
+fi
 exit 0

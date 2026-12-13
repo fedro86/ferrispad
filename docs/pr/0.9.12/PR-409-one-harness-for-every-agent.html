@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One agent harness</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #409 · ticket/T0199 → master · process</div>
+  <h1>Claude Code, Antigravity and Cursor read one set of instructions, and every commit is gated</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · only <code>.claude/</code> was tracked, so an Antigravity or Cursor session saw none of the project's instructions, rules or skills. The gates ran only through Claude Code's own hook: a commit by Antigravity or a person went in ungated.</div>
+    <div><strong>After</strong> · <code>AGENTS.md</code> and <code>.agents/</code> hold everything once; <code>.claude/</code> and <code>.cursor/</code> point to them. Git's own pre-commit hook runs the gates for every committer, after a one-time <code>scripts/install-git-hooks.sh</code>.</div>
+  </div>
+  <p>The user asked on 2026-12-12 for one folder that every agent reads, the
+  others as links. The layout comes from each tool's official docs, quoted
+  in the ticket. <code>AGENTS.md</code> is the one file all three read, and
+  <code>.agents/skills</code> is native for Antigravity and Grok Build.
+  Claude Code follows symlinks in <code>.claude/rules</code> and
+  <code>.claude/skills</code>.</p>
+  <ul>
+    <li><code>AGENTS.md</code> (was <code>.claude/CLAUDE.md</code>): the instructions, agent-neutral, with an <em>Agent harness</em> section;</li>
+    <li><code>.agents/rules/</code>, <code>.agents/skills/</code>: the real files; <code>.claude/rules</code>, <code>.claude/skills</code>, <code>.cursor/rules/*.mdc</code>: relative links;</li>
+    <li><code>.githooks/pre-commit</code> and <code>pre-merge-commit</code>, <code>scripts/install-git-hooks.sh</code>, <code>scripts/gates-stamp.sh</code>: the gates for every commit, run once per commit.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0199</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>43</strong> files · +1765 / −654</span>
+        <span class="chip warn">run install-git-hooks.sh once</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/409">PR #409 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/408">issue #408</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">fa3e8d7</code></td>
+      <td>The move (<code>git mv</code>) to <code>AGENTS.md</code> and <code>.agents/</code>, the links, the rules' front matter, git's hook, the stamp, the install script and their tests.</td></tr>
+    <tr><td><code class="sha">1d0eb9f</code></td>
+      <td>Merge of <code>origin/ticket/T0197</code> (#406 review round 1). Its edits to <code>.claude/rules/work-sequence.md</code> and <code>.claude/CLAUDE.md</code> were applied to the moved files.</td></tr>
+    <tr><td><code class="sha">bdb8173</code></td>
+      <td>Docs only: the ticket to <code>2-review/</code>, with the quoted docs, the choice and the verification.</td></tr>
+    <tr><td><code class="sha">d9adeac</code></td><td>This page.</td></tr>
+    <tr><td><code class="sha">9ff3c63</code></td><td>Review round 1: the install script's arguments and <code>--uninstall</code>, a fail-closed stub in place of <code>core.hooksPath</code>, no stamp after a red run, the stamp script's trap, winvm's wording. Red tests first: cases 16-27 and 47.</td></tr>
+    <tr><td><code class="sha">8794c4e</code></td><td>Review round 2: case 27 now interrupts a real key computation (it passed without the trap before), and <code>--check</code> says to unset a foreign <code>core.hooksPath</code>.</td></tr>
+    <tr><td><code class="sha">8da17dc</code></td><td>Merge of <code>origin/master</code> (#403, #407, #406). This branch already held T0196 and T0197; master's new content (T0198's winvm text, the pages, the tickets in <code>3-done/</code>) went into the moved <code>.agents/</code> files.</td></tr>
+    <tr><td>this commit</td><td>Verified by the user on 2026-12-13, with consent to merge: the ticket to <code>3-done/</code>, and this page.</td></tr>
+  </table>
+  </div>
+  <p>The size chip counts this ticket's changes against <code>master</code>, without this page. Most of the 654 deletions are moves of rules and skills; the files also show as additions.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0199: one harness for every agent</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · an Antigravity session in a fresh clone had no project instructions; a <code>git commit</code> typed in a terminal ran no gate.</div>
+    <div><strong>After</strong> · Claude Code and Antigravity, asked in a fresh clone, answer "the gates are <code>scripts/gates.sh</code>…, the ticket skill is <code>new-ticket</code>" from the shared files. A terminal commit with a fmt error is refused.</div>
+  </div>
+  <div class="scroll">
+  <table>
+    <tr><th>What</th><th>Real file</th><th>Claude Code</th><th>Antigravity</th><th>Cursor / Grok Build</th></tr>
+    <tr><td>Instructions</td><td><code>AGENTS.md</code></td><td><code>.claude/CLAUDE.md</code>: <code>@../AGENTS.md</code></td><td>native</td><td>native</td></tr>
+    <tr><td>Rules</td><td><code>.agents/rules/</code></td><td><code>.claude/rules/*.md</code> links</td><td>native</td><td><code>.cursor/rules/*.mdc</code> links</td></tr>
+    <tr><td>Skills</td><td><code>.agents/skills/</code></td><td><code>.claude/skills/*</code> links</td><td>native</td><td>native</td></tr>
+    <tr><td>Commit gate</td><td><code>.githooks/</code></td><td>git's hook + its own</td><td>git's hook</td><td>git's hook</td></tr>
+  </table>
+  </div>
+  <ul>
+    <li><strong>Rules' front matter:</strong> <code>trigger: always_on</code> (Antigravity silently drops a rule without it) and <code>alwaysApply: true</code> (Cursor). Claude Code loads a rule without <code>paths</code> at launch.</li>
+    <li><strong>Git's hook:</strong> <code>.githooks/pre-commit</code> runs <code>scripts/gates.sh</code> on the checkout being committed. <code>pre-merge-commit</code> links to it, because a <code>git merge</code> runs that hook instead. A stub in the shared <code>.git/hooks/</code> runs the main checkout's <code>.githooks/</code> hook, so every worktree uses the current hook.</li>
+    <li><strong>Fails closed, not silently off (review round 1):</strong> the stub finds the main checkout from its own place in <code>.git/</code>, so a moved checkout stays gated. With the main checkout on a commit without <code>.githooks/</code>, every commit is refused with the reason. An absolute <code>core.hooksPath</code> would have turned the gate off without a word in both cases. <code>--check</code> names both, <code>scripts/leftovers.sh</code> runs it, and <code>--uninstall</code> turns the gate off.</li>
+    <li><strong>Gated once:</strong> Claude Code's hook still runs before the command, within its own 1200 s limit, not the Bash tool's. When green, it stamps the working tree, and git's hook skips that exact tree. Any change, a red run or an error means no skip. Both hooks remove the stamp before a run and after a red one.</li>
+    <li><strong>Agent-neutral words:</strong> "What the agent does", attribution per agent; <code>/GEMINI.md</code> and <code>.agents/mcp_config.json</code> are gitignored personal overrides.</li>
+  </ul>
+  <p><strong>No visible change:</strong> agent configuration, git hooks and docs only; no pixel of the app changes.</p>
+  <div class="bad"><strong class="tag">Not verified: Cursor / Grok Build.</strong> Its print mode (<code>agent -p</code>, grok 2.0.15) loaded no project file, and a control on a clone of <code>master</code> answered the same, so this is about the folder, not the layout. The CLI needs an interactive approval of the folder, which was skipped as the orchestrator asked. Its docs say it reads <code>AGENTS.md</code>, <code>.agents/skills/</code> and <code>.claude/skills/</code>.</div>
+  <div class="why"><strong>Why <code>.agents/</code> is the real folder.</strong> Claude Code's docs state that both <code>.claude/rules</code> and <code>.claude/skills</code> follow symlinks. Antigravity's docs say nothing about symlinks and read only <code>.agents/</code>, so its files must be real.</div>
+  <div class="followup"><strong class="tag">For the user, after the merge.</strong> Run <code>scripts/install-git-hooks.sh</code> once in the main checkout: until then git's hook does not run, and only Claude Code's commits are gated. Keep the main checkout on a branch that has <code>.githooks/</code>: on an older one every commit is refused (<code>--uninstall</code> turns the gate off). <code>git commit --no-verify</code> still skips any git hook; the rules forbid it.</div>
+  <div class="followup"><strong class="tag">Found on the way.</strong> Claude Code loads no project file from a session's scratchpad folder (its debug log says so), so the agent checks ran in a <code>/tmp</code> clone, removed afterwards.</div>
+  <h3>How to test T0199</h3>
+  <ol class="steps">
+    <li><code>git clone --branch ticket/T0199 https://github.com/fedro86/ferrispad.git /tmp/t0199 &amp;&amp; cd /tmp/t0199 &amp;&amp; git ls-files -s | awk '$1=="120000"'</code>
+      <span class="expect">the nine harness links, the <code>pre-merge-commit</code> link, <code>install.sh</code> and <code>uninstall.sh</code>.</span></li>
+    <li><code>bash .githooks/test-git-hooks.sh</code> and <code>/bin/bash .githooks/test-git-hooks.sh</code>
+      <span class="expect">27 passed, 0 failed.</span></li>
+    <li><code>bash .claude/hooks/test-pre-commit-gates.sh</code>, and with <code>/bin/bash</code>
+      <span class="expect">117 passed, 0 failed.</span></li>
+    <li><code>claude -p --model haiku --tools "" -- "What are this project's gates and which skill opens a ticket? …"</code> in the clone
+      <span class="expect"><code>scripts/gates.sh</code> …, <code>new-ticket</code>, from <code>AGENTS.md</code> and <code>.agents/rules/</code>.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>No <code>settings.json</code>, session, plugin or theme file is touched. A Windows checkout without <code>core.symlinks</code> gets text files in place of the links; no build or CI job reads them.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>Cursor / Grok Build:</strong> confirm in an interactive session, after approving the folder, that it loads <code>AGENTS.md</code> and the skills.</li>
+    <li><strong>A commit made by an Antigravity session:</strong> not run (the checks were read-only). Git's hook does not depend on who runs <code>git commit</code>.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A person clones the repository, enables the hook and commits a mistake
+  from a plain terminal. Then an agent session answers from the shared
+  files. Nothing here opens a window.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li><code>git clone --branch ticket/T0199 https://github.com/fedro86/ferrispad.git /tmp/t0199 &amp;&amp; cd /tmp/t0199</code>, then start Docker Desktop
+      <span class="expect">a clone outside any agent's scratchpad.</span></li>
+    <li><code>scripts/install-git-hooks.sh &amp;&amp; scripts/install-git-hooks.sh --check</code>
+      <span class="expect"><code>git hooks installed: /private/tmp/t0199/.git/hooks -&gt; /private/tmp/t0199/.githooks</code>.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>printf 'pub fn  probe( ) {}\n' &gt;&gt; src/lib.rs &amp;&amp; git add src/lib.rs &amp;&amp; git commit -m probe</code>
+      <span class="expect">refused in seconds: "pre-commit quality gates FAILED", with cargo fmt's diff. Measured: 7 s.</span></li>
+    <li><code>git checkout HEAD -- src/lib.rs &amp;&amp; echo x &gt; probe.txt &amp;&amp; git add probe.txt &amp;&amp; git commit -m probe</code>
+      <span class="expect">"pre-commit: gates green", then the commit. Measured: 130 s on the clone's first build.</span></li>
+    <li><code>git commit --allow-empty -m again</code>
+      <span class="expect">"gates already green for this working tree", at once.</span></li>
+    <li><code>agy --model gemini-4-neon-low --mode plan --sandbox -p "What are this project's gates and which skill opens a ticket?"</code>
+      <span class="expect">the gates and <code>new-ticket</code>, from <code>AGENTS.md</code>, <code>.agents/rules/</code> and <code>.agents/skills/new-ticket/SKILL.md</code>.</span></li>
+    <li>Clean up: <code>docker volume rm ferrispad-gates-target-t0199-$(printf %s /private/tmp/t0199 | cksum | cut -d' ' -f1)</code> and <code>rm -rf /tmp/t0199</code>
+      <span class="expect">no volume or container of the clone left.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code>
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #409 · branch <code>ticket/T0199</code> · commits <code>fa3e8d7</code> → <code>8da17dc</code> and the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0199-one-harness-for-every-agent.md</code> · issue #408.
+</footer>
+</div>
+</body>
+</html>

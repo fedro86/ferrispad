@@ -12,7 +12,7 @@ planned for, its `release:` frontmatter field (e.g. `0.9.11`). The GitHub body i
 short paragraph, the page's path and `Closes #<issue>`. The one exemption,
 a PR that only annotates tickets, is at the end of §8.
 
-A PR here is **one ticket** (`.claude/rules/work-sequence.md`), squash-merged
+A PR here is **one ticket** (`.agents/rules/work-sequence.md`), squash-merged
 into one commit on `master`. So the page is about that ticket, and the
 ticket card is its heart.
 
@@ -21,7 +21,7 @@ user can see gets screenshots of the real app. A ticket card without images
 says "No visible change" and why.
 
 All commands below run from the ticket's worktree, on either host
-(`.claude/CLAUDE.md` → *Hosts*):
+(`AGENTS.md` → *Hosts*):
 
 - **macOS** (the primary host): the scripts re-run themselves in the
   arm64 Linux container of `scripts/linux-container.sh` (Docker Desktop
@@ -42,7 +42,7 @@ All commands below run from the ticket's worktree, on either host
   for (`X.Y.Z`). The page's folder comes from it, and the helper refuses a
   ticket without it:
   ```bash
-  D=$(.claude/skills/new-pr/page_dir.sh docs/tickets/2-review/T<NNNN>-<slug>.md)   # docs/pr/0.9.11
+  D=$(.agents/skills/new-pr/page_dir.sh docs/tickets/2-review/T<NNNN>-<slug>.md)   # docs/pr/0.9.11
   ```
 - `origin/master` is merged into the branch (merge, never rebase, once
   pushed), and the gates are green on the result: `scripts/gates.sh`
@@ -105,7 +105,7 @@ script does not.
 **`compare.sh` makes the before/after pair:**
 
 ```bash
-.claude/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh \
+.agents/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh \
     ~/.cache/ferrispad-uitest-T<NNNN> [--before <ref>] [--font 18] [--size 1100x740]
 ```
 
@@ -131,7 +131,7 @@ display whose X server is not its own.
 **`shoot.sh` runs one scenario on one binary:**
 
 ```bash
-.claude/skills/new-pr/shoot.sh target/debug/FerrisPad <outdir> <scenario> --theme dark --font 18
+.agents/skills/new-pr/shoot.sh target/debug/FerrisPad <outdir> <scenario> --theme dark --font 18
 ```
 
 Use it while you work on a dialog. `compare.sh` calls it.
@@ -207,8 +207,8 @@ reaches the Mac's display. Run them as on Linux, from the ticket's
 worktree, with Docker Desktop running:
 
 ```bash
-.claude/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh ~/.cache/ferrispad-uitest-T<NNNN> [--before <ref>] [--font 18]
-.claude/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
+.agents/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh ~/.cache/ferrispad-uitest-T<NNNN> [--before <ref>] [--font 18]
+.agents/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
 ```
 
 - **Where the files go:** the outdir (and the scenario's folder) is
@@ -256,7 +256,7 @@ worktree, with Docker Desktop running:
 
 A change that shows on Windows only (a Windows code path, a file
 association, the taskbar) is shot in the `winvm` test VM
-(`.claude/skills/winvm/SKILL.md`, *GUI*), not on Xvfb:
+(`.agents/skills/winvm/SKILL.md`, *GUI*), not on Xvfb:
 
 - fetch the builds on the host: `winvm.sh fetch-build <ref> <dir>` for
   the branch, and for the ref to compare against when CI has one;
@@ -435,7 +435,7 @@ Before a merge, all five hold:
    after the last fix. This is a minor check of the HTML page, not of
    FerrisPad (that is §2):
    ```bash
-   .claude/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
+   .agents/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
    ```
    It renders the page in headless Chromium four times: 1280 px and
    390 px wide, each with `prefers-color-scheme` light and dark.
@@ -520,7 +520,7 @@ reports as `MERGED` or `CLOSED`.
 **Then clean up the ticket's resources, at once** (user's rule,
 2026-12-12: the Mac has less RAM and disk than the Linux host). The
 session that confirmed `MERGED`, normally the orchestrator, does
-`.claude/rules/work-sequence.md` step 4, in its order: first release the
+`.agents/rules/work-sequence.md` step 4, in its order: first release the
 ticket's worker, then
 
 ```bash

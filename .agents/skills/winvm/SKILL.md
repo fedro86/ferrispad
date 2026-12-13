@@ -5,12 +5,12 @@ description: A headless Windows 11 test VM under QEMU (KVM on a Linux x86_64 hos
 
 # winvm: a throwaway Windows 11 VM for tests
 
-`winvm.sh` (next to this file) gives a Claude session a Windows 11 machine
+`winvm.sh` (next to this file) gives an agent session a Windows 11 machine
 it can boot, use and throw away, headless, on a Linux x86_64 host with
 KVM (an x64 Windows) or on an Apple Silicon Mac with Apple's Hypervisor
 framework (an ARM64 Windows; see *macOS host* below). It
 knows nothing about the project that uses it: copy this folder into any
-project or Claude setup as is.
+project or agent setup as is.
 
 **`view` is for a person only. Agents never call `view` and never
 start `vncviewer`**: they put a window on the person's desktop. `view`
@@ -32,7 +32,7 @@ below.
 ## Commands
 
 ```bash
-W=.claude/skills/winvm/winvm.sh            # on the host: Linux with /dev/kvm, or an Apple Silicon Mac
+W=.agents/skills/winvm/winvm.sh            # on the host: Linux with /dev/kvm, or an Apple Silicon Mac
 $W --selftest                              # the barriers below, without booting anything
 $W build-base --iso ~/Downloads/Win11.iso  # once: unattended install into the base image
 $W up                                      # boot a throwaway copy, wait for SSH
@@ -47,7 +47,7 @@ $W view                                    # a person only: see and use the VM (
 On a Mac, run them straight from the terminal (Homebrew's tools; see
 *macOS host*). On Linux, from a sandbox without `/dev/kvm` (for example
 a Flatpak terminal), run them on the host:
-`flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
+`flatpak-spawn --host bash -lc '<checkout>/.agents/skills/winvm/winvm.sh …'`.
 
 - `run` passes its arguments as one command line to the guest's default
   shell, `cmd.exe`. Its exit code is the remote one. Every call is limited
@@ -485,7 +485,7 @@ copy it in, and run it. For FerrisPad, on a Linux host:
 ```bash
 nix develop -c cargo test --no-run --target x86_64-pc-windows-gnu --test <name>
 # prints the path of the .exe under target/x86_64-pc-windows-gnu/debug/deps/
-W=.claude/skills/winvm/winvm.sh
+W=.agents/skills/winvm/winvm.sh
 $W up
 $W put target/x86_64-pc-windows-gnu/debug/deps/<name>-<hash>.exe 'C:\t\t.exe'
 $W run 'C:\t\t.exe' <filter>        # libtest output; exit code 0 when all pass
