@@ -82,7 +82,9 @@ points at them. Edit the real files, never a link.
    remove it from `.agents/`, then `--fix` removes its dangling links.
 
 `scripts/check-harness-links.sh` enforces this: a missing, absolute,
-misdirected or dangling link, a copy where a link should be, a
+misdirected or dangling link, a copy where a link should be, a link
+where a real file or folder should be (in `.agents/`, a harness folder
+itself, `AGENTS.md`), no skill or rule, a stray entry, a
 `.claude/CLAUDE.md` without `@../AGENTS.md`, or a front-matter field
 above that is missing fails it, one line per problem. `scripts/gates.sh`
 runs it first, before cargo (so both commit hooks do), CI runs it in the

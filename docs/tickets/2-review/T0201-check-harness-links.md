@@ -140,7 +140,7 @@ bash scripts/test-check-harness-links.sh            # bash 5
   with `awk`, failed every rule there. It needs only `readlink`, `dirname`,
   `basename`, `mkdir`, `ln`, `rm`, `grep`, `tr` and `git`, all in that
   image. bash 3.2 (no `mapfile`, associative arrays or `${v,,}`).
-- **`scripts/test-check-harness-links.sh`** (new): 31 cases, 45 checks, on
+- **`scripts/test-check-harness-links.sh`** (new): 31 cases, 45 checks (52 cases, 92 checks after review round 1), on
   throwaway trees in a temp folder (a clean copy of the T0199 layout plus
   one defect each): the clean tree, every failure above with its message
   and "one line", keys outside the front matter, a quoted `name` and a
@@ -152,8 +152,8 @@ bash scripts/test-check-harness-links.sh            # bash 5
   and before cargo: the checkout's own copy, so an older checkout (no
   `scripts/check-harness-links.sh`) is not judged by a layout it does not
   have. On macOS it runs on the host, before the container starts, and
-  passes `FERRISPAD_GATES_LINKS_DONE=1` into the container so it does not
-  run twice. Both commit hooks reach it through `gates.sh`.
+  again inside it (review round 1 removed the variable that skipped the
+  second run). Both commit hooks reach it through `gates.sh`.
 - **`ci.yml`**: a `harness links` job (ubuntu-latest, no toolchain) that
   runs the check, then its tests.
 - **`scripts/leftovers.sh`**: a last section, `== harness links`, with the
@@ -230,7 +230,7 @@ branch it does not run the check yet; once master carries this
 the same as above. (That run also hit the Docker stale-index glitch
 described in `AGENTS.md`, right after a `git reset`.)
 
-The full gates on the branch (`scripts/gates.sh`, warm): rc 0 in 32 s; the
+The full gates on the branch at 594ce6e, before review round 1 (`scripts/gates.sh`, warm): rc 0 in 32 s; the
 first line is the ok line, printed once (on the host: the container gets
 `FERRISPAD_GATES_LINKS_DONE=1`), then fmt, clippy and 1092 tests in 35
 suites, 0 failed.
@@ -238,6 +238,66 @@ suites, 0 failed.
 Note: *Affected files* below said `gates.sh` "runs the check and its
 test"; *In scope* says the gates run no script tests, and that is what was
 done: the gates run the check, CI runs the check and its test.
+
+## Review fixes, round 1 (PR #413, changes requested at b3d1496)
+
+Red tests first: 21 new cases (38 new checks) were added to
+`scripts/test-check-harness-links.sh` and run before any fix:
+`54 passed, 38 failed (bash 5.3.20(1)-release)`. After the fixes:
+`92 passed, 0 failed` under bash 5.3, `/bin/bash` 3.2 and the Linux
+container.
+
+1. **[blocking] `FERRISPAD_GATES_LINKS_DONE` skipped the check.** Red:
+   `FAIL 32. gates.sh on Linux runs the check whatever the environment:
+   exit 0, expected 1` (on Darwin the case failed later, in the container,
+   because the check had been skipped on the host). Fix, as the reviewer
+   preferred: the variable and the skip are gone. On macOS the check runs
+   on the host, before the container, and again inside it (about 0.1 s).
+   Case 32 runs `gates.sh` with the variable set, on both paths, and
+   expects the `is missing` line and rc 1.
+2. **[blocking] `--fix` followed a linked harness folder out of the
+   checkout.** Red: `FAIL 34. .claude/skills as a link: --fix fails: exit
+   0, expected 1; output: removed .claude/skills/stale (dangling, ->
+   ../../gone)` and `FAIL 35. … --fix changed …/outside31`; the same for
+   `.claude/rules` and `.cursor/rules`, and rc 0 for the other five. Fix:
+   before anything else, each of `.agents`, `.agents/skills`,
+   `.agents/rules`, `.claude`, `.claude/skills`, `.claude/rules`,
+   `.cursor`, `.cursor/rules` that is a link is reported (`<d> is a link
+   (…): it must be a real folder of the checkout; nothing was checked or
+   changed`) and the script exits 1, for the check and for `--fix`. Cases
+   33–35 cover all eight, and check that the folder behind the link is
+   unchanged (`ls -laR`).
+3. **[blocking] Links in place of real files passed.** Red: `FAIL 37. a
+   dangling rule link in .agents: exit 0 …: removed .claude/rules/gone.md`,
+   `FAIL 38. --fix removed .claude/rules/gone.md`, the same for a skill
+   (40, 41), and rc 0 for a rule or skill linking out (36, 39), a linked
+   `SKILL.md` (42), `AGENTS.md` (43) and `.claude/CLAUDE.md` (44). Fix:
+   any such entry is reported as `<path> is a link (…)`. Its `.claude/` and
+   `.cursor/` links are then protected: they are not checked, created or
+   removed, and `--fix` leaves them as they are.
+4. **[non-blocking] CI token.** Red: `FAIL 45. ci.yml has no
+   workflow-level permissions: contents: read`. Fix: `permissions:
+   contents: read` at the workflow level. Every job only checks out,
+   caches (the cache uses the runtime token) and uploads an artifact, so
+   none needs more.
+5. **[non-blocking] Empty or stray.** Red: `FAIL 46. no skill at all: exit
+   0 …: 0 skills`, `FAIL 47. no rule at all: … 0 rules`, `FAIL 48. a stray
+   file in .agents/skills: exit 0`, `FAIL 49. a stray folder in
+   .agents/rules: exit 0`. Fix: `.agents/skills has no skill folder`,
+   `.agents/rules has no rule`, `<e> is not a skill folder: …`, `<e> is not
+   a rule: …`. Every entry is listed, hidden files aside.
+6. **[nit] Front matter.** Red: `FAIL 50. a rule whose front matter never
+   closes: exit 0`, `FAIL 51. a description of only '>': exit 0`, `FAIL
+   52. a description of only '|': exit 0`. Fix: `fm_value` returns a value
+   only once the closing `---` is reached; a block scalar (`>`, `|`, `>-`,
+   `|-`, `>+`, `|+`) takes its indented lines, so an empty one is no
+   description. A file now reports `has no front matter` (no `---` at line
+   1) or `has no closing --- for its front matter`, once, instead of one
+   line per missing field. Existing case 14 (keys with no front matter)
+   now expects `has no front matter`. New case 53: a `|-` description with
+   text passes.
+
+The hooks' own tests stay green under both shells (27 and 117 passed).
 
 ## Acceptance criteria
 

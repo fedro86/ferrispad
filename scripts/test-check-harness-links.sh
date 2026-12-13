@@ -158,7 +158,7 @@ one_line "13"
 clean_tree
 printf '# alpha\n\ntrigger: always_on\nalwaysApply: true\n' > "$t/.agents/rules/alpha.md"
 run "$t"
-expect "14. the keys outside a front matter do not count" 1 ".agents/rules/alpha.md has no 'trigger: always_on'"
+expect "14. the keys outside a front matter do not count" 1 ".agents/rules/alpha.md has no front matter"
 
 clean_tree
 printf -- '---\nname: uno\ndescription: d\n---\n' > "$t/.agents/skills/one/SKILL.md"
@@ -243,6 +243,144 @@ expect "30. no argument: the enclosing git checkout" 0 "ok"
 out=$("$SH" "$CHECK" --bogus "$t" 2>&1)
 rc=$?
 expect "31. an unknown option is refused" 2 "usage"
+
+
+# ---- Review round 1 (PR #413) ----
+
+# R1. No variable lets scripts/gates.sh skip the check, on either path.
+for os in Linux Darwin; do
+  clean_tree
+  mkdir -p "$t/scripts"
+  cp "$CHECK" "$t/scripts/"
+  rm "$t/.claude/skills/one"
+  out=$(FERRISPAD_GATES_OS=$os FERRISPAD_GATES_CMD=true FERRISPAD_GATES_XVFB=env \
+    FERRISPAD_GATES_DOCKER=true FERRISPAD_GATES_LINKS_DONE=1 "$SH" "$here/gates.sh" "$t" 2>&1)
+  rc=$?
+  expect "32. gates.sh on $os runs the check whatever the environment" 1 ".claude/skills/one is missing"
+done
+
+# R2. A harness folder that is a link (out of the checkout) is refused,
+# by the check and by --fix, and nothing is changed behind it.
+for d in .agents .agents/skills .agents/rules .claude .claude/skills .claude/rules .cursor .cursor/rules; do
+  clean_tree
+  outside="$tmp/outside$n"
+  mkdir -p "$outside"
+  cp -R "$t/$d/." "$outside/"
+  ln -s "../../gone" "$outside/stale"
+  rm -rf "${t:?}/$d"
+  ln -s "$outside" "$t/$d"
+  before=$(ls -laR "$outside")
+  run "$t"
+  expect "33. $d as a link: the check fails" 1 "$d is a link"
+  run "$t" --fix
+  expect "34. $d as a link: --fix fails" 1 "$d is a link"
+  [[ $(ls -laR "$outside") == "$before" ]] && ok "35. $d as a link: nothing changed behind it" ||
+    bad "35. $d as a link: --fix changed $outside"
+done
+
+# R3. The real files must be real: no link inside .agents/, nor for
+# AGENTS.md and .claude/CLAUDE.md; --fix leaves their links alone.
+mkdir -p "$tmp/elsewhere/ext"
+printf -- '---\ntrigger: always_on\nalwaysApply: true\n---\n' > "$tmp/elsewhere/ext.md"
+printf -- '---\nname: ext\ndescription: d\n---\n' > "$tmp/elsewhere/ext/SKILL.md"
+
+clean_tree
+ln -s "$tmp/elsewhere/ext.md" "$t/.agents/rules/ext.md"
+ln -s ../../.agents/rules/ext.md "$t/.claude/rules/ext.md"
+ln -s ../../.agents/rules/ext.md "$t/.cursor/rules/ext.mdc"
+run "$t"
+expect "36. a rule that is a link out of .agents" 1 ".agents/rules/ext.md is a link"
+
+clean_tree
+ln -s "$tmp/elsewhere/gone.md" "$t/.agents/rules/gone.md"
+ln -s ../../.agents/rules/gone.md "$t/.claude/rules/gone.md"
+run "$t" --fix
+expect "37. a dangling rule link in .agents" 1 ".agents/rules/gone.md is a link"
+[[ -L $t/.claude/rules/gone.md ]] && ok "38. --fix keeps the .claude link of a linked rule" || bad "38. --fix removed .claude/rules/gone.md"
+
+clean_tree
+ln -s "$tmp/elsewhere/ext" "$t/.agents/skills/ext"
+ln -s ../../.agents/skills/ext "$t/.claude/skills/ext"
+run "$t"
+expect "39. a skill folder that is a link out of .agents" 1 ".agents/skills/ext is a link"
+
+clean_tree
+ln -s "$tmp/elsewhere/nothing" "$t/.agents/skills/gone"
+ln -s ../../.agents/skills/gone "$t/.claude/skills/gone"
+run "$t" --fix
+expect "40. a dangling skill link in .agents" 1 ".agents/skills/gone is a link"
+[[ -L $t/.claude/skills/gone ]] && ok "41. --fix keeps the .claude link of a linked skill" || bad "41. --fix removed .claude/skills/gone"
+
+clean_tree
+mv "$t/.agents/skills/one/SKILL.md" "$t/one-SKILL.md"
+ln -s ../../../one-SKILL.md "$t/.agents/skills/one/SKILL.md"
+run "$t"
+expect "42. a SKILL.md that is a link" 1 ".agents/skills/one/SKILL.md is a link"
+
+clean_tree
+mv "$t/AGENTS.md" "$t/real-AGENTS.md"
+ln -s real-AGENTS.md "$t/AGENTS.md"
+run "$t"
+expect "43. AGENTS.md as a link" 1 "AGENTS.md is a link"
+
+clean_tree
+mv "$t/.claude/CLAUDE.md" "$t/real-CLAUDE.md"
+ln -s ../real-CLAUDE.md "$t/.claude/CLAUDE.md"
+run "$t"
+expect "44. .claude/CLAUDE.md as a link" 1 ".claude/CLAUDE.md is a link"
+
+# R4. CI's token is read-only.
+ci="$here/../.github/workflows/ci.yml"
+if grep -q '^permissions:' "$ci" && grep -A2 '^permissions:' "$ci" | grep -q 'contents: read'; then
+  ok "45. ci.yml sets permissions: contents: read"
+else
+  bad "45. ci.yml has no workflow-level permissions: contents: read"
+fi
+
+# R5. No skills, no rules, or a stray entry fail.
+clean_tree
+rm -rf "$t/.agents/skills/"* "$t/.claude/skills/"*
+run "$t"
+expect "46. no skill at all" 1 ".agents/skills has no skill"
+
+clean_tree
+rm -f "$t/.agents/rules/"* "$t/.claude/rules/"* "$t/.cursor/rules/"*
+run "$t"
+expect "47. no rule at all" 1 ".agents/rules has no rule"
+
+clean_tree
+printf 'x\n' > "$t/.agents/skills/stray.md"
+run "$t"
+expect "48. a stray file in .agents/skills" 1 ".agents/skills/stray.md is not a skill folder"
+one_line "48"
+
+clean_tree
+mkdir -p "$t/.agents/rules/notes"
+run "$t"
+expect "49. a stray folder in .agents/rules" 1 ".agents/rules/notes is not a rule"
+one_line "49"
+
+# R6. The front matter must close, and a block scalar must hold text.
+clean_tree
+printf -- '---\ntrigger: always_on\nalwaysApply: true\n\n# alpha\n' > "$t/.agents/rules/alpha.md"
+run "$t"
+expect "50. a rule whose front matter never closes" 1 ".agents/rules/alpha.md has no closing --- for its front matter"
+one_line "50"
+
+clean_tree
+printf -- '---\nname: one\ndescription: >\n---\n' > "$t/.agents/skills/one/SKILL.md"
+run "$t"
+expect "51. a description of only '>'" 1 ".agents/skills/one/SKILL.md has no description"
+
+clean_tree
+printf -- '---\nname: one\ndescription: |\n\n---\nbody\n' > "$t/.agents/skills/one/SKILL.md"
+run "$t"
+expect "52. a description of only '|'" 1 ".agents/skills/one/SKILL.md has no description"
+
+clean_tree
+printf -- '---\nname: one\ndescription: |-\n  Line one.\n\n  Line two.\nother: x\n---\n' > "$t/.agents/skills/one/SKILL.md"
+run "$t"
+expect "53. a literal block description with text passes" 0 "ok"
 
 echo "$pass passed, $fail failed (bash $BASH_VERSION)"
 [[ $fail -eq 0 ]]

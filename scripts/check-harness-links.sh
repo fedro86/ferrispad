@@ -16,11 +16,19 @@
 #   - a link that is missing, a regular file or folder (a copy), absolute,
 #     pointing somewhere other than its own .agents/ counterpart, or
 #     dangling (its target is gone);
+#   - a harness folder (.agents, .claude, .cursor or one of their skills/
+#     and rules/) that is a link: refused before anything else, by the
+#     check and by --fix, which then changes nothing;
+#   - a real file that is a link: an entry of .agents/skills or
+#     .agents/rules, a SKILL.md, AGENTS.md or .claude/CLAUDE.md (--fix
+#     leaves their .claude/ and .cursor/ links alone);
+#   - no skill, no rule, or a stray entry in .agents/skills or .agents/rules;
 #   - .claude/CLAUDE.md without the @../AGENTS.md import;
 #   - a rule without `trigger: always_on` (Antigravity drops it) or
 #     `alwaysApply: true` (Cursor) in its front matter, a SKILL.md whose
 #     `name` is not its folder (Cursor) or without a `description`
-#     (Antigravity).
+#     (Antigravity); a front matter that is absent or never closes, and a
+#     block-scalar description (`>`, `|`) with no text.
 # Other files under .claude/ and .cursor/ (hooks/, settings.json, a
 # Claude-only file that is not a link) are left alone.
 #
@@ -57,14 +65,27 @@ problem() { problems=$((problems + 1)); printf '%s\n' "$1"; }
 
 NL='
 '
-expected="$NL"   # every link path that has a counterpart, one per line
+expected="$NL"   # every link path the sweep below must not touch, one per line
 
-# The value of <key> in <file>'s YAML front matter (between a first line
-# `---` and the next `---`), unquoted; status 1 when the key is absent.
+# The harness folders must be real folders of this checkout. A link would
+# take the check, and --fix's ln and rm, somewhere else: refuse it before
+# anything is read or changed (T0201 review).
+for d in .agents .agents/skills .agents/rules .claude .claude/skills .claude/rules .cursor .cursor/rules; do
+  if [[ -L $d ]]; then
+    problem "$d is a link ($(readlink -- "$d")): it must be a real folder of the checkout; nothing was checked or changed"
+  fi
+done
+if [[ $problems -gt 0 ]]; then
+  exit 1
+fi
+
+# The value of <key> in <file>'s YAML front matter: between a first line
+# `---` and the next `---`, unquoted. A block scalar (`>`, `|`, `>-`, ...)
+# gives its indented lines, joined. Status 1 when the key is absent or the
+# front matter is not closed. Plain bash, no awk or sed: the gates'
+# container has neither outside the Nix shell.
 fm_value() {
-  # Plain bash, no awk or sed: the gates' container has neither outside the
-  # Nix shell.
-  local line n=0 v q="'"
+  local line n=0 v="" t found=0 block=0 q="'"
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
     n=$((n + 1))
@@ -72,7 +93,22 @@ fm_value() {
       [[ $line == --- ]] || return 1
       continue
     fi
-    [[ $line == --- ]] && return 1
+    if [[ $line == --- ]]; then
+      [[ $found == 1 ]] || return 1
+      printf '%s\n' "$v"
+      return 0
+    fi
+    if [[ $block == 1 ]]; then
+      case "$line" in
+        "" | [[:space:]]*)
+          t=${line#"${line%%[![:space:]]*}"}
+          [[ -n $t ]] && v="${v:+$v }$t"
+          continue
+          ;;
+        *) block=0 ;;
+      esac
+    fi
+    [[ $found == 1 ]] && continue
     case "$line" in
       "$2:"*)
         v=${line#"$2:"}
@@ -81,11 +117,42 @@ fm_value() {
         if [[ ${#v} -ge 2 && ( ($v == \"*\" ) || ($v == $q*$q) ) ]]; then
           v=${v:1:${#v}-2}
         fi
-        printf '%s\n' "$v"
-        return 0
+        case "$v" in
+          ">" | "|" | ">-" | "|-" | ">+" | "|+") v="" block=1 ;;
+        esac
+        found=1
         ;;
     esac
   done < "$1"
+  return 1
+}
+
+# fm_check <file>: report a front matter that is absent (no `---` at line
+# 1) or never closed; status 1 then, and the fields are not checked.
+fm_check() {
+  fm_closed "$1" && return 0
+  if [[ $? == 2 ]]; then
+    problem "$1 has no front matter (a first line ---)"
+  else
+    problem "$1 has no closing --- for its front matter"
+  fi
+  return 1
+}
+
+# fm_closed <file>: status 0 when the file starts with a front matter that
+# closes, 2 when line 1 is not ---, 1 when it never closes.
+fm_closed() {
+  local line n=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    n=$((n + 1))
+    if [[ $n == 1 ]]; then
+      [[ $line == --- ]] || return 2
+    elif [[ $line == --- ]]; then
+      return 0
+    fi
+  done < "$1"
+  [[ $n -gt 0 ]] || return 2
   return 1
 }
 
@@ -115,17 +182,36 @@ check_link() {
   fi
 }
 
-# The skills.
+# A real file of .agents/ that is a link: reported; its links in .claude/
+# and .cursor/ are protected from the sweep below (and from --fix).
+linked_entry() {
+  local e=$1
+  shift
+  problem "$e is a link ($(readlink -- "$e")): the real file must be in .agents/, not a link"
+  for p in "$@"; do expected="$expected$p$NL"; done
+}
+
+# The skills: every entry of .agents/skills is a real folder.
 nskills=0
 if [[ -d .agents/skills ]]; then
-  for d in .agents/skills/*/; do
-    [[ -d $d ]] || continue
-    s=$(basename -- "$d")
+  for e in .agents/skills/*; do
+    [[ -e $e || -L $e ]] || continue
+    s=$(basename -- "$e")
+    if [[ -L $e ]]; then
+      linked_entry "$e" ".claude/skills/$s"
+      continue
+    fi
+    if [[ ! -d $e ]]; then
+      problem "$e is not a skill folder: a skill is .agents/skills/<name>/SKILL.md"
+      continue
+    fi
     nskills=$((nskills + 1))
-    f=".agents/skills/$s/SKILL.md"
-    if [[ ! -f $f ]]; then
+    f="$e/SKILL.md"
+    if [[ -L $f ]]; then
+      problem "$f is a link ($(readlink -- "$f")): the real file must be in .agents/, not a link"
+    elif [[ ! -f $f ]]; then
       problem "$f is missing"
-    else
+    elif fm_check "$f"; then
       if ! name=$(fm_value "$f" name); then
         problem "$f has no name (Cursor needs name: $s)"
       elif [[ $name != "$s" ]]; then
@@ -137,24 +223,39 @@ if [[ -d .agents/skills ]]; then
     fi
     check_link ".claude/skills/$s" "../../.agents/skills/$s"
   done
+  [[ $nskills -gt 0 ]] || problem ".agents/skills has no skill folder"
 else
   problem ".agents/skills is missing"
 fi
 
-# The rules.
+# The rules: every entry of .agents/rules is a real <rule>.md file.
 nrules=0
 if [[ -d .agents/rules ]]; then
-  for f in .agents/rules/*.md; do
-    [[ -f $f ]] || continue
-    r=$(basename -- "$f" .md)
+  for f in .agents/rules/*; do
+    [[ -e $f || -L $f ]] || continue
+    case "$f" in
+      *.md) r=$(basename -- "$f" .md) ;;
+      *) r="" ;;
+    esac
+    if [[ -n $r && -L $f ]]; then
+      linked_entry "$f" ".claude/rules/$r.md" ".cursor/rules/$r.mdc"
+      continue
+    fi
+    if [[ -z $r || -L $f || ! -f $f ]]; then
+      problem "$f is not a rule: a rule is a file .agents/rules/<rule>.md"
+      continue
+    fi
     nrules=$((nrules + 1))
-    [[ $(fm_value "$f" trigger) == always_on ]] ||
-      problem "$f has no 'trigger: always_on' in its front matter (Antigravity drops the rule)"
-    [[ $(fm_value "$f" alwaysApply) == true ]] ||
-      problem "$f has no 'alwaysApply: true' in its front matter (Cursor)"
+    if fm_check "$f"; then
+      [[ $(fm_value "$f" trigger) == always_on ]] ||
+        problem "$f has no 'trigger: always_on' in its front matter (Antigravity drops the rule)"
+      [[ $(fm_value "$f" alwaysApply) == true ]] ||
+        problem "$f has no 'alwaysApply: true' in its front matter (Cursor)"
+    fi
     check_link ".claude/rules/$r.md" "../../.agents/rules/$r.md"
     check_link ".cursor/rules/$r.mdc" "../../.agents/rules/$r.md"
   done
+  [[ $nrules -gt 0 ]] || problem ".agents/rules has no rule"
 else
   problem ".agents/rules is missing"
 fi
@@ -176,11 +277,15 @@ for p in .claude/skills/* .claude/rules/* .cursor/rules/*; do
   fi
 done
 
-# The instructions.
-if [[ ! -f AGENTS.md ]]; then
+# The instructions: real files, and CLAUDE.md imports AGENTS.md.
+if [[ -L AGENTS.md ]]; then
+  problem "AGENTS.md is a link ($(readlink -- AGENTS.md)): it must be the real file"
+elif [[ ! -f AGENTS.md ]]; then
   problem "AGENTS.md is missing"
 fi
-if [[ ! -f .claude/CLAUDE.md ]]; then
+if [[ -L .claude/CLAUDE.md ]]; then
+  problem ".claude/CLAUDE.md is a link ($(readlink -- .claude/CLAUDE.md)): it must be a real file that imports @../AGENTS.md"
+elif [[ ! -f .claude/CLAUDE.md ]]; then
   problem ".claude/CLAUDE.md is missing: it must import @../AGENTS.md"
 elif ! tr -d '\r' < .claude/CLAUDE.md | grep -qxE '[[:space:]]*@\.\./AGENTS\.md[[:space:]]*'; then
   problem ".claude/CLAUDE.md does not import @../AGENTS.md (a line of its own)"

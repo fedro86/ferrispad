@@ -15,6 +15,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job only reads the repository (T0201 review).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
