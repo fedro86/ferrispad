@@ -1,7 +1,7 @@
 ---
 id: T0201
 title: Check that every shared skill and rule is linked for every agent
-status: review
+status: done
 created: 2026-12-13
 severity: ~
 area: process
@@ -298,6 +298,13 @@ container.
    text passes.
 
 The hooks' own tests stay green under both shells (27 and 117 passed).
+
+## User verification
+
+Verified by the user on 2026-12-13 at `e29b76e` (PR #413, after review
+round 1), with explicit consent to merge PR #413 the same day. The
+ticket moves to `3-done/` in this commit; the PR is squash-merged with
+`--match-head-commit` on the head that carries it.
 
 ## Acceptance criteria
 

@@ -94,7 +94,7 @@
     <li><code>AGENTS.md</code> → <em>Agent harness</em>: how to add a skill or a rule.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0201</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0201</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>7</strong> files · +1080 / −1</span>
     <span class="chip warn">unlinked skill or rule: commit refused</span>
     <span class="chip green">gates green at every commit</span>
@@ -116,6 +116,10 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">6e5e24c</code></td>
       <td>Review fix, round 1: six findings, each with a red test first (see the review card).</td></tr>
+    <tr><td><code class="sha">e29b76e</code></td>
+      <td>Docs only: this page, review round 1. Verified by the user at this commit.</td></tr>
+    <tr><td><em>this commit</em></td>
+      <td>Docs only: the ticket to <code>3-done/</code> with the user's verification, and this page for the done state.</td></tr>
   </table>
   </div>
 </section>
@@ -217,8 +221,9 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>Review:</strong> the reviewer's verdict on round 1's fixes, then the user's verification.</li>
-    <li><strong>CI:</strong> the new <em>harness links</em> job runs for the first time on this PR.</li>
+    <li><strong>Verified:</strong> the user verified the PR on 2026-12-13 at <code class="sha">e29b76e</code> and gave explicit consent to merge it the same day.</li>
+    <li><strong>The merge:</strong> a squash merge pinned to the head that carries the <code>3-done/</code> move, once every check is green on it.</li>
+    <li><strong>After the merge:</strong> git's own hook starts running the check (it runs the main checkout's <code>gates.sh</code>); the worktree, branch and target volume are cleaned up.</li>
   </ul>
 </section>
 
@@ -249,8 +254,8 @@
 </section>
 
 <footer>
-  Presentation of PR #413 · branch <code>ticket/T0201</code> · commits <code>ab269cd</code> → <code>6e5e24c</code> ·
-  ticket <code>docs/tickets/2-review/T0201-check-harness-links.md</code> · issue #412.
+  Presentation of PR #413 · branch <code>ticket/T0201</code> · commits <code>ab269cd</code> → the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0201-check-harness-links.md</code> · issue #412.
 </footer>
 </div>
 </body>
