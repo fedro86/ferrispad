@@ -12,6 +12,7 @@
 #   winvm.sh put <local> <remote>    # e.g. C:\t\t.exe
 #   winvm.sh get <remote> <local>
 #   winvm.sh verify-base             # the base still matches its checksum
+#   winvm.sh upgrade-base            # ARM64: add viogpudo to an older base (T0200)
 #   winvm.sh print-cmd build|up|view [iso]  # the exact command line, not run
 #   winvm.sh --selftest              # the barriers, without booting Windows
 #   GUI, in the logged-on desktop session (T0141):
@@ -52,7 +53,7 @@
 # on macOS, default Homebrew qemu's share/qemu), WINVM_NIX_FLAGS (extra
 # flags for `nix shell`/`nix build`, e.g. "--inputs-from ." to pin nixpkgs),
 # WINVM_SCREEN (WIDTHxHEIGHT, e.g. 1920x1080: the screen a run boots
-# with; default the firmware's 1280x800).
+# with; default 1280x800).
 #
 # Hosts (T0195): Linux x86_64 with KVM (an x64 Windows base), and macOS
 # arm64 with Apple's Hypervisor framework (an ARM64 Windows base). The
@@ -220,10 +221,16 @@ OPENSSH_SHA256_ARM64=75fa139d8975eedb706d9180f454e2148af09d417692825f383fe00610b
 # The ARM64 guest's network driver: Windows ARM64 drives none of QEMU's
 # emulated NICs, so its virtio-net card needs NetKVM, from the virtio-win
 # ISO (Fedora's build of Red Hat's drivers), pinned the same way. Only its
-# NetKVM\w11\ARM64 folder goes on the unattend CD.
+# NetKVM\w11\ARM64 folder goes on the unattend CD, with viogpudo\w11\ARM64:
+# the display driver for its virtio-gpu (T0200), which Windows has none
+# for either.
 VIRTIO_WIN_URL=https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso
 VIRTIO_WIN_SHA256=303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d
 VIRTIO_WIN_NETKVM=/NetKVM/w11/ARM64
+VIRTIO_WIN_VIOGPUDO=/viogpudo/w11/ARM64
+# The ARM64 build's ramfb (T0200): Setup's screen, which the build's
+# screendumps read (build_shot).
+BUILD_FB=fb0
 
 # guest_pins -> OPENSSH_URL, OPENSSH_SHA256 for this profile's guest.
 guest_pins() {
@@ -262,6 +269,19 @@ set_profile "$PROFILE" || true
 # openssh_msi -> the verified MSI's path on stdout
 openssh_msi() { fetch_pinned "$OPENSSH_URL" "$OPENSSH_SHA256" "the guest's OpenSSH"; }
 
+# virtio_win_iso -> the verified virtio-win ISO's path on stdout
+virtio_win_iso() { fetch_pinned "$VIRTIO_WIN_URL" "$VIRTIO_WIN_SHA256" "the ARM64 guest's network and display drivers"; }
+
+# virtio_extract ISO FOLDER DEST INF: FOLDER of the (verified) virtio-win
+# ISO into DEST, which must then hold INF.
+virtio_extract() {
+  local iso=$1 folder=$2 dest=$3 inf=$4
+  xorriso -osirrox on -indev "$iso" -extract "$folder" "$dest" >/dev/null 2>&1 \
+    || die "cannot extract $folder from ${iso##*/}"
+  chmod -R u+w "$dest"
+  [[ -f $dest/$inf ]] || die "no $inf in $folder of ${iso##*/}"
+}
+
 # ---------------------------------------------------------------------------
 # The QEMU command line and environment (checked by --selftest)
 # ---------------------------------------------------------------------------
@@ -299,6 +319,14 @@ qemu_args() {
   esac
 }
 
+# screen_mode -> "WIDTH HEIGHT" from WINVM_SCREEN (default 1280x800), or
+# dies on a malformed value.
+screen_mode() {
+  local s=${SCREEN:-1280x800}
+  [[ $s =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $s)"
+  echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+}
+
 # qemu_args_x86_64 MODE DISK VARS RUNDIR PORT [ISO UNATTEND_ISO]: the Linux
 # x86_64 profile's devices (KVM, q35, OVMF with Secure Boot, AHCI, e1000e,
 # VGA). $net comes from qemu_args.
@@ -309,12 +337,12 @@ qemu_args_x86_64() {
   # until a program in the session sets the new size (ChangeDisplaySettings).
   local VGA_OPTS=""
   if [[ -n $SCREEN ]]; then
-    [[ $SCREEN =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $SCREEN)"
+    local w h; read -r w h < <(screen_mode) || exit 1
     # The VGA's memory holds one frame at 4 bytes a pixel: at least 32 MiB,
     # a power of two (3840x2160 fits in 32, 5120x2880 needs 64).
-    local need=$(( (BASH_REMATCH[1] * BASH_REMATCH[2] * 4 + 1048575) / 1048576 )) mb=32
+    local need=$(( (w * h * 4 + 1048575) / 1048576 )) mb=32
     while (( mb < need )); do mb=$(( mb * 2 )); done
-    VGA_OPTS=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]},vgamem_mb=$mb"
+    VGA_OPTS=",xres=$w,yres=$h,vgamem_mb=$mb"
   fi
   # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
   QEMU_ARGS=(
@@ -357,12 +385,15 @@ qemu_args_x86_64() {
 # aarch64 firmware, the sysbus TPM (tpm-tis-device), NVMe for the disk,
 # the CDs as SCSI CD-ROMs on USB (usb-bot), virtio-net (NetKVM from the
 # unattend CD), a USB keyboard (virt has no PS/2 one) and tablet, and
-# ramfb: a plain framebuffer that the firmware sets up and Windows'
-# basic display driver keeps using, which QMP's screendump reads.
+# virtio-gpu (T0200): edk2's VirtioGpuDxe drives it before Windows, and
+# viogpudo (from the unattend CD too) in Windows; QMP's screendump reads
+# it. WINVM_SCREEN (default 1280x800) is its preferred mode (xres/yres,
+# which its EDID gives the guest). A build adds ramfb (id fb0): the
+# install CD's boot loader stops after 1.4 MB on virtio-gpu alone, and
+# Setup draws on ramfb, where the build's screendumps read it.
 qemu_args_arm64() {
   local mode=$1 disk=$2 vars=$3 rundir=$4 port=$5 iso=${6:-} uiso=${7:-}
-  # ramfb has no xres/yres: the firmware picks the mode.
-  [[ -z $SCREEN ]] || die "WINVM_SCREEN is not supported on the macOS profile (ramfb: the firmware sets the mode)"
+  local w h; read -r w h < <(screen_mode) || exit 1
   # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
   QEMU_ARGS=(
     -name winvm
@@ -379,7 +410,7 @@ qemu_args_arm64() {
     -netdev "$net"
     -device virtio-net-pci,netdev=net0
     -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-    -device ramfb
+    -device "virtio-gpu-pci,xres=$w,yres=$h"
     -display none -monitor none -serial none -parallel none
     -qmp "unix:$rundir/qmp.sock,server=on,wait=off"
     -pidfile "$rundir/qemu.pid"
@@ -387,6 +418,7 @@ qemu_args_arm64() {
   if [[ $mode == build ]]; then
     # shellcheck disable=SC2054  # the commas are QEMU's own option syntax
     QEMU_ARGS+=(
+      -device ramfb,id=$BUILD_FB
       -drive "if=none,id=cd0,media=cdrom,readonly=on,file=$iso"
       -device usb-bot,id=bot0,bus=xhci.0 -device scsi-cd,bus=bot0.0,drive=cd0,bootindex=0
       -drive "if=none,id=cd1,media=cdrom,readonly=on,file=$uiso"
@@ -520,6 +552,15 @@ build_cleanup() {
     remove_tree "$BASE"
     log "removed the failed base and the build directory; last screen: $WINVM_HOME/failed-build.ppm"
   fi
+}
+
+# build_shot RUNDIR FILE: a screendump of the install's screen. On the
+# ARM64 profile Setup draws on the build's ramfb, not on virtio-gpu
+# (console 0), which stays blank until Windows has viogpudo.
+build_shot() {
+  local dev=""
+  [[ $PROFILE == darwin-arm64 ]] && dev=",\"device\":\"$BUILD_FB\""
+  qmp "$1" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$2\"$dev}}" >/dev/null 2>&1 || true
 }
 
 # qmp RUNDIR JSON: one QMP command on the run's own socket.
@@ -1309,7 +1350,7 @@ cmd_build_base() {
   msi=$(openssh_msi)
   firmware
   if [[ $GUEST_ARCH == arm64 ]]; then
-    virtio=$(fetch_pinned "$VIRTIO_WIN_URL" "$VIRTIO_WIN_SHA256" "the ARM64 guest's network driver")
+    virtio=$(virtio_win_iso)
   fi
   remove_tree "$BASE"
 
@@ -1338,10 +1379,11 @@ cmd_build_base() {
   if [[ -n $virtio ]]; then
     # NetKVM for Windows 11 ARM64; winvm-setup.ps1 installs it (pnputil)
     # before sshd.
-    xorriso -osirrox on -indev "$virtio" -extract "$VIRTIO_WIN_NETKVM" "$build/cd/netkvm" >/dev/null 2>&1 \
-      || die "cannot extract $VIRTIO_WIN_NETKVM from ${virtio##*/}"
-    chmod -R u+w "$build/cd/netkvm"
-    [[ -f $build/cd/netkvm/netkvm.inf ]] || die "no netkvm.inf in $VIRTIO_WIN_NETKVM of ${virtio##*/}"
+    virtio_extract "$virtio" "$VIRTIO_WIN_NETKVM" "$build/cd/netkvm" netkvm.inf
+    # viogpudo, the virtio-gpu display driver (T0200): the specialize pass
+    # and winvm-setup.ps1 install it, bound to the virtio-gpu device the
+    # build has next to its ramfb, the same one every run boots with.
+    virtio_extract "$virtio" "$VIRTIO_WIN_VIOGPUDO" "$build/cd/viogpudo" viogpudo.inf
   fi
   xorriso -as mkisofs -quiet -J -R -V WINVM -o "$build/unattend.iso" "$build/cd"
 
@@ -1372,12 +1414,12 @@ cmd_build_base() {
   qpid=$(cat "$build/qemu.pid")
   while kill -0 "$qpid" 2>/dev/null; do
     if (( SECONDS - start > limit )); then
-      qmp "$build" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$build/stuck.ppm\"}}" >/dev/null 2>&1 || true
+      build_shot "$build" "$build/stuck.ppm"
       stop_group "$build"
       die "the install did not finish in ${WINVM_BUILD_HOURS:-2} h; last screen: $WINVM_HOME/failed-build.ppm"
     fi
     if (( SECONDS >= next_shot )); then
-      qmp "$build" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$build/progress.ppm\"}}" >/dev/null 2>&1 || true
+      build_shot "$build" "$build/progress.ppm"
       log "still installing ($(( (SECONDS - start) / 60 )) min; screen: $build/progress.ppm)"
       next_shot=$(( SECONDS + 300 ))
     fi
@@ -1529,6 +1571,149 @@ cmd_verify_base() {
   local now; now=$(sha256_of "$BASE/base.qcow2")
   [[ $now == "$(cat "$BASE/base.sha256")" ]] || die "the base changed: $now"
   echo "base unchanged: $now"
+}
+
+# upgrade-base (T0200): put viogpudo, the virtio-gpu display driver, into
+# an ARM64 base built before build-base installed it, without a rebuild.
+# The base itself is never booted: a run boots an overlay on it as `up`
+# does, the driver is installed there over SSH and Windows shuts down
+# cleanly. The overlay is then committed into an APFS clone of the base
+# (cp -c: instant, no extra space), which takes the base's place by a
+# rename. A verification boot of the new base must show the VirtIO GPU
+# and the desktop session, or the old base is put back.
+#
+# Autologon: the base holds AutoLogonCount=1, and each boot from it uses
+# that one logon (a run sees 0). A boot from a state with 0 turns
+# autologon off for good (AutoAdminLogon=0). So before the shutdown the
+# count is set back to what the base had: the count seen now, plus one.
+cmd_upgrade_base() {
+  [[ $# -eq 0 ]] || die "upgrade-base takes no arguments"
+  [[ $GUEST_ARCH == arm64 ]] || die "upgrade-base: only an ARM64 base (macOS profile) needs viogpudo"
+  [[ ! -e $RUN ]] || die "a run is up; winvm.sh down first"
+  cmd_verify_base >/dev/null
+  local start=$SECONDS iso drv=$WINVM_HOME/upgrade new=$BASE/base.qcow2.upgrade old=$BASE/base.qcow2.old
+  iso=$(virtio_win_iso)
+  remove_tree "$drv"
+  virtio_extract "$iso" "$VIRTIO_WIN_VIOGPUDO" "$drv" viogpudo.inf
+  rm -f "$new"
+  [[ ! -e $old ]] || die "upgrade-base: $old is left from an interrupted upgrade: put it back as base.qcow2 or remove it"
+  # cmd_up in a subshell: its own traps stay there, and this one's
+  # cleanup handles its failure too.
+  trap 'upgrade_cleanup $?' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+  ( cmd_up ) || die "upgrade-base: the base did not boot"
+  # The base must be healthy before anything of it is kept: the desktop
+  # session up through autologon, from a count the shutdown can restore.
+  console_session || die "upgrade-base: the base logs nobody on at the console; not changing it"
+  local count
+  count=$(cmd_run 'reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount' 2>/dev/null \
+    | tr -d '\r' | awk '$1 == "AutoLogonCount" {print $3}' || true)
+  local gpu
+  gpu=$(run_ps '(Get-CimInstance Win32_VideoController).Name' | tr -d '\r')
+  if [[ $gpu == *"VirtIO GPU"* ]]; then
+    log "upgrade-base: the base has viogpudo already ($gpu); nothing to do"
+    trap - EXIT TERM INT HUP
+    cmd_down
+    remove_tree "$drv"
+    return 0
+  fi
+  log "upgrade-base: display now: ${gpu:-none}; installing viogpudo"
+  local f
+  for f in viogpudo.inf viogpudo.sys viogpudo.cat; do
+    cmd_put "$drv/$f" "C:\\Windows\\Temp\\winvm-viogpudo\\$f" >/dev/null
+  done
+  local out rc=0
+  out=$(cmd_run 'pnputil /add-driver C:\Windows\Temp\winvm-viogpudo\viogpudo.inf /install' 2>&1 | tr -d '\r') || rc=$?
+  # 3010: installed, a restart pending (the shutdown below is one).
+  [[ $rc == 0 || $rc == 3010 ]] || die "upgrade-base: pnputil failed ($rc): ${out//$'\n'/; }"
+  gpu=$(virtio_gpu_check) || die "upgrade-base: viogpudo is installed, but the VirtIO GPU does not drive the screen"
+  log "upgrade-base: display: $gpu"
+  cmd_run 'rmdir /s /q C:\Windows\Temp\winvm-viogpudo' >/dev/null 2>&1 || true
+  if [[ $count =~ ^0x([0-9a-f]+)$ ]]; then
+    count=$(( 16#${BASH_REMATCH[1]} + 1 ))
+    cmd_run "reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\" /v AutoLogonCount /t REG_DWORD /d $count /f" >/dev/null
+    log "upgrade-base: AutoLogonCount set back to $count"
+  fi
+  # A clean shutdown, so the commit holds a consistent disk.
+  local qpid i; qpid=$(cat "$RUN/qemu.pid")
+  cmd_run 'shutdown /s /t 0' >/dev/null 2>&1 || true
+  for i in $(seq 180); do kill -0 "$qpid" 2>/dev/null || break; sleep 1; done
+  ! kill -0 "$qpid" 2>/dev/null || die "upgrade-base: Windows did not power off in 180 s"
+  stop_group "$RUN"
+  # The overlay goes into a clone of the base, which then replaces it.
+  cp -c "$BASE/base.qcow2" "$new" 2>/dev/null || cp "$BASE/base.qcow2" "$new"
+  chmod u+w "$new"
+  qemu-img rebase -q -u -F qcow2 -b "$new" "$RUN/overlay.qcow2"
+  qemu-img commit -q "$RUN/overlay.qcow2"
+  qemu-img check -q "$new"
+  remove_tree "$RUN"
+  chmod 444 "$new"
+  chmod u+w "$BASE/base.sha256"
+  cp "$BASE/base.sha256" "$old.sha256"
+  mv "$BASE/base.qcow2" "$old"
+  mv "$new" "$BASE/base.qcow2"
+  sha256_of "$BASE/base.qcow2" > "$BASE/base.sha256"
+  # The verification boot; a failure from here puts the old base back.
+  log "upgrade-base: verifying the new base: boot it, the VirtIO GPU, the desktop session"
+  ( cmd_up ) || die "upgrade-base: the new base did not boot"
+  gpu=$(virtio_gpu_check) || die "upgrade-base: the new base does not drive its screen with viogpudo"
+  console_session || die "upgrade-base: the new base logs nobody on at the console"
+  cmd_down
+  chmod 444 "$BASE/base.sha256"
+  rm -f "$old" "$old.sha256"
+  trap - EXIT TERM INT HUP
+  remove_tree "$drv"
+  log "upgrade-base: base ready with viogpudo ($gpu): $BASE ($(( SECONDS - start )) s)"
+}
+
+# virtio_gpu_check: on the run, the VirtIO GPU drives the screen (within
+# 60 s); prints "<name> <width>x<height>".
+virtio_gpu_check() {
+  local gpu="" _
+  for _ in $(seq 30); do
+    gpu=$(run_ps 'Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match "VirtIO GPU" -and $_.Status -eq "OK" } | ForEach-Object { "$($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }' | tr -d '\r') || gpu=""
+    [[ -n $gpu ]] && { echo "$gpu"; return 0; }
+    sleep 2
+  done
+  return 1
+}
+
+# console_session: on the run, the test user's console session is active
+# (autologon; within 2 min).
+console_session() {
+  local _ users
+  for _ in $(seq 24); do
+    # Whatever query's exit code, its words decide (grep -q would cut the
+    # pipe short, and pipefail would read that as a failure).
+    users=$(cmd_run query user 2>&1 | tr -d '\r' || true)
+    grep -i "^ *$GUEST_USER *console .*Active" <<< "$users" >/dev/null && return 0
+    sleep 5
+  done
+  return 1
+}
+
+# upgrade_cleanup STATUS: upgrade-base's EXIT trap. On a failure, stop the
+# run and remove it, the clone and the extracted driver, and put the old
+# base back if it was already replaced.
+upgrade_cleanup() {
+  local status=$1 old=$BASE/base.qcow2.old
+  (( status == 0 )) && return 0
+  trap '' TERM INT HUP
+  ( stop_group "$RUN" ) || true
+  remove_tree "$RUN"
+  rm -f "$BASE/base.qcow2.upgrade"
+  if [[ -f $old && -f $old.sha256 ]]; then
+    chmod u+w "$BASE/base.qcow2" "$BASE/base.sha256" 2>/dev/null || true
+    mv -f "$old" "$BASE/base.qcow2"
+    mv -f "$old.sha256" "$BASE/base.sha256"
+    chmod 444 "$BASE/base.qcow2" "$BASE/base.sha256"
+    log "upgrade-base did not finish: the old base is back"
+  else
+    log "upgrade-base did not finish: the base is unchanged"
+  fi
+  remove_tree "$WINVM_HOME/upgrade"
 }
 
 # ---------------------------------------------------------------------------
@@ -1721,7 +1906,7 @@ cmd_selftest() {
   FW_CODE=/selftest/OVMF_CODE.fd
   # Both hosts' command lines carry every barrier, whichever host this is
   # (T0195); the rest of the self-test runs this host's profile. WINVM_SCREEN
-  # is left out: the arm64 profile has no screen size to set.
+  # is left out here, and checked on its own below.
   local SCREEN="" host prof mode
   host=$(host_profile)
   set_profile "$host" || die "unsupported host ${host#unsupported:}"
@@ -1754,6 +1939,34 @@ cmd_selftest() {
     fi
   done
   done
+  # The arm64 screen (T0200): virtio-gpu at WINVM_SCREEN's size (1280x800
+  # by default). A run has no ramfb; a build has one, id fb0, for the
+  # install CD's boot loader and Setup.
+  set_profile darwin-arm64
+  local want got
+  for SCREEN in "" 1920x1080; do
+    want=virtio-gpu-pci,xres=1280,yres=800
+    [[ -n $SCREEN ]] && want=virtio-gpu-pci,xres=1920,yres=1080
+    for mode in up build; do
+      qemu_args "$mode" /selftest/o.qcow2 /selftest/vars.fd /selftest/run 22222 /selftest/win.iso /selftest/u.iso
+      got=" ${QEMU_ARGS[*]} "
+      if ! pair -device "$want" "${QEMU_ARGS[@]}" || [[ $(grep -o -- 'virtio-gpu' <<< "$got" | wc -l) -ne 1 ]]; then
+        bad "darwin-arm64 $mode${SCREEN:+ ($SCREEN)}: not one -device $want"
+      elif [[ $mode == up && $got == *ramfb* ]]; then
+        bad "darwin-arm64 up${SCREEN:+ ($SCREEN)}: a ramfb in a run"
+      elif [[ $mode == build ]] && ! { pair -device ramfb,id=fb0 "${QEMU_ARGS[@]}" && [[ $(grep -o -- 'ramfb' <<< "$got" | wc -l) -eq 1 ]]; }; then
+        bad "darwin-arm64 build${SCREEN:+ ($SCREEN)}: not one -device ramfb,id=fb0"
+      elif [[ $mode == up ]]; then
+        ok "darwin-arm64 up${SCREEN:+ ($SCREEN)}: -device $want, no ramfb"
+      else
+        ok "darwin-arm64 build${SCREEN:+ ($SCREEN)}: -device $want and -device ramfb,id=fb0"
+      fi
+    done
+  done
+  got=$(SCREEN=1920x1080x2; qemu_args up /selftest/o.qcow2 /selftest/vars.fd /selftest/run 22222 2>&1 && echo accepted) || true
+  [[ $got == *"WINVM_SCREEN must be WIDTHxHEIGHT"* && $got != *accepted* ]] && ok "darwin-arm64: a malformed WINVM_SCREEN is refused" \
+    || bad "darwin-arm64: a malformed WINVM_SCREEN was not refused: $got"
+  SCREEN=""
   set_profile "$host"
 
   vm_env /selftest/run/xdg
@@ -2162,7 +2375,7 @@ EOF
 
 main() {
   local cmd=${1:-}
-  [[ -n $cmd ]] || { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n $cmd ]] || { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
   case $cmd in
     --selftest) ensure_tools "$cmd" "$@"; cmd_selftest ;;
@@ -2175,6 +2388,7 @@ main() {
     put) ensure_tools "$cmd" "$@"; cmd_put "$@" ;;
     get) ensure_tools "$cmd" "$@"; cmd_get "$@" ;;
     verify-base) cmd_verify_base ;;
+    upgrade-base) ensure_tools "$cmd" "$@"; cmd_upgrade_base "$@" ;;
     print-cmd) cmd_print "$@" ;;
     shot) ensure_tools "$cmd" "$@"; cmd_shot "$@" ;;
     key) ensure_tools "$cmd" "$@"; cmd_key "$@" ;;

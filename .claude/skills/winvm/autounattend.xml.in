@@ -84,6 +84,12 @@
         <!-- The guest has no network (restrict=on): OOBE must not wait for
              one. -->
         <RunSynchronousCommand wcm:action="add"><Order>6</Order><Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+        <!-- An ARM64 guest's screen is virtio-gpu, which Windows has no
+             driver for: viogpudo from this CD, bound to the build's
+             virtio-gpu, the device every run boots with (OOBE shows on
+             it too). winvm-setup.ps1 checks it. An x64 CD has no viogpudo
+             folder, and this does nothing. -->
+        <RunSynchronousCommand wcm:action="add"><Order>7</Order><Path>cmd /c for %d in (D E F G H I J) do if exist %d:\viogpudo\viogpudo.inf pnputil /add-driver %d:\viogpudo\viogpudo.inf /install</Path></RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>
