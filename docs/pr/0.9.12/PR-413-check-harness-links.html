@@ -88,14 +88,14 @@
   <p>T0199 made <code>AGENTS.md</code> and <code>.agents/</code> the one place for the instructions, rules and skills, at the user's request (2026-12-12/13: one folder that every agent draws from). It left one manual step: the relative link for each new skill or rule. This PR guards that step. The check is read-only, plain bash, and takes well under a second.</p>
   <ul>
     <li><code>scripts/check-harness-links.sh [--fix] [&lt;checkout&gt;]</code>: one line per problem, naming the path; exit 0 with one "ok" line, 1 with problems;</li>
-    <li><code>scripts/gates.sh</code> runs it first, before cargo and before the macOS container starts;</li>
+    <li><code>scripts/gates.sh</code> runs it first, before cargo, on the host and again in the macOS container; no variable skips it;</li>
     <li>CI: a <em>harness links</em> job runs the check and its tests;</li>
     <li><code>scripts/leftovers.sh</code> ends with its result;</li>
     <li><code>AGENTS.md</code> → <em>Agent harness</em>: how to add a skill or a rule.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0201</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +774 / −3</span>
+    <span class="chip"><strong>7</strong> files · +1080 / −1</span>
     <span class="chip warn">unlinked skill or rule: commit refused</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/413">PR #413 on GitHub</a></span>
@@ -112,6 +112,10 @@
       <td>The check, its tests (written first: the red run is in the ticket), the wiring in <code>gates.sh</code>, <code>ci.yml</code> and <code>leftovers.sh</code>, the <code>AGENTS.md</code> steps, the ticket in <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">594ce6e</code></td>
       <td>Docs only: the ticket's verification (the commit-hook refusal, the full gates).</td></tr>
+    <tr><td><code class="sha">b3d1496</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">6e5e24c</code></td>
+      <td>Review fix, round 1: six findings, each with a red test first (see the review card).</td></tr>
   </table>
   </div>
 </section>
@@ -122,6 +126,7 @@
     <div><strong>Each skill</strong> · <code>.agents/skills/&lt;name&gt;/SKILL.md</code> with <code>name: &lt;name&gt;</code> (Cursor) and a <code>description</code> (Antigravity), and <code>.claude/skills/&lt;name&gt;</code> → <code>../../.agents/skills/&lt;name&gt;</code>.</div>
     <div><strong>Each rule</strong> · <code>.agents/rules/&lt;rule&gt;.md</code> whose front matter has <code>trigger: always_on</code> and <code>alwaysApply: true</code>, and <code>.claude/rules/&lt;rule&gt;.md</code> and <code>.cursor/rules/&lt;rule&gt;.mdc</code> → <code>../../.agents/rules/&lt;rule&gt;.md</code>.</div>
     <div><strong>The instructions</strong> · <code>AGENTS.md</code>, and <code>.claude/CLAUDE.md</code> with an <code>@../AGENTS.md</code> line.</div>
+    <div><strong>Real files are real</strong> · <code>.agents</code>, <code>.claude</code>, <code>.cursor</code> and their <code>skills/</code> and <code>rules/</code> are folders, not links (refused before anything is read or changed); every entry of <code>.agents/skills</code> and <code>.agents/rules</code>, each <code>SKILL.md</code>, <code>AGENTS.md</code> and <code>.claude/CLAUDE.md</code> is a real file or folder; there is at least one skill and one rule, and no stray entry.</div>
     <div><strong>Everything else</strong> · links in <code>.claude/skills/</code>, <code>.claude/rules/</code> and <code>.cursor/rules/</code> with no counterpart are reported (dangling, or pointing elsewhere); files that are not links there (<code>hooks/</code>, <code>settings.json</code>, a Claude-only file) are left alone.</div>
   </div>
 </section>
@@ -134,10 +139,10 @@
   </div>
   <p>The ticket was written by the orchestrator from the user's request of 2026-12-13. Master's tree passes as it is (3 skills, 3 rules): no file of master needed a fix.</p>
   <ul>
-    <li><strong>The messages:</strong> <code>is missing</code>, <code>is a regular file, not a link</code>, <code>is a folder, not a link</code>, <code>is an absolute link</code>, <code>points to X, not Y</code>, <code>is dangling</code>, <code>is not the link of any skill or rule in .agents/</code>, <code>does not import @../AGENTS.md</code>, <code>has no 'trigger: always_on'</code>, <code>has no 'alwaysApply: true'</code>, <code>has name 'x', not 'y'</code>, <code>has no description</code>, <code>SKILL.md is missing</code>. Only the YAML front matter at line 1 counts.</li>
+    <li><strong>The messages:</strong> <code>is missing</code>, <code>is a regular file, not a link</code>, <code>is a folder, not a link</code>, <code>is an absolute link</code>, <code>points to X, not Y</code>, <code>is dangling</code>, <code>is not the link of any skill or rule in .agents/</code>, <code>does not import @../AGENTS.md</code>, <code>has no 'trigger: always_on'</code>, <code>has no 'alwaysApply: true'</code>, <code>has name 'x', not 'y'</code>, <code>has no description</code>, <code>SKILL.md is missing</code>, <code>is a link</code>, <code>is not a skill folder</code>, <code>is not a rule</code>, <code>has no skill folder</code>, <code>has no rule</code>, <code>has no front matter</code>, <code>has no closing ---</code>. Only the YAML front matter at line 1 counts, and only once it closes; a <code>&gt;</code> or <code>|</code> description needs text under it.</li>
     <li><strong><code>--fix</code>:</strong> creates the missing links, relative, and removes the dangling ones, printing <code>created …</code> / <code>removed …</code>. A regular file, a folder, an absolute or misdirected link stays reported and untouched.</li>
-    <li><strong>In the gates:</strong> the checkout's own copy runs, so an older checkout without the script has nothing checked. On macOS it runs on the host and passes <code>FERRISPAD_GATES_LINKS_DONE=1</code> to the container, so it runs once.</li>
-    <li><strong>Tests:</strong> <code>scripts/test-check-harness-links.sh</code>, 31 cases and 45 checks on throwaway trees in a temp folder: one per failure, the clean tree, <code>--fix</code>, a path with a space, the default checkout, a bad option.</li>
+    <li><strong>In the gates:</strong> the checkout's own copy runs, so an older checkout without the script has nothing checked. On macOS it runs on the host, before the container starts, and again inside it (about 0.1 s each); no variable skips it.</li>
+    <li><strong>Tests:</strong> <code>scripts/test-check-harness-links.sh</code>, 52 cases and 92 checks on throwaway trees in a temp folder: one per failure, the clean tree, <code>--fix</code>, linked folders and files, <code>gates.sh</code> with the old skip variable, a path with a space, the default checkout, a bad option.</li>
   </ul>
   <p><strong>No visible change:</strong> a script, its tests, CI and docs; no pixel of the app changes.</p>
   <div class="bad"><strong class="tag">Red test first.</strong> The tests were written before the check: <code>bash scripts/test-check-harness-links.sh</code> gave <code>FAIL 1. a clean tree passes: exit 127 … check-harness-links.sh: No such file or directory</code>, <code>15 passed, 30 failed</code>.</div>
@@ -148,7 +153,7 @@
   <h3>How to test T0201</h3>
   <ol class="steps">
     <li><code>bash scripts/test-check-harness-links.sh</code> and <code>/bin/bash scripts/test-check-harness-links.sh</code>
-      <span class="expect"><code>45 passed, 0 failed (bash 5.3.20(1)-release)</code> and <code>(bash 3.2.57(1)-release)</code>; in the Linux container (<code>scripts/linux-container.sh -- bash -c 'cd &lt;checkout&gt; &amp;&amp; bash scripts/test-check-harness-links.sh'</code>) the same.</span></li>
+      <span class="expect"><code>92 passed, 0 failed (bash 5.3.20(1)-release)</code> and <code>(bash 3.2.57(1)-release)</code>; in the Linux container (<code>scripts/linux-container.sh -- bash -c 'cd &lt;checkout&gt; &amp;&amp; bash scripts/test-check-harness-links.sh'</code>) the same.</span></li>
     <li><code>scripts/check-harness-links.sh</code>
       <span class="expect">exit 0: <code>harness links ok: 3 skills and 3 rules linked for Claude Code and Cursor</code>.</span></li>
     <li><code>mkdir -p .agents/skills/demo &amp;&amp; printf -- '---\nname: demo\ndescription: d\n---\n' &gt; .agents/skills/demo/SKILL.md</code>, then the check
@@ -161,15 +166,44 @@
 </section>
 
 <section class="card">
+  <h2>Review round 1: six findings, fixed in 6e5e24c</h2>
+  <p>The Antigravity reviewer requested changes at <code class="sha">b3d1496</code>. Each finding got its failing case in <code>scripts/test-check-harness-links.sh</code> first: <code>54 passed, 38 failed</code> before the fixes, <code>92 passed, 0 failed</code> after, under bash 5.3, <code>/bin/bash</code> 3.2 and the Linux container.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Finding</th><th>Red line</th><th>Fix</th></tr>
+    <tr><td>1 (blocking): <code>FERRISPAD_GATES_LINKS_DONE=1</code> skipped the check anywhere</td>
+      <td><code>FAIL 32. gates.sh on Linux runs the check whatever the environment: exit 0, expected 1</code></td>
+      <td>The variable and the skip are gone (the reviewer's preferred fix): the check runs on the host and in the container.</td></tr>
+    <tr><td>2 (blocking): <code>--fix</code> followed a linked <code>.claude/skills</code> (or another harness folder) out of the checkout</td>
+      <td><code>FAIL 34. .claude/skills as a link: --fix fails: exit 0, expected 1; output: removed .claude/skills/stale</code></td>
+      <td>Any of the eight harness folders that is a link is reported and the script exits 1 at once, for the check and <code>--fix</code>; nothing behind it changes (checked with <code>ls -laR</code>).</td></tr>
+    <tr><td>3 (blocking): links in place of real files passed, and <code>--fix</code> deleted their <code>.claude</code> links</td>
+      <td><code>FAIL 37. a dangling rule link in .agents: exit 0 …: removed .claude/rules/gone.md</code></td>
+      <td>A linked <code>.agents/</code> entry, <code>SKILL.md</code>, <code>AGENTS.md</code> or <code>.claude/CLAUDE.md</code> is reported; its <code>.claude/</code> and <code>.cursor/</code> links are left alone.</td></tr>
+    <tr><td>4: CI token</td>
+      <td><code>FAIL 45. ci.yml has no workflow-level permissions: contents: read</code></td>
+      <td><code>permissions: contents: read</code> for the whole workflow; no job needs more.</td></tr>
+    <tr><td>5: empty or stray</td>
+      <td><code>FAIL 46. no skill at all: exit 0</code>, <code>FAIL 48. a stray file in .agents/skills: exit 0</code></td>
+      <td><code>has no skill folder</code>, <code>has no rule</code>, <code>is not a skill folder</code>, <code>is not a rule</code>.</td></tr>
+    <tr><td>6 (nit): front matter</td>
+      <td><code>FAIL 50. a rule whose front matter never closes: exit 0</code>, <code>FAIL 51. a description of only '&gt;': exit 0</code></td>
+      <td>A value counts only in a closed front matter; a block scalar needs indented text. One line, <code>has no front matter</code> or <code>has no closing ---</code>, instead of one per field.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
   <h2>Measurements</h2>
   <div class="scroll">
   <table>
     <tr><th>Case</th><th>Where</th><th class="n">Time</th></tr>
     <tr><td>The check on the real tree, in a container started for it</td><td><code>scripts/linux-container.sh</code></td><td class="n">2.4 s (mostly the container)</td></tr>
     <tr><td><code>scripts/gates.sh</code>, warm, check included</td><td>macOS host + container</td><td class="n">32 s</td></tr>
+    <tr><td><code>scripts/gates.sh</code> with an unlinked skill</td><td>macOS host</td><td class="n">0.11 s, rc 1</td></tr>
   </table>
   </div>
-  <p>Apple Silicon Mac (M1 Pro), 2026-12-13. The gates' run: the ok line once, then fmt, clippy <code>-D warnings</code> and 1092 tests in 35 suites, 0 failed. The hooks' own tests stay green under bash 5 and 3.2: <code>.githooks/test-git-hooks.sh</code> 27 passed, <code>.claude/hooks/test-pre-commit-gates.sh</code> 117 passed.</p>
+  <p>Apple Silicon Mac (M1 Pro), 2026-12-13. The gates' run: the ok line (on the host, and since review round 1 again in the container), then fmt, clippy <code>-D warnings</code> and 1092 tests in 35 suites, 0 failed. The hooks' own tests stay green under bash 5 and 3.2: <code>.githooks/test-git-hooks.sh</code> 27 passed, <code>.claude/hooks/test-pre-commit-gates.sh</code> 117 passed.</p>
 </section>
 
 <section class="card">
@@ -183,7 +217,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>Review:</strong> the reviewer's verdict on this PR, then the user's verification.</li>
+    <li><strong>Review:</strong> the reviewer's verdict on round 1's fixes, then the user's verification.</li>
     <li><strong>CI:</strong> the new <em>harness links</em> job runs for the first time on this PR.</li>
   </ul>
 </section>
@@ -210,12 +244,12 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code>
-      <span class="expect">first line <code>harness links ok: 3 skills and 3 rules …</code>, then all green, zero warnings.</span></li>
+      <span class="expect"><code>harness links ok: 3 skills and 3 rules …</code> first (twice on macOS: host, then container), then all green, zero warnings.</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #413 · branch <code>ticket/T0201</code> · commits <code>ab269cd</code> → <code>594ce6e</code> ·
+  Presentation of PR #413 · branch <code>ticket/T0201</code> · commits <code>ab269cd</code> → <code>6e5e24c</code> ·
   ticket <code>docs/tickets/2-review/T0201-check-harness-links.md</code> · issue #412.
 </footer>
 </div>
