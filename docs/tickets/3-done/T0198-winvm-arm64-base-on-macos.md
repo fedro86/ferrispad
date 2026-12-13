@@ -1,7 +1,7 @@
 ---
 id: T0198
 title: Build and verify the winvm ARM64 base on the Apple Silicon Mac, then run FerrisPad's windows-arm64 build in it
-status: review
+status: done
 created: 2026-12-12
 severity: ~
 area: process
@@ -186,3 +186,8 @@ $W close '^FerrisPad$' && $W down && $W status      # down in 0.10 s; status "do
 Second `up` / `down` cycle: `up` `21 s` (`21.10 s` wall, overlay `112M`),
 `down` `0.06 s`, `status` `down`, `pgrep -fl 'qemu|swtpm'` empty. No
 window opened on the Mac's screen at any point.
+
+## User verification
+
+Verified by the user on 2026-12-13, on PR #407, who gave explicit
+consent to merge it the same day.
