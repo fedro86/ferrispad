@@ -80,6 +80,39 @@ set -euo pipefail
 
 self=$(realpath "$0")
 
+# On a macOS host (T0196), the whole run goes into the arm64 Linux container
+# of scripts/linux-container.sh (T0194), where this file takes its Linux
+# path below, Xvfb and all: nothing reaches the Mac's screen. The outdir
+# and the scenario's folder are mounted at their own paths. <binary> is a
+# path in the container: a Linux build, e.g. /ferrispad-target/debug/
+# FerrisPad (the checkout's target volume, built with
+# `scripts/linux-container.sh -- nix develop -c cargo build`), or a file
+# under the checkout or the outdir.
+# FERRISPAD_GATES_OS replaces `uname -s` (test-darwin-container.sh).
+if [ -z "${SHOOT_INNER:-}" ] && [ -z "${FERRISPAD_CONTAINER:-}" ] && [ "${FERRISPAD_GATES_OS:-$(uname -s)}" = Darwin ]; then
+  repo=$(cd "$(dirname "$self")" && git rev-parse --show-toplevel) ||
+    { echo "shoot.sh: $self is not in a git checkout" >&2; exit 2; }
+  mounts=() args=("$@")
+  # The outdir (argument 2) and the scenario (argument 3), as physical
+  # paths: /var and /tmp are links on macOS, which the container lacks.
+  if [ $# -ge 2 ]; then
+    mkdir -p "$2" && args[1]=$(cd "$2" && pwd -P) && mounts+=(-v "${args[1]}:${args[1]}")
+  fi
+  if [ "${1:-}" != --selftest ] && [ $# -ge 3 ] && [ -f "$3" ]; then
+    d=$(cd "$(dirname "$3")" && pwd -P)
+    args[2]=$d/$(basename "$3")
+    mounts+=(-v "$d:$d:ro")
+  fi
+  if [ "${1:-}" != --selftest ] && [ $# -ge 1 ] && [ -e "$1" ] && [ "${1#/}" = "$1" ]; then
+    args[0]=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
+  fi
+  cd "$repo"
+  # With no argument, args is empty: bash 3.2 calls "${args[@]}" unbound.
+  exec bash "$repo/scripts/linux-container.sh" --name shoot ${mounts[@]+"${mounts[@]}"} \
+    --with util-linux --with procps --with gawk --with gnused --with fontconfig \
+    -- bash "$self" ${args[@]+"${args[@]}"}
+fi
+
 if [ -z "${SHOOT_INNER:-}" ]; then
   # Outer half: on the host, start a virtual X display and a private D-Bus
   # session with the tools and the Noto fonts, then run this script again
@@ -92,6 +125,8 @@ if [ -z "${SHOOT_INNER:-}" ]; then
 export SHOOT_INNER=1 SHOOT_OUTER_BUS=\"\${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/\$(id -u)/bus}\"
 export SHOOT_OUTER_DISPLAY=\"\${DISPLAY:-}\" SHOOT_OUTER_PID=\$\$
 n=90
+# Without flock every display looks taken, and the loop below never ends.
+command -v flock >/dev/null || { echo 'shoot.sh: flock not found (util-linux)' >&2; exit 1; }
 while :; do
   exec 9>>/tmp/ferrispad-shoot-display-\$n.lock
   if flock -n 9 && [ ! -e /tmp/.X\$n-lock ] && [ ! -e /tmp/.X11-unix/X\$n ]; then break; fi

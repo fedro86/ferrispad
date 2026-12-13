@@ -326,7 +326,24 @@ fi
   echo
 } >"$LOG"
 
+# The working tree's key before the run (scripts/gates-stamp.sh): stamped
+# after a green run, so git's own pre-commit hook (.githooks/, T0199) does
+# not run the gates again for this commit. No key, no stamp: git's hook
+# then runs them, which only costs time.
+STAMP="$(dirname -- "$GATES")/gates-stamp.sh"
+key=""
+if [[ -f "$STAMP" ]]; then key="$("${BASH:-bash}" "$STAMP" key "$TARGET" 2>/dev/null || true)"; fi
+# No stamp survives a run that has not passed: removed here, before it
+# starts, and so still absent after a red one. Removed directly, so even a
+# checkout without gates-stamp.sh drops a stale one.
+stamp_file=""
+if stamp_gitdir="$(git -C "$TARGET" rev-parse --absolute-git-dir 2>/dev/null)"; then
+  stamp_file="$stamp_gitdir/ferrispad-gates-ok"
+  rm -f "$stamp_file"
+fi
+
 if run_gate >>"$LOG" 2>&1; then
+  if [[ -n "$key" ]]; then "${BASH:-bash}" "$STAMP" write "$TARGET" "$key" >/dev/null 2>&1 || true; fi
   exit 0
 fi
 
@@ -336,4 +353,5 @@ fi
   echo
   tail -n 40 "$LOG"
 } >&2
+if [[ -n "$stamp_file" ]]; then rm -f "$stamp_file"; fi
 exit 2

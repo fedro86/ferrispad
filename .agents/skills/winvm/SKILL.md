@@ -5,12 +5,12 @@ description: A headless Windows 11 test VM under QEMU (KVM on a Linux x86_64 hos
 
 # winvm: a throwaway Windows 11 VM for tests
 
-`winvm.sh` (next to this file) gives a Claude session a Windows 11 machine
+`winvm.sh` (next to this file) gives an agent session a Windows 11 machine
 it can boot, use and throw away, headless, on a Linux x86_64 host with
 KVM (an x64 Windows) or on an Apple Silicon Mac with Apple's Hypervisor
 framework (an ARM64 Windows; see *macOS host* below). It
 knows nothing about the project that uses it: copy this folder into any
-project or Claude setup as is.
+project or agent setup as is.
 
 **`view` is for a person only. Agents never call `view` and never
 start `vncviewer`**: they put a window on the person's desktop. `view`
@@ -32,7 +32,7 @@ below.
 ## Commands
 
 ```bash
-W=.claude/skills/winvm/winvm.sh            # run them on the host, where /dev/kvm is
+W=.agents/skills/winvm/winvm.sh            # on the host: Linux with /dev/kvm, or an Apple Silicon Mac
 $W --selftest                              # the barriers below, without booting anything
 $W build-base --iso ~/Downloads/Win11.iso  # once: unattended install into the base image
 $W up                                      # boot a throwaway copy, wait for SSH
@@ -44,8 +44,10 @@ $W status | verify-base | print-cmd up
 $W view                                    # a person only: see and use the VM (below)
 ```
 
-From a sandbox without `/dev/kvm` (for example a Flatpak terminal), run them
-on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
+On a Mac, run them straight from the terminal (Homebrew's tools; see
+*macOS host*). On Linux, from a sandbox without `/dev/kvm` (for example
+a Flatpak terminal), run them on the host:
+`flatpak-spawn --host bash -lc '<checkout>/.agents/skills/winvm/winvm.sh …'`.
 
 - `run` passes its arguments as one command line to the guest's default
   shell, `cmd.exe`. Its exit code is the remote one. Every call is limited
@@ -287,9 +289,9 @@ brew install imagemagick                     # optional: only for `montage`
   `PreventDeviceEncryption` is set and checked all the same.
 - **The screen** is `ramfb`, a plain framebuffer that the firmware sets
   up and Windows' basic display driver keeps: QMP's `screendump` reads
-  it. Its size is the firmware's: 800x600 in the firmware itself; the
-  size Windows keeps is measured in T0198. `WINVM_SCREEN` is refused on
-  this profile, since ramfb has no `xres`/`yres`.
+  it. Its size is the firmware's: 800x600 in the firmware itself, and
+  Windows keeps 800x600 on the logged-on desktop. `WINVM_SCREEN` is
+  refused on this profile, since ramfb has no `xres`/`yres`.
 - **view** opens TigerVNC's `vncviewer` from PATH
   (`brew install tiger-vnc`), and prints the command without one. A
   macOS shell has a desktop unless it came in over SSH. The TTY and
@@ -297,12 +299,25 @@ brew install imagemagick                     # optional: only for `montage`
 - FerrisPad's `windows-arm64` build runs natively; its x64 build runs
   through Windows' own x64 emulation.
 
-**Cost.** Not measured yet: the ARM64 base build needs a Windows 11
-ARM64 ISO, and ticket T0198 builds it on an M1 Pro (10 cores, 16 GB) and
-records the disk, `build-base`, `up` and `down` figures here. The pinned
-downloads take about 0.9 GB in `$WINVM_HOME/cache` (virtio-win, 840 MB;
-the OpenSSH MSI, 6 MB). While a run is up, the guest has `WINVM_CPUS` (4)
-vCPUs and `WINVM_MEM` (6G) of RAM. Nothing runs while it is down.
+**Cost**, measured with Windows 11 Pro 26H2 (`10.0.26300.9457`, retail
+Client ARM64 ISO — General Availability, not an Insider/preview build;
+one annual release ahead of the Linux x86_64 base's 25H2 build 26200 on
+the same `ge_release` servicing branch, matching what Windows 11 26H2
+users run) on an Apple M1 Pro (10 cores, 16 GB RAM), with `WINVM_CPUS`
+(4) and `WINVM_MEM=4G` (the default is 6G):
+
+- disk: the base takes 12.4 GiB (`base.qcow2`, 13.3 GB), and can grow
+  sparsely up to `WINVM_DISK` (64G). The pinned downloads take about
+  0.9 GB in `$WINVM_HOME/cache` (`virtio-win`, 840 MB; the OpenSSH MSI,
+  6 MB). A run's overlay starts empty and holds only that run's writes:
+  about 110 MB for a short SSH smoke run, up to ~1 GB for a GUI run;
+- `build-base`: 46 min (46m 54s wall: ~45 min unattended install from
+  the 8.5 GB ISO over USB-BOT plus ~1.5 min verification boot; with no
+  network, Windows fetches no updates);
+- `up`: 21 s to SSH (`21–22 s` wall); `down`: under 1 s (`0.06–0.10 s`);
+- while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and
+  `WINVM_MEM` (6G default; 4G works well when memory is shared) of RAM.
+  Nothing runs while it is down.
 
 ## The barriers: nothing reaches the host's desktop
 
@@ -465,14 +480,19 @@ dummy files, and checks that nothing outside `$WINVM_HOME` is ever removed.
 ## Example: run a project's Windows tests on real Windows
 
 The guest needs no Rust toolchain. Cross-build the test binary on the host,
-copy it in, and run it. For FerrisPad:
+copy it in, and run it. For FerrisPad, on a Linux host:
 
 ```bash
 nix develop -c cargo test --no-run --target x86_64-pc-windows-gnu --test <name>
 # prints the path of the .exe under target/x86_64-pc-windows-gnu/debug/deps/
-W=.claude/skills/winvm/winvm.sh
+W=.agents/skills/winvm/winvm.sh
 $W up
 $W put target/x86_64-pc-windows-gnu/debug/deps/<name>-<hash>.exe 'C:\t\t.exe'
 $W run 'C:\t\t.exe' <filter>        # libtest output; exit code 0 when all pass
 $W down
 ```
+
+On a Mac this cross-build is not set up: the guest is an ARM64 Windows
+and the Mac has no Windows toolchain. Test a Windows **build** there with
+`fetch-build`: CI's `FerrisPad-windows-x64-<sha>` artifact runs through
+Windows' own x64 emulation.

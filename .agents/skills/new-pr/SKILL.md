@@ -12,7 +12,7 @@ planned for, its `release:` frontmatter field (e.g. `0.9.11`). The GitHub body i
 short paragraph, the page's path and `Closes #<issue>`. The one exemption,
 a PR that only annotates tickets, is at the end of §8.
 
-A PR here is **one ticket** (`.claude/rules/work-sequence.md`), squash-merged
+A PR here is **one ticket** (`.agents/rules/work-sequence.md`), squash-merged
 into one commit on `master`. So the page is about that ticket, and the
 ticket card is its heart.
 
@@ -20,10 +20,18 @@ ticket card is its heart.
 user can see gets screenshots of the real app. A ticket card without images
 says "No visible change" and why.
 
-All commands below run from the ticket's worktree, inside the VSCode
-Flatpak sandbox. `nix` and Xvfb are reached through `flatpak-spawn --host`.
-`gh` needs `GH_CONFIG_DIR=/home/fedro/.config/gh` and
-`PATH=/home/fedro/.nix-profile/bin:$PATH`.
+All commands below run from the ticket's worktree, on either host
+(`AGENTS.md` → *Hosts*):
+
+- **macOS** (the primary host): the scripts re-run themselves in the
+  arm64 Linux container of `scripts/linux-container.sh` (Docker Desktop
+  running), where Nix and Xvfb are: *On a macOS host* in §2. `gh` is
+  Homebrew's, on PATH. The first `git push` from the Mac may need gh as
+  git's credential helper (`gh auth setup-git`).
+- **Linux, from the VSCode Flatpak sandbox:** `nix` and Xvfb are reached
+  through `flatpak-spawn --host`, and `gh` needs `GH_CONFIG_DIR` and
+  `PATH` pointing at the host user's `~/.config/gh` and
+  `~/.nix-profile/bin`.
 
 ## 0. Preconditions
 
@@ -34,13 +42,15 @@ Flatpak sandbox. `nix` and Xvfb are reached through `flatpak-spawn --host`.
   for (`X.Y.Z`). The page's folder comes from it, and the helper refuses a
   ticket without it:
   ```bash
-  D=$(.claude/skills/new-pr/page_dir.sh docs/tickets/2-review/T<NNNN>-<slug>.md)   # docs/pr/0.9.11
+  D=$(.agents/skills/new-pr/page_dir.sh docs/tickets/2-review/T<NNNN>-<slug>.md)   # docs/pr/0.9.11
   ```
 - `origin/master` is merged into the branch (merge, never rebase, once
-  pushed), and the gates are green on the result:
-  `flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"` (fmt,
+  pushed), and the gates are green on the result: `scripts/gates.sh`
+  (from the Linux Flatpak terminal,
+  `flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"`): fmt,
   clippy `-D warnings`, and the tests on a private Xvfb with
-  `FLTK_BACKEND=x11`, never on the user's X or Wayland display: T0122).
+  `FLTK_BACKEND=x11`, never on the user's screen (T0122; on the Mac, in
+  the Linux container, T0194).
 - The branch is pushed.
 
 ## 1. Get the number: open the PR as a draft
@@ -95,16 +105,17 @@ script does not.
 **`compare.sh` makes the before/after pair:**
 
 ```bash
-.claude/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh \
-    ~/Code/personal/ferrispad-wt/uitest-T<NNNN> [--before <ref>] [--font 18] [--size 1100x740]
+.agents/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh \
+    ~/.cache/ferrispad-uitest-T<NNNN> [--before <ref>] [--font 18] [--size 1100x740]
 ```
 
 It does the following:
 
 1. It builds `<ref>` in a throwaway worktree (default `origin/master`, or a
    release tag such as `0.9.10-rc.2`) and the branch from this worktree.
-   Both are debug builds, through `flatpak-spawn --host … nix develop -c
-   cargo build`.
+   Both are debug builds, through `nix develop -c cargo build`: on Linux
+   on the host (`flatpak-spawn --host` from the Flatpak sandbox), on the
+   Mac in the Linux container.
 2. It runs the same scenario on both, light and dark.
 3. It writes `<shot>-<theme>-compare.png`, a labelled `before | after`
    montage at most 1600 px wide, ready to inline.
@@ -120,7 +131,7 @@ display whose X server is not its own.
 **`shoot.sh` runs one scenario on one binary:**
 
 ```bash
-.claude/skills/new-pr/shoot.sh target/debug/FerrisPad <outdir> <scenario> --theme dark --font 18
+.agents/skills/new-pr/shoot.sh target/debug/FerrisPad <outdir> <scenario> --theme dark --font 18
 ```
 
 Use it while you work on a dialog. `compare.sh` calls it.
@@ -161,10 +172,13 @@ the details):
 **`shoot.sh --selftest <outdir>`** checks every barrier without starting
 FerrisPad. Run it after any change to `shoot.sh`, together with
 `test-shoot-errors.sh`, which checks that a refused run says why (T0163).
-After a run, confirm on the host that nothing is left over:
+After a run, confirm that nothing is left over. On the Mac the run lives
+in a container, removed when it ends:
 
 ```bash
-flatpak-spawn --host bash -c 'pgrep -af "zenity|Xvfb|dbus-daemon --config-file" | grep -v pgrep || echo clean'
+docker ps --filter name=ferrispad-gates- --format '{{.Names}}' | grep . || echo clean                  # macOS
+pgrep -af "zenity|Xvfb|dbus-daemon --config-file" | grep -v pgrep || echo clean                       # Linux host
+flatpak-spawn --host bash -c 'pgrep -af "zenity|Xvfb|dbus-daemon --config-file" | grep -v pgrep || echo clean'   # Linux, from the Flatpak sandbox
 ```
 
 It also never touches the user's files: every run has a fresh
@@ -182,11 +196,67 @@ Fix it in the ticket before the page goes out. The log next to each shot
 holds the app's stdout/stderr, where fltk-rs debug asserts show up.
 `shoot.sh` fails on a panic, an assert or a crash.
 
+### On a macOS host: the same tools, in the Linux container
+
+On a Mac (T0196) there is no Nix and no Xvfb, and FerrisPad's Cocoa build
+would open on the real screen. So `shoot.sh`, `compare.sh` and
+`visual_check.sh` each re-run themselves inside the arm64 Linux container
+of `scripts/linux-container.sh` (T0194: Docker Desktop, image `nixos/nix`),
+where their Linux path runs unchanged, Xvfb and barriers included. Nothing
+reaches the Mac's display. Run them as on Linux, from the ticket's
+worktree, with Docker Desktop running:
+
+```bash
+.agents/skills/new-pr/compare.sh docs/pr/scenarios/<scenario>.sh ~/.cache/ferrispad-uitest-T<NNNN> [--before <ref>] [--font 18]
+.agents/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
+```
+
+- **Where the files go:** the outdir (and the scenario's folder) is
+  mounted at its own path, so the shots, the logs and the montages land
+  where you named them. The outdir must still be under `$HOME`.
+- **The builds:** the "after" binary is built in the checkout's target
+  volume, the one `scripts/gates.sh` uses, so a gated branch is already
+  mostly built. The "before" worktree and the shared target live in the
+  volume `ferrispad-gates-compare`, not next to the checkout. The shared
+  `.git` is mounted read-write for `git worktree add`. A run killed midway
+  can leave a worktree entry whose folder the host cannot see:
+  `git worktree prune` drops it.
+- **`shoot.sh` alone:** its `<binary>` is a Linux build at a path the
+  container sees, such as `/ferrispad-target/debug/FerrisPad` after
+  `scripts/linux-container.sh -- nix develop -c cargo build`. The Mac's
+  own `target/debug/FerrisPad` cannot run there.
+- **`visual_check.sh`:** Chromium comes from nixpkgs, behind
+  `chrome_shim.py` (Playwright): a full Chromium will not make a window
+  narrower than 500 px, and Playwright sets a true 390 px viewport. The
+  page's fonts (Open Sans, JetBrains Mono) come from nixpkgs too.
+- **Containers:** each tool runs a container of its own name
+  (`ferrispad-gates-<checkout>-<key>-compare`, `-shoot`, `-visual-check`),
+  so a commit's gates run never stops a comparison in the same checkout.
+  Two runs of the same tool in one checkout do replace each other: run
+  them one after the other, or from two worktrees. A folder given twice
+  (the outdir is the scenario's folder or the checkout) is mounted once.
+- **The outdir** is checked on its physical path before anything is
+  created: a `..` in it, or a link out of `$HOME`, is refused.
+- The first run downloads the tools and builds both refs (several
+  minutes; T0196 measured 2 min 12 s for `editor.sh` with a warm Nix
+  store); later runs reuse the volumes.
+- **A stale file after a rename.** Docker Desktop's file sharing twice
+  served the old entry of a file the host had just replaced by rename
+  (`sed -i`, git's index): "No such file or directory" in the container.
+  Running the same command again worked.
+- `--keep` keeps the before worktree inside the `ferrispad-gates-compare`
+  volume, where the host cannot see it.
+- **`test-darwin-container.sh`** checks this macOS path on any host,
+  with a stand-in docker (no container starts): the container names, the
+  mounts, the outdir check and the chrome shim. Run it under `bash` and
+  `/bin/bash` after any change to the macOS path of these tools or to
+  `scripts/linux-container.sh`.
+
 ### Windows: shoot it in the VM
 
 A change that shows on Windows only (a Windows code path, a file
 association, the taskbar) is shot in the `winvm` test VM
-(`.claude/skills/winvm/SKILL.md`, *GUI*), not on Xvfb:
+(`.agents/skills/winvm/SKILL.md`, *GUI*), not on Xvfb:
 
 - fetch the builds on the host: `winvm.sh fetch-build <ref> <dir>` for
   the branch, and for the ref to compare against when CI has one;
@@ -258,15 +328,18 @@ element. The rules:
   will get, or "none: process only". Also say what existing files meet:
   `settings.json`, session files, plugins, custom themes.
 - **"How to test T<NNNN>"** comes from the ticket's own recipe:
-  - the `nix develop -c cargo test <names>` call, with the red failure it
-    gave before the fix;
+  - the test call, with the red failure it gave before the fix:
+    `scripts/linux-container.sh -- nix develop -c cargo test <names>` on
+    the Mac, `nix develop -c cargo test <names>` on Linux;
   - the click-path in the app;
   - each step with its expected outcome.
 - **The page ends with an end-to-end verification.** This is not a repeat
   of the ticket's tests. It is one scenario the way a user meets the
   change:
-  - it starts from a throwaway `XDG_CONFIG_HOME` and `XDG_DATA_HOME` and
-    `nix develop -c cargo run`;
+  - it starts from a throwaway config, run by the user: on Linux
+    `XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) nix develop -c cargo run`;
+    on macOS, which ignores the XDG variables (FerrisPad's folders are
+    under `~/Library/`), `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`;
   - it ends at what the user sees;
   - every step is a recipe a human can run blind, with its expected
     outcome;
@@ -362,14 +435,20 @@ Before a merge, all five hold:
    after the last fix. This is a minor check of the HTML page, not of
    FerrisPad (that is §2):
    ```bash
-   .claude/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
+   .agents/skills/new-pr/visual_check.sh $D/PR-<n>-<slug>.html <scratchpad>/vc-<n>
    ```
    It renders the page in headless Chromium four times: 1280 px and
-   390 px wide, each with `prefers-color-scheme` light and dark. It uses
-   the Playwright `chrome-headless-shell` in `~/.cache/ms-playwright/`,
-   which runs inside the Flatpak sandbox. Its dark mode is
-   `--blink-settings=preferredColorScheme=0`; `--force-dark-mode` does not
-   change `prefers-color-scheme` there. It passes when, in all four:
+   390 px wide, each with `prefers-color-scheme` light and dark.
+   - **On Linux** it uses the Playwright `chrome-headless-shell` in
+     `~/.cache/ms-playwright/`, which also runs inside the Flatpak
+     sandbox. Its dark mode is `--blink-settings=preferredColorScheme=0`;
+     `--force-dark-mode` does not change `prefers-color-scheme` there.
+   - **On the Mac** it runs in the Linux container, with nixpkgs'
+     Chromium behind `chrome_shim.py` (Playwright): a full Chromium will
+     not lay out a window narrower than 500 px, so without the shim the
+     "390 px" render is really 500 px wide (T0196).
+
+   It passes when, in all four:
    - `scrollWidth <= innerWidth`, with no horizontal overflow;
    - no `.chip` has more than 40 characters of trimmed text (chips are
      `nowrap`);
@@ -422,7 +501,7 @@ gh pr view <n> --json state,mergeCommit
   not ask another session to do it. Say so; the user merges it
   themselves.
 
-## 8. After the merge: delete the copy, nothing else
+## 8. After the merge: delete the copy, then clean up
 
 **Any session that confirms on GitHub that the PR is `MERGED`** (or
 `CLOSED` without merging) **deletes the copy**. That is the session that
@@ -437,6 +516,26 @@ The session that ran `/new-pr` may be gone by the time the PR merges. So
 any session running `/new-pr` also checks the other `PR-*.html` copies in
 `docs/internal/pr/*/`, and deletes those whose PR `gh pr view <n> --json state`
 reports as `MERGED` or `CLOSED`.
+
+**Then clean up the ticket's resources, at once** (user's rule,
+2026-12-12: the Mac has less RAM and disk than the Linux host). The
+session that confirmed `MERGED`, normally the orchestrator, does
+`.agents/rules/work-sequence.md` step 4, in its order: first release the
+ticket's worker, then
+
+```bash
+docker ps; pgrep -fl 'qemu|swtpm'                                # none of this ticket's left running
+w=<worktree>; vol="ferrispad-gates-target-$(basename "$w")-$(printf %s "$(cd "$w" && pwd -P)" | cksum | cut -d' ' -f1)"
+git worktree remove "$w"                                         # never --force over uncommitted work: ask
+git branch -D ticket/T<NNNN> && git fetch --prune                # the merge deleted the remote branch
+docker volume rm "$vol"                                          # macOS: the exact name, never a prefix
+scripts/leftovers.sh                                             # what is still left, from any ticket
+```
+
+The shared volumes
+(`ferrispad-gates-nix-*`, `ferrispad-gates-cargo`,
+`ferrispad-gates-compare`) stay. A `CLOSED` PR's worktree and branch stay
+until the user says the work is dropped.
 
 Nothing else follows at the merge. Whether the PR is open or merged is
 GitHub's state, not the file's. FerrisPad is one crate, so there are no app

@@ -8,13 +8,14 @@ skill runs scenarios with two tools:
   and on the branch, light and dark, and writes labelled `before | after`
   montages.
 
-Both start the app in an isolated Xvfb, with a private D-Bus, no
+Both start the app in an isolated Xvfb (on a macOS host, inside the
+Linux container of `scripts/linux-container.sh`), with a private D-Bus, no
 compositor, shimmed openers and throwaway config/data dirs. See the
 header of `shoot.sh`. Never drive FerrisPad with a hand-written script.
 
 ```bash
 .claude/skills/new-pr/compare.sh docs/pr/scenarios/start-page.sh \
-    ~/Code/personal/ferrispad-wt/uitest-T0114 --before 0.9.10-rc.2
+    ~/.cache/ferrispad-uitest-T0114 --before 0.9.10-rc.2
 ```
 
 ## Format

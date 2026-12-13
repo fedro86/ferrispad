@@ -6,7 +6,7 @@ description: Open a new FerrisPad work ticket the collision-safe way — pick th
 # Open a new ticket (collision-safe)
 
 Every implementation change lands through a ticket (`docs/tickets/README.md`;
-binding rules in `.claude/rules/work-sequence.md`). This skill covers the
+binding rules in `.agents/rules/work-sequence.md`). This skill covers the
 ∅ → `1-todo/` step only.
 
 ## 1. Pick the ID — check ALL three dirs, at the last moment
@@ -28,7 +28,7 @@ Create `docs/tickets/1-todo/T<NNNN>-<short-slug>.md` with the structure of
 `docs/tickets/_template.md` (frontmatter: `id`, `title`, `status: todo`,
 `created`, `severity`, `area`, `depends-on`, `issue`). Leave `issue: ~` — it is
 filled with the GitHub issue number when implementation starts (see
-`.claude/rules/work-sequence.md` → *GitHub issue tracking*). The file name never
+`.agents/rules/work-sequence.md` → *GitHub issue tracking*). The file name never
 changes across state moves — only its directory does.
 
 ## 3. Authoring bars (what review will bounce)
