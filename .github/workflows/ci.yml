@@ -15,10 +15,30 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job only reads the repository (T0201 review).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Every .agents/ skill and rule linked for Claude Code and Cursor, with
+  # the T0199 front matter (T0201). scripts/gates.sh runs the check before
+  # every commit; this job fails a PR made without the hooks. Then the
+  # check's own tests.
+  harness-links:
+    name: harness links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the harness links
+        run: bash scripts/check-harness-links.sh
+
+      - name: Test the check
+        run: bash scripts/test-check-harness-links.sh
+
   gates:
     name: fmt + clippy + test
     runs-on: ubuntu-latest

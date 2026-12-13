@@ -6,7 +6,8 @@
 # The cleanup after a merge (.claude/rules/work-sequence.md, step 4)
 # releases the ticket's worker, then removes its worktree, its local branch
 # and its Docker target volume. This script shows what is still there, in
-# four sections, then whether git's pre-commit gate works (T0199):
+# four sections, then whether git's pre-commit gate works (T0199) and the
+# harness links are whole (T0201):
 #   - worktrees and local branches of ticket/* whose pull request GitHub
 #     reports MERGED or CLOSED and that has no open PR (one `gh pr list`
 #     call for every PR, open or not; skipped without gh);
@@ -17,6 +18,8 @@
 #   - QEMU and swtpm processes (a winvm run left up);
 #   - scripts/install-git-hooks.sh --check: not installed, or the main
 #     checkout on a commit without .githooks/ (every commit refused).
+#   - scripts/check-harness-links.sh (T0201): a skill or rule of .agents/
+#     not linked for Claude Code or Cursor, or a copy where a link should be.
 # sec/* branches and their worktrees are private security work
 # (.claude/rules/security-fixes.md): never listed, never touched.
 # Read-only: every line it prints is a candidate for a person or the
@@ -83,5 +86,11 @@ if [[ -f scripts/install-git-hooks.sh ]]; then
   "${BASH:-bash}" scripts/install-git-hooks.sh --check 2>&1
 else
   echo "skipped: no scripts/install-git-hooks.sh in this checkout"
+fi
+echo "== harness links"
+if [[ -f scripts/check-harness-links.sh ]]; then
+  "${BASH:-bash}" scripts/check-harness-links.sh 2>&1
+else
+  echo "skipped: no scripts/check-harness-links.sh in this checkout"
 fi
 exit 0

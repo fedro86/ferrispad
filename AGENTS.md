@@ -68,6 +68,30 @@ points at them. Edit the real files, never a link.
 - What each agent reads, with the official docs quoted:
   `docs/tickets/*/T0199-one-harness-for-every-agent.md` → *Notes*.
 
+**Adding a skill or a rule** (T0201):
+
+1. Write the real file: a skill is `.agents/skills/<name>/SKILL.md`, with
+   `name: <name>` and a `description` in its front matter; a rule is
+   `.agents/rules/<rule>.md`, starting with the front matter
+   `trigger: always_on` and `alwaysApply: true`.
+2. Link it for the other agents: `scripts/check-harness-links.sh --fix`
+   creates the relative links (`.claude/skills/<name>`, or
+   `.claude/rules/<rule>.md` and `.cursor/rules/<rule>.mdc`). By hand:
+   `ln -s ../../.agents/skills/<name> .claude/skills/<name>`.
+3. Commit the file and its links together. Removing one is the reverse:
+   remove it from `.agents/`, then `--fix` removes its dangling links.
+
+`scripts/check-harness-links.sh` enforces this: a missing, absolute,
+misdirected or dangling link, a copy where a link should be, a link
+where a real file or folder should be (in `.agents/`, a harness folder
+itself, `AGENTS.md`), no skill or rule, a stray entry, a
+`.claude/CLAUDE.md` without `@../AGENTS.md`, or a front-matter field
+above that is missing fails it, one line per problem. `scripts/gates.sh`
+runs it first, before cargo (so both commit hooks do), CI runs it in the
+*harness links* job, and `scripts/leftovers.sh` lists its result. `--fix`
+never replaces a regular file or folder: that may be the only copy of an
+edit, so it is reported for a person to merge into `.agents/`.
+
 **Who wrote what.** "The agent" in the rules is whichever agent does the
 work. Each one ends its commits and PR bodies with its own attribution
 (`Co-Authored-By: <its model> <its address>`), and asks the person or the

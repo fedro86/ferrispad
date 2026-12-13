@@ -45,6 +45,16 @@ set -euo pipefail
 
 cd "${1:-.}"
 
+# The harness links first (T0201): every .agents/ skill and rule linked for
+# Claude Code and Cursor. Well under a second, so a broken link fails before
+# a container or a build starts. The checkout's own copy judges its own
+# layout; an older checkout without it has nothing to check. On a macOS host
+# it runs here and again in the container: no variable skips it (T0201
+# review).
+if [[ -f scripts/check-harness-links.sh ]]; then
+  "${BASH:-bash}" scripts/check-harness-links.sh "$(pwd -P)"
+fi
+
 if [[ "${FERRISPAD_GATES_OS:-$(uname -s)}" == Darwin ]]; then
   # scripts/linux-container.sh (next to this file) holds the container: the
   # mounts, the cache volumes, the Docker check. This file goes in at
