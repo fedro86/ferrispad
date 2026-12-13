@@ -173,6 +173,24 @@ bash .claude/skills/winvm/winvm.sh --selftest
   the autologon trap, `WINVM_SCREEN` on macOS, the devices, barrier 5
   (only `upgrade-base` replaces a base), and the costs.
 
+### Review fixes (PR #411, reviewer's nits at 2583913)
+
+- **`upgrade_cleanup` in the sha256 window.** Stopped after
+  `cp base.sha256 base.qcow2.old.sha256` and before the old base moved,
+  the cleanup left the copy behind and `base.sha256` writable. It now
+  removes the copy and makes `base.sha256` read-only again. New
+  self-test case "clean: a stopped upgrade-base leaves the old base,
+  read-only, and no stray copy" (both windows: copied, moved). Red
+  before the fix: `FAIL  clean: a stopped upgrade-base left the base
+  wrong when copied` (exit 1); green after (exit 0).
+- **`WINVM_SCREEN` with a leading zero** (`0800x0600`) was accepted, and
+  the x64 profile's arithmetic would read it as octal. `screen_mode`'s
+  pattern now wants a first digit 1-9. The self-test's malformed case
+  covers it: red before (`FAIL  darwin-arm64: a malformed WINVM_SCREEN
+  was not refused: accepted`), green after. 78 cases, all ok.
+- The page's intro and figure captions agree: the first shot is on the
+  fresh base, the second on the upgraded one.
+
 ### Verification (Apple M1 Pro, `WINVM_MEM=4G`)
 
 - `bash .agents/skills/winvm/winvm.sh --selftest`: exit 0, every case ok.

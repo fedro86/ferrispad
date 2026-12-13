@@ -323,7 +323,7 @@ qemu_args() {
 # dies on a malformed value.
 screen_mode() {
   local s=${SCREEN:-1280x800}
-  [[ $s =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $s)"
+  [[ $s =~ ^([1-9][0-9]{2,3})x([1-9][0-9]{2,3})$ ]] || die "WINVM_SCREEN must be WIDTHxHEIGHT, e.g. 1920x1080 (got: $s)"
   echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
 }
 
@@ -1696,7 +1696,8 @@ console_session() {
 
 # upgrade_cleanup STATUS: upgrade-base's EXIT trap. On a failure, stop the
 # run and remove it, the clone and the extracted driver, and put the old
-# base back if it was already replaced.
+# base back if it was already replaced; before that, remove the copy of
+# its sha256 and make that file read-only again.
 upgrade_cleanup() {
   local status=$1 old=$BASE/base.qcow2.old
   (( status == 0 )) && return 0
@@ -1711,6 +1712,10 @@ upgrade_cleanup() {
     chmod 444 "$BASE/base.qcow2" "$BASE/base.sha256"
     log "upgrade-base did not finish: the old base is back"
   else
+    # Stopped before the old base moved: its sha256 may have been copied
+    # and made writable already.
+    rm -f "$old.sha256"
+    [[ ! -f $BASE/base.sha256 ]] || chmod 444 "$BASE/base.sha256"
     log "upgrade-base did not finish: the base is unchanged"
   fi
   remove_tree "$WINVM_HOME/upgrade"
@@ -1963,9 +1968,14 @@ cmd_selftest() {
       fi
     done
   done
-  got=$(SCREEN=1920x1080x2; qemu_args up /selftest/o.qcow2 /selftest/vars.fd /selftest/run 22222 2>&1 && echo accepted) || true
-  [[ $got == *"WINVM_SCREEN must be WIDTHxHEIGHT"* && $got != *accepted* ]] && ok "darwin-arm64: a malformed WINVM_SCREEN is refused" \
-    || bad "darwin-arm64: a malformed WINVM_SCREEN was not refused: $got"
+  # 0800x0600: a leading zero would read as octal in the x64 profile's
+  # arithmetic.
+  local bad_screen
+  for bad_screen in 1920x1080x2 0800x0600; do
+    got=$(SCREEN=$bad_screen; qemu_args up /selftest/o.qcow2 /selftest/vars.fd /selftest/run 22222 2>&1 && echo accepted) || true
+    [[ $got == *"WINVM_SCREEN must be WIDTHxHEIGHT"* && $got != *accepted* ]] && ok "darwin-arm64: a malformed WINVM_SCREEN ($bad_screen) is refused" \
+      || bad "darwin-arm64: a malformed WINVM_SCREEN ($bad_screen) was not refused: $got"
+  done
   SCREEN=""
   set_profile "$host"
 
@@ -2161,6 +2171,32 @@ STUB
   chmod -R u+w "$t"; find "$t" -mindepth 1 -delete; rmdir "$t"
   [[ $out == *down* ]] && ok "clean: down removes the run and its overlay" || bad "clean: down leaves the run"
   [[ $out == *failed* ]] && ok "clean: a failed build removes the build dir and the unready base, keeps the screen" || bad "clean: a failed build leaves files"
+  # upgrade-base stopped in each window of its base swap (T0200): after
+  # the sha256 was copied, the old base not moved yet; and after the move.
+  # Either way the base is the old one, read-only, with no copy left over.
+  local u ures
+  u=$(mktemp -d)
+  ures=$(
+    WINVM_HOME=$u BASE=$u/base RUN=$u/run
+    for when in copied moved; do
+      remove_tree "$BASE" 2>/dev/null; mkdir -p "$BASE"
+      echo old-disk > "$BASE/base.qcow2"; echo old-sum > "$BASE/base.sha256"
+      chmod 444 "$BASE/base.qcow2" "$BASE/base.sha256"
+      # What cmd_upgrade_base has done when it stops there.
+      chmod u+w "$BASE/base.sha256"; cp "$BASE/base.sha256" "$BASE/base.qcow2.old.sha256"
+      if [[ $when == moved ]]; then
+        mv "$BASE/base.qcow2" "$BASE/base.qcow2.old"
+        echo new-disk > "$BASE/base.qcow2"; echo new-sum > "$BASE/base.sha256"
+      fi
+      ( upgrade_cleanup 1 ) >/dev/null 2>&1
+      [[ $(cat "$BASE/base.qcow2") == old-disk && $(cat "$BASE/base.sha256") == old-sum \
+        && ! -w $BASE/base.qcow2 && ! -w $BASE/base.sha256 \
+        && ! -e $BASE/base.qcow2.old && ! -e $BASE/base.qcow2.old.sha256 ]] || echo "$when"
+    done
+  )
+  chmod -R u+w "$u"; find "$u" -mindepth 1 -delete; rmdir "$u"
+  [[ -z $ures ]] && ok "clean: a stopped upgrade-base leaves the old base, read-only, and no stray copy" \
+    || bad "clean: a stopped upgrade-base left the base wrong when ${ures//$'\n'/, }"
   [[ $out == *force* ]] && ok "clean: --force removes a read-only base" || bad "clean: --force leaves the base"
   [[ $out == *refuse* ]] && ok "clean: nothing outside WINVM_HOME is removed" || bad "clean: removes outside WINVM_HOME"
   [[ $out == *symlink* ]] && ok "clean: a symlink is refused" || bad "clean: follows a symlink"
