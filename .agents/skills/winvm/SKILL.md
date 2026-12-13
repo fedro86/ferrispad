@@ -41,6 +41,7 @@ $W put ./t.exe 'C:\t\t.exe'                # copy in (the folder is created)
 $W get 'C:\t\out.txt' ./out.txt            # copy out
 $W down                                    # stop it; the copy is deleted
 $W status | verify-base | print-cmd up
+$W upgrade-base                            # macOS: add viogpudo to an older ARM64 base (below)
 $W view                                    # a person only: see and use the VM (below)
 ```
 
@@ -91,6 +92,10 @@ $W shot /tmp/out/desktop.png                       # the screen, as PNG (1280x80
   session calls `ChangeDisplaySettings` for the new size. FerrisPad's
   `docs/pr/scenarios/windows/store-desktop.ps1` does it, started with
   `launch` (T0184). Without `WINVM_SCREEN` the command line is unchanged.
+  On the macOS profile it sets virtio-gpu's `xres`/`yres` (1280x800
+  without it), and Windows' viogpudo driver follows that mode by itself:
+  the desktop comes up at the new size, with no `ChangeDisplaySettings`
+  (T0200).
 
 - **`launch`** registers a scheduled task with an *Interactive* principal
   for the test user, unelevated, and starts it: the program runs in the
@@ -270,12 +275,13 @@ brew install imagemagick                     # optional: only for `montage`
 
 **What differs from the x64 guest:**
 
-- **Devices**, all driven by Windows' own drivers except the NIC: NVMe
+- **Devices**, all driven by Windows' own drivers except the NIC and
+  the screen: NVMe
   for the disk, the two CDs as SCSI CD-ROMs on USB (`usb-bot`), a USB
   keyboard (the virt machine has no PS/2 one) and the USB tablet, a
   TPM 2.0 from swtpm on the sysbus (`tpm-tis-device,ppi=off`: hvf
   refuses the PPI's RAM region, which is not 16 KiB aligned), and
-  **virtio-net**.
+  **virtio-net**, and **virtio-gpu** for the screen.
 - **The NIC driver.** Windows ARM64 has no driver for any of QEMU's
   emulated NICs. `build-base` downloads the virtio-win ISO (pinned by
   version and sha256, cached in `$WINVM_HOME/cache`), puts its
@@ -287,11 +293,41 @@ brew install imagemagick                     # optional: only for `montage`
   enrolled; the unattend's `LabConfig` bypass covers Windows 11's check.
   Device encryption, which needs Secure Boot, does not start either;
   `PreventDeviceEncryption` is set and checked all the same.
-- **The screen** is `ramfb`, a plain framebuffer that the firmware sets
-  up and Windows' basic display driver keeps: QMP's `screendump` reads
-  it. Its size is the firmware's: 800x600 in the firmware itself, and
-  Windows keeps 800x600 on the logged-on desktop. `WINVM_SCREEN` is
-  refused on this profile, since ramfb has no `xres`/`yres`.
+- **The screen** (T0200) is `virtio-gpu-pci`, sized by `WINVM_SCREEN`
+  (`xres`/`yres`, which its EDID offers; 1280x800 by default). edk2
+  drives it with its VirtioGpuDxe, and Windows with **viogpudo**, the
+  virtio-win ISO's Microsoft-signed display-only driver
+  (`viogpudo\w11\ARM64`, from the same pinned ISO as NetKVM): no
+  signing prompt. QMP's `screendump` reads it as on the x64 guest.
+  Measured: "Red Hat VirtIO GPU DOD controller" at 1280x800, and at
+  1920x1080 under `WINVM_SCREEN=1920x1080`, by
+  `Win32_VideoController` and by `shot`. Without viogpudo, Windows has
+  no driver for it and `shot` shows only QEMU's "Display output is not
+  active".
+- **`build-base` keeps `ramfb` as well, during the install only.** The
+  install CD's boot loader stops after reading 1.4 MB on virtio-gpu
+  alone (no key gets it further), so a build has `-device ramfb,id=fb0`
+  next to virtio-gpu. Setup draws on ramfb, at 800x600, and the build's
+  progress and failure screendumps read `fb0`. The specialize pass
+  installs viogpudo from the unattend CD (`pnputil`), bound to the
+  build's virtio-gpu, the device every run boots with; `winvm-setup.ps1`
+  checks that it drives the screen before it installs sshd. A run (`up`,
+  `view`, `scenario`) has virtio-gpu only, never ramfb; the self-test
+  checks both rules.
+- **`upgrade-base`** puts viogpudo into an ARM64 base built before
+  T0200, without a rebuild (2 min 32 s on the M1 Pro, against 46 min for
+  a build). The base itself is never booted: a run boots an overlay on
+  it, installs the driver over SSH and shuts Windows down cleanly; the
+  overlay is committed into an APFS clone of the base (`cp -c`), which
+  takes the base's place by a rename, with a new `base.sha256`. A
+  verification boot must then show the VirtIO GPU and the desktop
+  session, or the old base is put back. It does nothing to a base that
+  has viogpudo already. **Autologon** is why it is careful: the base
+  holds `AutoLogonCount=1`, each boot from it uses that one logon (a run
+  sees 0), and a boot from a state with 0 turns autologon off for good
+  (`AutoAdminLogon=0`). A committed boot would leave every later run at
+  the lock screen, so `upgrade-base` sets the count back (the count it
+  sees, plus one) before the shutdown.
 - **view** opens TigerVNC's `vncviewer` from PATH
   (`brew install tiger-vnc`), and prints the command without one. A
   macOS shell has a desktop unless it came in over SSH. The TTY and
@@ -313,8 +349,13 @@ users run) on an Apple M1 Pro (10 cores, 16 GB RAM), with `WINVM_CPUS`
   about 110 MB for a short SSH smoke run, up to ~1 GB for a GUI run;
 - `build-base`: 46 min (46m 54s wall: ~45 min unattended install from
   the 8.5 GB ISO over USB-BOT plus ~1.5 min verification boot; with no
-  network, Windows fetches no updates);
-- `up`: 21 s to SSH (`21–22 s` wall); `down`: under 1 s (`0.06–0.10 s`);
+  network, Windows fetches no updates). T0200's build, with viogpudo
+  and ramfb next to virtio-gpu, took 34 min (12:17 to 12:51 wall) for a
+  base of the same size (`base.qcow2`, 13.3 GB);
+- `upgrade-base` (an older base): 2 min 32 s, verification boot
+  included;
+- `up`: 21 s to SSH (`21–22 s` wall; 13–21 s on virtio-gpu, T0200);
+  `down`: under 1 s (`0.06–0.10 s`);
 - while a run is up, the guest has `WINVM_CPUS` (4) vCPUs and
   `WINVM_MEM` (6G default; 4G works well when memory is shared) of RAM.
   Nothing runs while it is down.
@@ -357,8 +398,9 @@ QEMU start goes through one function, which `--selftest` checks:
    never ran. Without a network, the build is the same every time and
    Windows sends nothing.
 5. **A clean machine every time.** A run boots a qcow2 overlay on the
-   base, and `down` deletes it. The base is read-only once built.
-   `verify-base` checks it against its sha256.
+   base, and `down` deletes it. The base is read-only once built;
+   only `upgrade-base` (macOS) replaces it, from a clone, after a
+   verification boot. `verify-base` checks it against its sha256.
 
 `--selftest` exits 0 with every barrier "ok". Its test seam
 `WINVM_SELFTEST_MUTATE=display|fwd|disk|env|net|setsid` removes one barrier,
