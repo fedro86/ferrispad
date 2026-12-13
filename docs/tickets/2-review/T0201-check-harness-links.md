@@ -214,19 +214,44 @@ both shells: `.githooks/test-git-hooks.sh` 27 passed,
 `.claude/hooks/test-pre-commit-gates.sh` 117 passed.
 `scripts/leftovers.sh` ends with `== harness links` and the ok line.
 
+Step 5, a commit with `.agents/skills/demo` staged and unlinked: Claude
+Code's hook (`.claude/hooks/pre-commit-gates.sh`, which runs this
+checkout's `gates.sh`) refused it before any cargo step:
+
+```
+── pre-commit quality gates FAILED in …/T0201 — commit blocked ──
+.claude/skills/demo is missing: ln -s ../../.agents/skills/demo .claude/skills/demo (or run scripts/check-harness-links.sh --fix)
+```
+
+git's own hook runs the **main checkout's** `gates.sh` (T0199, by
+design), which is master's until this ticket lands there, so on this
+branch it does not run the check yet; once master carries this
+`gates.sh`, it runs each checkout's own `scripts/check-harness-links.sh`,
+the same as above. (That run also hit the Docker stale-index glitch
+described in `AGENTS.md`, right after a `git reset`.)
+
+The full gates on the branch (`scripts/gates.sh`, warm): rc 0 in 32 s; the
+first line is the ok line, printed once (on the host: the container gets
+`FERRISPAD_GATES_LINKS_DONE=1`), then fmt, clippy and 1092 tests in 35
+suites, 0 failed.
+
+Note: *Affected files* below said `gates.sh` "runs the check and its
+test"; *In scope* says the gates run no script tests, and that is what was
+done: the gates run the check, CI runs the check and its test.
+
 ## Acceptance criteria
 
-- [ ] `scripts/check-harness-links.sh` detects every case in *In scope*,
+- [x] `scripts/check-harness-links.sh` detects every case in *In scope*,
       each with a one-line message naming the path.
-- [ ] `--fix` creates missing links and removes dangling ones, and never
+- [x] `--fix` creates missing links and removes dangling ones, and never
       overwrites a regular file or folder.
-- [ ] The check runs in `scripts/gates.sh` (hence in both pre-commit
+- [x] The check runs in `scripts/gates.sh` (hence in both pre-commit
       hooks) and in `ci.yml`, and its result appears in
       `scripts/leftovers.sh`.
-- [ ] The tests pass under `/bin/bash` 3.2 and bash 5, and failed before
+- [x] The tests pass under `/bin/bash` 3.2 and bash 5, and failed before
       the script existed.
-- [ ] `AGENTS.md` says how to add a skill or a rule and names the check.
-- [ ] `scripts/gates.sh` is green.
+- [x] `AGENTS.md` says how to add a skill or a rule and names the check.
+- [x] `scripts/gates.sh` is green.
 
 ## Affected files
 
