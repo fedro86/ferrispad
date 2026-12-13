@@ -72,11 +72,12 @@ grep -rnE 'flatpak-spawn|/home/fedro|Code/personal' .claude docs/tickets/README.
   1200 s `timeout` and `"onFailure": "block"`. *Commands* says how an
   agent runs them on each host; the build-deps note has a macOS line.
 - **`.claude/rules/work-sequence.md`:** the gates block as in CLAUDE.md;
-  step 3 gets point 4, **the cleanup after every merge** (the user's
-  rule, 2026-12-12): worktree, local branch (+ `git fetch --prune`), the
-  `ferrispad-gates-target-<name>-<cksum>` volume, the worker, then
-  `docker ps` / `pgrep -fl 'qemu|swtpm'` clean; shared volumes and `sec/`
-  work untouched.
+  a new step 4, **the cleanup after every merge** (the user's rule,
+  2026-12-12), only once the PR is `MERGED`: release the worker, check
+  `docker ps` / `pgrep -fl 'qemu|swtpm'`, then the worktree, the local
+  branch (+ `git fetch --prune`) and the
+  `ferrispad-gates-target-<name>-<cksum>` volume by its exact name;
+  shared volumes and `sec/` work untouched.
 - **`scripts/leftovers.sh` (new, read-only):** the cheap listing of what
   is left: `ticket/*` branches and worktrees whose PR is merged or closed
   (one `gh pr list`), target volumes of no current worktree (by the cksum

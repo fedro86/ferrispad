@@ -35,7 +35,7 @@ docs/tickets/
    branch may hold several commits; the PR is squash-merged.
 6. **Clean up after the merge.** As soon as the PR is merged, the ticket's
    worktree, local branch and Docker target volume are removed and its
-   worker released (`work-sequence.md` step 3; `scripts/leftovers.sh` lists
+   worker released (`work-sequence.md` step 4; `scripts/leftovers.sh` lists
    what is left). The gates run the same way on the macOS and the Linux
    host: `AGENTS.md` → *Hosts*.
 
