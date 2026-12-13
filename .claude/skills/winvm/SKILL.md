@@ -32,7 +32,7 @@ below.
 ## Commands
 
 ```bash
-W=.claude/skills/winvm/winvm.sh            # run them on the host, where /dev/kvm is
+W=.claude/skills/winvm/winvm.sh            # on the host: Linux with /dev/kvm, or an Apple Silicon Mac
 $W --selftest                              # the barriers below, without booting anything
 $W build-base --iso ~/Downloads/Win11.iso  # once: unattended install into the base image
 $W up                                      # boot a throwaway copy, wait for SSH
@@ -44,8 +44,10 @@ $W status | verify-base | print-cmd up
 $W view                                    # a person only: see and use the VM (below)
 ```
 
-From a sandbox without `/dev/kvm` (for example a Flatpak terminal), run them
-on the host: `flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
+On a Mac, run them straight from the terminal (Homebrew's tools; see
+*macOS host*). On Linux, from a sandbox without `/dev/kvm` (for example
+a Flatpak terminal), run them on the host:
+`flatpak-spawn --host bash -lc '<checkout>/.claude/skills/winvm/winvm.sh …'`.
 
 - `run` passes its arguments as one command line to the guest's default
   shell, `cmd.exe`. Its exit code is the remote one. Every call is limited
@@ -478,7 +480,7 @@ dummy files, and checks that nothing outside `$WINVM_HOME` is ever removed.
 ## Example: run a project's Windows tests on real Windows
 
 The guest needs no Rust toolchain. Cross-build the test binary on the host,
-copy it in, and run it. For FerrisPad:
+copy it in, and run it. For FerrisPad, on a Linux host:
 
 ```bash
 nix develop -c cargo test --no-run --target x86_64-pc-windows-gnu --test <name>
@@ -489,3 +491,8 @@ $W put target/x86_64-pc-windows-gnu/debug/deps/<name>-<hash>.exe 'C:\t\t.exe'
 $W run 'C:\t\t.exe' <filter>        # libtest output; exit code 0 when all pass
 $W down
 ```
+
+On a Mac this cross-build is not set up: the guest is an ARM64 Windows
+and the Mac has no Windows toolchain. Test a Windows **build** there with
+`fetch-build`: CI's `FerrisPad-windows-x64-<sha>` artifact runs through
+Windows' own x64 emulation.

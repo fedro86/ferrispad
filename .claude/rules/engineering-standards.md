@@ -53,21 +53,25 @@ Check any change against these before implementing.
 ## Gates (all green before a commit)
 
 ```bash
-scripts/gates.sh                                                # on the host
-flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # from the VSCode Flatpak terminal
+scripts/gates.sh                                                # macOS (Docker Desktop running) or Linux with Nix
+flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # Linux only: from the VSCode Flatpak terminal
 ```
 
 It runs `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D
-warnings` and `cargo test` in the Nix dev shell. The tests run on a private
+warnings` and `cargo test` in the Nix dev shell. On macOS (T0194) there is
+no Nix and no Xvfb: the script re-runs itself in an arm64 Linux container
+(`scripts/linux-container.sh`, Docker Desktop), where the same Linux path
+runs unchanged. The tests run on a private
 Xvfb (`xvfb-run -a`), as in CI. The caller's `DISPLAY`, `WAYLAND_DISPLAY`,
 `WAYLAND_SOCKET` and session bus are removed. `FLTK_BACKEND=x11` and an
-empty private `XDG_RUNTIME_DIR` keep FLTK off the user's Wayland compositor.
+empty private `XDG_RUNTIME_DIR` keep FLTK off a Wayland compositor.
 The UI tests are required, and they check that the X display FLTK opened is
 the private one. They build real windows, which must never open on the
 user's screen (T0122).
-Never run a bare `nix develop -c cargo test` from the host shell for a gate:
-that shell has the user's display.
+Never run a bare `cargo test` on the Mac, or a bare `nix develop -c cargo
+test` from a Linux desktop shell, for a gate: both have the user's display.
 
-There is currently **no CI job** running these on push/PR (only `release.yml`
-and `build-deps-check.yml`). Ticket T0036 adds one; until then the pre-commit
-hook is the only gate, so do not bypass it.
+CI runs them too (`ci.yml`, T0036, on pull requests and on pushes to
+`master`; `macos-gates.yml` on pull requests), but only after the push. The
+pre-commit hook is the gate before a commit: never bypass it
+(`--no-verify`). It gates only commits made through Claude Code.

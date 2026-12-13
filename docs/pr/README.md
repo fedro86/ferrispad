@@ -78,7 +78,8 @@ start page, the editor's drawing, and text a person reads:
 
 - **real app:** the screenshots come from the real app, driven by the skill's
   `compare.sh` / `shoot.sh` in an isolated Xvfb from a scenario in
-  `scenarios/`;
+  `scenarios/` (on a macOS host, inside the Linux container of
+  `scripts/linux-container.sh`, T0196);
 - **before / after:** a `master` build vs the branch build;
 - **themes:** light and dark;
 - **font sizes:** a real font at sizes 16 and 18;
@@ -148,7 +149,7 @@ montages come straight from:
 
 ```bash
 .claude/skills/new-pr/compare.sh docs/pr/scenarios/start-page.sh \
-    ~/Code/personal/ferrispad-wt/uitest-T0114 --before 0.9.10-rc.2
+    ~/.cache/ferrispad-uitest-T0114 --before 0.9.10-rc.2
 ```
 
 ![T0114, light: before (0.9.10-rc.2) the Changelog card shows five entries; after, six and "more..."](examples/T0114-start-page-light.png)
@@ -192,9 +193,13 @@ short here:
     card 194 px &lt; 222 px needed".</div>
   <h3>How to test T0114</h3>
   <ol class="steps">
-    <li><code>nix develop -c cargo test changelog_card_shows_every_entry</code>
+    <li>Linux: <code>nix develop -c cargo test changelog_card_shows_every_entry</code>;
+      macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test changelog_card_shows_every_entry</code>
       <span class="expect">ok (failed before the fix with 194 px &lt; 222 px).</span></li>
-    <li><code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
+    <li>Linux: <code>.claude/skills/new-pr/shoot.sh target/debug/FerrisPad &lt;outdir&gt;
+      docs/pr/scenarios/start-page.sh --theme dark --font 18</code>;
+      macOS, with the container's Linux build (<code>scripts/linux-container.sh -- nix develop -c cargo build</code>):
+      <code>.claude/skills/new-pr/shoot.sh /ferrispad-target/debug/FerrisPad &lt;outdir&gt;
       docs/pr/scenarios/start-page.sh --theme dark --font 18</code>
       <span class="expect">six entries and "more..." inside the card.</span></li>
   </ol>

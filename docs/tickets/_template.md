@@ -35,8 +35,13 @@ lead with the **red test** (see `work-sequence.md` → "Bugfix tickets").
 ### Regression test
 
 ```bash
-nix develop -c cargo test <test_name>
+scripts/linux-container.sh -- nix develop -c cargo test <test_name>   # macOS host
+nix develop -c cargo test <test_name>                                 # Linux host
 ```
+
+(A UI test needs a private display: on either host it runs in
+`scripts/gates.sh`; one UI test alone on the Mac is in `.claude/CLAUDE.md`
+→ *Hosts*.)
 
 - Before the fix: the new test FAILS for the bug's reason (record the panic /
   wrong output / assertion here).
@@ -44,7 +49,10 @@ nix develop -c cargo test <test_name>
 
 ### Manual repro (if the bug is UI/interactive)
 
-1. `nix develop -c cargo run`
+1. Start a debug build with a throwaway config (a person at the keyboard,
+   never an agent):
+   `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad` on macOS;
+   `XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run` on Linux.
 2. Do `<specific input>`.
 3. Expect `<observable outcome>` (before: `<wrong outcome>`).
 

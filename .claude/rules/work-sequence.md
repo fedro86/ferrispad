@@ -37,8 +37,9 @@ ID, never reused or renumbered. Copy `docs/tickets/_template.md` for new tickets
    PR with the **`new-pr` skill** (`.claude/skills/new-pr/SKILL.md`):
    1. open it as a **draft** against `master` to get its number;
    2. see every visible change in the real app with the skill's
-      `compare.sh` / `shoot.sh` (an isolated Xvfb; master build vs branch
-      build, light and dark), and read every shot edge by edge;
+      `compare.sh` / `shoot.sh` (an isolated Xvfb, inside the Linux
+      container on a Mac; master build vs branch build, light and dark),
+      and read every shot edge by edge;
    3. write `docs/pr/<release>/PR-<n>-<slug>.html` (`<release>` is the
       ticket's `release:` field, the planned release) and copy it to the main
       checkout's `docs/internal/pr/<release>/`;
@@ -64,6 +65,35 @@ ID, never reused or renumbered. Copy `docs/tickets/_template.md` for new tickets
    Conventional-Commits subject names the ticket, and its body ends in
    `Closes #<issue>` plus the `Co-Authored-By` trailer. The squash commit is the ticket's single commit on
    `master`, and reaching `master` is what closes the issue.
+4. **Clean up, as soon as the PR is merged, and never before** (user's rule,
+   2026-12-12: the Mac has less RAM and disk than the Linux host). Only once
+   GitHub reports the PR `MERGED` (`gh pr view <n> --json state`), the
+   session that confirms it, normally the orchestrator, does in this order:
+   1. **release the ticket's worker** (the agent session that worked it),
+      so nothing of it still runs or writes in the worktree;
+   2. **check that its containers and VMs are stopped:** `docker ps` lists
+      no container of that worktree (names start with
+      `ferrispad-gates-<worktree name>-<cksum>`), and
+      `pgrep -fl 'qemu|swtpm'` is empty unless another ticket's VM is up;
+   3. note the exact name of its Docker target volume (macOS), while the
+      worktree still exists:
+      `printf 'ferrispad-gates-target-%s-%s\n' "$(basename <path>)" "$(printf %s "$(cd <path> && pwd -P)" | cksum | cut -d' ' -f1)"`;
+   4. remove the worktree: `git worktree remove <path>` (never `--force`
+      on a worktree with uncommitted changes: ask first);
+   5. delete its local branch: `git branch -D ticket/T<NNNN>` (the merge
+      deletes the remote one; `git fetch --prune` drops its tracking ref);
+   6. remove that volume by its exact name: `docker volume rm <name>`.
+      Never by a prefix or a `--filter name=`, which is a substring match:
+      worktree `fix` would also take `fix-ui`'s volume.
+
+   The shared volumes stay: `ferrispad-gates-nix-*`, `ferrispad-gates-cargo`
+   and `ferrispad-gates-compare` serve every checkout. A security `sec/`
+   branch and its worktree are never touched here (`security-fixes.md`).
+   To list what is left over, in one go:
+
+   ```bash
+   scripts/leftovers.sh      # merged ticket worktrees/branches, orphan target volumes, running containers and VMs
+   ```
 
 ## GitHub issue tracking
 
@@ -130,23 +160,26 @@ looks right" is not evidence the bug existed or is gone.
 
 ## The gates
 
-One script runs them all (`cargo` is not on the Flatpak-terminal PATH):
+One script runs them all, on either host (`.claude/CLAUDE.md` → *Hosts*):
 
 ```bash
-scripts/gates.sh                                                # on the host
-flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # from the VSCode Flatpak terminal
+scripts/gates.sh                                                # macOS (Docker Desktop running) or Linux with Nix
+flatpak-spawn --host bash -lc "$PWD/scripts/gates.sh $PWD"      # Linux only: from the VSCode Flatpak terminal
 ```
 
 It runs `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D
-warnings` and `cargo test` in the Nix dev shell. The tests run on a private
+warnings` and `cargo test` in the Nix dev shell. On macOS (T0194) there is
+no Nix and no Xvfb: the script re-runs itself in an arm64 Linux container
+(`scripts/linux-container.sh`, Docker Desktop), where the same Linux path
+runs unchanged. The tests run on a private
 Xvfb (`xvfb-run -a`), as in CI. The caller's `DISPLAY`, `WAYLAND_DISPLAY`,
 `WAYLAND_SOCKET` and session bus are removed. `FLTK_BACKEND=x11` and an
-empty private `XDG_RUNTIME_DIR` keep FLTK off the user's Wayland compositor.
+empty private `XDG_RUNTIME_DIR` keep FLTK off a Wayland compositor.
 The UI tests are required, and they check that the X display FLTK opened is
 the private one. They build real windows, which must never open on the
 user's screen (T0122).
-Never run a bare `nix develop -c cargo test` from the host shell for a gate:
-that shell has the user's display.
+Never run a bare `cargo test` on the Mac, or a bare `nix develop -c cargo
+test` from a Linux desktop shell, for a gate: both have the user's display.
 
 All three must be warning-free (`CLAUDE.md` project rule). Prefer adding
 `-- -D warnings` to clippy so a warning fails the gate rather than passing.
