@@ -1,0 +1,172 @@
+---
+id: T0202
+title: Suggest a file name with .txt in the Save As dialog, without forcing it
+status: review
+created: 2026-12-14
+severity: minor
+area: ui
+release: 0.9.12
+depends-on: []
+issue: 414
+---
+
+## Goal
+
+GitHub issue #414 (an external user): Save As on a new document opens with
+an empty name and no file type, so a document saved as `notes` has no
+extension. A text editor should suggest `.txt`. The suggestion must stay
+only a suggestion: a person who deletes `.txt` (or types `Makefile`,
+`LICENSE`) gets a file named exactly as typed.
+
+The idea: **suggest, never enforce.** The dialog opens with a name already
+typed in; FerrisPad writes whatever path the dialog returns, unchanged.
+
+## In scope
+
+- A pure function (e.g. `suggested_save_name(doc) -> String`, next to the
+  document or the file controller) with unit tests:
+  - an untitled document → its tab name plus `.txt`: `Untitled.txt`,
+    `Untitled 2.txt` (`Document::untitled_name`, `src/app/domain/document.rs:261`);
+  - a document that has a path → its current file name, unchanged (`Makefile`
+    stays `Makefile`, `a.rs` stays `a.rs`).
+- `native_save_dialog` (`src/ui/file_dialogs.rs:240`) takes the suggested
+  name and presets it in **every backend**: the native chooser (Windows,
+  macOS, GTK) and zenity via `NativeFileChooser::set_preset_file`; the
+  themed FLTK fallback (`show_themed`) via the chooser's value. The open
+  dialogs stay as they are.
+- `file_save_as` (`src/app/controllers/file.rs:612`) passes the suggestion
+  and still writes the returned path **as is**: no extension is appended
+  after the dialog.
+
+## Out of scope
+
+- A setting for the default extension (`.md`, `.rs`…) asked in the issue:
+  a later ticket; the function above is where it would plug in.
+- File-type filters or a system default extension (Windows `lpstrDefExt`,
+  macOS allowed types): they make the OS append or require the extension,
+  which breaks extensionless names. Do not add them.
+- Plain Save of a document that has a path (no dialog), Open dialogs,
+  session Save As.
+
+## How to test
+
+### Unit tests
+
+```bash
+scripts/linux-container.sh -- nix develop -c cargo test suggested_save_name   # macOS host
+nix develop -c cargo test suggested_save_name                                 # Linux host
+```
+
+- Before the change: the tests do not compile (no such function) or, if
+  written against the dialog call, the dialog gets no name. Record it.
+- After: `Untitled` → `Untitled.txt`, `Untitled 2` → `Untitled 2.txt`, a
+  document at `/x/Makefile` → `Makefile`, at `/x/a.rs` → `a.rs`.
+
+### Screenshots (Linux, new-pr skill)
+
+`shoot.sh` scenario: new document, type text, File → Save As: the name
+field shows `Untitled.txt` (before: empty). Shoot the GTK/zenity/themed
+dialog that the container's Xvfb offers; read the shot.
+
+### Windows (winvm skill, the real native dialog)
+
+On the native ARM64 build in the VM (`winvm.sh fetch-build`), drive Save As
+three times and list the saved files over SSH:
+
+1. keep `Untitled.txt` → `Untitled.txt` is written;
+2. delete `.txt`, save as `Untitled` → `Untitled` is written, **no
+   extension added**;
+3. type `Makefile` → `Makefile` is written.
+
+Screenshot the dialog with the preset name, the FerrisPad window widened
+and narrowed (`windows-test` habit). If case 2 or 3 gets an extension,
+stop and report: the approach needs changing.
+
+### Manual repro (a person at the keyboard)
+
+1. macOS: `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`.
+2. New document, type text, File → Save As.
+3. Expect the name field prefilled with `Untitled.txt`; deleting `.txt`
+   saves a file without extension.
+
+## What was done
+
+- `suggested_save_name(file_path, display_name)` in
+  `src/app/domain/document.rs` (and `Document::suggested_save_name`): a
+  path's own file name, unchanged; else the tab name plus `.txt`.
+- `native_save_dialog(directory, suggested_name, theme_bg)` presets the
+  name in every backend (`src/ui/file_dialogs.rs`):
+  - native (GTK, Windows, macOS): `NativeFileChooser::set_preset_file`
+    with the bare name, next to `set_directory`. FLTK's GTK driver uses
+    `gtk_file_chooser_set_current_name`, Windows puts it in `lpstrFile`
+    next to `lpstrInitialDir`, macOS in the panel's name field;
+  - zenity: FLTK's zenity driver passes only the preset
+    (`--filename=<preset>`) and drops the folder, so it gets
+    `<folder>/<name>` (`preset_in_folder`);
+  - themed `Fl_File_Chooser`: `value()` makes a bare name absolute from
+    the process's working folder and moves the list there, so it also
+    gets `<folder>/<name>`.
+  No filter and no default extension anywhere; the open dialogs pass no
+  preset.
+- `file_save_as` (`src/app/controllers/file.rs`) passes the suggestion
+  and writes the returned path as is.
+- Screenshots: `shoot.sh` gained one opt-in, `SAVE_AS_DIALOG=themed` with
+  the helper `save_as` (orchestrator's decision, option B: themed chooser
+  only). It is honoured only in the Linux container, tolerates only the
+  `zenity --version` probe in the shim log, and fails the run if the app
+  maps `libgtk` or the window that opens is not its own "Save As". The
+  selftest has 8 new checks. Scenario: `docs/pr/scenarios/save-as-name.sh`.
+  GTK and zenity were not shot (that would widen the isolation; their
+  preset paths are covered by `preset_in_folder_carries_the_folder`).
+
+### Red run (before the function existed)
+
+`scripts/linux-container.sh -- nix develop -c cargo test --lib suggested_save_name`:
+"error[E0425]: cannot find function suggested_save_name in this scope"
+(5 times), exit 101.
+
+### Green
+
+The same command plus `preset_in_folder`: 3 passed
+(`suggested_save_name_untitled_gets_txt`,
+`suggested_save_name_keeps_the_current_file_name`,
+`preset_in_folder_carries_the_folder`). `scripts/gates.sh`: exit 0.
+`shoot.sh --selftest`: all checks ok, the 8 new ones included.
+
+### Linux screenshots
+
+`compare.sh docs/pr/scenarios/save-as-name.sh` (and `--font 18`), master
+d76c0ae vs the branch, light and dark: before, the Filename field holds
+only the folder and OK is disabled; after, `<folder>/Untitled.txt` with
+OK enabled.
+
+### Windows (winvm)
+
+{{pending: the VM run}}
+
+## Acceptance criteria
+
+- [ ] Save As on an untitled document presets `Untitled[ n].txt` in the
+      native, zenity and themed dialogs.
+- [ ] Save As on a saved document presets its current file name.
+- [ ] A name typed without extension is saved without extension, on
+      Windows too (VM run recorded in the ticket).
+- [ ] Unit tests for the suggested name, green.
+- [ ] `scripts/gates.sh` green (fmt, clippy `-D warnings`, tests).
+
+## Affected files
+
+- `src/ui/file_dialogs.rs` — `native_save_dialog`, `show_native`,
+  `show_themed`: a preset name.
+- `src/app/controllers/file.rs:612` — `file_save_as` passes the suggestion.
+- `src/app/domain/document.rs` (or the controller) — the suggestion
+  function and its tests.
+
+## Notes
+
+- Origin: GitHub issue #414, opened by an external user on 2026-12-14
+  (labelled `bug`; it is an enhancement). **#414 is this ticket's tracking
+  issue**: do not open another one; set `issue: 414` when work starts, and
+  the merge body ends in `Closes #414`. No comment, label change or reply on
+  #414 without the user's go-ahead.
+- Not a security defect: only the user's own files and actions.

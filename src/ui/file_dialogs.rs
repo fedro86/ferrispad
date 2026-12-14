@@ -110,34 +110,57 @@ fn zenity_folder(directory: &str) -> String {
     }
 }
 
+/// The preset name with the start folder in front, `<folder>/<name>`, for the
+/// backends that read a bare name against the working folder (T0202): FLTK's
+/// zenity backend passes only the preset (`--filename=<preset>`) and drops
+/// the folder, and `Fl_File_Chooser::value` makes a bare name absolute from
+/// the process's working folder and moves the list there.
+fn preset_in_folder(directory: Option<&str>, name: &str) -> String {
+    match directory {
+        Some(dir) => format!("{}{name}", zenity_folder(dir)),
+        None => name.to_string(),
+    }
+}
+
 /// Show the chooser and return the chosen paths (empty when cancelled).
+/// `preset` is a file name typed into the name field in advance (Save As);
+/// whatever the person leaves there is returned as is.
 fn choose(
     title: &str,
     native_type: NativeFileChooserType,
     themed_type: FileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
     theme_bg: (u8, u8, u8),
 ) -> Vec<String> {
     match backend() {
-        Backend::Native => show_native(title, native_type, directory),
+        Backend::Native => show_native(title, native_type, directory, preset),
         Backend::Zenity => {
             app::set_option(FNFC_USES_ZENITY, true);
             let folder = directory.map(zenity_folder);
-            show_native(title, native_type, folder.as_deref())
+            let preset = preset.map(|name| preset_in_folder(directory, name));
+            show_native(title, native_type, folder.as_deref(), preset.as_deref())
         }
-        Backend::Themed => show_themed(title, themed_type, directory, theme_bg),
+        Backend::Themed => show_themed(title, themed_type, directory, preset, theme_bg),
     }
 }
 
+/// The OS dialog. No filter and no default extension on purpose (T0202):
+/// they make Windows and macOS append or require one, and a name typed
+/// without an extension (`Makefile`) must stay that way.
 fn show_native(
     title: &str,
     chooser_type: NativeFileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
 ) -> Vec<String> {
     let mut chooser = NativeFileChooser::new(chooser_type);
     chooser.set_title(title);
     if let Some(dir) = directory {
         chooser.set_directory(&dir.to_string()).ok();
+    }
+    if let Some(name) = preset {
+        chooser.set_preset_file(name);
     }
     chooser.show();
     chooser
@@ -154,10 +177,16 @@ fn show_themed(
     title: &str,
     chooser_type: FileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
     theme_bg: (u8, u8, u8),
 ) -> Vec<String> {
     let theme = DialogTheme::from_theme_bg(theme_bg);
     let mut chooser = FileChooser::new(directory.unwrap_or("."), "*", chooser_type, title);
+    if let Some(name) = preset {
+        // Typed into the Filename field, as `Fl_Native_File_Chooser_FLTK_Driver`
+        // does with its preset file; the folder keeps the list where it was.
+        chooser.set_value(&preset_in_folder(directory, name));
+    }
     let mut window = chooser.window();
     window.set_color(theme.bg);
     window.set_label_color(theme.text);
@@ -221,6 +250,7 @@ pub fn native_open_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8)) -> Op
         NativeFileChooserType::BrowseFile,
         FileChooserType::Single,
         directory,
+        None,
         theme_bg,
     )
     .into_iter()
@@ -233,16 +263,24 @@ pub fn native_open_multi_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8))
         NativeFileChooserType::BrowseMultiFile,
         FileChooserType::Multi,
         directory,
+        None,
         theme_bg,
     )
 }
 
-pub fn native_save_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8)) -> Option<String> {
+/// Save As, with `suggested_name` typed into the name field (T0202). The
+/// returned path is exactly what the person accepted: nothing is appended.
+pub fn native_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
     choose(
         "Save As",
         NativeFileChooserType::BrowseSaveFile,
         FileChooserType::Create,
         directory,
+        Some(suggested_name),
         theme_bg,
     )
     .into_iter()
@@ -304,6 +342,21 @@ mod tests {
         assert!(!probed, "zenity must not be probed when GTK loads");
         assert_eq!(pick_backend(false, || true), Backend::Zenity);
         assert_eq!(pick_backend(false, || false), Backend::Themed);
+    }
+
+    /// zenity and the themed chooser read the preset as a path, so it
+    /// carries the start folder (T0202).
+    #[test]
+    fn preset_in_folder_carries_the_folder() {
+        assert_eq!(
+            preset_in_folder(Some("/home/me/src"), "Untitled.txt"),
+            "/home/me/src/Untitled.txt"
+        );
+        assert_eq!(
+            preset_in_folder(Some("/home/me/"), "Makefile"),
+            "/home/me/Makefile"
+        );
+        assert_eq!(preset_in_folder(None, "Untitled 2.txt"), "Untitled 2.txt");
     }
 
     #[test]

@@ -450,6 +450,12 @@ impl Document {
         self.has_unsaved_changes.set(false);
     }
 
+    /// The name Save As prefills for this document: see
+    /// [`suggested_save_name`].
+    pub fn suggested_save_name(&self) -> String {
+        suggested_save_name(self.file_path.as_deref(), &self.display_name)
+    }
+
     pub fn update_display_name(&mut self) {
         if let Some(ref path) = self.file_path {
             self.display_name = extract_filename(path);
@@ -493,6 +499,23 @@ impl Document {
 impl Drop for Document {
     fn drop(&mut self) {
         self.cleanup();
+    }
+}
+
+/// The name File → Save As prefills (T0202): a document with a path keeps
+/// its own file name (`Makefile`, `a.rs`), an untitled one gets its tab name
+/// plus `.txt` (`Untitled.txt`, `Untitled 2.txt`). Only a suggestion: the
+/// path the dialog returns is written as typed, with no extension added.
+pub fn suggested_save_name(file_path: Option<&str>, display_name: &str) -> String {
+    let own_name = file_path.and_then(|path| {
+        std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+    });
+    match own_name {
+        Some(name) => name.to_string(),
+        None => format!("{display_name}.txt"),
     }
 }
 
@@ -577,5 +600,34 @@ pub mod main_thread_checks {
         for doc in &mut docs {
             doc.cleanup();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An untitled document suggests its tab name with `.txt` (T0202).
+    #[test]
+    fn suggested_save_name_untitled_gets_txt() {
+        let first = Document::untitled_name(1);
+        let second = Document::untitled_name(2);
+        assert_eq!(suggested_save_name(None, &first), "Untitled.txt");
+        assert_eq!(suggested_save_name(None, &second), "Untitled 2.txt");
+    }
+
+    /// A document with a path suggests its own file name, unchanged: no
+    /// extension added, none replaced (T0202).
+    #[test]
+    fn suggested_save_name_keeps_the_current_file_name() {
+        assert_eq!(
+            suggested_save_name(Some("/x/Makefile"), "Makefile"),
+            "Makefile"
+        );
+        assert_eq!(suggested_save_name(Some("/x/a.rs"), "a.rs"), "a.rs");
+        assert_eq!(
+            suggested_save_name(Some("/x/notes.md"), "notes.md"),
+            "notes.md"
+        );
     }
 }

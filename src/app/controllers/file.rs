@@ -616,15 +616,21 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         _tabs_enabled: bool,
     ) -> Vec<FileAction> {
-        let text = {
+        let (text, suggested_name) = {
             if let Some(doc) = tab_manager.active_doc() {
-                buffer_text_no_leak(&doc.buffer)
+                (buffer_text_no_leak(&doc.buffer), doc.suggested_save_name())
             } else {
                 return vec![];
             }
         };
 
-        if let Some(path) = native_save_dialog(self.last_open_directory.as_deref(), theme_bg) {
+        // The path is written as returned: the suggestion's `.txt` is only
+        // prefilled, never appended (T0202).
+        if let Some(path) = native_save_dialog(
+            self.last_open_directory.as_deref(),
+            &suggested_name,
+            theme_bg,
+        ) {
             if let Some(parent) = std::path::Path::new(&path).parent() {
                 self.last_open_directory = Some(parent.to_string_lossy().to_string());
             }
