@@ -293,12 +293,14 @@ pub fn native_save_dialog(
 }
 
 /// Windows' Save As filters, Notepad's (T0202, the user's decision of
-/// 2026-12-14). FLTK shows them as "Text Documents (*.txt)" and "All Files
-/// (*.*)". FLTK's Windows chooser sets no default extension
-/// (`lpstrDefExt`), so Windows appends nothing: FerrisPad does it, after
-/// the dialog, with `with_text_filter_extension`.
+/// 2026-12-14): FLTK shows this one as "Text Documents (*.txt)" and always
+/// appends its own "All Files (*.*)" (`Fl_Native_File_Chooser_WIN32.cxx`,
+/// `filter()`), so naming All Files here listed it twice. FLTK's Windows
+/// chooser sets no default extension (`lpstrDefExt`), so Windows appends
+/// nothing: FerrisPad does it, after the dialog, with
+/// `with_text_filter_extension`.
 #[cfg(target_os = "windows")]
-const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt\nAll Files\t*.*";
+const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt";
 
 /// Save As on Windows: see `windows_save_dialog`.
 #[cfg(target_os = "windows")]

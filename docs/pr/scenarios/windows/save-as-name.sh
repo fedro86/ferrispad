@@ -17,7 +17,8 @@
 #   1. the preset kept, Text               -> Untitled.txt
 #   2. "notes" typed, Text                 -> notes.txt
 #   3. "Makefile" typed, All Files         -> Makefile
-#   4. "\"LICENSE\"" typed (quoted), Text  -> reported as it comes
+#   4. "\"LICENSE\"" typed (quoted), Text  -> LICENSE.txt: the dialog
+#      strips the quotes, so All Files is the way to a bare name
 #   5. "a.rs" typed, Text                  -> a.rs
 #   6. "notes" typed again, Text: notes.txt exists, so FerrisPad asks
 #      before replacing it; Cancel keeps the file
@@ -92,12 +93,11 @@ JSON
   key Return
   sleep 3
 
-  # 3. "Makefile" with All Files: Alt+T is "Save as type", F4 opens it.
+  # 3. "Makefile" with All Files. A click opens "Save as type" (the dialog
+  # sits at 0,23 over the maximized window); Alt+T went to the address bar.
   new_doc_save_as 'third'
   name 'Makefile'
-  key alt+t
-  sleep 1
-  key F4
+  click 380 385
   sleep 2
   park
   shot dialog-filters
@@ -106,8 +106,6 @@ JSON
   sleep 1
   park
   shot dialog-all
-  key alt+n
-  sleep 1
   key Return
   sleep 3
 

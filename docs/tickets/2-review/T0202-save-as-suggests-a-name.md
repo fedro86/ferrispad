@@ -5,7 +5,7 @@ status: review
 created: 2026-12-14
 severity: minor
 area: ui
-release: 0.9.12
+release: 1.0.0
 depends-on: []
 issue: 414
 ---
@@ -138,6 +138,46 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
   selftest has 8 new checks. Scenario: `docs/pr/scenarios/save-as-name.sh`.
   GTK and zenity were not shot (that would widen the isolation; their
   preset paths are covered by `preset_in_folder_carries_the_folder`).
+
+### Windows filters (the user's decision of 2026-12-14)
+
+- `windows_save_dialog` (`src/ui/file_dialogs.rs`, `cfg(target_os =
+  "windows")`): `set_filter("Text Documents\t*.txt")`, which FLTK shows
+  as "Text Documents (*.txt)", followed by the "All Files (*.*)" that
+  FLTK's Windows driver always appends (naming it too listed it twice: the
+  first VM run of 0985dc9 showed the doubled entry), and
+  `set_filter_value(0)`, the preset as before. FLTK's Windows chooser
+  never sets `lpstrDefExt` (`Fl_Native_File_Chooser_WIN32.cxx`), so
+  Windows appends nothing itself. After the dialog,
+  `with_text_filter_extension(path, filter_value() == 0)` adds `.txt`
+  when the file name has no `.`; All Files returns the path unchanged.
+- The OS asked about overwriting only the name it returned. When the
+  added `.txt` names an existing file, FerrisPad asks ("<name> already
+  exists. Do you want to replace it?", Cancel / Replace, themed). Cancel
+  cancels the Save As.
+- Every other system: no filter, nothing appended, as before.
+- Red: `cargo test --lib text_filter` before the function existed,
+  `error[E0425]` ×8. Green: 1 passed.
+
+### Review fixes (reviewer on 4d238dc, via the orchestrator)
+
+1. Save As on a saved document started in `last_open_directory`, the
+   folder of the last file opened. It now starts in the document's own
+   folder, else the last folder (`save_as_start_dir`).
+2. An empty parent (`FerrisPad notes.txt`, a bare relative path) set
+   `last_open_directory = Some("")`, and zenity and the themed chooser
+   read the preset `/notes.txt`, in the root. `dialog_parent` gives `None`
+   for an empty parent at the three places that set it; `choose`,
+   `preset_in_folder` and the Windows dialog treat `""` as no folder.
+   Red: `save_as_starts_in_the_documents_own_folder` and
+   `an_empty_parent_is_no_dialog_folder` did not compile (E0425 ×9). With
+   those helpers in, `preset_in_folder_carries_the_folder` failed for the
+   bug's reason: `left: "/notes.txt"`, `right: "notes.txt"`. Green: all 6.
+3. `shoot.sh`: the `zenity --version` probe is tolerated only once
+   `save_as` ran (`save_as_ran`), and GTK is checked again at the end of
+   every opt-in run, before the app is stopped (`gtk_at_end`). Selftest
+   3 new checks: 31 ok.
+4. The scenarios README lists `windows/save-as-name.sh`.
 
 ### Red run (before the function existed)
 
