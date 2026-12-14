@@ -350,11 +350,13 @@ fn windows_save_dialog(
             theme_bg,
             "Confirm Save As",
             &format!("{name} already exists.\nDo you want to replace it?"),
-            "Cancel",
+            // Replace on the right (b0), Cancel the Enter default (b1), as in
+            // FerrisPad's other destructive questions and Windows' own.
             "Replace",
+            "Cancel",
             "",
         );
-        if replace != Some(1) {
+        if replace != Some(0) {
             return None;
         }
     }
@@ -450,6 +452,12 @@ mod tests {
         assert_eq!(
             with_text_filter_extension(r"C:\t\.gitignore", text),
             r"C:\t\.gitignore"
+        );
+        // A trailing dot counts as an extension: the name is left to Windows,
+        // which drops the dot (review of #415).
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\name.", text),
+            r"C:\t\name."
         );
         // A dot in a folder name is not the file's extension.
         assert_eq!(

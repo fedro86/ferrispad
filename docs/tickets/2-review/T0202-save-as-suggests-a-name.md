@@ -37,6 +37,13 @@ typed in; FerrisPad writes whatever path the dialog returns, unchanged.
 - `file_save_as` (`src/app/controllers/file.rs:612`) passes the suggestion
   and still writes the returned path **as is**: no extension is appended
   after the dialog (Windows: see below).
+- **macOS** (found by the orchestrator's run of 93c4698 on the Mac, with
+  the user's authorization, 2026-12-14): NSSavePanel hides a known
+  extension (Finder's default) and writes it back onto any name typed
+  over it, so with `Untitled.txt` preset no name without an extension
+  could be saved. On macOS an untitled document suggests its bare tab name
+  (`Untitled`, `Untitled 2`: what the panel showed before), a saved one its
+  own name (`UNTITLED_EXTENSION`).
 - **Windows only** (the user's decision of 2026-12-14, after the VM showed
   that Explorer hides the preset's `.txt`): the Save As dialog gets
   Notepad's two filters, "Text Documents (*.txt)" first and selected, and
@@ -106,8 +113,9 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
 
 1. macOS: `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`.
 2. New document, type text, File → Save As.
-3. Expect the name field prefilled with `Untitled.txt`; deleting `.txt`
-   saves a file without extension (macOS, Linux).
+3. Expect the name field prefilled with `Untitled.txt` (Linux); deleting
+   `.txt` saves a file without extension. macOS: `Untitled`, and a typed
+   `Makefile` is saved as `Makefile`.
 4. Windows: the field shows `Untitled` (Explorer hides `.txt`), the type
    "Text Documents (*.txt)". `notes` is saved as `notes.txt`; `Makefile`
    with "All Files (*.*)" as `Makefile`.
@@ -161,6 +169,38 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
 - Every other system: no filter, nothing appended, as before.
 - Red: `cargo test --lib text_filter` before the function existed,
   `error[E0425]` ×8. Green: 1 passed.
+
+### macOS: the bare tab name (after the orchestrator's Mac run)
+
+The orchestrator ran 93c4698 on the Mac's screen (native Cocoa build,
+fresh `HOME`, System Events keystrokes, `AppleShowAllExtensions` unset,
+the macOS default). The panel showed the preset as `Untitled`; keeping it
+wrote `Untitled.txt`, but select all + `Untitled 2` wrote `Untitled 2.txt`
+and `Makefile` wrote `Makefile.txt`: NSSavePanel re-appends a hidden
+extension to a typed name. FLTK's Quartz driver
+(`Fl_Native_File_Chooser_MAC.mm`) sets `setExtensionHidden:NO` only when a
+filter is set, which would add a "Save As:" type popup to the panel; that
+was not taken (no way to see it from here, and the orchestrator preferred
+the bare name). So `UNTITLED_EXTENSION` is `""` on macOS and `.txt`
+elsewhere; `suggested_save_name_with` takes it as an argument, so every
+platform's rule is unit-tested on any host.
+
+- Red: `suggested_save_name_without_txt_where_the_panel_hides_it` did not
+  compile (`suggested_save_name_with`, `UNTITLED_EXTENSION`: E0425 ×5).
+  Green: 3 passed.
+- **A saved file whose extension macOS hides** (`notes.txt`) is still
+  preset with its own name, as the orchestrator asked: a name typed over it
+  may get `.txt` back the same way. The macOS rerun checks it.
+
+### Review fixes on 93c4698 (reviewer APPROVE, two more)
+
+- The Windows question before an added `.txt` replaces a file now has
+  Cancel as the Enter default (b1) and Replace in b0, like FerrisPad's
+  other destructive questions (`state.rs`, "Replace settings.json?") and
+  Windows' own.
+- `text_filter_adds_txt_only_to_a_name_without_extension` asserts that a
+  trailing-dot name (`C:\t\name.`) is left as typed (Windows drops the
+  dot).
 
 ### Review fixes (reviewer on 4d238dc, via the orchestrator)
 
@@ -255,7 +295,8 @@ extension that led to the user's decision.
 ## Acceptance criteria
 
 - [x] Save As on an untitled document presets `Untitled[ n].txt` in the
-      native, zenity and themed dialogs. (Shot: themed on Linux, native on
+      native, zenity and themed dialogs (macOS: `Untitled[ n]`, see What
+      was done). (Shot: themed on Linux, native on
       Windows; zenity and GTK by unit test of their preset; macOS by the
       user.)
 - [x] Save As on a saved document presets its current file name and
