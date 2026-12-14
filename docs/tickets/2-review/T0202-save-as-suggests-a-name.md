@@ -142,17 +142,58 @@ OK enabled.
 
 ### Windows (winvm)
 
-{{pending: the VM run}}
+Native ARM64 build of e335aeb, from the branch's `release.yml` run
+49389521761 (dispatched on `ticket/T0202`: build only, no signing, no
+publish), artifact `windows-bin-arm64`,
+`FerrisPad-v0.9.11-dev.e335aeb-windows-arm64.exe`, sha256
+`8118892b83e76e625458728cebb84d608521d32145fbe1be36e8075dbba34849`. It was
+taken with `gh run download` as soon as the ARM64 job was done:
+`fetch-build` waits for the whole run to succeed. Windows 11 Pro 26H2
+ARM64 in the winvm VM (darwin-arm64 profile, `WINVM_MEM=4G`), scenario
+`docs/pr/scenarios/windows/save-as-name.sh`, light and dark (one run
+each, about 3 min):
+
+```bash
+THEME=light WINVM_MEM=4G .agents/skills/winvm/winvm.sh scenario \
+  docs/pr/scenarios/windows/save-as-name.sh <outdir> --app <FerrisPad-…-windows-arm64.exe>
+```
+
+`dir /b C:\t` after the three saves, the same in both runs:
+
+```
+Makefile
+seed.log
+Untitled
+Untitled.txt
+```
+
+with contents `first`, `second` and `third`: (1) preset kept →
+`Untitled.txt`; (2) `Untitled` typed → `Untitled`, no extension added;
+(3) `Makefile` typed → `Makefile`. No extension is appended.
+
+**Windows shows the preset without its extension.** Explorer hides known
+extensions by default (`HideFileExt` = 1 in the VM), and the Save As
+dialog follows it: the field shows `Untitled`, selected, while the file
+written is `Untitled.txt`. So on Windows the `.txt` cannot be deleted by
+hand from the field, and the first VM run, which pressed End and four
+BackSpaces, saved `Unti`. Typing a name over the selection is how a
+Windows user gets a name without an extension; the autocomplete list
+offers `Untitled.txt` under it. Shots: FerrisPad narrow (900x600) and
+maximized, the dialog in both, the pointer on the screen's right edge
+(the arrow falls off the screen).
 
 ## Acceptance criteria
 
-- [ ] Save As on an untitled document presets `Untitled[ n].txt` in the
-      native, zenity and themed dialogs.
-- [ ] Save As on a saved document presets its current file name.
-- [ ] A name typed without extension is saved without extension, on
+- [x] Save As on an untitled document presets `Untitled[ n].txt` in the
+      native, zenity and themed dialogs. (Shot: themed on Linux, native on
+      Windows; zenity and GTK by unit test of their preset; macOS by the
+      user.)
+- [x] Save As on a saved document presets its current file name (unit
+      test `suggested_save_name_keeps_the_current_file_name`).
+- [x] A name typed without extension is saved without extension, on
       Windows too (VM run recorded in the ticket).
-- [ ] Unit tests for the suggested name, green.
-- [ ] `scripts/gates.sh` green (fmt, clippy `-D warnings`, tests).
+- [x] Unit tests for the suggested name, green.
+- [x] `scripts/gates.sh` green (fmt, clippy `-D warnings`, tests).
 
 ## Affected files
 
