@@ -107,7 +107,10 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
 1. macOS: `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`.
 2. New document, type text, File → Save As.
 3. Expect the name field prefilled with `Untitled.txt`; deleting `.txt`
-   saves a file without extension.
+   saves a file without extension (macOS, Linux).
+4. Windows: the field shows `Untitled` (Explorer hides `.txt`), the type
+   "Text Documents (*.txt)". `notes` is saved as `notes.txt`; `Makefile`
+   with "All Files (*.*)" as `Makefile`.
 
 ## What was done
 
@@ -202,45 +205,52 @@ OK enabled.
 
 ### Windows (winvm)
 
-Native ARM64 build of e335aeb, from the branch's `release.yml` run
-49389521761 (dispatched on `ticket/T0202`: build only, no signing, no
-publish), artifact `windows-bin-arm64`,
-`FerrisPad-v0.9.11-dev.e335aeb-windows-arm64.exe`, sha256
-`8118892b83e76e625458728cebb84d608521d32145fbe1be36e8075dbba34849`. It was
-taken with `gh run download` as soon as the ARM64 job was done:
-`fetch-build` waits for the whole run to succeed. Windows 11 Pro 26H2
-ARM64 in the winvm VM (darwin-arm64 profile, `WINVM_MEM=4G`), scenario
-`docs/pr/scenarios/windows/save-as-name.sh`, light and dark (one run
-each, about 3 min):
+**Final run, with Notepad's filters (head b00800d).** Native ARM64 build
+from the branch's `release.yml` run 49401987846 (dispatched on
+`ticket/T0202`: build only, not signed or published), artifact
+`windows-bin-arm64`, `FerrisPad-v0.9.11-dev.b00800d-windows-arm64.exe`,
+sha256 `47342295f28e3f6826a016914df3ddb410db85374557f0660668f24dc54ed3ea`,
+taken with `gh run download` once its ARM64 job was done (`fetch-build`
+waits for the whole run). Windows 11 Pro 26H2 ARM64 in the winvm VM
+(darwin-arm64 profile, `WINVM_MEM=4G`), scenario
+`docs/pr/scenarios/windows/save-as-name.sh`, light and dark (one run each,
+about 4 min):
 
 ```bash
 THEME=light WINVM_MEM=4G .agents/skills/winvm/winvm.sh scenario \
   docs/pr/scenarios/windows/save-as-name.sh <outdir> --app <FerrisPad-…-windows-arm64.exe>
 ```
 
-`dir /b C:\t` after the three saves, the same in both runs:
+`dir /b C:\t` and the contents, the same in both runs:
 
-```
-Makefile
-seed.log
-Untitled
-Untitled.txt
-```
+| Case | Typed, filter | Written | Content |
+|---|---|---|---|
+| 1 | preset kept, Text | `Untitled.txt` | first |
+| 2 | `notes`, Text | `notes.txt` | second |
+| 3 | `Makefile`, All Files | `Makefile` | third |
+| 4 | `"LICENSE"` (quoted), Text | `LICENSE.txt` | fourth |
+| 5 | `a.rs`, Text | `a.rs` | fifth |
+| 6 | `notes` again, Text | asked "notes.txt already exists. Do you want to replace it?"; Cancel | `notes.txt` still holds `second` |
 
-with contents `first`, `second` and `third`: (1) preset kept →
-`Untitled.txt`; (2) `Untitled` typed → `Untitled`, no extension added;
-(3) `Makefile` typed → `Makefile`. No extension is appended.
+- **A quoted name does not keep a bare name.** The dialog strips the
+  quotes before FerrisPad sees the path, so `"LICENSE"` with the Text
+  filter is saved as `LICENSE.txt`. All Files is the documented way to a
+  name without an extension.
+- **Explorer hides known extensions** (`HideFileExt` = 1 in the VM): the
+  field shows the preset as `Untitled`, the file written is
+  `Untitled.txt`.
+- The filter list holds exactly "Text Documents (*.txt)", selected, and
+  "All Files (*.*)". The first run of 0985dc9 listed All Files twice
+  (FerrisPad named it and FLTK appends its own); b00800d names only Text.
+  That run also showed that Alt+T reaches the address bar, not "Save as
+  type": the scenario now clicks the combo.
+- Shots: FerrisPad narrow (900x600) and maximized, the dialog, the filter
+  list open, All Files chosen, the quoted result, the replace question;
+  the pointer on the screen's right edge, so none shows.
 
-**Windows shows the preset without its extension.** Explorer hides known
-extensions by default (`HideFileExt` = 1 in the VM), and the Save As
-dialog follows it: the field shows `Untitled`, selected, while the file
-written is `Untitled.txt`. So on Windows the `.txt` cannot be deleted by
-hand from the field, and the first VM run, which pressed End and four
-BackSpaces, saved `Unti`. Typing a name over the selection is how a
-Windows user gets a name without an extension; the autocomplete list
-offers `Untitled.txt` under it. Shots: FerrisPad narrow (900x600) and
-maximized, the dialog in both, the pointer on the screen's right edge
-(the arrow falls off the screen).
+**Earlier runs** (e335aeb, before the filters): no filter, the three
+cases `Untitled.txt`, `Untitled`, `Makefile`. They found the hidden
+extension that led to the user's decision.
 
 ## Acceptance criteria
 
@@ -248,18 +258,28 @@ maximized, the dialog in both, the pointer on the screen's right edge
       native, zenity and themed dialogs. (Shot: themed on Linux, native on
       Windows; zenity and GTK by unit test of their preset; macOS by the
       user.)
-- [x] Save As on a saved document presets its current file name (unit
-      test `suggested_save_name_keeps_the_current_file_name`).
-- [x] A name typed without extension is saved without extension, on
-      Windows too (VM run recorded in the ticket).
+- [x] Save As on a saved document presets its current file name and
+      starts in its folder (unit tests
+      `suggested_save_name_keeps_the_current_file_name`,
+      `save_as_starts_in_the_documents_own_folder`).
+- [x] A name typed without extension is saved without extension on macOS
+      and Linux; on Windows with "All Files (*.*)", while the Text filter
+      adds `.txt` as Notepad does (the user's decision of 2026-12-14; VM
+      run recorded in the ticket).
+- [x] Windows: adding `.txt` never replaces an existing file without
+      asking (case 6 of the VM run).
 - [x] Unit tests for the suggested name, green.
 - [x] `scripts/gates.sh` green (fmt, clippy `-D warnings`, tests).
 
 ## Affected files
 
 - `src/ui/file_dialogs.rs` — `native_save_dialog`, `show_native`,
-  `show_themed`: a preset name.
-- `src/app/controllers/file.rs:612` — `file_save_as` passes the suggestion.
+  `show_themed`: a preset name; Windows: `windows_save_dialog`,
+  `with_text_filter_extension`.
+- `src/app/controllers/file.rs:612` — `file_save_as` passes the suggestion
+  and the start folder (`save_as_start_dir`, `dialog_parent`).
+- `.agents/skills/new-pr/shoot.sh`, `docs/pr/scenarios/` — the
+  `SAVE_AS_DIALOG=themed` opt-in and the Linux and Windows scenarios.
 - `src/app/domain/document.rs` (or the controller) — the suggestion
   function and its tests.
 
