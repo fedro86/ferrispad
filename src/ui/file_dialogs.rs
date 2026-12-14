@@ -151,6 +151,22 @@ fn choose(
 /// The OS dialog. No filter and no default extension on purpose (T0202):
 /// they make Windows and macOS append or require one, and a name typed
 /// without an extension (`Makefile`) must stay that way.
+/// The filter of the OS's own Save As panel, by `std::env::consts::OS`
+/// (T0202). macOS only: NSSavePanel hides a known extension (Finder's
+/// default) and keeps a hidden `.txt` under a name typed over the selected
+/// basename, so `Makefile` became `Makefile.txt` with nothing visible. With
+/// a filter, FLTK's Quartz driver calls `setExtensionHidden:NO`: the panel
+/// shows `Untitled.txt` and a "Save As: Text Documents (*.txt)" row, and a
+/// `.txt` kept under a typed name is in plain sight. FLTK sets no allowed
+/// types without `USE_FILTER_EXT`, so nothing is appended or enforced, and
+/// the file list is not narrowed. One entry, not an All Files entry too:
+/// with no allowed types it would choose nothing different. GTK and zenity
+/// show the name as typed; Windows has its own dialog
+/// (`windows_save_dialog`).
+fn native_save_filter(os: &str) -> Option<&'static str> {
+    (os == "macos").then_some("Text Documents\t*.txt")
+}
+
 fn show_native(
     title: &str,
     chooser_type: NativeFileChooserType,
@@ -163,6 +179,11 @@ fn show_native(
         chooser.set_directory(&dir.to_string()).ok();
     }
     if let Some(name) = preset {
+        // Only Save As has a preset. The filter comes first: FLTK's macOS
+        // driver reads it when the panel is built.
+        if let Some(filter) = native_save_filter(std::env::consts::OS) {
+            chooser.set_filter(filter);
+        }
         chooser.set_preset_file(name);
     }
     chooser.show();
@@ -477,6 +498,20 @@ mod tests {
             with_text_filter_extension(r"C:\t\notes", all_files),
             r"C:\t\notes"
         );
+    }
+
+    /// macOS's save panel hides a known extension unless it has a filter,
+    /// and keeps a hidden one under a name typed over the selected
+    /// basename: so its native Save As gets the Text Documents filter
+    /// (FLTK then calls `setExtensionHidden:NO`). No other system gets one
+    /// here: GTK and zenity show the name as typed, Windows has its own
+    /// dialog (T0202).
+    #[test]
+    fn only_macos_save_panel_gets_the_text_filter() {
+        assert_eq!(native_save_filter("macos"), Some("Text Documents\t*.txt"));
+        assert_eq!(native_save_filter("linux"), None);
+        assert_eq!(native_save_filter("freebsd"), None);
+        assert_eq!(native_save_filter("windows"), None);
     }
 
     /// zenity and the themed chooser read the preset as a path, so it

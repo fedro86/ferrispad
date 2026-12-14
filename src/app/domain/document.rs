@@ -502,35 +502,13 @@ impl Drop for Document {
     }
 }
 
-/// What an untitled document's suggested name ends with (T0202): `.txt`,
-/// except on macOS. There NSSavePanel hides a known extension (Finder's
-/// default, "Show all filename extensions" off) and writes the hidden one
-/// back onto any name typed over it: with `Untitled.txt` preset, `Makefile`
-/// was saved as `Makefile.txt`, so no name without an extension could be
-/// saved. macOS gets the bare tab name, which is what its panel showed
-/// before T0202.
-pub const UNTITLED_EXTENSION: &str = if cfg!(target_os = "macos") {
-    ""
-} else {
-    ".txt"
-};
-
 /// The name File → Save As prefills (T0202): a document with a path keeps
 /// its own file name (`Makefile`, `a.rs`), an untitled one gets its tab name
-/// plus [`UNTITLED_EXTENSION`] (`Untitled.txt`, `Untitled 2.txt`; on macOS
-/// `Untitled`). Only a suggestion: outside Windows' Text filter, the path
-/// the dialog returns is written as typed.
+/// plus `.txt` (`Untitled.txt`, `Untitled 2.txt`). Only a suggestion:
+/// outside Windows' Text filter, the path the dialog returns is written as
+/// typed. (macOS's panel shows the `.txt` because it gets a filter, see
+/// `native_save_filter` in `ui::file_dialogs`.)
 pub fn suggested_save_name(file_path: Option<&str>, display_name: &str) -> String {
-    suggested_save_name_with(file_path, display_name, UNTITLED_EXTENSION)
-}
-
-/// [`suggested_save_name`] with the untitled extension given, so every
-/// platform's rule is tested on any host.
-fn suggested_save_name_with(
-    file_path: Option<&str>,
-    display_name: &str,
-    untitled_extension: &str,
-) -> String {
     let own_name = file_path.and_then(|path| {
         std::path::Path::new(path)
             .file_name()
@@ -539,7 +517,7 @@ fn suggested_save_name_with(
     });
     match own_name {
         Some(name) => name.to_string(),
-        None => format!("{display_name}{untitled_extension}"),
+        None => format!("{display_name}.txt"),
     }
 }
 
@@ -636,45 +614,8 @@ mod tests {
     fn suggested_save_name_untitled_gets_txt() {
         let first = Document::untitled_name(1);
         let second = Document::untitled_name(2);
-        // Every system but macOS (see the next test for macOS).
-        assert_eq!(
-            suggested_save_name_with(None, &first, ".txt"),
-            "Untitled.txt"
-        );
-        assert_eq!(
-            suggested_save_name_with(None, &second, ".txt"),
-            "Untitled 2.txt"
-        );
-        assert_eq!(
-            suggested_save_name(None, &first),
-            format!("Untitled{UNTITLED_EXTENSION}")
-        );
-    }
-
-    /// macOS's save panel hides a known extension and writes it back onto
-    /// any name typed over it (`Makefile` became `Makefile.txt`), so an
-    /// untitled document there suggests its bare tab name (T0202).
-    #[test]
-    fn suggested_save_name_without_txt_where_the_panel_hides_it() {
-        assert_eq!(suggested_save_name_with(None, "Untitled", ""), "Untitled");
-        assert_eq!(
-            suggested_save_name_with(None, "Untitled 2", ""),
-            "Untitled 2"
-        );
-        assert_eq!(
-            suggested_save_name_with(Some("/x/notes.md"), "notes.md", ""),
-            "notes.md"
-        );
-        assert_eq!(
-            suggested_save_name_with(None, "Untitled", ".txt"),
-            "Untitled.txt"
-        );
-        let expected = if cfg!(target_os = "macos") {
-            ""
-        } else {
-            ".txt"
-        };
-        assert_eq!(UNTITLED_EXTENSION, expected);
+        assert_eq!(suggested_save_name(None, &first), "Untitled.txt");
+        assert_eq!(suggested_save_name(None, &second), "Untitled 2.txt");
     }
 
     /// A document with a path suggests its own file name, unchanged: no

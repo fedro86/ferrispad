@@ -37,13 +37,15 @@ typed in; FerrisPad writes whatever path the dialog returns, unchanged.
 - `file_save_as` (`src/app/controllers/file.rs:612`) passes the suggestion
   and still writes the returned path **as is**: no extension is appended
   after the dialog (Windows: see below).
-- **macOS** (found by the orchestrator's run of 93c4698 on the Mac, with
-  the user's authorization, 2026-12-14): NSSavePanel hides a known
-  extension (Finder's default) and writes it back onto any name typed
-  over it, so with `Untitled.txt` preset no name without an extension
-  could be saved. On macOS an untitled document suggests its bare tab name
-  (`Untitled`, `Untitled 2`: what the panel showed before), a saved one its
-  own name (`UNTITLED_EXTENSION`).
+- **macOS** (the orchestrator's runs on the Mac, with the user's
+  authorization, 2026-12-14): NSSavePanel hides a known extension unless
+  the panel has a filter (Finder's default), and keeps a hidden one under a
+  name typed over its initial selection, the basename: `Makefile` became
+  `Makefile.txt` with nothing visible. The macOS native save panel gets
+  one filter, "Text Documents (*.txt)": FLTK then shows the extension
+  (`setExtensionHidden:NO`), sets no allowed types (no `USE_FILTER_EXT`),
+  and nothing is appended after the dialog. The preset stays
+  `Untitled.txt`.
 - **Windows only** (the user's decision of 2026-12-14, after the VM showed
   that Explorer hides the preset's `.txt`): the Save As dialog gets
   Notepad's two filters, "Text Documents (*.txt)" first and selected, and
@@ -60,11 +62,12 @@ typed in; FerrisPad writes whatever path the dialog returns, unchanged.
 
 - A setting for the default extension (`.md`, `.rs`…) asked in the issue:
   a later ticket; the function above is where it would plug in.
-- File-type filters or a system default extension on macOS, GTK, zenity
-  and the themed chooser (macOS allowed types, ...): there they would make
-  the OS append or require the extension. Those stay without a filter and
-  nothing is appended. Windows has its two filters (above), where All
-  Files keeps extensionless names.
+- A default extension, allowed types or appending after the dialog on
+  macOS, GTK, zenity and the themed chooser: they would make the OS append
+  or require the extension. GTK, zenity and the themed chooser get no
+  filter; macOS gets one filter only to keep the extension visible (no
+  `USE_FILTER_EXT`, no allowed types). Windows has its two filters
+  (above), where All Files keeps extensionless names.
 - Plain Save of a document that has a path (no dialog), Open dialogs,
   session Save As.
 
@@ -113,9 +116,10 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
 
 1. macOS: `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad`.
 2. New document, type text, File → Save As.
-3. Expect the name field prefilled with `Untitled.txt` (Linux); deleting
-   `.txt` saves a file without extension. macOS: `Untitled`, and a typed
-   `Makefile` is saved as `Makefile`.
+3. Expect the name field prefilled with `Untitled.txt`; deleting `.txt`
+   saves a file without extension. macOS: `.txt` visible, a row "Save As:
+   Text Documents (*.txt)"; replacing the whole name with `Makefile` saves
+   `Makefile`.
 4. Windows: the field shows `Untitled` (Explorer hides `.txt`), the type
    "Text Documents (*.txt)". `notes` is saved as `notes.txt`; `Makefile`
    with "All Files (*.*)" as `Makefile`.
@@ -170,27 +174,39 @@ the FerrisPad window widened and narrowed (`windows-test` habit).
 - Red: `cargo test --lib text_filter` before the function existed,
   `error[E0425]` ×8. Green: 1 passed.
 
-### macOS: the bare tab name (after the orchestrator's Mac run)
+### macOS: the Text Documents filter (after the orchestrator's Mac runs)
 
-The orchestrator ran 93c4698 on the Mac's screen (native Cocoa build,
+The orchestrator ran the branch on the Mac's screen (native Cocoa build,
 fresh `HOME`, System Events keystrokes, `AppleShowAllExtensions` unset,
-the macOS default). The panel showed the preset as `Untitled`; keeping it
-wrote `Untitled.txt`, but select all + `Untitled 2` wrote `Untitled 2.txt`
-and `Makefile` wrote `Makefile.txt`: NSSavePanel re-appends a hidden
-extension to a typed name. FLTK's Quartz driver
-(`Fl_Native_File_Chooser_MAC.mm`) sets `setExtensionHidden:NO` only when a
-filter is set, which would add a "Save As:" type popup to the panel; that
-was not taken (no way to see it from here, and the orchestrator preferred
-the bare name). So `UNTITLED_EXTENSION` is `""` on macOS and `.txt`
-elsewhere; `suggested_save_name_with` takes it as an argument, so every
-platform's rule is unit-tested on any host.
+the macOS default), with the user's authorization.
 
-- Red: `suggested_save_name_without_txt_where_the_panel_hides_it` did not
-  compile (`suggested_save_name_with`, `UNTITLED_EXTENSION`: E0425 ×5).
-  Green: 3 passed.
-- **A saved file whose extension macOS hides** (`notes.txt`) is still
-  preset with its own name, as the orchestrator asked: a name typed over it
-  may get `.txt` back the same way. The macOS rerun checks it.
+- **93c4698** (`Untitled.txt` preset, no filter): the panel showed
+  `Untitled`, its `.txt` hidden. Keeping it wrote `Untitled.txt`. A name
+  typed over the panel's initial selection, which is the basename only,
+  kept the hidden extension: `Makefile` → `Makefile.txt`, with nothing
+  visible. Replacing the whole field saved the name as typed.
+- **39a36d0** (bare `Untitled` preset on macOS, commit 4b075a0): typed
+  names saved as typed, but keeping the preset wrote `Untitled`, no `.txt`:
+  the issue was not solved on macOS.
+- **The orchestrator's experiment**, adopted here: `.txt` preset plus the
+  filter "Text Documents\t*.txt" on the save panel. FLTK's Quartz driver
+  (`Fl_Native_File_Chooser_MAC.mm`) then calls `setCanSelectHiddenExtension:YES`
+  and `setExtensionHidden:NO`: the panel shows `Untitled.txt` with its
+  extension and a second row, "Save As: Text Documents (*.txt)". Keep →
+  `Untitled.txt`; whole field replaced → `Untitled 2`, `Makefile`,
+  `notes-copy` exactly as typed; typed over the basename selection →
+  `Makefile.txt`, visible in the field before saving, so it can be
+  deleted. No allowed types (no `USE_FILTER_EXT`), nothing appended after
+  the dialog.
+
+Code: `native_save_filter(std::env::consts::OS)` gives the filter for
+`macos` only, applied in `show_native` before the preset (Save As is the
+only caller with a preset). `UNTITLED_EXTENSION` and
+`suggested_save_name_with` (4b075a0) are gone: `.txt` everywhere. One
+entry, not Text plus All Files: with no allowed types, All Files would
+choose nothing different, and the row reads as the file's type. Red:
+`only_macos_save_panel_gets_the_text_filter` did not compile (E0425 ×4).
+Green: 7 passed, clippy clean.
 
 ### Review fixes on 93c4698 (reviewer APPROVE, two more)
 
@@ -295,8 +311,8 @@ extension that led to the user's decision.
 ## Acceptance criteria
 
 - [x] Save As on an untitled document presets `Untitled[ n].txt` in the
-      native, zenity and themed dialogs (macOS: `Untitled[ n]`, see What
-      was done). (Shot: themed on Linux, native on
+      native, zenity and themed dialogs (macOS: with the extension
+      visible, through the Text Documents filter). (Shot: themed on Linux, native on
       Windows; zenity and GTK by unit test of their preset; macOS by the
       user.)
 - [x] Save As on a saved document presets its current file name and
