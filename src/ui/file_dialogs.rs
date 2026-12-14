@@ -268,8 +268,10 @@ pub fn native_open_multi_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8))
     )
 }
 
-/// Save As, with `suggested_name` typed into the name field (T0202). The
-/// returned path is exactly what the person accepted: nothing is appended.
+/// Save As, with `suggested_name` typed into the name field (T0202). On
+/// every system but Windows the returned path is exactly what the person
+/// accepted: no filter, nothing appended.
+#[cfg(not(target_os = "windows"))]
 pub fn native_save_dialog(
     directory: Option<&str>,
     suggested_name: &str,
@@ -285,6 +287,87 @@ pub fn native_save_dialog(
     )
     .into_iter()
     .next()
+}
+
+/// Windows' Save As filters, Notepad's (T0202, the user's decision of
+/// 2026-12-14). FLTK shows them as "Text Documents (*.txt)" and "All Files
+/// (*.*)". FLTK's Windows chooser sets no default extension
+/// (`lpstrDefExt`), so Windows appends nothing: FerrisPad does it, after
+/// the dialog, with `with_text_filter_extension`.
+#[cfg(target_os = "windows")]
+const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt\nAll Files\t*.*";
+
+/// Save As on Windows: see `windows_save_dialog`.
+#[cfg(target_os = "windows")]
+pub fn native_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
+    windows_save_dialog(directory, suggested_name, theme_bg)
+}
+
+/// The index of "Text Documents" in `WINDOWS_SAVE_FILTERS`.
+#[cfg(target_os = "windows")]
+const TEXT_FILTER: i32 = 0;
+
+/// Save As on Windows: the OS dialog with the name preset and Notepad's
+/// filters, Text selected. With Text, a name without an extension gets
+/// `.txt`; with All Files, the path is kept exactly as returned. The OS
+/// asked about overwriting only the name it returned, so when `.txt` was
+/// added and that file exists, FerrisPad asks before replacing it (None:
+/// the person cancelled).
+#[cfg(target_os = "windows")]
+fn windows_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
+    let mut chooser = NativeFileChooser::new(NativeFileChooserType::BrowseSaveFile);
+    chooser.set_title("Save As");
+    if let Some(dir) = directory {
+        chooser.set_directory(&dir.to_string()).ok();
+    }
+    chooser.set_filter(WINDOWS_SAVE_FILTERS);
+    chooser.set_filter_value(TEXT_FILTER);
+    chooser.set_preset_file(suggested_name);
+    chooser.show();
+    let path = chooser
+        .filenames()
+        .into_iter()
+        .find(|p| !p.as_os_str().is_empty())?
+        .to_string_lossy()
+        .to_string();
+    let saved = with_text_filter_extension(&path, chooser.filter_value() == TEXT_FILTER);
+    if saved != path && std::path::Path::new(&saved).exists() {
+        let name = saved.rsplit(['\\', '/']).next().unwrap_or(&saved);
+        let replace = crate::ui::dialogs::show_themed_choice(
+            theme_bg,
+            "Confirm Save As",
+            &format!("{name} already exists.\nDo you want to replace it?"),
+            "Cancel",
+            "Replace",
+            "",
+        );
+        if replace != Some(1) {
+            return None;
+        }
+    }
+    Some(saved)
+}
+
+/// `path` with `.txt` added when the Text filter was chosen and the file
+/// name has no extension (no `.` in it: `notes` gets one, `a.rs`,
+/// `Untitled.txt` and `.gitignore` do not), as Notepad does. With any other
+/// filter the path is returned unchanged. Both `\` and `/` separate folders.
+#[cfg(any(target_os = "windows", test))]
+fn with_text_filter_extension(path: &str, text_filter: bool) -> String {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    if text_filter && !name.is_empty() && !name.contains('.') {
+        format!("{path}.txt")
+    } else {
+        path.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -342,6 +425,45 @@ mod tests {
         assert!(!probed, "zenity must not be probed when GTK loads");
         assert_eq!(pick_backend(false, || true), Backend::Zenity);
         assert_eq!(pick_backend(false, || false), Backend::Themed);
+    }
+
+    /// Windows' Text filter, like Notepad: a name without an extension gets
+    /// `.txt`, a name with one keeps it; All Files keeps every name as
+    /// typed (T0202, the user's decision of 2026-12-14).
+    #[test]
+    fn text_filter_adds_txt_only_to_a_name_without_extension() {
+        let text = true;
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\notes", text),
+            r"C:\t\notes.txt"
+        );
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\Untitled.txt", text),
+            r"C:\t\Untitled.txt"
+        );
+        assert_eq!(with_text_filter_extension(r"C:\t\a.rs", text), r"C:\t\a.rs");
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\.gitignore", text),
+            r"C:\t\.gitignore"
+        );
+        // A dot in a folder name is not the file's extension.
+        assert_eq!(
+            with_text_filter_extension(r"C:\v1.2\notes", text),
+            r"C:\v1.2\notes.txt"
+        );
+        assert_eq!(
+            with_text_filter_extension("C:/v1.2/notes", text),
+            "C:/v1.2/notes.txt"
+        );
+        let all_files = false;
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\Makefile", all_files),
+            r"C:\t\Makefile"
+        );
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\notes", all_files),
+            r"C:\t\notes"
+        );
     }
 
     /// zenity and the themed chooser read the preset as a path, so it
