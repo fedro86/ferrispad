@@ -148,9 +148,6 @@ fn choose(
     }
 }
 
-/// The OS dialog. No filter and no default extension on purpose (T0202):
-/// they make Windows and macOS append or require one, and a name typed
-/// without an extension (`Makefile`) must stay that way.
 /// The filter of the OS's own Save As panel, by `std::env::consts::OS`
 /// (T0202). macOS only: NSSavePanel hides a known extension (Finder's
 /// default) and keeps a hidden `.txt` under a name typed over the selected
@@ -167,6 +164,10 @@ fn native_save_filter(os: &str) -> Option<&'static str> {
     (os == "macos").then_some("Text Documents\t*.txt")
 }
 
+/// The OS dialog. Never a default extension (T0202): a name typed without
+/// one (`Makefile`) stays that way. A Save As gets the filter of
+/// `native_save_filter`, which is only on macOS and only keeps the preset's
+/// `.txt` visible; Windows Save As goes through `windows_save_dialog`.
 fn show_native(
     title: &str,
     chooser_type: NativeFileChooserType,
