@@ -317,9 +317,21 @@ save_as_allowed() {
 # A process whose memory maps hold GTK (the maps file is an argument for
 # --selftest).
 gtk_mapped() { grep -q 'libgtk' "$1" 2>/dev/null; }
-# The shim calls the opt-in tolerates: FerrisPad's zenity probe only.
+# At the end of an opt-in run, whatever the scenario did: no GTK in the
+# app (the maps file is an argument for --selftest).
+gtk_at_end() {
+  if save_as_allowed && gtk_mapped "$1"; then
+    echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG run" >&2
+    return 1
+  fi
+  return 0
+}
+# The shim calls the opt-in tolerates: FerrisPad's zenity probe only, and
+# only once `save_as` has opened the dialog (save_as_ran): a probe from any
+# other dialog (File > Open) still fails the run.
+save_as_ran=""
 untolerated_shim_calls() {
-  if save_as_allowed; then
+  if save_as_allowed && [ -n "$save_as_ran" ]; then
     grep -vx 'zenity --version' "$1" || true
   else
     cat "$1"
@@ -370,7 +382,9 @@ if [ -n "$selftest" ]; then
     printf '%s\n' "7f00-7f01 r-xp 0 00:00 0 /nix/store/x-fltk/lib/libfltk.so" > "$work/maps-none"
     check "the GTK check finds a mapped libgtk" 'gtk_mapped "$work/maps-gtk" && ! gtk_mapped "$work/maps-none"'
     printf '%s\n' "zenity --version" "zenity --file-selection --save" > "$work/shim-calls"
-    check "the opt-in tolerates only the zenity probe" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 untolerated_shim_calls "$work/shim-calls")" = "zenity --file-selection --save" ]'
+    check "the opt-in tolerates only the zenity probe" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" = "zenity --file-selection --save" ]'
+    check "the probe is not tolerated before save_as ran" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran= untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
+    check "the end-of-run GTK check fails a run that mapped libgtk" '! (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; gtk_at_end "$work/maps-gtk" >/dev/null 2>&1) && (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; gtk_at_end "$work/maps-none")'
     check "without the opt-in every shim call counts" '[ "$(unset SAVE_AS_DIALOG; untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
     # The app's environment: only the allowlist, with private HOME and TMPDIR.
     appenv=$(env -i "${app_env[@]}" /usr/bin/env)
@@ -482,6 +496,7 @@ type() { xdotool type --delay 25 -- "$1"; wait_idle; }
 save_as() {
   save_as_allowed || die "save_as needs SAVE_AS_DIALOG=themed, in the Linux container"
   local dlg i
+  save_as_ran=1
   menu File
   for i in 1 2 3 4 5; do xdotool key Down; sleep 0.1; done
   xdotool key Return
@@ -544,9 +559,15 @@ wait_idle
 focus_main
 scenario
 kill -0 "$pid" 2>/dev/null || die "the app exited during the scenario (see $log)"
+gtk_ok=1
+gtk_at_end "/proc/$pid/maps" 2>>"$log" || gtk_ok=""
 stop_group
 wait "$pid" 2>/dev/null || true
 status=0
+if [ -z "$gtk_ok" ]; then
+  echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG run (see $log)" >&2
+  status=1
+fi
 if pgrep -g "$pid" >/dev/null 2>&1; then
   echo "shoot.sh: processes outlived the app: $(pgrep -a -g "$pid" | tr '\n' ';')" | tee -a "$log" >&2
   kill -9 -- -"$pid" 2>/dev/null || true

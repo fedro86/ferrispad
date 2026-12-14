@@ -1,4 +1,4 @@
-# Windows scenario: Save As suggests a name without forcing it (T0202).
+# Windows scenario: Save As suggests a name, with Notepad's filters (T0202).
 #
 # Run it in the winvm test VM (.claude/skills/winvm) with a Windows build of
 # FerrisPad, e.g. the native ARM64 one of a branch's release.yml run:
@@ -9,19 +9,27 @@
 #   THEME=light $W scenario docs/pr/scenarios/windows/save-as-name.sh \
 #       <outdir> --app /tmp/fp-branch/<artifact>/FerrisPad-<v>-windows-arm64.exe
 #
-# Three new documents, each saved through the native Save As dialog
-# (Ctrl+Shift+S), all in C:\t (FerrisPad's last folder, preset by a file
-# opened there). Explorer hides known extensions by default, so the field
-# shows the preset "Untitled.txt" as "Untitled":
-#   1. the preset name kept           -> C:\t\Untitled.txt
-#   2. "Untitled" typed over the preset -> C:\t\Untitled (no extension)
-#   3. "Makefile" typed over it       -> C:\t\Makefile
-# then the folder is listed over SSH. Shots:
+# New documents saved through the native Save As dialog (Ctrl+Shift+S), all
+# in C:\t (FerrisPad's last folder, preset by a file opened there). The
+# dialog has "Text Documents (*.txt)", selected, and "All Files (*.*)".
+# Explorer hides known extensions by default, so the field shows the
+# preset "Untitled.txt" as "Untitled".
+#   1. the preset kept, Text               -> Untitled.txt
+#   2. "notes" typed, Text                 -> notes.txt
+#   3. "Makefile" typed, All Files         -> Makefile
+#   4. "\"LICENSE\"" typed (quoted), Text  -> reported as it comes
+#   5. "a.rs" typed, Text                  -> a.rs
+#   6. "notes" typed again, Text: notes.txt exists, so FerrisPad asks
+#      before replacing it; Cancel keeps the file
+# then the folder and the files' contents are listed over SSH. Shots:
 #   dialog-narrow   case 1's dialog, FerrisPad at 900x600;
 #   dialog-wide     case 2's dialog as it opens, FerrisPad maximized;
-#   dialog-no-ext   case 2's name field with "Untitled" typed;
-#   dialog-makefile case 3's name field;
-#   saved-wide, saved-narrow  FerrisPad after the three saves.
+#   dialog-notes    case 2 with "notes" typed;
+#   dialog-filters  case 3 with the filter list open;
+#   dialog-all      case 3 with All Files chosen and "Makefile";
+#   quoted-result   after case 4's Save;
+#   replace-ask     case 6's question;
+#   saved-wide, saved-narrow  FerrisPad after the saves.
 # Before each shot the pointer's tip goes on the screen's right edge, at the
 # height of FerrisPad's status bar (maximized) or the wallpaper (narrow):
 # the arrow, drawn right of its tip, falls off the screen. The bottom-right
@@ -40,6 +48,9 @@ new_doc_save_as() {
 
 park() { move 1279 742; sleep 1; }
 
+# Type over the selected preset in the File name field.
+name() { key ctrl+a; type_text "$1"; sleep 1; }
+
 scenario() {
   local theme=${THEME:-light} mode appdata dir
   case $theme in light) mode=Light ;; dark) mode=Dark ;; *) echo "THEME: light or dark" >&2; return 1 ;; esac
@@ -57,8 +68,6 @@ scenario() {
 JSON
   put "$dir/settings.json" "$appdata\\ferrispad\\settings.json"
 
-  # Opening a file in C:\t makes it FerrisPad's last folder, where the
-  # dialog then starts.
   launch "$APP" 'C:\t\seed.log'
   wait_window 'FerrisPad' 60
   sleep 5
@@ -70,32 +79,68 @@ JSON
   key Return
   sleep 3
 
-  # 2. Type the bare name: FerrisPad maximized first (widened).
+  # 2. "notes" with the Text filter; FerrisPad maximized (widened).
   focus 'FerrisPad' 30
   key super+Up
   sleep 2
   new_doc_save_as 'second'
   park
   shot dialog-wide
-  # Explorer hides known extensions by default: the field shows "Untitled"
-  # for the preset "Untitled.txt". Typing the bare name is what removes it.
-  key ctrl+a
-  type_text 'Untitled'
-  sleep 1
+  name 'notes'
   park
-  shot dialog-no-ext
+  shot dialog-notes
   key Return
   sleep 3
 
-  # 3. Type a name without an extension over the preset.
+  # 3. "Makefile" with All Files: Alt+T is "Save as type", F4 opens it.
   new_doc_save_as 'third'
-  key ctrl+a
-  type_text 'Makefile'
+  name 'Makefile'
+  key alt+t
+  sleep 1
+  key F4
+  sleep 2
+  park
+  shot dialog-filters
+  key Down
+  key Return
   sleep 1
   park
-  shot dialog-makefile
+  shot dialog-all
+  key alt+n
+  sleep 1
   key Return
   sleep 3
+
+  # 4. A quoted name with the Text filter.
+  new_doc_save_as 'fourth'
+  name '"LICENSE"'
+  key Return
+  sleep 3
+  park
+  shot quoted-result
+  windows
+  # Whatever is up (an error, the dialog still open, nothing): close it.
+  key Escape
+  sleep 1
+  key Escape
+  sleep 1
+
+  # 5. "a.rs" with the Text filter.
+  new_doc_save_as 'fifth'
+  name 'a.rs'
+  key Return
+  sleep 3
+
+  # 6. "notes" again: notes.txt exists.
+  new_doc_save_as 'sixth'
+  name 'notes'
+  key Return
+  sleep 3
+  park
+  shot replace-ask
+  windows
+  key Escape
+  sleep 2
 
   park
   shot saved-wide
@@ -105,10 +150,8 @@ JSON
   park
   shot saved-narrow
 
-  echo "== C:\\t after the three saves"
+  echo "== C:\\t after the saves"
   run 'dir /b C:\t'
-  echo "== Explorer's HideFileExt (1: known extensions hidden)"
-  run 'reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v HideFileExt'
   echo "== contents"
-  run 'for %f in (C:\t\Untitled.txt C:\t\Untitled C:\t\Makefile) do @(echo --- %f & type "%f" & echo.)'
+  run 'for %f in (C:\t\*) do @(echo --- %~nxf & type "%f" & echo.)'
 }

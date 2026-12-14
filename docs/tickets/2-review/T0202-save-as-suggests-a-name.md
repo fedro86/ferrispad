@@ -36,15 +36,28 @@ typed in; FerrisPad writes whatever path the dialog returns, unchanged.
   dialogs stay as they are.
 - `file_save_as` (`src/app/controllers/file.rs:612`) passes the suggestion
   and still writes the returned path **as is**: no extension is appended
-  after the dialog.
+  after the dialog (Windows: see below).
+- **Windows only** (the user's decision of 2026-12-14, after the VM showed
+  that Explorer hides the preset's `.txt`): the Save As dialog gets
+  Notepad's two filters, "Text Documents (*.txt)" first and selected, and
+  "All Files (*.*)". Like Notepad: with Text, a name without an extension
+  is saved with `.txt` (`notes` → `notes.txt`), a name with one keeps it
+  (`a.rs`); with All Files, the name is saved as typed (`Makefile`). The
+  preset stays as above. FLTK's Windows chooser sets no default extension
+  (`lpstrDefExt`), so FerrisPad adds `.txt` after the dialog, when the
+  chosen filter (`filter_value`) is Text: a pure function with unit tests.
+  When that `.txt` names an existing file, FerrisPad asks before replacing
+  it (the OS asked only about the name it returned).
 
 ## Out of scope
 
 - A setting for the default extension (`.md`, `.rs`…) asked in the issue:
   a later ticket; the function above is where it would plug in.
-- File-type filters or a system default extension (Windows `lpstrDefExt`,
-  macOS allowed types): they make the OS append or require the extension,
-  which breaks extensionless names. Do not add them.
+- File-type filters or a system default extension on macOS, GTK, zenity
+  and the themed chooser (macOS allowed types, ...): there they would make
+  the OS append or require the extension. Those stay without a filter and
+  nothing is appended. Windows has its two filters (above), where All
+  Files keeps extensionless names.
 - Plain Save of a document that has a path (no dialog), Open dialogs,
   session Save As.
 
@@ -61,6 +74,10 @@ nix develop -c cargo test suggested_save_name                                 # 
   written against the dialog call, the dialog gets no name. Record it.
 - After: `Untitled` → `Untitled.txt`, `Untitled 2` → `Untitled 2.txt`, a
   document at `/x/Makefile` → `Makefile`, at `/x/a.rs` → `a.rs`.
+- Windows' Text filter (`cargo test text_filter`):
+  `with_text_filter_extension` adds `.txt` to `C:\t\notes` with Text, not
+  to `a.rs`, `Untitled.txt`, `.gitignore`, nor with All Files; a dot in a
+  folder name does not count.
 
 ### Screenshots (Linux, new-pr skill)
 
@@ -71,16 +88,19 @@ dialog that the container's Xvfb offers; read the shot.
 ### Windows (winvm skill, the real native dialog)
 
 On the native ARM64 build in the VM (`winvm.sh fetch-build`), drive Save As
-three times and list the saved files over SSH:
+and list the saved files over SSH (the cases as the user decided them on
+2026-12-14; scenario `docs/pr/scenarios/windows/save-as-name.sh`):
 
 1. keep `Untitled.txt` → `Untitled.txt` is written;
-2. delete `.txt`, save as `Untitled` → `Untitled` is written, **no
-   extension added**;
-3. type `Makefile` → `Makefile` is written.
+2. type `notes` with the Text filter → `notes.txt`;
+3. type `Makefile` with All Files → `Makefile`;
+4. type `"LICENSE"` (quoted) with Text → report what happens;
+5. type `a.rs` with Text → `a.rs`;
+6. type `notes` again with Text → FerrisPad asks before replacing
+   `notes.txt`; Cancel keeps it.
 
-Screenshot the dialog with the preset name, the FerrisPad window widened
-and narrowed (`windows-test` habit). If case 2 or 3 gets an extension,
-stop and report: the approach needs changing.
+Screenshot the dialog with the preset name and with the filter list open,
+the FerrisPad window widened and narrowed (`windows-test` habit).
 
 ### Manual repro (a person at the keyboard)
 

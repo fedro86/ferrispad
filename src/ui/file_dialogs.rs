@@ -116,7 +116,7 @@ fn zenity_folder(directory: &str) -> String {
 /// the folder, and `Fl_File_Chooser::value` makes a bare name absolute from
 /// the process's working folder and moves the list there.
 fn preset_in_folder(directory: Option<&str>, name: &str) -> String {
-    match directory {
+    match directory.filter(|dir| !dir.is_empty()) {
         Some(dir) => format!("{}{name}", zenity_folder(dir)),
         None => name.to_string(),
     }
@@ -133,6 +133,9 @@ fn choose(
     preset: Option<&str>,
     theme_bg: (u8, u8, u8),
 ) -> Vec<String> {
+    // An empty folder is no folder: zenity and the themed chooser would read
+    // it as the root (review of #415).
+    let directory = directory.filter(|dir| !dir.is_empty());
     match backend() {
         Backend::Native => show_native(title, native_type, directory, preset),
         Backend::Zenity => {
@@ -325,7 +328,7 @@ fn windows_save_dialog(
 ) -> Option<String> {
     let mut chooser = NativeFileChooser::new(NativeFileChooserType::BrowseSaveFile);
     chooser.set_title("Save As");
-    if let Some(dir) = directory {
+    if let Some(dir) = directory.filter(|dir| !dir.is_empty()) {
         chooser.set_directory(&dir.to_string()).ok();
     }
     chooser.set_filter(WINDOWS_SAVE_FILTERS);
@@ -479,6 +482,8 @@ mod tests {
             "/home/me/Makefile"
         );
         assert_eq!(preset_in_folder(None, "Untitled 2.txt"), "Untitled 2.txt");
+        // An empty folder is no folder, not the root (review of #415).
+        assert_eq!(preset_in_folder(Some(""), "notes.txt"), "notes.txt");
     }
 
     #[test]
