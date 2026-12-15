@@ -4,14 +4,15 @@ use std::rc::Rc;
 
 use super::preview::{PreviewController, wrap_html_for_preview};
 use super::tabs::TabManager;
-use crate::app::domain::document::DocumentId;
 use crate::app::domain::document::PartialFileInfo;
+use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
     FileSizeCheck, TAIL_LINE_COUNT, check_file_size, read_chunk, read_tail, save_partial,
 };
+use crate::app::services::text_ops::NulBytes;
 use crate::ui::dialogs::large_file::{
     StreamLoadResult, TooLargeAction, load_to_buffer_with_progress, show_file_too_large_dialog,
     show_large_file_warning,
@@ -53,6 +54,9 @@ pub enum FileAction {
     },
     /// Tell the user a file operation failed (themed error popup).
     ShowError(String),
+    /// Tell the user something about the file just opened, without
+    /// stopping them (a warning toast): a file with NUL bytes (T0205).
+    Notice(String),
     /// A named file was opened or saved as: put it at the top of the
     /// recent-files list (T0116).
     RememberRecent(String),
@@ -110,6 +114,35 @@ fn replace_active<'a>(
     _cleared: &Cleared,
 ) -> Option<&'a mut crate::app::domain::document::Document> {
     tab_manager.active_doc_mut()
+}
+
+/// The active document's text as it goes to the file (T0205): each NUL
+/// placeholder written back as a NUL byte, through
+/// [`Document::text_for_disk`]. A file that held NUL bytes, U+FFFD and
+/// U+00A4 has no safe placeholder: it is refused, with the reason. Save and
+/// Save As both ask here first, before the plugin save hooks and before any
+/// dialog.
+fn disk_text(doc: &Document) -> Result<String, FileAction> {
+    doc.text_for_disk().ok_or_else(|| {
+        FileAction::ShowError(format!(
+            "{} was not saved.\n\nThe file contains NUL bytes, and also both \u{FFFD} and \u{A4}, the characters FerrisPad shows NUL bytes with. It could not tell them apart when writing the file, so it does not save it.",
+            doc.display_name
+        ))
+    })
+}
+
+/// The notice for a file with NUL bytes that was just loaded (T0205).
+fn nul_notice(nul_bytes: NulBytes, path: &str) -> Option<FileAction> {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    match nul_bytes {
+        NulBytes::None => None,
+        NulBytes::Shown(c) => Some(FileAction::Notice(format!(
+            "{name} contains NUL bytes, shown as {c}: they are kept when you save"
+        ))),
+        NulBytes::Unsafe(c) => Some(FileAction::Notice(format!(
+            "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
+        ))),
+    }
 }
 
 /// Kind of external change detected for an open document.
@@ -384,10 +417,11 @@ impl FileController {
                 }
                 // Stream directly to TextBuffer to avoid ~2x memory
                 match load_to_buffer_with_progress(path_ref, size, theme_bg) {
-                    StreamLoadResult::Success(buffer) => {
+                    StreamLoadResult::Success { buffer, nul_bytes } => {
                         return self.open_large_file_buffer(
                             path,
                             buffer,
+                            nul_bytes,
                             tab_manager,
                             tabs_enabled,
                             cleared,
@@ -407,10 +441,8 @@ impl FileController {
             }
         }
 
-        match fs::read_to_string(&path) {
-            Ok(content) => {
-                self.open_file_content(path, content, tab_manager, tabs_enabled, cleared)
-            }
+        match fs::read_to_string(&path).map(FileText::from_file) {
+            Ok(text) => self.open_file_content(path, text, tab_manager, tabs_enabled, cleared),
             Err(e) => {
                 vec![FileAction::ShowError(format!("Error opening file: {}", e))]
             }
@@ -460,7 +492,13 @@ impl FileController {
                 if let Some(parent) = dialog_parent(&path) {
                     self.last_open_directory = Some(parent);
                 }
-                self.open_file_content(path, String::new(), tab_manager, tabs_enabled, cleared)
+                self.open_file_content(
+                    path,
+                    FileText::default(),
+                    tab_manager,
+                    tabs_enabled,
+                    cleared,
+                )
             }
             CliOpenTarget::Invalid(message) => vec![FileAction::ShowError(message)],
         }
@@ -484,12 +522,11 @@ impl FileController {
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.buffer.set_text("");
-                doc.has_unsaved_changes.set(false);
+                // The one load (T0205): an empty text, and nothing of the
+                // old file stays, its NUL mark included.
+                doc.load_text(&FileText::default());
                 doc.set_untitled(1);
                 doc.syntax_name = None;
-                doc.checkpoints.clear();
-                doc.set_style_text("");
             }
             vec![
                 FileAction::UpdateWindowTitle,
@@ -554,9 +591,13 @@ impl FileController {
     ) -> Vec<FileAction> {
         let (file_path, text, doc_id, partial_info) = {
             if let Some(doc) = tab_manager.active_doc() {
+                let text = match disk_text(doc) {
+                    Ok(text) => text,
+                    Err(refusal) => return vec![refusal],
+                };
                 (
                     doc.file_path.clone(),
-                    buffer_text_no_leak(&doc.buffer),
+                    text,
                     doc.id.0,
                     doc.partial_info.clone(),
                 )
@@ -635,10 +676,27 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         _tabs_enabled: bool,
     ) -> Vec<FileAction> {
+        self.save_as_with(tab_manager, plugins, theme_bg, native_save_dialog)
+    }
+
+    /// Save As, with `pick` asking for the path: the native dialog in the
+    /// app, a stand-in in the checks (T0205 review: a document that must
+    /// not be saved never reaches the dialog).
+    fn save_as_with(
+        &mut self,
+        tab_manager: &mut TabManager,
+        plugins: &PluginManager,
+        theme_bg: (u8, u8, u8),
+        pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
+    ) -> Vec<FileAction> {
         let (text, suggested_name, start_dir) = {
             if let Some(doc) = tab_manager.active_doc() {
+                let text = match disk_text(doc) {
+                    Ok(text) => text,
+                    Err(refusal) => return vec![refusal],
+                };
                 (
-                    buffer_text_no_leak(&doc.buffer),
+                    text,
                     doc.suggested_save_name(),
                     save_as_start_dir(
                         doc.file_path.as_deref(),
@@ -653,7 +711,7 @@ impl FileController {
         // The path is written as the dialog returns it: the suggestion's
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
         // `native_save_dialog`).
-        if let Some(path) = native_save_dialog(start_dir.as_deref(), &suggested_name, theme_bg) {
+        if let Some(path) = pick(start_dir.as_deref(), &suggested_name, theme_bg) {
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
@@ -724,8 +782,8 @@ impl FileController {
             return vec![];
         }
 
-        let content = match fs::read_to_string(&path) {
-            Ok(c) => c,
+        let text = match fs::read_to_string(&path).map(FileText::from_file) {
+            Ok(text) => text,
             Err(e) => {
                 return vec![FileAction::ShowError(format!(
                     "Error reloading file: {}",
@@ -736,16 +794,8 @@ impl FileController {
         let new_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
-            doc.buffer.set_text(&content);
-            let default_style = "A".repeat(content.len());
-            doc.set_style_text(&default_style);
-            doc.has_unsaved_changes.set(false);
-            doc.checkpoints.clear();
+            doc.load_text(&text);
             doc.disk_mtime = new_mtime;
-            doc.diagnostics.clear();
-            doc.has_been_linted = false;
-            doc.cached_tree = None;
-            doc.cached_line_count = content.lines().count();
         }
 
         let mut actions = vec![
@@ -753,7 +803,9 @@ impl FileController {
             FileAction::RebuildTabBar,
             FileAction::UpdateWindowTitle,
         ];
+        actions.extend(nul_notice(text.nul_bytes, &path));
 
+        let content = text.text;
         if content.len() > DEFERRED_THRESHOLD {
             actions.push(FileAction::DeferOpenHooks { path, content });
         } else {
@@ -849,7 +901,7 @@ impl FileController {
     fn open_file_content(
         &self,
         path: String,
-        content: String,
+        text: FileText,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
@@ -873,7 +925,7 @@ impl FileController {
             } else {
                 None
             };
-            let id = tab_manager.add_from_file(path.clone(), &content);
+            let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
             }
@@ -886,7 +938,9 @@ impl FileController {
                 FileAction::SwitchToDocument(id),
                 FileAction::RebuildTabBar,
             ];
+            actions.extend(nul_notice(text.nul_bytes, &path));
 
+            let content = text.text;
             if content.len() > DEFERRED_THRESHOLD {
                 actions.push(FileAction::DeferOpenHooks { path, content });
             } else {
@@ -895,8 +949,7 @@ impl FileController {
             actions
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.buffer.set_text(&content);
-                doc.has_unsaved_changes.set(false);
+                doc.load_text(&text);
                 doc.file_path = Some(path.clone());
                 doc.update_display_name();
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
@@ -907,6 +960,9 @@ impl FileController {
             }
             actions.push(FileAction::UpdateWindowTitle);
             actions.push(FileAction::UpdateMenusForFileType);
+            actions.extend(nul_notice(text.nul_bytes, &path));
+
+            let content = text.text;
 
             if content.len() > DEFERRED_THRESHOLD {
                 actions.push(FileAction::DeferOpenHooks { path, content });
@@ -923,10 +979,13 @@ impl FileController {
         &self,
         path: String,
         buffer: fltk::text::TextBuffer,
+        nul_bytes: NulBytes,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
+        // The streaming load already showed each NUL as U+00A4 (T0205).
+        let notice = nul_notice(nul_bytes, &path);
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
                 return vec![
@@ -946,24 +1005,29 @@ impl FileController {
             } else {
                 None
             };
-            let id = tab_manager.add_from_buffer(path.clone(), buffer, true);
+            let id = tab_manager.add_from_buffer(path.clone(), buffer, true, nul_bytes);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
             }
             if let Some(untitled_id) = empty_untitled {
                 tab_manager.remove(untitled_id);
             }
-            vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
+            let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
+            actions.extend(notice);
+            actions
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                let content = crate::app::infrastructure::buffer::buffer_text_no_leak(&buffer);
-                doc.buffer.set_text(&content);
-                doc.has_unsaved_changes.set(false);
+                doc.load_text(&FileText {
+                    text: buffer_text_no_leak(&buffer),
+                    nul_bytes,
+                });
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                 doc.file_path = Some(path);
                 doc.update_display_name();
             }
-            vec![FileAction::UpdateWindowTitle]
+            let mut actions = vec![FileAction::UpdateWindowTitle];
+            actions.extend(notice);
+            actions
         }
     }
 
@@ -978,6 +1042,7 @@ impl FileController {
         cleared: &Cleared,
     ) -> Vec<FileAction> {
         use crate::app::domain::document::PartialFileInfo;
+        let text = FileText::from_file(content);
         let filename = std::path::Path::new(&path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -997,7 +1062,7 @@ impl FileController {
                 None
             };
 
-            let id = tab_manager.add_from_file(path.clone(), &content);
+            let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(untitled_id) = empty_untitled {
                 tab_manager.remove(untitled_id);
             }
@@ -1005,26 +1070,29 @@ impl FileController {
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.display_name = format!("{} (tail)", filename);
                 doc.partial_info = PartialFileInfo::Tail { start_byte };
-                doc.has_unsaved_changes.set(false);
             }
 
-            vec![
-                FileAction::SwitchToDocument(id),
-                FileAction::RebuildTabBar,
-                FileAction::DeferOpenHooks { path, content },
-            ]
+            let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
+            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.push(FileAction::DeferOpenHooks {
+                path,
+                content: text.text,
+            });
+            actions
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.buffer.set_text(&content);
-                doc.has_unsaved_changes.set(false);
+                doc.load_text(&text);
                 doc.file_path = Some(path.clone());
                 doc.display_name = format!("{} (tail)", filename);
                 doc.partial_info = PartialFileInfo::Tail { start_byte };
             }
-            vec![
-                FileAction::UpdateWindowTitle,
-                FileAction::DeferOpenHooks { path, content },
-            ]
+            let mut actions = vec![FileAction::UpdateWindowTitle];
+            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.push(FileAction::DeferOpenHooks {
+                path,
+                content: text.text,
+            });
+            actions
         }
     }
 
@@ -1046,6 +1114,7 @@ impl FileController {
         use crate::app::domain::document::PartialFileInfo;
 
         let chunk_label = format!("{} (lines {}-{})", filename, start_line, end_line);
+        let text = FileText::from_file(content);
 
         if tabs_enabled {
             let empty_untitled = if tab_manager.count() == 1 {
@@ -1060,7 +1129,7 @@ impl FileController {
                 None
             };
 
-            let id = tab_manager.add_from_file(path.clone(), &content);
+            let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(untitled_id) = empty_untitled {
                 tab_manager.remove(untitled_id);
             }
@@ -1071,18 +1140,18 @@ impl FileController {
                     start_byte,
                     end_byte,
                 };
-                doc.has_unsaved_changes.set(false);
             }
 
-            vec![
-                FileAction::SwitchToDocument(id),
-                FileAction::RebuildTabBar,
-                FileAction::DeferOpenHooks { path, content },
-            ]
+            let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
+            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.push(FileAction::DeferOpenHooks {
+                path,
+                content: text.text,
+            });
+            actions
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.buffer.set_text(&content);
-                doc.has_unsaved_changes.set(false);
+                doc.load_text(&text);
                 doc.file_path = Some(path.clone());
                 doc.display_name = chunk_label;
                 doc.partial_info = PartialFileInfo::Chunk {
@@ -1090,10 +1159,13 @@ impl FileController {
                     end_byte,
                 };
             }
-            vec![
-                FileAction::UpdateWindowTitle,
-                FileAction::DeferOpenHooks { path, content },
-            ]
+            let mut actions = vec![FileAction::UpdateWindowTitle];
+            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.push(FileAction::DeferOpenHooks {
+                path,
+                content: text.text,
+            });
+            actions
         }
     }
 }
@@ -1188,6 +1260,7 @@ fn strip_verbatim_prefix(p: std::path::PathBuf) -> std::path::PathBuf {
 pub mod main_thread_checks {
     use super::*;
     use crate::app::domain::messages::Message;
+    use std::cell::Cell;
 
     /// One untitled document holding "hello", typed and not saved.
     fn dirty_single_document() -> TabManager {
@@ -1342,6 +1415,483 @@ pub mod main_thread_checks {
             "File → New on a saved text"
         );
         assert!(asks_nothing(&actions));
+    }
+
+    /// The reporter's file in issue #420: UTF-8 text with one NUL byte
+    /// after `Port: 64839` (T0205).
+    pub const NUL_FILE: &[u8] = b"Port: 64839\0 [after NUL]\r\nThis line should be visible.\r\n";
+
+    /// `NUL_FILE` written to a fresh file in a scratch folder.
+    fn nul_file(name: &str) -> (std::path::PathBuf, String) {
+        let dir = scratch_dir(name);
+        let file = dir.join("test_file.txt");
+        std::fs::write(&file, NUL_FILE).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        (dir, path)
+    }
+
+    /// `NUL_FILE` as the editor shows it: the NUL as U+FFFD.
+    pub const NUL_FILE_SHOWN: &str =
+        "Port: 64839\u{FFFD} [after NUL]\r\nThis line should be visible.\r\n";
+
+    /// The text after the NUL is in the active document's buffer, the NUL
+    /// shows as U+FFFD, and the document is marked so it is never saved.
+    fn assert_whole(tabs: &TabManager, what: &str) {
+        assert_whole_as(tabs, what, '\u{FFFD}');
+    }
+
+    /// `assert_whole`, with the NUL shown as `placeholder`.
+    fn assert_whole_as(tabs: &TabManager, what: &str, placeholder: char) {
+        let doc = tabs.active_doc().expect("the document");
+        let text = buffer_text_no_leak(&doc.buffer);
+        assert!(
+            text.contains(" [after NUL]") && text.contains("This line should be visible."),
+            "{what}: the buffer stops at the NUL: {text:?}"
+        );
+        assert_eq!(
+            text,
+            NUL_FILE_SHOWN.replace('\u{FFFD}', placeholder.encode_utf8(&mut [0; 4])),
+            "{what}: the NUL is not shown as {placeholder}"
+        );
+        assert_eq!(
+            doc.nul_bytes(),
+            NulBytes::Shown(placeholder),
+            "{what}: the document does not know its NUL placeholder"
+        );
+        assert!(
+            !doc.is_dirty(),
+            "{what}: a fresh load shows unsaved changes"
+        );
+    }
+
+    /// `actions` tell the user once that the file holds NUL bytes.
+    fn assert_noticed(actions: &[FileAction], what: &str) {
+        let notices = actions
+            .iter()
+            .filter(|a| matches!(a, FileAction::Notice(m) if m.contains("NUL bytes") && m.contains("kept when you save")))
+            .count();
+        assert_eq!(notices, 1, "{what}: expected one NUL notice");
+    }
+
+    /// T0205, red first: opening a file with a NUL byte shows all of it,
+    /// with tabs on and with tabs off.
+    pub fn a_file_with_a_nul_byte_loads_whole() {
+        for tabs_enabled in [true, false] {
+            let (dir, path) = nul_file(&format!("nul-open-{tabs_enabled}"));
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let actions = FileController::default().open_file(
+                path,
+                &mut tabs,
+                &settings(),
+                (0, 0, 0),
+                tabs_enabled,
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+            let what = format!("open, tabs {tabs_enabled}");
+            assert_whole(&tabs, &what);
+            assert_noticed(&actions, &what);
+        }
+    }
+
+    /// T0205, review of #422: Save As refuses a file whose NUL bytes have
+    /// no safe placeholder before it asks for a path, so the file dialog
+    /// never opens and nothing is written. A file without NUL bytes, even
+    /// one that holds a real U+FFFD, goes on to the dialog and is saved as
+    /// before.
+    pub fn save_as_never_asks_for_a_path_without_a_safe_placeholder() {
+        let both = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-save-as", both);
+        let target = dir.join("saved-as.txt");
+        let target_str = target.to_string_lossy().into_owned();
+        let plugins = PluginManager::new(false);
+        type_x(&tabs);
+
+        let asked = Cell::new(false);
+        let actions = files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+            asked.set(true);
+            Some(target_str.clone())
+        });
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let written = target.exists();
+
+        // The control: a plain document goes to the picker and is written.
+        tabs.add_from_file(
+            "plain.txt".into(),
+            &FileText::from_file("a\u{FFFD}b".into()),
+        );
+        let plain_asked = Cell::new(false);
+        files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+            plain_asked.set(true);
+            Some(target_str.clone())
+        });
+        let plain_written = std::fs::read_to_string(&target).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            !asked.get(),
+            "Save As asked for a path for a file with no safe NUL placeholder"
+        );
+        assert!(
+            !written,
+            "Save As wrote a file with no safe NUL placeholder"
+        );
+        assert_eq!(on_disk, both, "Save As changed the file on disk");
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(m) if m.contains("NUL bytes"))),
+            "Save As wrote nothing but did not say why"
+        );
+        assert!(plain_asked.get(), "Save As did not ask for a plain file");
+        assert_eq!(
+            plain_written.as_deref(),
+            Some("a\u{FFFD}b"),
+            "a plain file was not saved"
+        );
+    }
+
+    /// T0205, red first: reloading the file from disk shows all of it too.
+    pub fn reloading_a_nul_file_loads_whole() {
+        let (dir, path) = nul_file("nul-reload");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let files = FileController::default();
+        let id = tabs.add_from_file(path.clone(), &FileText::from_file("stale text".into()));
+        let actions = files.reload_file(id, &mut tabs);
+        assert_whole(&tabs, "reload");
+        assert_noticed(&actions, "reload");
+
+        // Reloaded again once the NUL is gone, it is an ordinary file.
+        std::fs::write(&path, "no NUL now\n").expect("fixture");
+        let actions = files.reload_file(id, &mut tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+        let doc = tabs.active_doc().expect("the document");
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "no NUL now\n");
+        assert_eq!(doc.nul_bytes(), NulBytes::None, "the mark outlived the NUL");
+        assert!(!actions.iter().any(|a| matches!(a, FileAction::Notice(_))));
+    }
+
+    /// T0205, review of #422: the streaming load of a large file shows each
+    /// NUL as U+00A4, and the document it gives, with tabs on and off, knows
+    /// it, is noticed once, and saves its NUL bytes back.
+    pub fn a_large_nul_file_streams_whole_and_saves_its_nul_bytes() {
+        let (dir, path) = nul_file("nul-stream");
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            NUL_FILE.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+            panic!("the streaming load failed");
+        };
+        let shown = NUL_FILE_SHOWN.replace('\u{FFFD}', "\u{A4}");
+        assert_eq!(
+            buffer_text_no_leak(&buffer),
+            shown,
+            "the streaming load did not show the NUL as U+00A4"
+        );
+        assert_eq!(
+            nul_bytes,
+            NulBytes::Shown('\u{A4}'),
+            "the streaming load lost the mark"
+        );
+        let mut expected = b"x".to_vec();
+        expected.extend_from_slice(NUL_FILE);
+
+        for tabs_enabled in [true, false] {
+            let what = format!("large file, tabs {tabs_enabled}");
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            std::fs::write(&path, NUL_FILE).expect("fixture");
+            let streamed = fltk::text::TextBuffer::default();
+            streamed.clone().set_text(&shown);
+            let actions = files.open_large_file_buffer(
+                path.clone(),
+                streamed,
+                NulBytes::Shown('\u{A4}'),
+                &mut tabs,
+                tabs_enabled,
+                &Cleared(()),
+            );
+            assert_whole_as(&tabs, &what, '\u{A4}');
+            assert_noticed(&actions, &what);
+            type_x(&tabs);
+            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            let on_disk = std::fs::read(&path).expect("the file is still there");
+            assert_eq!(
+                on_disk, expected,
+                "{what}: Save did not write the NUL byte back"
+            );
+        }
+
+        // A large file without NUL bytes streams as an ordinary file, even
+        // with a real U+00A4 in it: that character is saved as itself, never
+        // as a NUL byte (review of 5b39d11).
+        let plain = "Price: 5\u{A4}, a real \u{FFFD}\r\nno NUL here\r\n";
+        std::fs::write(&path, plain).expect("fixture");
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            plain.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+            panic!("the streaming load failed");
+        };
+        assert_eq!(buffer_text_no_leak(&buffer), plain);
+        assert_eq!(
+            nul_bytes,
+            NulBytes::None,
+            "a large file without NUL bytes streamed as one with NUL bytes"
+        );
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        let actions = files.open_large_file_buffer(
+            path.clone(),
+            buffer,
+            nul_bytes,
+            &mut tabs,
+            true,
+            &Cleared(()),
+        );
+        assert!(
+            !actions.iter().any(|a| matches!(a, FileAction::Notice(_))),
+            "a large file without NUL bytes was noticed"
+        );
+        type_x(&tabs);
+        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            format!("x{plain}"),
+            "a large file without NUL bytes was not saved as it was"
+        );
+    }
+
+    /// `bytes` written to a fresh file and opened in a new tab, with the
+    /// open's actions.
+    fn open_bytes(
+        name: &str,
+        bytes: &[u8],
+    ) -> (
+        std::path::PathBuf,
+        String,
+        TabManager,
+        FileController,
+        Vec<FileAction>,
+    ) {
+        let dir = scratch_dir(name);
+        let file = dir.join("test_file.txt");
+        std::fs::write(&file, bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let mut files = FileController::default();
+        let actions = files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+        (dir, path, tabs, files, actions)
+    }
+
+    /// Types `x` at the start of the active document.
+    fn type_x(tabs: &TabManager) {
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(0, "x");
+    }
+
+    /// T0205, the user's design of 2026-12-15, red first: a file with NUL
+    /// bytes is edited and saved like any other, and its NUL bytes are
+    /// written back where they were.
+    pub fn editing_a_nul_file_saves_its_nul_bytes() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-roundtrip", NUL_FILE);
+        type_x(&tabs);
+        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut expected = b"x".to_vec();
+        expected.extend_from_slice(NUL_FILE);
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            String::from_utf8_lossy(&expected),
+            "Save did not write the edit with the NUL byte in place"
+        );
+        assert_eq!(on_disk, expected);
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(_))),
+            "Save showed an error"
+        );
+        assert!(
+            !tabs.active_doc().expect("the document").is_dirty(),
+            "the saved document still shows unsaved changes"
+        );
+    }
+
+    /// T0205, red first: a file that already holds a real U+FFFD shows its
+    /// NUL bytes as U+00A4 instead, and both come back as they were.
+    pub fn a_nul_file_with_a_real_replacement_character_round_trips() {
+        let bytes = "a\0b\u{FFFD}c\n".as_bytes();
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-fffd", bytes);
+        let shown = buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer);
+        type_x(&tabs);
+        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            shown, "a\u{A4}b\u{FFFD}c\n",
+            "the NUL is not shown as U+00A4 next to a real U+FFFD"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            "xa\0b\u{FFFD}c\n",
+            "Save did not write the NUL back and keep the real U+FFFD"
+        );
+    }
+
+    /// T0205, red first: a file that holds NUL bytes, U+FFFD and U+00A4 has
+    /// no safe placeholder: Save says so and writes nothing.
+    pub fn a_nul_file_with_both_placeholders_is_never_saved() {
+        let bytes = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
+        let (dir, path, mut tabs, mut files, opened) = open_bytes("nul-both", bytes);
+        type_x(&tabs);
+        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(on_disk, bytes, "Save changed the file on disk");
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                FileAction::ShowError(m) if m.contains('\u{FFFD}') && m.contains('\u{A4}')
+            )),
+            "Save wrote nothing but did not say that both characters are in the file"
+        );
+        // The open said so too, and never that the NUL bytes are kept
+        // (review of 5b39d11).
+        let notices: Vec<&String> = opened
+            .iter()
+            .filter_map(|a| match a {
+                FileAction::Notice(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices.len(),
+            1,
+            "the open gave {notices:?}, not one notice"
+        );
+        assert!(
+            notices[0].contains("will not save it") && !notices[0].contains("kept"),
+            "the open's notice does not say the file will not be saved: {:?}",
+            notices[0]
+        );
+    }
+
+    /// T0205, red first: Save As writes a file's NUL bytes back too, to
+    /// the new path.
+    pub fn save_as_writes_the_nul_bytes_back() {
+        let (dir, _path, mut tabs, mut files, _) = open_bytes("nul-save-as-new", NUL_FILE);
+        let target = dir.join("saved-as.txt");
+        let target_str = target.to_string_lossy().into_owned();
+        files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |_, _, _| Some(target_str.clone()),
+        );
+        let written = std::fs::read(&target).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            written.as_deref().map(String::from_utf8_lossy),
+            Some(String::from_utf8_lossy(NUL_FILE)),
+            "Save As did not write the file with its NUL byte"
+        );
+    }
+
+    /// T0205, review of #422, red first: with tabs off, File → New after a
+    /// file with NUL bytes reuses the same document. The new Untitled holds
+    /// none of the file, so nothing of the file's mark may stay on it: it
+    /// can be saved.
+    pub fn tabs_off_new_after_a_nul_file_can_be_saved() {
+        let (dir, path) = nul_file("nul-new");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        files.open_file(path, &mut tabs, &settings(), (0, 0, 0), false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_whole(&tabs, "open, tabs off");
+        let actions = files.file_new(&mut tabs, false);
+        assert!(asks_nothing(&actions), "a clean document was asked about");
+        let doc = tabs.active_doc().expect("the new document");
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "");
+        assert!(
+            doc.nul_bytes() == NulBytes::None,
+            "the new Untitled kept the NUL file's mark"
+        );
+    }
+
+    /// T0205: a tail or a chunk of a large file goes through the same load,
+    /// and its save, which writes that range back into the file, writes its
+    /// NUL bytes back too.
+    pub fn a_nul_tail_or_chunk_saves_its_nul_bytes() {
+        let raw = String::from_utf8(NUL_FILE.to_vec()).expect("UTF-8 fixture");
+        for (tabs_enabled, chunk) in [(true, false), (false, false), (true, true), (false, true)] {
+            let what = format!("tabs {tabs_enabled}, chunk {chunk}");
+            let (dir, path) = nul_file(&format!("nul-part-{tabs_enabled}-{chunk}"));
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            let cleared = Cleared(());
+            let actions = if chunk {
+                files.open_chunk_content(
+                    path.clone(),
+                    raw.clone(),
+                    "test_file.txt",
+                    1,
+                    2,
+                    0,
+                    NUL_FILE.len() as u64,
+                    &mut tabs,
+                    tabs_enabled,
+                    &cleared,
+                )
+            } else {
+                files.open_tail_content(
+                    path.clone(),
+                    raw.clone(),
+                    0,
+                    &mut tabs,
+                    tabs_enabled,
+                    &cleared,
+                )
+            };
+            assert_whole(&tabs, &what);
+            assert_noticed(&actions, &what);
+            tabs.active_doc()
+                .expect("the document")
+                .buffer
+                .clone()
+                .insert(0, "x");
+            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            let on_disk = std::fs::read(&path).expect("the file is still there");
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut expected = b"x".to_vec();
+            expected.extend_from_slice(NUL_FILE);
+            assert_eq!(
+                String::from_utf8_lossy(&on_disk),
+                String::from_utf8_lossy(&expected),
+                "{what}: Save did not write the range back with its NUL byte"
+            );
+        }
     }
 }
 

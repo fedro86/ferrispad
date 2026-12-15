@@ -10,7 +10,7 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
-use crate::app::services::text_ops::extract_filename;
+use crate::app::services::text_ops::{NulBytes, extract_filename, show_nul_bytes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
@@ -180,6 +180,26 @@ fn register_modify_callback(
     data
 }
 
+/// A file's text as the editor holds it (T0205): what was read from disk,
+/// with each NUL byte shown as a placeholder, and which one. Every load of a
+/// file into a document goes through [`Document::load_text`] with one of
+/// these, so no path can hand FLTK a NUL that would cut the text short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileText {
+    /// The text for the buffer: no NUL byte left.
+    pub text: String,
+    /// How the file's NUL bytes are shown, if it held any.
+    pub nul_bytes: NulBytes,
+}
+
+impl FileText {
+    /// The text read from a file (or part of one).
+    pub fn from_file(raw: String) -> Self {
+        let (text, nul_bytes) = show_nul_bytes(raw);
+        Self { text, nul_bytes }
+    }
+}
+
 /// Describes how a document maps to its source file on disk.
 #[derive(Debug, Clone, Default)]
 pub enum PartialFileInfo {
@@ -226,6 +246,9 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
+    /// How the loaded file's NUL bytes are shown (T0205): a save writes
+    /// that placeholder back as NUL bytes, see [`Document::text_for_disk`].
+    nul_bytes: NulBytes,
     /// Pointer to the heap-allocated closure passed to FLTK's modify callback.
     /// Must be freed in cleanup() after removing the callback.
     modify_cb_data: *mut c_void,
@@ -322,6 +345,7 @@ impl Document {
             current_line,
             untitled_number: Some(number),
             restored_temp_file: None,
+            nul_bytes: NulBytes::None,
             modify_cb_data,
         }
     }
@@ -329,52 +353,62 @@ impl Document {
     pub fn new_from_file(
         id: DocumentId,
         path: String,
-        content: &str,
+        text: &FileText,
         sender: Sender<Message>,
     ) -> Self {
-        let display_name = extract_filename(&path);
+        let mut doc = Self::new_untitled(id, 0, sender);
+        doc.untitled_number = None;
+        doc.display_name = extract_filename(&path);
+        doc.file_path = Some(path);
+        doc.load_text(text);
+        doc
+    }
 
-        let buffer = TextBuffer::default();
-        let mut style_buffer = TextBuffer::default();
-        let has_unsaved_changes = Rc::new(Cell::new(false));
-        let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
+    /// Put a file's text in this document, as it is on disk: the one load
+    /// that opening, reloading and restoring a file all go through (T0205).
+    /// The text, plain styles, no unsaved changes, no highlight checkpoints
+    /// or lint results of the old text, a full-file document (a tail or
+    /// chunk sets its range afterwards), and whether the file held NUL bytes.
+    pub fn load_text(&mut self, text: &FileText) {
+        // Fires the modify callback, which marks the document dirty: cleared
+        // below, once the text and its styles are in.
+        self.buffer.set_text(&text.text);
+        self.set_style_text(&"A".repeat(text.text.len()));
+        self.has_unsaved_changes.set(false);
+        self.checkpoints.clear();
+        self.diagnostics.clear();
+        self.has_been_linted = false;
+        self.cached_tree = None;
+        self.cached_line_count = text.text.lines().count();
+        self.partial_info = PartialFileInfo::Full;
+        self.nul_bytes = text.nul_bytes;
+    }
 
-        let modify_cb_data = register_modify_callback(
-            &buffer,
-            &style_buffer,
-            &has_unsaved_changes,
-            &current_line,
-            id,
-            sender,
-        );
+    /// How the loaded file's NUL bytes are shown (T0205).
+    pub fn nul_bytes(&self) -> NulBytes {
+        self.nul_bytes
+    }
 
-        // These trigger the modify callback, which keeps style_buffer in sync
-        buffer.clone().set_text(content);
-        let default_style = "A".repeat(content.len());
-        style_buffer.set_text(&default_style);
-        has_unsaved_changes.set(false);
+    /// The buffer's text as it goes to the file: each NUL placeholder
+    /// written back as a NUL byte (T0205). `None` when the file held both
+    /// placeholders as well, so no placeholder is safe: such a text is
+    /// never written. Every save and the session's copy of an unsaved
+    /// document go through here.
+    pub fn text_for_disk(&self) -> Option<String> {
+        self.nul_bytes
+            .restore(crate::app::infrastructure::buffer::buffer_text_no_leak(
+                &self.buffer,
+            ))
+    }
 
-        Self {
-            id,
-            buffer,
-            style_buffer,
-            file_path: Some(path),
-            has_unsaved_changes,
-            display_name,
-            cursor_position: 0,
-            checkpoints: SparseCheckpoints::new(),
-            syntax_name: None,
-            group_id: None,
-            diagnostics: Vec::new(),
-            has_been_linted: false,
-            cached_tree: None,
-            cached_line_count: content.lines().count(),
-            disk_mtime: None,
-            partial_info: PartialFileInfo::Full,
-            current_line,
-            untitled_number: None,
-            restored_temp_file: None,
-            modify_cb_data,
+    /// Replace the text with an unsaved one (a session's copy of unsaved
+    /// edits, T0205): an edit, so the document shows unsaved changes, with
+    /// the copy's own NUL placeholder. A file whose NUL bytes have no safe
+    /// placeholder keeps that mark: its copy could not hold them.
+    pub fn restore_unsaved_text(&mut self, text: &FileText) {
+        self.buffer.set_text(&text.text);
+        if !matches!(self.nul_bytes, NulBytes::Unsafe(_)) {
+            self.nul_bytes = text.nul_bytes;
         }
     }
 
@@ -385,12 +419,16 @@ impl Document {
     ///
     /// Note: For large files (>100MB), we skip the style buffer initialization
     /// to avoid another full-size allocation.
+    ///
+    /// `nul_bytes`: how the streaming load showed the file's NUL bytes
+    /// (T0205).
     pub fn new_from_buffer(
         id: DocumentId,
         path: String,
         buffer: TextBuffer,
         sender: Sender<Message>,
         skip_style_init: bool,
+        nul_bytes: NulBytes,
     ) -> Self {
         let display_name = extract_filename(&path);
 
@@ -438,6 +476,7 @@ impl Document {
             current_line,
             untitled_number: None,
             restored_temp_file: None,
+            nul_bytes,
             modify_cb_data,
         }
     }
@@ -542,6 +581,71 @@ pub mod main_thread_checks {
             }
         }
         n
+    }
+
+    /// T0205, review of #422: `load_text` keeps nothing of the old text: the
+    /// range, the highlight checkpoints, the lint results, the line count,
+    /// the styles and the unsaved changes all start again from the new one.
+    pub fn load_text_keeps_nothing_of_the_old_text() {
+        use crate::app::plugins::DiagnosticLevel;
+        use syntect::highlighting::{HighlightState, Highlighter, Theme};
+        use syntect::parsing::{ParseState, ScopeStack, SyntaxSetBuilder};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut doc = Document::new_untitled(DocumentId(930_205), 1, sender);
+        doc.buffer.set_text("old text\nwith three\nlines\n");
+        doc.set_style_text(&"B".repeat(26));
+        doc.partial_info = PartialFileInfo::Tail { start_byte: 5 };
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add_plain_text_syntax();
+        let syntaxes = builder.build();
+        let theme = Theme::default();
+        doc.checkpoints.push(
+            ParseState::new(syntaxes.find_syntax_plain_text()),
+            HighlightState::new(&Highlighter::new(&theme), ScopeStack::new()),
+        );
+        doc.checkpoints.line_count = 3;
+        doc.diagnostics.push(Diagnostic {
+            line: 1,
+            column: None,
+            message: "old".into(),
+            level: DiagnosticLevel::Error,
+            source: "check".into(),
+            fix_message: None,
+            url: None,
+        });
+        doc.has_been_linted = true;
+        doc.cached_line_count = 99;
+        assert!(doc.is_dirty());
+
+        let text = "one\ntwo\n";
+        doc.load_text(&FileText::from_file(text.into()));
+
+        assert_eq!(
+            crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer),
+            text
+        );
+        assert!(
+            matches!(doc.partial_info, PartialFileInfo::Full),
+            "the old range stayed: {:?}",
+            doc.partial_info
+        );
+        assert!(doc.checkpoints.is_empty(), "old checkpoints stayed");
+        assert_eq!(
+            doc.checkpoints.line_count, 0,
+            "the old checkpoint count stayed"
+        );
+        assert!(doc.diagnostics.is_empty(), "old diagnostics stayed");
+        assert!(!doc.has_been_linted, "the old lint state stayed");
+        assert_eq!(doc.cached_line_count, 2, "the line count is the old one");
+        assert_eq!(
+            crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.style_buffer),
+            "A".repeat(text.len()),
+            "the old styles stayed"
+        );
+        assert!(!doc.is_dirty(), "a fresh load shows unsaved changes");
+        assert_eq!(doc.nul_bytes(), NulBytes::None);
+        doc.cleanup();
     }
 
     /// T0093: the first edit of a clean document reports the clean → dirty

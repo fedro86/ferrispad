@@ -149,6 +149,9 @@ Coordinates are relative to the main window.
 | `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
 | `save-as-name.sh` | File → Save As… on a new document: the themed chooser's Filename field, empty before, `Untitled.txt` after; cancelled, nothing saved (T0202) | the `SAVE_AS_DIALOG=themed` opt-in and `save_as` |
 | `save-as-name-gtk.sh`, `save-as-name-zenity.sh` | `save-as-name.sh` in the GTK 3 chooser and in zenity's, `Untitled.txt` in the Name field (T0204) | the `SAVE_AS_DIALOG=gtk` and `zenity` opt-ins |
+| `nul-bytes.sh` | `fixtures/nul-bytes.txt`, the file of issue #420 with one NUL byte: opened, one character typed, File → Save, then File → Reload to show what is on disk (T0205) | steps shared in `_nul-bytes-steps.sh`: menu items clicked at measured places; a fixture whose save on `master` cuts the run's own copy |
+| `nul-bytes-alt.sh` | `fixtures/nul-bytes-alt.txt`, a NUL byte and a real U+FFFD: the NUL shown as ¤, the same steps (T0205) | as `nul-bytes.sh` |
+| `nul-bytes-unsafe.sh` | `fixtures/nul-bytes-unsafe.txt`, a NUL byte with a real U+FFFD and a real U+00A4: the save is refused (T0205) | as `nul-bytes.sh` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

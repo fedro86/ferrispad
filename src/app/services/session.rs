@@ -457,7 +457,11 @@ pub(crate) fn session_documents(
                 }
             }
             SessionRestore::Full => {
-                let content = buffer_text_no_leak(&doc.buffer);
+                // The text as it goes to the file, NUL bytes written back
+                // (T0205), so the copy restores like the file itself.
+                let content = doc
+                    .text_for_disk()
+                    .unwrap_or_else(|| buffer_text_no_leak(&doc.buffer));
 
                 // Skip empty untitled docs entirely
                 if !has_path && content.is_empty() {

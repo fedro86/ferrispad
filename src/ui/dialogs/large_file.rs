@@ -5,7 +5,7 @@
 
 use super::DialogTheme;
 use super::{escape_symbols, label_width};
-use crate::app::services::text_ops::shorten_middle_to_fit;
+use crate::app::services::text_ops::{NulBytes, NulStream, shorten_middle_to_fit};
 use fltk::{
     app,
     enums::{Align, FrameType},
@@ -275,8 +275,12 @@ pub fn show_file_too_large_dialog(
 
 /// Result of streaming load directly to TextBuffer
 pub enum StreamLoadResult {
-    /// File loaded successfully into TextBuffer
-    Success(TextBuffer),
+    /// File loaded successfully into TextBuffer. `nul_bytes`: how the
+    /// buffer shows the file's NUL bytes (T0205, always U+00A4 here).
+    Success {
+        buffer: TextBuffer,
+        nul_bytes: NulBytes,
+    },
     /// User cancelled the loading
     Cancelled,
     /// Error reading file
@@ -425,6 +429,7 @@ pub fn load_to_buffer_with_progress(
     let total_size = size;
     let mut bytes_loaded: u64 = 0;
     let mut buf = buffer.clone();
+    let mut nul_bytes = NulStream::default();
 
     // Event loop - process chunks and FLTK events
     while dialog.shown() {
@@ -435,7 +440,8 @@ pub fn load_to_buffer_with_progress(
             match rx.try_recv() {
                 Ok(ChunkMessage::Chunk(text)) => {
                     bytes_loaded += text.len() as u64;
-                    buf.append(&text);
+                    // FLTK would end the chunk at a NUL byte (T0205).
+                    buf.append(&nul_bytes.show(text));
 
                     // Update progress UI
                     progress_bar.set_value(bytes_loaded as f64);
@@ -447,7 +453,10 @@ pub fn load_to_buffer_with_progress(
                 }
                 Ok(ChunkMessage::Done) => {
                     dialog.hide();
-                    return StreamLoadResult::Success(buffer);
+                    return StreamLoadResult::Success {
+                        buffer,
+                        nul_bytes: nul_bytes.finish(),
+                    };
                 }
                 Ok(ChunkMessage::Error(e)) => {
                     dialog.hide();

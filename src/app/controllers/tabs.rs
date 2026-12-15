@@ -4,7 +4,7 @@ use std::path::Path;
 use fltk::app::Sender;
 use fltk::text::TextBuffer;
 
-use crate::app::domain::document::{Document, DocumentId};
+use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::messages::Message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,9 +134,9 @@ impl TabManager {
         lowest_free_number(self.documents.iter().filter_map(Document::untitled_number))
     }
 
-    pub fn add_from_file(&mut self, path: String, content: &str) -> DocumentId {
+    pub fn add_from_file(&mut self, path: String, text: &FileText) -> DocumentId {
         let id = self.next_document_id();
-        let doc = Document::new_from_file(id, path, content, self.sender);
+        let doc = Document::new_from_file(id, path, text, self.sender);
         self.documents.push(doc);
         self.active_id = Some(id);
         id
@@ -151,9 +151,11 @@ impl TabManager {
         path: String,
         buffer: TextBuffer,
         skip_style_init: bool,
+        nul_bytes: crate::app::services::text_ops::NulBytes,
     ) -> DocumentId {
         let id = self.next_document_id();
-        let doc = Document::new_from_buffer(id, path, buffer, self.sender, skip_style_init);
+        let doc =
+            Document::new_from_buffer(id, path, buffer, self.sender, skip_style_init, nul_bytes);
         self.documents.push(doc);
         self.active_id = Some(id);
         id
@@ -811,12 +813,15 @@ pub mod main_thread_checks {
     pub fn tab_label_follows_paths_and_closes() {
         let mut tabs = tabs();
         let label = |tabs: &TabManager, id| tabs.tab_label(id).unwrap();
-        let file = tabs.add_from_file("/home/u/notes/Untitled".to_string(), "x");
+        let file = tabs.add_from_file(
+            "/home/u/notes/Untitled".to_string(),
+            &FileText::from_file("x".into()),
+        );
         let new = tabs.add_untitled();
         assert_eq!(label(&tabs, file), "Untitled (notes)");
         assert_eq!(label(&tabs, new), "Untitled");
-        let open = tabs.add_from_file("/y/main.rs".to_string(), "");
-        let other = tabs.add_from_file("/x/notes.txt".to_string(), "");
+        let open = tabs.add_from_file("/y/main.rs".to_string(), &FileText::default());
+        let other = tabs.add_from_file("/x/notes.txt".to_string(), &FileText::default());
         let doc = tabs.doc_by_id_mut(other).unwrap();
         doc.file_path = Some("/x/main.rs".to_string());
         doc.update_display_name();
