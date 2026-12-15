@@ -5,7 +5,7 @@
 
 use super::DialogTheme;
 use super::{escape_symbols, label_width};
-use crate::app::services::text_ops::shorten_middle_to_fit;
+use crate::app::services::text_ops::{shorten_middle_to_fit, show_nul_bytes};
 use fltk::{
     app,
     enums::{Align, FrameType},
@@ -275,8 +275,9 @@ pub fn show_file_too_large_dialog(
 
 /// Result of streaming load directly to TextBuffer
 pub enum StreamLoadResult {
-    /// File loaded successfully into TextBuffer
-    Success(TextBuffer),
+    /// File loaded successfully into TextBuffer. `nul_bytes`: the file
+    /// held NUL bytes, shown as `␀` in the buffer (T0205).
+    Success { buffer: TextBuffer, nul_bytes: bool },
     /// User cancelled the loading
     Cancelled,
     /// Error reading file
@@ -425,6 +426,7 @@ pub fn load_to_buffer_with_progress(
     let total_size = size;
     let mut bytes_loaded: u64 = 0;
     let mut buf = buffer.clone();
+    let mut nul_bytes = false;
 
     // Event loop - process chunks and FLTK events
     while dialog.shown() {
@@ -435,6 +437,9 @@ pub fn load_to_buffer_with_progress(
             match rx.try_recv() {
                 Ok(ChunkMessage::Chunk(text)) => {
                     bytes_loaded += text.len() as u64;
+                    // FLTK would end the chunk at a NUL byte (T0205).
+                    let (text, nul) = show_nul_bytes(text);
+                    nul_bytes |= nul;
                     buf.append(&text);
 
                     // Update progress UI
@@ -447,7 +452,7 @@ pub fn load_to_buffer_with_progress(
                 }
                 Ok(ChunkMessage::Done) => {
                     dialog.hide();
-                    return StreamLoadResult::Success(buffer);
+                    return StreamLoadResult::Success { buffer, nul_bytes };
                 }
                 Ok(ChunkMessage::Error(e)) => {
                     dialog.hide();

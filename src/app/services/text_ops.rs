@@ -13,6 +13,25 @@ pub fn extract_filename(path: &str) -> String {
         .unwrap_or_else(|| "Unknown".to_string())
 }
 
+/// U+2400 SYMBOL FOR NULL: how the editor shows a NUL byte of a file
+/// (T0205).
+pub const NUL_SYMBOL: char = '\u{2400}';
+
+/// `text` as the editor can hold it, and whether it held NUL bytes.
+///
+/// FLTK's text buffer takes and returns C strings, so a NUL (0x00) would
+/// end the text there: the rest of the file would be lost on screen and,
+/// after a save, on disk (T0205). Each NUL becomes [`NUL_SYMBOL`] instead.
+/// The mapping cannot be undone (the file may hold a real `␀` too), so a
+/// text that held NUL bytes must not be written back.
+pub fn show_nul_bytes(text: String) -> (String, bool) {
+    if text.contains('\0') {
+        (text.replace('\0', &NUL_SYMBOL.to_string()), true)
+    } else {
+        (text, false)
+    }
+}
+
 /// Lowercased view of `text[start_pos..]` that remembers where every lowered
 /// byte came from in the original string.
 ///
@@ -418,6 +437,40 @@ pub fn replace_first_regex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0205: the pure NUL mapping, on the cases a file can hold.
+    #[test]
+    fn nul_bytes_are_shown_as_the_null_symbol() {
+        let shown = |text: &str| show_nul_bytes(text.to_string());
+        assert_eq!(shown("plain text\n"), ("plain text\n".to_string(), false));
+        assert_eq!(shown(""), (String::new(), false));
+        assert_eq!(
+            shown("Port: 64839\0 [after NUL]\r\nnext\r\n"),
+            (
+                "Port: 64839\u{2400} [after NUL]\r\nnext\r\n".to_string(),
+                true
+            )
+        );
+        assert_eq!(shown("a\0b\0\0c"), ("a␀b␀␀c".to_string(), true));
+        assert_eq!(shown("\0start"), ("␀start".to_string(), true));
+        assert_eq!(shown("end\0"), ("end␀".to_string(), true));
+        assert_eq!(shown("\0"), ("␀".to_string(), true));
+    }
+
+    /// T0205: a file that already holds the symbol, and no NUL, is not
+    /// marked; with a NUL too, both read the same, which is why such a
+    /// text is never written back.
+    #[test]
+    fn nul_bytes_a_real_null_symbol_is_kept() {
+        assert_eq!(
+            show_nul_bytes("a␀b".to_string()),
+            ("a␀b".to_string(), false)
+        );
+        assert_eq!(
+            show_nul_bytes("a␀b\0".to_string()),
+            ("a␀b␀".to_string(), true)
+        );
+    }
 
     #[test]
     fn shorten_middle_keeps_a_short_string() {

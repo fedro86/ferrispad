@@ -10,7 +10,7 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
-use crate::app::services::text_ops::extract_filename;
+use crate::app::services::text_ops::{extract_filename, show_nul_bytes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
@@ -180,6 +180,26 @@ fn register_modify_callback(
     data
 }
 
+/// A file's text as the editor holds it (T0205): what was read from disk,
+/// with each NUL byte shown as `␀`, and whether there were any. Every load
+/// of a file into a document goes through [`Document::load_text`] with one
+/// of these, so no path can hand FLTK a NUL that would cut the text short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileText {
+    /// The text for the buffer: no NUL byte left.
+    pub text: String,
+    /// The file held NUL bytes, now shown as `␀`.
+    pub nul_bytes: bool,
+}
+
+impl FileText {
+    /// The text read from a file (or part of one).
+    pub fn from_file(raw: String) -> Self {
+        let (text, nul_bytes) = show_nul_bytes(raw);
+        Self { text, nul_bytes }
+    }
+}
+
 /// Describes how a document maps to its source file on disk.
 #[derive(Debug, Clone, Default)]
 pub enum PartialFileInfo {
@@ -226,6 +246,9 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
+    /// The loaded file held NUL bytes, shown as `␀` (T0205). Writing the
+    /// buffer back would put `␀` in their place, so Save and Save As refuse.
+    nul_bytes: bool,
     /// Pointer to the heap-allocated closure passed to FLTK's modify callback.
     /// Must be freed in cleanup() after removing the callback.
     modify_cb_data: *mut c_void,
@@ -322,6 +345,7 @@ impl Document {
             current_line,
             untitled_number: Some(number),
             restored_temp_file: None,
+            nul_bytes: false,
             modify_cb_data,
         }
     }
@@ -329,53 +353,41 @@ impl Document {
     pub fn new_from_file(
         id: DocumentId,
         path: String,
-        content: &str,
+        text: &FileText,
         sender: Sender<Message>,
     ) -> Self {
-        let display_name = extract_filename(&path);
+        let mut doc = Self::new_untitled(id, 0, sender);
+        doc.untitled_number = None;
+        doc.display_name = extract_filename(&path);
+        doc.file_path = Some(path);
+        doc.load_text(text);
+        doc
+    }
 
-        let buffer = TextBuffer::default();
-        let mut style_buffer = TextBuffer::default();
-        let has_unsaved_changes = Rc::new(Cell::new(false));
-        let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
+    /// Put a file's text in this document, as it is on disk: the one load
+    /// that opening, reloading and restoring a file all go through (T0205).
+    /// The text, plain styles, no unsaved changes, no highlight checkpoints
+    /// or lint results of the old text, a full-file document (a tail or
+    /// chunk sets its range afterwards), and whether the file held NUL bytes.
+    pub fn load_text(&mut self, text: &FileText) {
+        // Fires the modify callback, which marks the document dirty: cleared
+        // below, once the text and its styles are in.
+        self.buffer.set_text(&text.text);
+        self.set_style_text(&"A".repeat(text.text.len()));
+        self.has_unsaved_changes.set(false);
+        self.checkpoints.clear();
+        self.diagnostics.clear();
+        self.has_been_linted = false;
+        self.cached_tree = None;
+        self.cached_line_count = text.text.lines().count();
+        self.partial_info = PartialFileInfo::Full;
+        self.nul_bytes = text.nul_bytes;
+    }
 
-        let modify_cb_data = register_modify_callback(
-            &buffer,
-            &style_buffer,
-            &has_unsaved_changes,
-            &current_line,
-            id,
-            sender,
-        );
-
-        // These trigger the modify callback, which keeps style_buffer in sync
-        buffer.clone().set_text(content);
-        let default_style = "A".repeat(content.len());
-        style_buffer.set_text(&default_style);
-        has_unsaved_changes.set(false);
-
-        Self {
-            id,
-            buffer,
-            style_buffer,
-            file_path: Some(path),
-            has_unsaved_changes,
-            display_name,
-            cursor_position: 0,
-            checkpoints: SparseCheckpoints::new(),
-            syntax_name: None,
-            group_id: None,
-            diagnostics: Vec::new(),
-            has_been_linted: false,
-            cached_tree: None,
-            cached_line_count: content.lines().count(),
-            disk_mtime: None,
-            partial_info: PartialFileInfo::Full,
-            current_line,
-            untitled_number: None,
-            restored_temp_file: None,
-            modify_cb_data,
-        }
+    /// The loaded file held NUL bytes, shown as `␀` (T0205): its text must
+    /// not be written back.
+    pub fn holds_nul_bytes(&self) -> bool {
+        self.nul_bytes
     }
 
     /// Create a document from a pre-populated TextBuffer (memory-optimized path).
@@ -385,12 +397,16 @@ impl Document {
     ///
     /// Note: For large files (>100MB), we skip the style buffer initialization
     /// to avoid another full-size allocation.
+    ///
+    /// `nul_bytes`: the file held NUL bytes, which the streaming load showed
+    /// as `␀` (T0205).
     pub fn new_from_buffer(
         id: DocumentId,
         path: String,
         buffer: TextBuffer,
         sender: Sender<Message>,
         skip_style_init: bool,
+        nul_bytes: bool,
     ) -> Self {
         let display_name = extract_filename(&path);
 
@@ -438,6 +454,7 @@ impl Document {
             current_line,
             untitled_number: None,
             restored_temp_file: None,
+            nul_bytes,
             modify_cb_data,
         }
     }

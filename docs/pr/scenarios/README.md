@@ -149,6 +149,7 @@ Coordinates are relative to the main window.
 | `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
 | `save-as-name.sh` | File → Save As… on a new document: the themed chooser's Filename field, empty before, `Untitled.txt` after; cancelled, nothing saved (T0202) | the `SAVE_AS_DIALOG=themed` opt-in and `save_as` |
 | `save-as-name-gtk.sh`, `save-as-name-zenity.sh` | `save-as-name.sh` in the GTK 3 chooser and in zenity's, `Untitled.txt` in the Name field (T0204) | the `SAVE_AS_DIALOG=gtk` and `zenity` opt-ins |
+| `nul-bytes.sh` | `fixtures/nul-bytes.txt`, the file of issue #420 with one NUL byte: opened, one character typed, File → Save, then File → Reload to show what is on disk (T0205) | menu items clicked at measured places; a fixture whose save on `master` cuts the run's own copy |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

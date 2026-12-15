@@ -625,6 +625,12 @@ impl AppState {
                     let theme_bg = self.highlight.highlighter().theme_background();
                     show_themed_message(theme_bg, "Error", &message);
                 }
+                FileAction::Notice(message) => {
+                    self.sender.send(Message::ToastShow(
+                        crate::ui::toast::ToastLevel::Warning,
+                        message,
+                    ));
+                }
                 FileAction::RememberRecent(path) => self.remember_recent(&path),
                 FileAction::ConfirmReplace(request) => {
                     // Tabs off, unsaved text: the same prompt as closing a

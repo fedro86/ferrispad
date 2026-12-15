@@ -110,6 +110,26 @@ const CHECKS: &[(&str, fn())] = &[
         file::tabs_on_dirty_file_new_adds_a_tab,
     ),
     (
+        "a_file_with_a_nul_byte_loads_whole",
+        file::a_file_with_a_nul_byte_loads_whole,
+    ),
+    (
+        "saving_a_nul_file_writes_nothing",
+        file::saving_a_nul_file_writes_nothing,
+    ),
+    (
+        "reloading_a_nul_file_loads_whole",
+        file::reloading_a_nul_file_loads_whole,
+    ),
+    (
+        "a_nul_tail_or_chunk_is_never_saved",
+        file::a_nul_tail_or_chunk_is_never_saved,
+    ),
+    (
+        "restoring_a_nul_file_loads_whole",
+        session::restoring_a_nul_file_loads_whole,
+    ),
+    (
         "child_index_invariant_matches_bundled_fltk",
         scrollbar::child_index_invariant_matches_bundled_fltk,
     ),

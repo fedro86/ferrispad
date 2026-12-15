@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
-use crate::app::domain::document::DocumentId;
+use crate::app::domain::document::{DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::file_size::{FileSizeCheck, check_file_size, format_size};
 use crate::app::services::session::{self, DEFAULT_SESSION_NAME, SessionData, SessionRestore};
@@ -242,7 +242,7 @@ impl SessionController {
                     continue;
                 }
 
-                if let Ok(content) = fs::read_to_string(path) {
+                if let Ok(content) = fs::read_to_string(path).map(FileText::from_file) {
                     let id = tab_manager.add_from_file(path.clone(), &content);
 
                     highlight_docs.push((id, path.clone()));
@@ -256,7 +256,10 @@ impl SessionController {
                         // differs from the disk file (i.e., there are real unsaved
                         // edits). set_text() fires the modify callback which marks
                         // the document dirty, so skip it when content is identical.
-                        if temp_content != content {
+                        // The temp copy is the buffer's own text, so it holds
+                        // no NUL; mapped anyway, as anything read (T0205).
+                        let temp_content = FileText::from_file(temp_content).text;
+                        if temp_content != content.text {
                             doc.buffer.set_text(&temp_content);
                         }
                         // Keep the session identity (save back to this file),
@@ -285,7 +288,7 @@ impl SessionController {
             {
                 let id = tab_manager.add_untitled();
                 if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                    doc.buffer.set_text(&temp_content);
+                    doc.buffer.set_text(&FileText::from_file(temp_content).text);
                     // Keep the session identity (save back to this file),
                     // unless another live instance still writes it (T0101).
                     let owner = session::entry_owner(doc_session, session_data);
@@ -493,7 +496,10 @@ pub mod main_thread_checks {
             let id = match tab {
                 Tab::File(path) => {
                     let content = fs::read_to_string(path).expect("read a fixture file");
-                    open.add_from_file(path.to_string_lossy().into_owned(), &content)
+                    open.add_from_file(
+                        path.to_string_lossy().into_owned(),
+                        &FileText::from_file(content),
+                    )
                 }
                 Tab::Untitled(text) => {
                     let id = open.add_untitled();
@@ -559,6 +565,53 @@ pub mod main_thread_checks {
             active_not_kept_last, "b.txt",
             "SavedFiles, the active untitled tab after b.txt"
         );
+    }
+
+    /// T0205, red first: restoring a session tab of a file with a NUL byte
+    /// shows all of it.
+    pub fn restoring_a_nul_file_loads_whole() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferrispad-checks-{}-nul-restore",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("test_file.txt");
+        std::fs::write(
+            &file,
+            crate::app::controllers::file::main_thread_checks::NUL_FILE,
+        )
+        .expect("fixture");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let settings = Rc::new(RefCell::new(AppSettings::default()));
+        let data = SessionData {
+            version: 1,
+            active_index: 0,
+            documents: vec![file_session(&file)],
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        };
+        SessionController::restore_data(
+            &mut tabs,
+            &settings,
+            SessionRestore::SavedFiles,
+            &data,
+            |_| None,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let doc = tabs.active_doc().expect("the restored document");
+        let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
+        assert!(
+            text.contains(" [after NUL]") && text.contains("This line should be visible."),
+            "restore: the buffer stops at the NUL: {text:?}"
+        );
+        assert_eq!(
+            text,
+            crate::app::controllers::file::main_thread_checks::NUL_FILE_SHOWN
+        );
+        assert!(doc.holds_nul_bytes(), "restore: the document is not marked");
     }
 }
 
