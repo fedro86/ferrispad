@@ -110,34 +110,82 @@ fn zenity_folder(directory: &str) -> String {
     }
 }
 
+/// The preset name with the start folder in front, `<folder>/<name>`, for the
+/// backends that read a bare name against the working folder (T0202): FLTK's
+/// zenity backend passes only the preset (`--filename=<preset>`) and drops
+/// the folder, and `Fl_File_Chooser::value` makes a bare name absolute from
+/// the process's working folder and moves the list there.
+fn preset_in_folder(directory: Option<&str>, name: &str) -> String {
+    match directory.filter(|dir| !dir.is_empty()) {
+        Some(dir) => format!("{}{name}", zenity_folder(dir)),
+        None => name.to_string(),
+    }
+}
+
 /// Show the chooser and return the chosen paths (empty when cancelled).
+/// `preset` is a file name typed into the name field in advance (Save As);
+/// whatever the person leaves there is returned as is.
 fn choose(
     title: &str,
     native_type: NativeFileChooserType,
     themed_type: FileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
     theme_bg: (u8, u8, u8),
 ) -> Vec<String> {
+    // An empty folder is no folder: zenity and the themed chooser would read
+    // it as the root (review of #415).
+    let directory = directory.filter(|dir| !dir.is_empty());
     match backend() {
-        Backend::Native => show_native(title, native_type, directory),
+        Backend::Native => show_native(title, native_type, directory, preset),
         Backend::Zenity => {
             app::set_option(FNFC_USES_ZENITY, true);
             let folder = directory.map(zenity_folder);
-            show_native(title, native_type, folder.as_deref())
+            let preset = preset.map(|name| preset_in_folder(directory, name));
+            show_native(title, native_type, folder.as_deref(), preset.as_deref())
         }
-        Backend::Themed => show_themed(title, themed_type, directory, theme_bg),
+        Backend::Themed => show_themed(title, themed_type, directory, preset, theme_bg),
     }
 }
 
+/// The filter of the OS's own Save As panel, by `std::env::consts::OS`
+/// (T0202). macOS only: NSSavePanel hides a known extension (Finder's
+/// default) and keeps a hidden `.txt` under a name typed over the selected
+/// basename, so `Makefile` became `Makefile.txt` with nothing visible. With
+/// a filter, FLTK's Quartz driver calls `setExtensionHidden:NO`: the panel
+/// shows `Untitled.txt` and a "Save As: Text Documents (*.txt)" row, and a
+/// `.txt` kept under a typed name is in plain sight. FLTK sets no allowed
+/// types without `USE_FILTER_EXT`, so nothing is appended or enforced, and
+/// the file list is not narrowed. One entry, not an All Files entry too:
+/// with no allowed types it would choose nothing different. GTK and zenity
+/// show the name as typed; Windows has its own dialog
+/// (`windows_save_dialog`).
+fn native_save_filter(os: &str) -> Option<&'static str> {
+    (os == "macos").then_some("Text Documents\t*.txt")
+}
+
+/// The OS dialog. Never a default extension (T0202): a name typed without
+/// one (`Makefile`) stays that way. A Save As gets the filter of
+/// `native_save_filter`, which is only on macOS and only keeps the preset's
+/// `.txt` visible; Windows Save As goes through `windows_save_dialog`.
 fn show_native(
     title: &str,
     chooser_type: NativeFileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
 ) -> Vec<String> {
     let mut chooser = NativeFileChooser::new(chooser_type);
     chooser.set_title(title);
     if let Some(dir) = directory {
         chooser.set_directory(&dir.to_string()).ok();
+    }
+    if let Some(name) = preset {
+        // Only Save As has a preset. The filter comes first: FLTK's macOS
+        // driver reads it when the panel is built.
+        if let Some(filter) = native_save_filter(std::env::consts::OS) {
+            chooser.set_filter(filter);
+        }
+        chooser.set_preset_file(name);
     }
     chooser.show();
     chooser
@@ -154,10 +202,16 @@ fn show_themed(
     title: &str,
     chooser_type: FileChooserType,
     directory: Option<&str>,
+    preset: Option<&str>,
     theme_bg: (u8, u8, u8),
 ) -> Vec<String> {
     let theme = DialogTheme::from_theme_bg(theme_bg);
     let mut chooser = FileChooser::new(directory.unwrap_or("."), "*", chooser_type, title);
+    if let Some(name) = preset {
+        // Typed into the Filename field, as `Fl_Native_File_Chooser_FLTK_Driver`
+        // does with its preset file; the folder keeps the list where it was.
+        chooser.set_value(&preset_in_folder(directory, name));
+    }
     let mut window = chooser.window();
     window.set_color(theme.bg);
     window.set_label_color(theme.text);
@@ -221,6 +275,7 @@ pub fn native_open_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8)) -> Op
         NativeFileChooserType::BrowseFile,
         FileChooserType::Single,
         directory,
+        None,
         theme_bg,
     )
     .into_iter()
@@ -233,20 +288,115 @@ pub fn native_open_multi_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8))
         NativeFileChooserType::BrowseMultiFile,
         FileChooserType::Multi,
         directory,
+        None,
         theme_bg,
     )
 }
 
-pub fn native_save_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8)) -> Option<String> {
+/// Save As, with `suggested_name` typed into the name field (T0202). On
+/// every system but Windows the returned path is exactly what the person
+/// accepted: no filter, nothing appended.
+#[cfg(not(target_os = "windows"))]
+pub fn native_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
     choose(
         "Save As",
         NativeFileChooserType::BrowseSaveFile,
         FileChooserType::Create,
         directory,
+        Some(suggested_name),
         theme_bg,
     )
     .into_iter()
     .next()
+}
+
+/// Windows' Save As filters, Notepad's (T0202, the user's decision of
+/// 2026-12-14): FLTK shows this one as "Text Documents (*.txt)" and always
+/// appends its own "All Files (*.*)" (`Fl_Native_File_Chooser_WIN32.cxx`,
+/// `filter()`), so naming All Files here listed it twice. FLTK's Windows
+/// chooser sets no default extension (`lpstrDefExt`), so Windows appends
+/// nothing: FerrisPad does it, after the dialog, with
+/// `with_text_filter_extension`.
+#[cfg(target_os = "windows")]
+const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt";
+
+/// Save As on Windows: see `windows_save_dialog`.
+#[cfg(target_os = "windows")]
+pub fn native_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
+    windows_save_dialog(directory, suggested_name, theme_bg)
+}
+
+/// The index of "Text Documents" in `WINDOWS_SAVE_FILTERS`.
+#[cfg(target_os = "windows")]
+const TEXT_FILTER: i32 = 0;
+
+/// Save As on Windows: the OS dialog with the name preset and Notepad's
+/// filters, Text selected. With Text, a name without an extension gets
+/// `.txt`; with All Files, the path is kept exactly as returned. The OS
+/// asked about overwriting only the name it returned, so when `.txt` was
+/// added and that file exists, FerrisPad asks before replacing it (None:
+/// the person cancelled).
+#[cfg(target_os = "windows")]
+fn windows_save_dialog(
+    directory: Option<&str>,
+    suggested_name: &str,
+    theme_bg: (u8, u8, u8),
+) -> Option<String> {
+    let mut chooser = NativeFileChooser::new(NativeFileChooserType::BrowseSaveFile);
+    chooser.set_title("Save As");
+    if let Some(dir) = directory.filter(|dir| !dir.is_empty()) {
+        chooser.set_directory(&dir.to_string()).ok();
+    }
+    chooser.set_filter(WINDOWS_SAVE_FILTERS);
+    chooser.set_filter_value(TEXT_FILTER);
+    chooser.set_preset_file(suggested_name);
+    chooser.show();
+    let path = chooser
+        .filenames()
+        .into_iter()
+        .find(|p| !p.as_os_str().is_empty())?
+        .to_string_lossy()
+        .to_string();
+    let saved = with_text_filter_extension(&path, chooser.filter_value() == TEXT_FILTER);
+    if saved != path && std::path::Path::new(&saved).exists() {
+        let name = saved.rsplit(['\\', '/']).next().unwrap_or(&saved);
+        let replace = crate::ui::dialogs::show_themed_choice(
+            theme_bg,
+            "Confirm Save As",
+            &format!("{name} already exists.\nDo you want to replace it?"),
+            // Replace on the right (b0), Cancel the Enter default (b1), as in
+            // FerrisPad's other destructive questions and Windows' own.
+            "Replace",
+            "Cancel",
+            "",
+        );
+        if replace != Some(0) {
+            return None;
+        }
+    }
+    Some(saved)
+}
+
+/// `path` with `.txt` added when the Text filter was chosen and the file
+/// name has no extension (no `.` in it: `notes` gets one, `a.rs`,
+/// `Untitled.txt` and `.gitignore` do not), as Notepad does. With any other
+/// filter the path is returned unchanged. Both `\` and `/` separate folders.
+#[cfg(any(target_os = "windows", test))]
+fn with_text_filter_extension(path: &str, text_filter: bool) -> String {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    if text_filter && !name.is_empty() && !name.contains('.') {
+        format!("{path}.txt")
+    } else {
+        path.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -304,6 +454,82 @@ mod tests {
         assert!(!probed, "zenity must not be probed when GTK loads");
         assert_eq!(pick_backend(false, || true), Backend::Zenity);
         assert_eq!(pick_backend(false, || false), Backend::Themed);
+    }
+
+    /// Windows' Text filter, like Notepad: a name without an extension gets
+    /// `.txt`, a name with one keeps it; All Files keeps every name as
+    /// typed (T0202, the user's decision of 2026-12-14).
+    #[test]
+    fn text_filter_adds_txt_only_to_a_name_without_extension() {
+        let text = true;
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\notes", text),
+            r"C:\t\notes.txt"
+        );
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\Untitled.txt", text),
+            r"C:\t\Untitled.txt"
+        );
+        assert_eq!(with_text_filter_extension(r"C:\t\a.rs", text), r"C:\t\a.rs");
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\.gitignore", text),
+            r"C:\t\.gitignore"
+        );
+        // A trailing dot counts as an extension: the name is left to Windows,
+        // which drops the dot (review of #415).
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\name.", text),
+            r"C:\t\name."
+        );
+        // A dot in a folder name is not the file's extension.
+        assert_eq!(
+            with_text_filter_extension(r"C:\v1.2\notes", text),
+            r"C:\v1.2\notes.txt"
+        );
+        assert_eq!(
+            with_text_filter_extension("C:/v1.2/notes", text),
+            "C:/v1.2/notes.txt"
+        );
+        let all_files = false;
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\Makefile", all_files),
+            r"C:\t\Makefile"
+        );
+        assert_eq!(
+            with_text_filter_extension(r"C:\t\notes", all_files),
+            r"C:\t\notes"
+        );
+    }
+
+    /// macOS's save panel hides a known extension unless it has a filter,
+    /// and keeps a hidden one under a name typed over the selected
+    /// basename: so its native Save As gets the Text Documents filter
+    /// (FLTK then calls `setExtensionHidden:NO`). No other system gets one
+    /// here: GTK and zenity show the name as typed, Windows has its own
+    /// dialog (T0202).
+    #[test]
+    fn only_macos_save_panel_gets_the_text_filter() {
+        assert_eq!(native_save_filter("macos"), Some("Text Documents\t*.txt"));
+        assert_eq!(native_save_filter("linux"), None);
+        assert_eq!(native_save_filter("freebsd"), None);
+        assert_eq!(native_save_filter("windows"), None);
+    }
+
+    /// zenity and the themed chooser read the preset as a path, so it
+    /// carries the start folder (T0202).
+    #[test]
+    fn preset_in_folder_carries_the_folder() {
+        assert_eq!(
+            preset_in_folder(Some("/home/me/src"), "Untitled.txt"),
+            "/home/me/src/Untitled.txt"
+        );
+        assert_eq!(
+            preset_in_folder(Some("/home/me/"), "Makefile"),
+            "/home/me/Makefile"
+        );
+        assert_eq!(preset_in_folder(None, "Untitled 2.txt"), "Untitled 2.txt");
+        // An empty folder is no folder, not the root (review of #415).
+        assert_eq!(preset_in_folder(Some(""), "notes.txt"), "notes.txt");
     }
 
     #[test]

@@ -66,6 +66,7 @@ Coordinates are relative to the main window.
 | `focus_main` | Give the main window the keyboard again, for example after a dialog. It uses X input focus, not a click, so it changes nothing in the app. Keys then reach the shortcuts and the widget that last had the focus; to type into the editor after a dialog, click its text on purpose. |
 | `shot NAME [REGEX]` | PNG of the main window, or of the window whose title matches `REGEX`. At most 1600 px wide. |
 | `shot_screen NAME` | PNG of the whole virtual screen. |
+| `save_as` | File → Save As… by the menu. Only with `SAVE_AS_DIALOG=themed`, and only in the Linux container (below). |
 
 ### Rules
 
@@ -74,6 +75,20 @@ Coordinates are relative to the main window.
   fixtures with `OPEN_FILES`. File dialogs and browsers are what escaped
   to the user's desktop on 2026-11-27, and the shims now make them fail
   the run.
+- **The one exception: `SAVE_AS_DIALOG=themed`** (T0202). A scenario that
+  sets it may call `save_as`, which opens File → Save As… by the menu, to
+  shoot FLTK's own themed chooser. Nothing else changes: `key` still
+  refuses `ctrl+o`, `ctrl+s` and `ctrl+shift+s`, and every shim stays a
+  failing shim. `shoot.sh` honours it only inside the Linux container
+  (`FERRISPAD_CONTAINER=1`, as on the Mac), where no GTK library can load.
+  On a Linux host the system GTK might load and open a GTK dialog, so
+  there the run is refused before the app starts. FerrisPad's zenity
+  probe (`zenity --version`) hits the shim and fails, which is what makes
+  it pick the themed chooser; that one call is the only shim call the
+  opt-in tolerates. While the dialog is open, the run fails if the app
+  has mapped any `libgtk`, or if the window that opened is not the app's
+  own "Save As". GTK and zenity dialogs are never shot this way: that
+  would widen the isolation, and needs a ticket of its own.
 - **Fixtures only.** Use the files in `fixtures/`, written for screenshots.
   Never use a user's real file, setting or session.
 - **Look at every shot**, edge by edge. Clipping, overflow and overlap are
@@ -110,6 +125,7 @@ Coordinates are relative to the main window.
 | `surfaces.sh` | a Warning toast from the fixture plugin `plugins/surfaces-demo`, an inactive tab, then the Find dialog with its dim hint (T0179) | a short-lived toast, shot at the first idle |
 | `tab-group-colors.sh` | every tab group color, four groups expanded and three collapsed, then the pointer on a pill, a chip and an inactive tab's × (T0180) | a saved session with groups, hover shots at `--size 1400x400` |
 | `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
+| `save-as-name.sh` | File → Save As… on a new document: the themed chooser's Filename field, empty before, `Untitled.txt` after; cancelled, nothing saved (T0202) | the `SAVE_AS_DIALOG=themed` opt-in and `save_as` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
@@ -120,6 +136,7 @@ Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 |---|---|---|
 | `windows/single-instance.sh` | FerrisPad chosen as the `.txt` handler in the "Select an app" dialog, a.txt from Explorer, minimized, b.txt from Explorer, c.txt typed into cmd, with the window list after each step (T0136, #276) | a Windows scenario: the default-app choice made through the system dialog, Explorer opens, a cmd window given the keyboard with `focus` and driven by keys |
 | `windows/store-screenshots.sh` | the Microsoft Store screenshots: the whole 1920x1080 screen with FerrisPad centred on the Bloom wallpaper, the welcome file, Rust highlighting, the tab bar with groups (T0184; `assets/screenshots/store/README.md`) | a Windows scenario that sets up the desktop (`store-desktop.ps1`, run with `launch`: resolution, wallpaper, light/dark, no icons, no pointer) and starts the app from its own `settings.json` and session per shot; needs `WINVM_SCREEN=1920x1080` |
+| `windows/save-as-name.sh` | Save As in the native dialog: the preset `Untitled.txt` (shown as `Untitled`, Explorer hides the extension), Notepad's "Text Documents (*.txt)" and "All Files (*.*)" filters, then six saves listed over SSH: `Untitled.txt`, `notes` → `notes.txt`, `Makefile` with All Files, a quoted name, `a.rs`, and the question before `.txt` replaces an existing file; FerrisPad narrow and maximized (T0202) | a file dialog driven by keys (`alt+t`, `F4` for its filter list), results read back with `run 'dir /b …'`, the pointer parked on the screen's edge |
 
 Commit a ticket's scenario with its PR. The next change to that UI can
 then be compared against it.

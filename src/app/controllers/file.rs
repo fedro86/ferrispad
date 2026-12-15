@@ -136,6 +136,25 @@ fn opened(actions: &[FileAction]) -> bool {
 
 /// Manages file I/O operations (open, save, new).
 ///
+/// The folder a file dialog should start in after `path` was opened or
+/// saved: its parent, or `None` when that is empty (a bare relative name
+/// such as `notes.txt`), which the dialogs would otherwise read as the
+/// root (review of #415).
+fn dialog_parent(path: &str) -> Option<String> {
+    std::path::Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// Where Save As starts: the document's own folder when it has a path,
+/// else the last folder used; never an empty string (review of #415).
+fn save_as_start_dir(doc_path: Option<&str>, last_dir: Option<&str>) -> Option<String> {
+    doc_path
+        .and_then(dialog_parent)
+        .or_else(|| last_dir.filter(|d| !d.is_empty()).map(str::to_string))
+}
+
 /// Holds file-dialog state (`last_open_directory`). All cross-cutting
 /// side effects (tab switching, highlighting, plugin hooks) are returned
 /// as `Vec<FileAction>` for AppState to dispatch.
@@ -269,8 +288,8 @@ impl FileController {
     ) -> Vec<FileAction> {
         // Remember the parent directory for future open/save dialogs
         let path_ref = std::path::Path::new(&path);
-        if let Some(parent) = path_ref.parent() {
-            self.last_open_directory = Some(parent.to_string_lossy().to_string());
+        if let Some(parent) = dialog_parent(&path) {
+            self.last_open_directory = Some(parent);
         }
 
         // Pre-flight size check to prevent crashes on huge files
@@ -438,8 +457,8 @@ impl FileController {
                 self.open_file_cleared(path, tab_manager, settings, theme_bg, tabs_enabled, cleared)
             }
             CliOpenTarget::NewFile(path) => {
-                if let Some(parent) = std::path::Path::new(&path).parent() {
-                    self.last_open_directory = Some(parent.to_string_lossy().to_string());
+                if let Some(parent) = dialog_parent(&path) {
+                    self.last_open_directory = Some(parent);
                 }
                 self.open_file_content(path, String::new(), tab_manager, tabs_enabled, cleared)
             }
@@ -616,17 +635,27 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         _tabs_enabled: bool,
     ) -> Vec<FileAction> {
-        let text = {
+        let (text, suggested_name, start_dir) = {
             if let Some(doc) = tab_manager.active_doc() {
-                buffer_text_no_leak(&doc.buffer)
+                (
+                    buffer_text_no_leak(&doc.buffer),
+                    doc.suggested_save_name(),
+                    save_as_start_dir(
+                        doc.file_path.as_deref(),
+                        self.last_open_directory.as_deref(),
+                    ),
+                )
             } else {
                 return vec![];
             }
         };
 
-        if let Some(path) = native_save_dialog(self.last_open_directory.as_deref(), theme_bg) {
-            if let Some(parent) = std::path::Path::new(&path).parent() {
-                self.last_open_directory = Some(parent.to_string_lossy().to_string());
+        // The path is written as the dialog returns it: the suggestion's
+        // `.txt` is only prefilled (T0202; Windows' Text filter: see
+        // `native_save_dialog`).
+        if let Some(path) = native_save_dialog(start_dir.as_deref(), &suggested_name, theme_bg) {
+            if let Some(parent) = dialog_parent(&path) {
+                self.last_open_directory = Some(parent);
             }
             match fs::write(&path, &text) {
                 Ok(_) => {
@@ -1319,6 +1348,33 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Save As starts in the document's own folder, else the last folder
+    /// (review of #415): a saved document is not saved next to another one.
+    #[test]
+    fn save_as_starts_in_the_documents_own_folder() {
+        assert_eq!(
+            save_as_start_dir(Some("/a/README.md"), Some("/b")),
+            Some("/a".to_string())
+        );
+        assert_eq!(save_as_start_dir(None, Some("/b")), Some("/b".to_string()));
+        assert_eq!(save_as_start_dir(None, None), None);
+    }
+
+    /// A bare relative path has an empty parent: it must give no folder,
+    /// never "" (which the dialogs turned into "/"; review of #415).
+    #[test]
+    fn an_empty_parent_is_no_dialog_folder() {
+        assert_eq!(dialog_parent("notes.txt"), None);
+        assert_eq!(dialog_parent("/a/b.txt"), Some("/a".to_string()));
+        assert_eq!(dialog_parent("/notes.txt"), Some("/".to_string()));
+        assert_eq!(save_as_start_dir(Some("notes.txt"), Some("")), None);
+        assert_eq!(save_as_start_dir(None, Some("")), None);
+        assert_eq!(
+            save_as_start_dir(Some("notes.txt"), Some("/b")),
+            Some("/b".to_string())
+        );
+    }
 
     fn path_str(p: &std::path::Path) -> String {
         p.to_str().expect("temp path is UTF-8").to_string()
