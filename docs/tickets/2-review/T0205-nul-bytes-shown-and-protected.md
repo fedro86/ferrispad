@@ -133,7 +133,7 @@ at the end, a file that already contains `�`).
    on Linux; `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad /tmp/nul.txt`
    on macOS.
 3. Expect: both lines, with `�` after `64839`, and the notice (an orange
-   toast for 4 s: "test_file.txt contains NUL bytes, shown as �: FerrisPad
+   toast for 4 s: "nul.txt contains NUL bytes, shown as �: FerrisPad
    will not save it"). Type a character: it is typed, and the tab shows
    unsaved changes. Ctrl+S, and File → Save As…: the "Error" message
    "… was not saved. The file contains NUL bytes, …", and no file dialog.
