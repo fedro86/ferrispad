@@ -162,6 +162,57 @@ const CHECKS: &[(&str, fn())] = &[
         session::restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused,
     ),
     (
+        "a_bom_file_opens_without_the_bom_in_the_buffer",
+        file::a_bom_file_opens_without_the_bom_in_the_buffer,
+    ),
+    (
+        "typing_at_the_start_of_a_bom_file_saves_after_the_bom",
+        file::typing_at_the_start_of_a_bom_file_saves_after_the_bom,
+    ),
+    ("save_as_keeps_the_bom", file::save_as_keeps_the_bom),
+    ("a_new_document_has_no_bom", file::a_new_document_has_no_bom),
+    ("bom_edge_files_round_trip", file::bom_edge_files_round_trip),
+    (
+        "reloading_a_bom_file_follows_the_disk",
+        file::reloading_a_bom_file_follows_the_disk,
+    ),
+    (
+        "the_reporters_bom_nul_file_round_trips",
+        file::the_reporters_bom_nul_file_round_trips,
+    ),
+    (
+        "a_bom_tail_or_chunk_saves_with_the_bom_in_place",
+        file::a_bom_tail_or_chunk_saves_with_the_bom_in_place,
+    ),
+    (
+        "a_large_bom_file_streams_without_the_bom",
+        file::a_large_bom_file_streams_without_the_bom,
+    ),
+    (
+        "a_utf16_bom_file_is_not_taken_for_utf8",
+        file::a_utf16_bom_file_is_not_taken_for_utf8,
+    ),
+    (
+        "a_restored_bom_file_saves_its_bom_once",
+        session::a_restored_bom_file_saves_its_bom_once,
+    ),
+    (
+        "a_bom_file_restored_without_a_copy_takes_the_bom_from_the_file",
+        session::a_bom_file_restored_without_a_copy_takes_the_bom_from_the_file,
+    ),
+    (
+        "an_old_bom_temp_copy_restores_as_a_bom",
+        session::an_old_bom_temp_copy_restores_as_a_bom,
+    ),
+    (
+        "the_bom_travels_with_the_copy_when_the_file_changed",
+        session::the_bom_travels_with_the_copy_when_the_file_changed,
+    ),
+    (
+        "an_unsafe_bom_file_keeps_its_bom_across_a_restart",
+        session::an_unsafe_bom_file_keeps_its_bom_across_a_restart,
+    ),
+    (
         "child_index_invariant_matches_bundled_fltk",
         scrollbar::child_index_invariant_matches_bundled_fltk,
     ),

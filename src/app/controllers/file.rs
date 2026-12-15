@@ -12,7 +12,7 @@ use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
     FileSizeCheck, TAIL_LINE_COUNT, check_file_size, read_chunk, read_tail, save_partial,
 };
-use crate::app::services::text_ops::NulBytes;
+use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
     StreamLoadResult, TooLargeAction, load_to_buffer_with_progress, show_file_too_large_dialog,
     show_large_file_warning,
@@ -417,11 +417,11 @@ impl FileController {
                 }
                 // Stream directly to TextBuffer to avoid ~2x memory
                 match load_to_buffer_with_progress(path_ref, size, theme_bg) {
-                    StreamLoadResult::Success { buffer, nul_bytes } => {
+                    StreamLoadResult::Success { buffer, format } => {
                         return self.open_large_file_buffer(
                             path,
                             buffer,
-                            nul_bytes,
+                            format,
                             tab_manager,
                             tabs_enabled,
                             cleared,
@@ -803,7 +803,7 @@ impl FileController {
             FileAction::RebuildTabBar,
             FileAction::UpdateWindowTitle,
         ];
-        actions.extend(nul_notice(text.nul_bytes, &path));
+        actions.extend(nul_notice(text.format.nul, &path));
 
         let content = text.text;
         if content.len() > DEFERRED_THRESHOLD {
@@ -938,7 +938,7 @@ impl FileController {
                 FileAction::SwitchToDocument(id),
                 FileAction::RebuildTabBar,
             ];
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
 
             let content = text.text;
             if content.len() > DEFERRED_THRESHOLD {
@@ -960,7 +960,7 @@ impl FileController {
             }
             actions.push(FileAction::UpdateWindowTitle);
             actions.push(FileAction::UpdateMenusForFileType);
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
 
             let content = text.text;
 
@@ -979,13 +979,14 @@ impl FileController {
         &self,
         path: String,
         buffer: fltk::text::TextBuffer,
-        nul_bytes: NulBytes,
+        format: DiskFormat,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
-        // The streaming load already showed each NUL as U+00A4 (T0205).
-        let notice = nul_notice(nul_bytes, &path);
+        // The streaming load already left the byte order mark out and showed
+        // each NUL as U+00A4 (T0205, T0206).
+        let notice = nul_notice(format.nul, &path);
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
                 return vec![
@@ -1005,7 +1006,7 @@ impl FileController {
             } else {
                 None
             };
-            let id = tab_manager.add_from_buffer(path.clone(), buffer, true, nul_bytes);
+            let id = tab_manager.add_from_buffer(path.clone(), buffer, true, format);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
             }
@@ -1019,7 +1020,7 @@ impl FileController {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&FileText {
                     text: buffer_text_no_leak(&buffer),
-                    nul_bytes,
+                    format,
                 });
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                 doc.file_path = Some(path);
@@ -1042,7 +1043,8 @@ impl FileController {
         cleared: &Cleared,
     ) -> Vec<FileAction> {
         use crate::app::domain::document::PartialFileInfo;
-        let text = FileText::from_file(content);
+        // Only a range that starts at byte 0 can hold the byte order mark.
+        let text = FileText::from_range(content, start_byte == 0);
         let filename = std::path::Path::new(&path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -1073,7 +1075,7 @@ impl FileController {
             }
 
             let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
             actions.push(FileAction::DeferOpenHooks {
                 path,
                 content: text.text,
@@ -1087,7 +1089,7 @@ impl FileController {
                 doc.partial_info = PartialFileInfo::Tail { start_byte };
             }
             let mut actions = vec![FileAction::UpdateWindowTitle];
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
             actions.push(FileAction::DeferOpenHooks {
                 path,
                 content: text.text,
@@ -1114,7 +1116,8 @@ impl FileController {
         use crate::app::domain::document::PartialFileInfo;
 
         let chunk_label = format!("{} (lines {}-{})", filename, start_line, end_line);
-        let text = FileText::from_file(content);
+        // Only a range that starts at byte 0 can hold the byte order mark.
+        let text = FileText::from_range(content, start_byte == 0);
 
         if tabs_enabled {
             let empty_untitled = if tab_manager.count() == 1 {
@@ -1143,7 +1146,7 @@ impl FileController {
             }
 
             let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
             actions.push(FileAction::DeferOpenHooks {
                 path,
                 content: text.text,
@@ -1160,7 +1163,7 @@ impl FileController {
                 };
             }
             let mut actions = vec![FileAction::UpdateWindowTitle];
-            actions.extend(nul_notice(text.nul_bytes, &path));
+            actions.extend(nul_notice(text.format.nul, &path));
             actions.push(FileAction::DeferOpenHooks {
                 path,
                 content: text.text,
@@ -1583,7 +1586,7 @@ pub mod main_thread_checks {
             NUL_FILE.len() as u64,
             (0, 0, 0),
         );
-        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+        let StreamLoadResult::Success { buffer, format } = loaded else {
             panic!("the streaming load failed");
         };
         let shown = NUL_FILE_SHOWN.replace('\u{FFFD}', "\u{A4}");
@@ -1593,7 +1596,7 @@ pub mod main_thread_checks {
             "the streaming load did not show the NUL as U+00A4"
         );
         assert_eq!(
-            nul_bytes,
+            format.nul,
             NulBytes::Shown('\u{A4}'),
             "the streaming load lost the mark"
         );
@@ -1612,7 +1615,10 @@ pub mod main_thread_checks {
             let actions = files.open_large_file_buffer(
                 path.clone(),
                 streamed,
-                NulBytes::Shown('\u{A4}'),
+                DiskFormat {
+                    bom: false,
+                    nul: NulBytes::Shown('\u{A4}'),
+                },
                 &mut tabs,
                 tabs_enabled,
                 &Cleared(()),
@@ -1638,12 +1644,12 @@ pub mod main_thread_checks {
             plain.len() as u64,
             (0, 0, 0),
         );
-        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+        let StreamLoadResult::Success { buffer, format } = loaded else {
             panic!("the streaming load failed");
         };
         assert_eq!(buffer_text_no_leak(&buffer), plain);
         assert_eq!(
-            nul_bytes,
+            format.nul,
             NulBytes::None,
             "a large file without NUL bytes streamed as one with NUL bytes"
         );
@@ -1654,7 +1660,7 @@ pub mod main_thread_checks {
         let actions = files.open_large_file_buffer(
             path.clone(),
             buffer,
-            nul_bytes,
+            format,
             &mut tabs,
             true,
             &Cleared(()),
@@ -1890,6 +1896,426 @@ pub mod main_thread_checks {
                 String::from_utf8_lossy(&on_disk),
                 String::from_utf8_lossy(&expected),
                 "{what}: Save did not write the range back with its NUL byte"
+            );
+        }
+    }
+
+    // ===== T0206: a UTF-8 byte order mark stays at the start =====
+
+    /// The UTF-8 byte order mark.
+    pub const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+    /// A file's text after its BOM, CRLF as Windows tools write it.
+    pub const BOM_REST: &[u8] = b"Port: 64839\r\nsecond line\r\n";
+
+    /// `rest` with a BOM in front.
+    pub fn with_bom(rest: &[u8]) -> Vec<u8> {
+        let mut bytes = BOM.to_vec();
+        bytes.extend_from_slice(rest);
+        bytes
+    }
+
+    /// `rest` with an `x` in front.
+    pub fn with_x(rest: &[u8]) -> Vec<u8> {
+        let mut bytes = b"x".to_vec();
+        bytes.extend_from_slice(rest);
+        bytes
+    }
+
+    /// The active document's text.
+    fn active_text(tabs: &TabManager) -> String {
+        buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer)
+    }
+
+    /// Types `x` at the start of the active document and saves it; the
+    /// file's bytes after the save.
+    fn type_x_and_save(tabs: &mut TabManager, files: &mut FileController, path: &str) -> Vec<u8> {
+        type_x(tabs);
+        files.file_save(tabs, &PluginManager::new(false), (0, 0, 0), true);
+        std::fs::read(path).expect("the file is still there")
+    }
+
+    /// `assert_eq!` on bytes, shown as text when it fails.
+    fn assert_bytes(on_disk: &[u8], expected: &[u8], what: &str) {
+        assert_eq!(
+            String::from_utf8_lossy(on_disk),
+            String::from_utf8_lossy(expected),
+            "{what}"
+        );
+        assert_eq!(on_disk, expected, "{what}");
+    }
+
+    /// T0206, red first: a file that starts with a BOM opens without it in
+    /// the buffer, with tabs on and off, and on reload.
+    pub fn a_bom_file_opens_without_the_bom_in_the_buffer() {
+        let rest = String::from_utf8(BOM_REST.to_vec()).expect("UTF-8 fixture");
+        for tabs_enabled in [true, false] {
+            let dir = scratch_dir(&format!("bom-open-{tabs_enabled}"));
+            let file = dir.join("bom.txt");
+            std::fs::write(&file, with_bom(BOM_REST)).expect("fixture");
+            let path = file.to_string_lossy().into_owned();
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            files.open_file(path, &mut tabs, &settings(), (0, 0, 0), tabs_enabled);
+            let opened = active_text(&tabs);
+            let id = tabs.active_doc().expect("the document").id;
+            files.reload_file(id, &mut tabs);
+            let reloaded = active_text(&tabs);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                opened, rest,
+                "open, tabs {tabs_enabled}: the BOM is in the buffer"
+            );
+            assert_eq!(
+                reloaded, rest,
+                "reload, tabs {tabs_enabled}: the BOM is in the buffer"
+            );
+        }
+    }
+
+    /// T0206, red first: a character typed at the start of a file with a
+    /// BOM is saved after the BOM, and a file without one never gets one.
+    pub fn typing_at_the_start_of_a_bom_file_saves_after_the_bom() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("bom-type", &with_bom(BOM_REST));
+        let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(
+            &on_disk,
+            &with_bom(&with_x(BOM_REST)),
+            "the typed x is not saved after the BOM",
+        );
+
+        let (dir, path, mut tabs, mut files, _) = open_bytes("bom-none", BOM_REST);
+        let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(&on_disk, &with_x(BOM_REST), "a file without a BOM got one");
+    }
+
+    /// T0206, red first: Save As keeps the document's BOM in the new file.
+    pub fn save_as_keeps_the_bom() {
+        let (dir, _path, mut tabs, mut files, _) = open_bytes("bom-save-as", &with_bom(BOM_REST));
+        let target = dir.join("saved-as.txt");
+        let target_str = target.to_string_lossy().into_owned();
+        type_x(&tabs);
+        files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |_, _, _| Some(target_str.clone()),
+        );
+        let written = std::fs::read(&target).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(
+            &written,
+            &with_bom(&with_x(BOM_REST)),
+            "Save As did not keep the BOM at the start",
+        );
+    }
+
+    /// T0206, a guard (it holds today): a new document has no BOM, also
+    /// File → New with tabs off after a file with one.
+    pub fn a_new_document_has_no_bom() {
+        let dir = scratch_dir("bom-new");
+        let file = dir.join("bom.txt");
+        std::fs::write(&file, with_bom(BOM_REST)).expect("fixture");
+        for tabs_enabled in [true, false] {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            files.open_file(
+                file.to_string_lossy().into_owned(),
+                &mut tabs,
+                &settings(),
+                (0, 0, 0),
+                tabs_enabled,
+            );
+            files.file_new(&mut tabs, tabs_enabled);
+            tabs.active_doc()
+                .expect("the new document")
+                .buffer
+                .clone()
+                .set_text("new");
+            let target = dir.join(format!("new-{tabs_enabled}.txt"));
+            let target_str = target.to_string_lossy().into_owned();
+            files.save_as_with(
+                &mut tabs,
+                &PluginManager::new(false),
+                (0, 0, 0),
+                |_, _, _| Some(target_str.clone()),
+            );
+            let written = std::fs::read(&target).unwrap_or_default();
+            assert_bytes(
+                &written,
+                b"new",
+                &format!("tabs {tabs_enabled}: a new document was saved with a BOM"),
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T0206: only the first three bytes count. A file that is only a BOM
+    /// is an empty text; an empty file stays without one; a second BOM
+    /// right after the first, and a U+FEFF inside a line, are text.
+    /// Red first for the cases with a BOM; the others are guards.
+    pub fn bom_edge_files_round_trip() {
+        let cases: [(&str, Vec<u8>, &str, Vec<u8>); 4] = [
+            ("only a BOM", BOM.to_vec(), "", with_bom(b"x")),
+            ("an empty file", Vec::new(), "", b"x".to_vec()),
+            (
+                "two BOMs",
+                with_bom(&with_bom(b"text\n")),
+                "\u{FEFF}text\n",
+                with_bom(&with_x(&with_bom(b"text\n"))),
+            ),
+            (
+                "U+FEFF inside a line",
+                "a\u{FEFF}b\n".as_bytes().to_vec(),
+                "a\u{FEFF}b\n",
+                with_x("a\u{FEFF}b\n".as_bytes()),
+            ),
+        ];
+        for (i, (what, bytes, shown, saved)) in cases.into_iter().enumerate() {
+            let (dir, path, mut tabs, mut files, _) = open_bytes(&format!("bom-edge-{i}"), &bytes);
+            let text = active_text(&tabs);
+            let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(text, shown, "{what}: the buffer");
+            assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0206, red first: a reload follows the file on disk when another
+    /// program added or removed its BOM.
+    pub fn reloading_a_bom_file_follows_the_disk() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("bom-reload", BOM_REST);
+        let id = tabs.active_doc().expect("the document").id;
+
+        std::fs::write(&path, with_bom(b"added\n")).expect("fixture");
+        files.reload_file(id, &mut tabs);
+        let added = active_text(&tabs);
+        let after_added = type_x_and_save(&mut tabs, &mut files, &path);
+
+        std::fs::write(&path, b"removed\n").expect("fixture");
+        files.reload_file(id, &mut tabs);
+        let removed = active_text(&tabs);
+        let after_removed = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            added, "added\n",
+            "BOM added on disk: the reload put it in the buffer"
+        );
+        assert_bytes(
+            &after_added,
+            &with_bom(b"xadded\n"),
+            "BOM added on disk: the save after the reload",
+        );
+        assert_eq!(removed, "removed\n", "BOM removed on disk: the buffer");
+        assert_bytes(
+            &after_removed,
+            b"xremoved\n",
+            "BOM removed on disk: the save after the reload kept the old BOM",
+        );
+    }
+
+    /// T0206, red first: the reporter's file of #420 has a BOM, a NUL byte
+    /// and CRLF: all three come back where they were.
+    pub fn the_reporters_bom_nul_file_round_trips() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("bom-nul", &with_bom(NUL_FILE));
+        let text = active_text(&tabs);
+        let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            text, NUL_FILE_SHOWN,
+            "the buffer of a file with a BOM and a NUL"
+        );
+        assert_bytes(
+            &on_disk,
+            &with_bom(&with_x(NUL_FILE)),
+            "the BOM, the edit and the NUL byte are not where they were",
+        );
+    }
+
+    /// T0206: a chunk or a tail of a large file holds the BOM only when it
+    /// starts at byte 0, and its save writes the range back with the right
+    /// offsets. Red first for the ranges that start at byte 0; the tail
+    /// that starts later is a guard.
+    pub fn a_bom_tail_or_chunk_saves_with_the_bom_in_place() {
+        for (tabs_enabled, mode) in [
+            (true, "chunk"),
+            (false, "chunk"),
+            (true, "tail"),
+            (false, "tail"),
+            (true, "late tail"),
+            (false, "late chunk"),
+        ] {
+            let what = format!("{mode}, tabs {tabs_enabled}");
+            let dir = scratch_dir(&format!(
+                "bom-part-{tabs_enabled}-{}",
+                mode.replace(' ', "-")
+            ));
+            let file = dir.join("bom.txt");
+            std::fs::write(&file, with_bom(BOM_REST)).expect("fixture");
+            let path = file.to_string_lossy().into_owned();
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            let cleared = Cleared(());
+            let (shown, expected) = match mode {
+                "chunk" => {
+                    let (content, start, end) = read_chunk(&file, 1, 2).expect("read the chunk");
+                    files.open_chunk_content(
+                        path.clone(),
+                        content,
+                        "bom.txt",
+                        1,
+                        2,
+                        start,
+                        end,
+                        &mut tabs,
+                        tabs_enabled,
+                        &cleared,
+                    );
+                    // A chunk or a tail is read line by line and joined
+                    // with LF, without the last line ending, and saved that
+                    // way, as before: line endings are not this ticket's
+                    // subject.
+                    (
+                        "Port: 64839\nsecond line",
+                        with_bom(b"xPort: 64839\nsecond line"),
+                    )
+                }
+                "tail" => {
+                    let (content, start) = read_tail(&file, 2).expect("read the tail");
+                    files.open_tail_content(
+                        path.clone(),
+                        content,
+                        start,
+                        &mut tabs,
+                        tabs_enabled,
+                        &cleared,
+                    );
+                    (
+                        "Port: 64839\nsecond line",
+                        with_bom(b"xPort: 64839\nsecond line"),
+                    )
+                }
+                "late chunk" => {
+                    // The chunk's first line starts with a U+FEFF: text,
+                    // since the range does not start at byte 0.
+                    std::fs::write(
+                        &file,
+                        with_bom("Port: 64839\r\n\u{FEFF}second line\r\n".as_bytes()),
+                    )
+                    .expect("fixture");
+                    let (content, start, end) = read_chunk(&file, 2, 2).expect("read the chunk");
+                    files.open_chunk_content(
+                        path.clone(),
+                        content,
+                        "bom.txt",
+                        2,
+                        2,
+                        start,
+                        end,
+                        &mut tabs,
+                        tabs_enabled,
+                        &cleared,
+                    );
+                    (
+                        "\u{FEFF}second line",
+                        with_bom("Port: 64839\r\nx\u{FEFF}second line".as_bytes()),
+                    )
+                }
+                _ => {
+                    // The tail's first line starts with a U+FEFF: text,
+                    // since the range does not start at byte 0.
+                    std::fs::write(
+                        &file,
+                        with_bom("Port: 64839\r\n\u{FEFF}second line\r\n".as_bytes()),
+                    )
+                    .expect("fixture");
+                    let (content, start) = read_tail(&file, 1).expect("read the tail");
+                    files.open_tail_content(
+                        path.clone(),
+                        content,
+                        start,
+                        &mut tabs,
+                        tabs_enabled,
+                        &cleared,
+                    );
+                    (
+                        "\u{FEFF}second line",
+                        with_bom("Port: 64839\r\nx\u{FEFF}second line".as_bytes()),
+                    )
+                }
+            };
+            let text = active_text(&tabs);
+            let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(text, shown, "{what}: the buffer");
+            assert_bytes(&on_disk, &expected, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0206, red first: the streaming load of a large file leaves the BOM
+    /// out of the buffer, and the document it gives saves it back.
+    pub fn a_large_bom_file_streams_without_the_bom() {
+        let dir = scratch_dir("bom-stream");
+        let file = dir.join("bom.txt");
+        let bytes = with_bom(BOM_REST);
+        std::fs::write(&file, &bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            bytes.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, format } = loaded else {
+            panic!("the streaming load failed");
+        };
+        let text = buffer_text_no_leak(&buffer);
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        files.open_large_file_buffer(path.clone(), buffer, format, &mut tabs, true, &Cleared(()));
+        let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            text.as_bytes(),
+            BOM_REST,
+            "the streaming load put the BOM in the buffer"
+        );
+        assert_bytes(
+            &on_disk,
+            &with_bom(&with_x(BOM_REST)),
+            "a streamed file did not save its BOM at the start",
+        );
+    }
+
+    /// T0206, a guard (it holds today): a UTF-16 file (`FF FE`, `FE FF`) is
+    /// not taken for UTF-8 with a BOM. It is not UTF-8, so the open fails
+    /// with a message, as before, and nothing is loaded.
+    pub fn a_utf16_bom_file_is_not_taken_for_utf8() {
+        for (i, bytes) in [b"\xFF\xFEa\x00".as_slice(), b"\xFE\xFF\x00a".as_slice()]
+            .into_iter()
+            .enumerate()
+        {
+            let (dir, _path, tabs, _files, actions) = open_bytes(&format!("bom-utf16-{i}"), bytes);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                actions
+                    .iter()
+                    .any(|a| matches!(a, FileAction::ShowError(_))),
+                "UTF-16 file {i}: the open did not fail with a message"
+            );
+            assert!(
+                tabs.active_doc().is_none_or(|d| d.file_path.is_none()),
+                "UTF-16 file {i}: a document was loaded"
             );
         }
     }

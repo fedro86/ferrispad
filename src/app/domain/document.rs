@@ -10,7 +10,7 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
-use crate::app::services::text_ops::{NulBytes, extract_filename, show_nul_bytes};
+use crate::app::services::text_ops::{DiskFormat, NulBytes, extract_filename};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
@@ -180,23 +180,32 @@ fn register_modify_callback(
     data
 }
 
-/// A file's text as the editor holds it (T0205): what was read from disk,
-/// with each NUL byte shown as a placeholder, and which one. Every load of a
-/// file into a document goes through [`Document::load_text`] with one of
-/// these, so no path can hand FLTK a NUL that would cut the text short.
+/// A file's text as the editor holds it (T0205, T0206): what was read from
+/// disk, without its byte order mark and with each NUL byte shown as a
+/// placeholder, and how it sat on disk. Every load of a file into a document
+/// goes through [`Document::load_text`] with one of these, so no path can
+/// hand FLTK a NUL that would cut the text short, or put the byte order
+/// mark in the buffer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileText {
-    /// The text for the buffer: no NUL byte left.
+    /// The text for the buffer: no byte order mark, no NUL byte.
     pub text: String,
-    /// How the file's NUL bytes are shown, if it held any.
-    pub nul_bytes: NulBytes,
+    /// How it sat on disk: the byte order mark and the NUL placeholder.
+    pub format: DiskFormat,
 }
 
 impl FileText {
-    /// The text read from a file (or part of one).
+    /// The text read from a whole file, or from a copy of one (the
+    /// session's copy of unsaved edits is written the same way).
     pub fn from_file(raw: String) -> Self {
-        let (text, nul_bytes) = show_nul_bytes(raw);
-        Self { text, nul_bytes }
+        Self::from_range(raw, true)
+    }
+
+    /// The text read from a range of a file (a tail or a chunk);
+    /// `at_file_start` when the range starts at the file's byte 0.
+    pub fn from_range(raw: String, at_file_start: bool) -> Self {
+        let (text, format) = DiskFormat::decode(raw, at_file_start);
+        Self { text, format }
     }
 }
 
@@ -246,9 +255,10 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
-    /// How the loaded file's NUL bytes are shown (T0205): a save writes
-    /// that placeholder back as NUL bytes, see [`Document::text_for_disk`].
-    nul_bytes: NulBytes,
+    /// How the loaded file sat on disk (T0205, T0206): its byte order mark
+    /// and NUL placeholder, which every save writes back, see
+    /// [`Document::text_for_disk`].
+    format: DiskFormat,
     /// Pointer to the heap-allocated closure passed to FLTK's modify callback.
     /// Must be freed in cleanup() after removing the callback.
     modify_cb_data: *mut c_void,
@@ -345,7 +355,7 @@ impl Document {
             current_line,
             untitled_number: Some(number),
             restored_temp_file: None,
-            nul_bytes: NulBytes::None,
+            format: DiskFormat::default(),
             modify_cb_data,
         }
     }
@@ -368,7 +378,7 @@ impl Document {
     /// that opening, reloading and restoring a file all go through (T0205).
     /// The text, plain styles, no unsaved changes, no highlight checkpoints
     /// or lint results of the old text, a full-file document (a tail or
-    /// chunk sets its range afterwards), and whether the file held NUL bytes.
+    /// chunk sets its range afterwards), and how the file sat on disk.
     pub fn load_text(&mut self, text: &FileText) {
         // Fires the modify callback, which marks the document dirty: cleared
         // below, once the text and its styles are in.
@@ -381,35 +391,61 @@ impl Document {
         self.cached_tree = None;
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
-        self.nul_bytes = text.nul_bytes;
+        self.format = text.format;
     }
 
     /// How the loaded file's NUL bytes are shown (T0205).
     pub fn nul_bytes(&self) -> NulBytes {
-        self.nul_bytes
+        self.format.nul
     }
 
-    /// The buffer's text as it goes to the file: each NUL placeholder
-    /// written back as a NUL byte (T0205). `None` when the file held both
-    /// placeholders as well, so no placeholder is safe: such a text is
-    /// never written. Every save and the session's copy of an unsaved
-    /// document go through here.
+    /// How the loaded file sat on disk: its byte order mark and NUL
+    /// placeholder (T0206).
+    pub fn disk_format(&self) -> DiskFormat {
+        self.format
+    }
+
+    /// The buffer's text as it goes to the file: the byte order mark first
+    /// if the file had one (T0206), each NUL placeholder written back as a
+    /// NUL byte (T0205). `None` when the file held both placeholders as
+    /// well, so no placeholder is safe: such a text is never written. Every
+    /// save goes through here.
     pub fn text_for_disk(&self) -> Option<String> {
-        self.nul_bytes
-            .restore(crate::app::infrastructure::buffer::buffer_text_no_leak(
+        self.format
+            .encode(crate::app::infrastructure::buffer::buffer_text_no_leak(
                 &self.buffer,
             ))
     }
 
+    /// The text for the session's copy of unsaved edits: as it goes to the
+    /// file, so the restore reads it with the same decode as the file
+    /// (T0206). A text that cannot be written keeps its NUL placeholders,
+    /// with the byte order mark still in front.
+    pub fn text_for_session_copy(&self) -> String {
+        self.text_for_disk().unwrap_or_else(|| {
+            self.format
+                .with_bom(crate::app::infrastructure::buffer::buffer_text_no_leak(
+                    &self.buffer,
+                ))
+        })
+    }
+
     /// Replace the text with an unsaved one (a session's copy of unsaved
-    /// edits, T0205): an edit, so the document shows unsaved changes, with
-    /// the copy's own NUL placeholder. A file whose NUL bytes have no safe
-    /// placeholder keeps that mark: its copy could not hold them.
+    /// edits, T0205, T0206): an edit, so the document shows unsaved changes,
+    /// with the copy's own disk format, its byte order mark and NUL
+    /// placeholder, whatever the file holds today. A file whose NUL bytes
+    /// have no safe placeholder keeps that mark: its copy could not hold
+    /// them.
     pub fn restore_unsaved_text(&mut self, text: &FileText) {
         self.buffer.set_text(&text.text);
-        if !matches!(self.nul_bytes, NulBytes::Unsafe(_)) {
-            self.nul_bytes = text.nul_bytes;
-        }
+        let nul = match self.format.nul {
+            unsafe_mark @ NulBytes::Unsafe(_) => unsafe_mark,
+            _ => text.format.nul,
+        };
+        self.format = DiskFormat {
+            bom: text.format.bom,
+            nul,
+        };
     }
 
     /// Create a document from a pre-populated TextBuffer (memory-optimized path).
@@ -420,15 +456,15 @@ impl Document {
     /// Note: For large files (>100MB), we skip the style buffer initialization
     /// to avoid another full-size allocation.
     ///
-    /// `nul_bytes`: how the streaming load showed the file's NUL bytes
-    /// (T0205).
+    /// `format`: how the streaming load found the file on disk, its byte
+    /// order mark and NUL placeholder (T0205, T0206).
     pub fn new_from_buffer(
         id: DocumentId,
         path: String,
         buffer: TextBuffer,
         sender: Sender<Message>,
         skip_style_init: bool,
-        nul_bytes: NulBytes,
+        format: DiskFormat,
     ) -> Self {
         let display_name = extract_filename(&path);
 
@@ -476,7 +512,7 @@ impl Document {
             current_line,
             untitled_number: None,
             restored_temp_file: None,
-            nul_bytes,
+            format,
             modify_cb_data,
         }
     }

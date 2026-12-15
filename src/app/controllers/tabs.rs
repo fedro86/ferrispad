@@ -151,11 +151,10 @@ impl TabManager {
         path: String,
         buffer: TextBuffer,
         skip_style_init: bool,
-        nul_bytes: crate::app::services::text_ops::NulBytes,
+        format: crate::app::services::text_ops::DiskFormat,
     ) -> DocumentId {
         let id = self.next_document_id();
-        let doc =
-            Document::new_from_buffer(id, path, buffer, self.sender, skip_style_init, nul_bytes);
+        let doc = Document::new_from_buffer(id, path, buffer, self.sender, skip_style_init, format);
         self.documents.push(doc);
         self.active_id = Some(id);
         id

@@ -355,6 +355,14 @@ fn call_plugin_hook(
     Ok(result)
 }
 
+/// The text of the file at `path` as the editor shows it, for a hook that
+/// was given no content: no byte order mark (T0206), NUL bytes shown as
+/// their placeholder (T0205).
+fn disk_text(path: Option<&str>) -> Option<String> {
+    let raw = std::fs::read_to_string(path?).ok()?;
+    Some(crate::app::domain::document::FileText::from_file(raw).text)
+}
+
 /// Create an EditorApi instance for a specific hook with plugin context
 fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
     let mut api = match hook {
@@ -365,10 +373,7 @@ fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
         PluginHook::OnDocumentOpen { path, content } => {
             // Use passed content (avoids disk re-read for large files).
             // Fall back to disk read for callers that don't provide content.
-            let text = content.clone().or_else(|| {
-                path.as_deref()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-            });
+            let text = content.clone().or_else(|| disk_text(path.as_deref()));
             match text {
                 Some(t) => EditorApi::with_path_and_content(path.clone(), t),
                 None => EditorApi::with_path(path.clone()),
@@ -404,10 +409,7 @@ fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
         PluginHook::OnWidgetAction { path, data, .. } => {
             // Prefer buffer content (avoids stale reads for unsaved files),
             // fall back to reading from disk
-            let content = data.content.clone().or_else(|| {
-                path.as_deref()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-            });
+            let content = data.content.clone().or_else(|| disk_text(path.as_deref()));
             match content {
                 Some(text) => EditorApi::with_path_and_content(path.clone(), text),
                 None => EditorApi::with_path(path.clone()),
@@ -423,4 +425,24 @@ fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
     api.config = plugin.config_params.clone();
 
     api
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T0206: a hook given no content reads the file the way the editor
+    /// shows it, without the byte order mark.
+    #[test]
+    fn hook_reads_a_bom_file_without_the_bom() {
+        let dir = tempfile::tempdir().expect("scratch dir");
+        let file = dir.path().join("bom.txt");
+        std::fs::write(&file, b"\xEF\xBB\xBFPort: 64839\r\n").expect("fixture");
+        assert_eq!(
+            disk_text(Some(&file.to_string_lossy())).as_deref(),
+            Some("Port: 64839\r\n"),
+            "a hook read the BOM as text"
+        );
+        assert_eq!(disk_text(None), None);
+    }
 }

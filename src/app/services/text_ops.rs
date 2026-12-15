@@ -80,21 +80,81 @@ pub fn show_nul_bytes(text: String) -> (String, NulBytes) {
     (text.replace('\0', shown_as.encode_utf8(&mut [0; 4])), mark)
 }
 
-/// The streaming load of a large file shows NUL bytes chunk by chunk, so it
-/// cannot choose its placeholder after reading the whole text. It decodes
-/// each chunk lossily, so a U+FFFD there may be a byte that is not UTF-8,
-/// in any later chunk: it always shows NUL bytes as U+00A4, which a lossy
-/// decoding never makes, and the text is unsafe if it held a U+00A4 of
-/// its own (T0205).
+/// U+FEFF: a UTF-8 byte order mark (`EF BB BF`) as `read_to_string` gives
+/// it, at the start of the text (T0206).
+pub const BOM: char = '\u{FEFF}';
+
+/// How a file's text sits on disk, apart from the text itself (T0205,
+/// T0206): whether the file starts with a UTF-8 byte order mark, and how
+/// its NUL bytes are shown. [`DiskFormat::decode`] is the one way a text read
+/// from a file becomes the editor's text, and [`DiskFormat::encode`] the one
+/// way back, so every read and every write keeps both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DiskFormat {
+    /// The file starts with a byte order mark, which is not in the text.
+    pub bom: bool,
+    /// How the file's NUL bytes are shown in the text.
+    pub nul: NulBytes,
+}
+
+impl DiskFormat {
+    /// The text read from a file, as the editor holds it, and how it sat on
+    /// disk. `at_file_start`: the text starts at the file's byte 0 (a tail
+    /// or a chunk may start later). Only there is a leading U+FEFF a byte
+    /// order mark; anywhere else it is a character of the text.
+    pub fn decode(mut raw: String, at_file_start: bool) -> (String, DiskFormat) {
+        let bom = at_file_start && raw.starts_with(BOM);
+        if bom {
+            raw.drain(..BOM.len_utf8());
+        }
+        let (text, nul) = show_nul_bytes(raw);
+        (text, DiskFormat { bom, nul })
+    }
+
+    /// `text` as it goes back to the file: the byte order mark first if the
+    /// file had one, each NUL placeholder written as a NUL byte. `None`
+    /// when no NUL placeholder is safe: such a text is never written.
+    pub fn encode(self, text: String) -> Option<String> {
+        self.nul.restore(text).map(|text| self.with_bom(text))
+    }
+
+    /// `text` with the byte order mark in front if the file had one, its
+    /// NUL placeholders left as they are: the session's copy of a text that
+    /// [`DiskFormat::encode`] cannot write.
+    pub fn with_bom(self, mut text: String) -> String {
+        if self.bom {
+            text.insert(0, BOM);
+        }
+        text
+    }
+}
+
+/// The streaming load of a large file decodes it chunk by chunk (T0205,
+/// T0206). Only the first chunk can start with the byte order mark. NUL
+/// bytes cannot wait for the whole text to choose their placeholder: each
+/// chunk is decoded lossily, so a U+FFFD there may be a byte that is not
+/// UTF-8, in any later chunk. They are always shown as U+00A4, which a
+/// lossy decoding never makes, and the text is unsafe if it held a U+00A4
+/// of its own.
 #[derive(Debug, Default)]
-pub struct NulStream {
+pub struct DiskStream {
+    started: bool,
+    bom: bool,
     nul: bool,
     alt: bool,
 }
 
-impl NulStream {
-    /// One decoded chunk, its NUL bytes shown as U+00A4.
-    pub fn show(&mut self, chunk: String) -> String {
+impl DiskStream {
+    /// One decoded chunk as the editor holds it: no byte order mark, its
+    /// NUL bytes shown as U+00A4.
+    pub fn show(&mut self, mut chunk: String) -> String {
+        if !self.started {
+            self.started = true;
+            self.bom = chunk.starts_with(BOM);
+            if self.bom {
+                chunk.drain(..BOM.len_utf8());
+            }
+        }
         self.alt |= chunk.contains(NUL_PLACEHOLDER_ALT);
         if chunk.contains('\0') {
             self.nul = true;
@@ -104,13 +164,14 @@ impl NulStream {
         }
     }
 
-    /// How the whole text shows its NUL bytes.
-    pub fn finish(&self) -> NulBytes {
-        match (self.nul, self.alt) {
+    /// How the whole text sat on disk.
+    pub fn finish(&self) -> DiskFormat {
+        let nul = match (self.nul, self.alt) {
             (false, _) => NulBytes::None,
             (true, false) => NulBytes::Shown(NUL_PLACEHOLDER_ALT),
             (true, true) => NulBytes::Unsafe(NUL_PLACEHOLDER_ALT),
-        }
+        };
+        DiskFormat { bom: self.bom, nul }
     }
 }
 
@@ -602,24 +663,71 @@ mod tests {
     /// keeps a lossy U+FFFD as it is, and is unsafe with a real U+00A4.
     #[test]
     fn nul_bytes_in_a_stream() {
-        let mut stream = NulStream::default();
+        let mut stream = DiskStream::default();
         assert_eq!(stream.show("a\u{FFFD}b".into()), "a\u{FFFD}b");
-        assert_eq!(stream.finish(), NulBytes::None);
+        assert_eq!(stream.finish().nul, NulBytes::None);
         assert_eq!(stream.show("c\0d".into()), "c\u{A4}d");
         assert_eq!(stream.show("\0".into()), "\u{A4}");
-        assert_eq!(stream.finish(), NulBytes::Shown('\u{A4}'));
+        assert_eq!(stream.finish().nul, NulBytes::Shown('\u{A4}'));
         let shown = "a\u{FFFD}bc\u{A4}d\u{A4}".to_string();
         assert_eq!(
-            stream.finish().restore(shown).as_deref(),
+            stream.finish().encode(shown).as_deref(),
             Some("a\u{FFFD}bc\0d\0")
         );
         assert_eq!(stream.show("e\u{A4}".into()), "e\u{A4}");
-        assert_eq!(stream.finish(), NulBytes::Unsafe('\u{A4}'));
+        assert_eq!(stream.finish().nul, NulBytes::Unsafe('\u{A4}'));
         // A real U+00A4 in an earlier chunk counts too.
-        let mut stream = NulStream::default();
+        let mut stream = DiskStream::default();
         stream.show("\u{A4}".into());
         stream.show("\0".into());
-        assert_eq!(stream.finish(), NulBytes::Unsafe('\u{A4}'));
+        assert_eq!(stream.finish().nul, NulBytes::Unsafe('\u{A4}'));
+    }
+
+    /// T0206: only the first chunk of a stream can hold the byte order
+    /// mark; a U+FEFF at the start of a later chunk is text.
+    #[test]
+    fn bom_in_a_stream() {
+        let mut stream = DiskStream::default();
+        assert_eq!(stream.show("\u{FEFF}a".into()), "a");
+        assert_eq!(stream.show("\u{FEFF}b".into()), "\u{FEFF}b");
+        assert!(stream.finish().bom);
+        assert_eq!(
+            stream.finish().encode("a\u{FEFF}bx".into()).as_deref(),
+            Some("\u{FEFF}a\u{FEFF}bx")
+        );
+        let mut stream = DiskStream::default();
+        assert_eq!(stream.show("a".into()), "a");
+        assert_eq!(stream.show("\u{FEFF}b".into()), "\u{FEFF}b");
+        assert!(!stream.finish().bom);
+        assert!(!DiskStream::default().finish().bom, "an empty file");
+    }
+
+    /// T0206: decode takes the byte order mark off the start of a file, and
+    /// only there; encode puts it back first; the NUL bytes go both ways
+    /// with it. Every text comes back as it was read.
+    #[test]
+    fn bom_decode_and_encode_round_trip() {
+        let cases: [(&str, bool, &str, bool); 8] = [
+            ("\u{FEFF}Port: 64839\r\n", true, "Port: 64839\r\n", true),
+            ("\u{FEFF}", true, "", true),
+            ("", true, "", false),
+            ("\u{FEFF}\u{FEFF}text", true, "\u{FEFF}text", true),
+            ("a\u{FEFF}b", true, "a\u{FEFF}b", false),
+            ("x\u{FEFF}Port", true, "x\u{FEFF}Port", false),
+            // A tail or a chunk that starts later in the file.
+            ("\u{FEFF}line", false, "\u{FEFF}line", false),
+            ("\u{FEFF}a\0b", true, "a\u{FFFD}b", true),
+        ];
+        for (raw, at_start, shown, bom) in cases {
+            let (text, format) = DiskFormat::decode(raw.to_string(), at_start);
+            assert_eq!(text, shown, "{raw:?}: the text");
+            assert_eq!(format.bom, bom, "{raw:?}: the BOM");
+            assert_eq!(format.encode(text).as_deref(), Some(raw), "{raw:?}: back");
+        }
+        // The session copy of a text that cannot be written keeps its BOM.
+        let (text, format) = DiskFormat::decode("\u{FEFF}a\0\u{FFFD}\u{A4}".into(), true);
+        assert_eq!(format.encode(text.clone()), None);
+        assert_eq!(format.with_bom(text), "\u{FEFF}a\u{FFFD}\u{FFFD}\u{A4}");
     }
 
     #[test]
