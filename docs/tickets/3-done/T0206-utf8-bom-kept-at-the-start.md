@@ -1,7 +1,7 @@
 ---
 id: T0206
 title: A UTF-8 file with a byte order mark keeps it at the start, through every edit, save, session and crash
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-15
 severity: moderate      # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -410,6 +410,11 @@ when nothing was edited. That is not about the BOM and is out of scope
 here (line endings): the tail and chunk checks assert today's line
 handling, with a comment, and the finding went to the orchestrator for a
 ticket of its own.
+
+## User verification
+
+- 2026-12-16: the user read the PR #424 page at head 7fa34fa and approved it
+  ("ok 424"), including the status bar's column change. The ticket moves to `3-done/`.
 
 ## Notes
 
