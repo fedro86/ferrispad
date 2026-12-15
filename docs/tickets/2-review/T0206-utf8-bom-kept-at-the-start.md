@@ -186,7 +186,7 @@ of the file.
 - [x] Files without a BOM behave exactly as before.
 - [x] Red tests added and green; they failed before the fix for the BOM. The ticket records the red run and what was simplified.
 - [x] `scripts/gates.sh` passes (fmt, clippy with `-D warnings`, tests).
-- [ ] The Windows check is done, with the bytes in the ticket.
+- [x] The Windows check is done, with the bytes in the ticket.
 
 ## Affected files
 
@@ -325,8 +325,21 @@ copy and its restore; the MCP and plugin readers; the tests.
   the end of line 1 is `Col 16` on master and `Col 13` on the branch (it
   counts bytes; the BOM is three). After an `x`, Save and Reload: `Col 17`
   against `Col 14`. Shown on PR #424's page.
-- **Windows**: pending, run by the orchestrator in winvm once CI has built
-  the Windows x64 binary of the branch.
+- **Windows** (run by the orchestrator in winvm, 2026-12-15): the CI build
+  `FerrisPad-windows-x64-81cf6a8` (run 49663505087) on Windows 11
+  10.0.26200, with files written by Windows PowerShell 5.1.26100.7920
+  (`Set-Content -Encoding UTF8`, which writes a BOM). All pass. Logs, with
+  the `Format-Hex` output: `T0206.saved/windows-81cf6a8/`.
+  1. The file before: `EF BB BF 50 6F 72 74 … 0D 0A`.
+  2. Ctrl+Home, `x`, Ctrl+S: `EF BB BF 78 50 6F 72 74 3A 20 36 34 38 33 39
+     0D 0A …`. Windows Notepad, the same steps on a copy:
+     `EF BB BF 78 50 6F 72 74 …`, the same bytes.
+  3. Save As to a new name: `EF BB BF 50 6F 72 74 …`, the BOM kept.
+  4. The file of #420 (BOM and a NUL), Ctrl+Home, `x`, Ctrl+S:
+     `EF BB BF 78 50 6F 72 74 3A 20 36 34 38 33 39 00 20 5B …`, the BOM
+     first and the `00` in place.
+  5. The caret at the end of line 1 of the unedited file: `Ln 1, Col 13`
+     (`col-end-of-line1.png`).
 
 ### Review of 81cf6a8 (ferrispad-a0)
 
