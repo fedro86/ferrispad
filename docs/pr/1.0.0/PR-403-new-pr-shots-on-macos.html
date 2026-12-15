@@ -177,7 +177,7 @@
       <span class="expect">labelled "before · origin/master (…)" and "after · &lt;sha&gt;", light and dark: the editor, the View menu, the Find dialog.</span></li>
     <li><code>bash .claude/skills/new-pr/test-shoot-errors.sh</code>, <code>bash .claude/skills/new-pr/test-page-dir.sh</code>, <code>/bin/bash .claude/skills/new-pr/test-darwin-container.sh</code>, <code>bash .claude/skills/new-pr/shoot.sh --selftest ~/.cache/t0196-self</code>
       <span class="expect">"all ok" three times, and 21 <code>ok</code> lines with no <code>FAIL</code>.</span></li>
-    <li><code>.claude/skills/new-pr/visual_check.sh docs/pr/0.9.12/PR-403-new-pr-shots-on-macos.html ~/.cache/t0196-vc</code>
+    <li><code>.claude/skills/new-pr/visual_check.sh docs/pr/1.0.0/PR-403-new-pr-shots-on-macos.html ~/.cache/t0196-vc</code>
       <span class="expect">four <code>ok</code> lines; at 390 px, <code>scrollWidth=390 innerWidth=390</code>.</span></li>
     <li>On Fedora, in a fresh clone: the same three self-tests and the same <code>compare.sh</code> call
       <span class="expect">all ok; compare exit 0 (239 s here) with the same six montages, the same sizes.</span></li>
@@ -268,7 +268,7 @@
       <span class="expect">exit 0; six montages, with the larger font, in <code>~/.cache/t0196-compare/</code>.</span></li>
     <li>Open <code>view-menu-light-compare.png</code>
       <span class="expect">two FerrisPad windows with the View menu open, labelled before and after; nothing clipped.</span></li>
-    <li><code>.claude/skills/new-pr/visual_check.sh docs/pr/0.9.12/PR-403-new-pr-shots-on-macos.html ~/.cache/t0196-vc</code>, then open <code>check-390-dark.png</code>
+    <li><code>.claude/skills/new-pr/visual_check.sh docs/pr/1.0.0/PR-403-new-pr-shots-on-macos.html ~/.cache/t0196-vc</code>, then open <code>check-390-dark.png</code>
       <span class="expect">four <code>ok</code> lines; a 390 px wide, dark rendering of this page in Open Sans.</span></li>
     <li><code>docker ps</code>
       <span class="expect">no container left running.</span></li>

@@ -5,7 +5,7 @@ status: done
 created: 2026-12-12
 severity: ~
 area: process
-release: 0.9.12
+release: 1.0.0
 depends-on: [T0194, T0195, T0196]
 issue: 405
 ---

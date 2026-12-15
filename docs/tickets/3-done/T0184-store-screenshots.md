@@ -5,7 +5,7 @@ status: done            # todo | review | done
 created: 2026-12-11
 severity: ~
 area: process
-release: 0.9.12
+release: 1.0.0
 depends-on: []
 issue: 373
 ---

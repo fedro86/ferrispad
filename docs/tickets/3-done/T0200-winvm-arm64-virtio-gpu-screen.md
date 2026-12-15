@@ -5,7 +5,7 @@ status: done
 created: 2026-12-13
 severity: ~
 area: process
-release: 0.9.12
+release: 1.0.0
 depends-on: [T0198]
 issue: 410
 ---
