@@ -68,11 +68,11 @@ zenity dialog too, still only on the container's private Xvfb.
 
 ## Acceptance criteria
 
-- [ ] GTK and zenity Save As dialogs can be shot in the container, light
+- [x] GTK and zenity Save As dialogs can be shot in the container, light
       and dark where GTK follows the theme (record what it does).
-- [ ] Without the opt-in, or outside the container, every dialog is still
+- [x] Without the opt-in, or outside the container, every dialog is still
       refused, as before.
-- [ ] Selftest and gates green.
+- [x] Selftest and gates green.
 
 ## Affected files
 
@@ -119,7 +119,7 @@ zenity dialog too, still only on the container's private Xvfb.
     `--file-selection --save`. `untolerated_shim_calls`: themed tolerates
     the shim's `zenity --version`; gtk tolerates nothing; zenity tolerates
     the gate's `--version` and Save As lines only — all only after `save_as`.
-  - 16 selftest cases for the new branches (40 in all).
+  - Selftest cases for the new branches (52 in all after the review fixes).
 - `test-shoot-errors.sh`: an end-to-end case, `SAVE_AS_DIALOG=kdialog` refused.
 - New scenarios `docs/pr/scenarios/save-as-name-gtk.sh` and
   `save-as-name-zenity.sh`; rows in `docs/pr/scenarios/README.md` and
@@ -142,7 +142,7 @@ about 15 s. A warm run: gtk ≈ 15 s, zenity ≈ 13 s.
 ## Working recipe (macOS host, Docker Desktop running)
 
 ```bash
-.agents/skills/new-pr/shoot.sh --selftest ~/.cache/t0204/selftest     # 40 x ok
+.agents/skills/new-pr/shoot.sh --selftest ~/.cache/t0204/selftest     # 52 x ok
 .agents/skills/new-pr/test-shoot-errors.sh                             # all ok
 scripts/linux-container.sh -- nix develop -c cargo build              # Linux debug build
 for s in save-as-name-gtk save-as-name-zenity save-as-name; do for t in light dark; do
@@ -152,3 +152,42 @@ done; done
 grep -h 'save_as:' ~/.cache/t0204/shots/*.log   # gtk: libgtk mapped; zenity: gate lines
 docker ps --filter name=ferrispad-gates- --format '{{.Names}}' | grep T0204 || echo clean
 ```
+
+## Review fixes (reviewer on 3115a61, 2026-12-15)
+
+1. **zenity gate read the flattened `$*`** (blocking): a value holding
+   ` --file-selection --save ` (`--info --text='x --file-selection --save y'`)
+   or mixed flags (`--save --multiple`, `--directory`, `--display=:0`)
+   reached the real zenity and was tolerated. The gate now reads `"$@"`
+   one argument at a time and lets through exactly `--version` (one
+   argument) or FLTK's own Save As list, in the order
+   `Fl_Native_File_Chooser_Zenity.cxx` (`build_command`, fltk-sys 1.5.24)
+   builds it: `[--title TITLE] --file-selection --save
+   [--confirm-overwrite] [--filename=PATH] [--file-filter=F]...`. Anything
+   else, `--display` included, is logged and fails. The log lines for the
+   passed calls are fixed strings (`zenity(real) --version`,
+   `zenity(real) --file-selection --save`), plus a one-line
+   `zenity(args) …` record; every shim and the gate flatten newlines, so
+   an argument cannot forge a log line. `untolerated_shim_calls` and the
+   end check match those fixed lines exactly.
+2. **`FERRISPAD_CONTAINER=1` alone opened gtk/zenity** (blocking): an
+   exported variable on a Linux desktop host would have enabled them.
+   `in_container` now also needs Docker's `/.dockerenv` and an empty
+   `SHOOT_OUTER_DISPLAY` (no user display behind the outer half). The
+   marker path is a shell variable the script sets, never read from the
+   environment; the selftest sets it in subshells only, so it passes on a
+   Linux host too. The refusal message no longer names the variable.
+3. `SAVE_AS_DIALOG=""` is reset before the scenario is sourced, like
+   `SETTINGS_EXTRA` and `OPEN_FILES`.
+4. `shot NAME REGEX` takes zenity's window only when REGEX matches
+   "Save As" (`shot_falls_back_to_save_as`); else it fails as before.
+5. Acceptance boxes ticked; the page's footer and commit table updated.
+
+New selftest cases (12): the container proof (variable alone, no marker,
+a user display), the marker is the script's own, the reset before
+sourcing, the shot fallback, and the gate: the probe, FLTK's Save As
+lists (with title, confirm, filename, filters), a mode inside a value,
+other modes and extra flags, `--display` anywhere, a newline forging no
+log line, the exact tolerated lines and near-misses. The six shots were
+re-run after the fixes: all `ok`, the same images (only the random run
+folder name in the path bar differs).

@@ -81,8 +81,11 @@ Coordinates are relative to the main window.
   (it tries GTK, then zenity, then its themed chooser). `key` still
   refuses `ctrl+o`, `ctrl+s` and `ctrl+shift+s`, and kdialog, xdg-open,
   gio and the other tools stay failing shims. `shoot.sh` honours it only
-  inside the Linux container (`FERRISPAD_CONTAINER=1`, as on the Mac),
-  whose only display is the run's Xvfb; on a Linux host, where a dialog
+  inside the Linux container, whose only display is the run's Xvfb:
+  `FERRISPAD_CONTAINER=1` plus Docker's `/.dockerenv` and no user display
+  behind the run, since a variable alone proves nothing. Only the
+  scenario sets `SAVE_AS_DIALOG` (it is reset before the scenario is
+  read). On a Linux host, where a dialog
   could reach the user's desktop, the run is refused before the app
   starts, and so is any other value. In every case the dialog's window
   must be titled "Save As" and belong to the app, or to a process with
@@ -97,9 +100,12 @@ Coordinates are relative to the main window.
     and the portal-less private bus keep the dialog in the app. The app
     must have mapped `libgtk`; no shim call is tolerated.
   - `zenity`: the shim directory stays first in `PATH`; its `zenity`
-    becomes a gate that runs the real zenity (nixpkgs, GTK 4) for
-    `--version` and `--file-selection … --save …` only, and logs every
-    call; any other zenity call fails as before. The app gets no GTK. The
+    becomes a gate that reads the arguments one by one and runs the real
+    zenity (nixpkgs, GTK 4) for exactly `--version`, or for FLTK's Save
+    As list in FLTK's order (`[--title T] --file-selection --save
+    [--confirm-overwrite] [--filename=…] [--file-filter=…]…`), and logs
+    every call; any other zenity call (another mode, an extra flag,
+    `--display`) fails as before. The app gets no GTK. The
     real zenity must have run the Save As, and the app must not map
     `libgtk`.
   GTK and zenity follow the desktop's settings, not FerrisPad's theme;

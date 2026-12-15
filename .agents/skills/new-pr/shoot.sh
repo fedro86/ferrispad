@@ -83,11 +83,14 @@
 # themed chooser). `key` still refuses ctrl+o, ctrl+s and ctrl+shift+s, and
 # every other tool (kdialog, xdg-open, gio, …) stays a failing shim. In all
 # three:
-#   - the opt-in is honoured only inside the Linux container
-#     (FERRISPAD_CONTAINER=1, as on the Mac), whose only display is this
-#     run's Xvfb; on a Linux host, where a dialog could reach the user's
-#     desktop, the run is refused before the app starts. Barriers 1, 2, 5,
-#     6 and 7 hold unchanged: private bus, display and environment;
+#   - the opt-in is honoured only inside the Linux container, whose only
+#     display is this run's Xvfb: FERRISPAD_CONTAINER=1, which is only a
+#     variable, and also Docker's /.dockerenv and no user display behind
+#     the outer half (in_container). On a Linux host, where a dialog could
+#     reach the user's desktop, the run is refused before the app starts.
+#     Only the scenario sets SAVE_AS_DIALOG: it is reset before the
+#     scenario is sourced. Barriers 1, 2, 5, 6 and 7 hold unchanged:
+#     private bus, display and environment;
 #   - the dialog's window must be titled "Save As" and belong to the app or
 #     to a process carrying this run's marker; else the run fails;
 #   - the check at the end of the run, whatever the scenario did, is the
@@ -105,10 +108,14 @@
 #   no shim call is tolerated (zenity is not probed when GTK loads).
 # zenity (T0204): the shim directory stays first in PATH, and its zenity
 #   becomes a logging gate in front of the real zenity (nixpkgs, absolute
-#   path): only `zenity --version` and `zenity --file-selection … --save …`
-#   go through; any other zenity call is logged and fails, as before. The
-#   app gets no GTK, so it picks zenity. The real zenity must have run with
-#   --file-selection --save, and the app must not have mapped libgtk.
+#   path). It reads the arguments one at a time and lets through exactly
+#   `--version`, or FLTK's Save As list in FLTK's order: [--title TITLE]
+#   --file-selection --save [--confirm-overwrite] [--filename=PATH]
+#   [--file-filter=F]... Any other zenity call (another mode, an extra
+#   flag, --display) is logged and fails, as before. The app gets no GTK,
+#   so it picks zenity. The real zenity must have run the Save As, and the
+#   app must not have mapped libgtk. `shot NAME REGEX` takes zenity's
+#   window only when REGEX matches "Save As".
 # GTK follows the desktop's settings (XSettings, a portal), not FerrisPad's
 # theme: with none in the container, GTK and zenity draw Adwaita's light
 # theme in --theme dark too.
@@ -275,7 +282,8 @@ shims=$work/shims; shim_log=$work/shim.log
 mkdir -p "$shims"; : > "$shim_log"
 for tool in zenity kdialog xdg-open gio gnome-open kde-open kde-open5 wslview \
             x-www-browser sensible-browser notify-send; do
-  printf '#!/bin/sh\necho "%s $*" >> %q\nexit 1\n' "$tool" "$shim_log" > "$shims/$tool"
+  # One line per call: a newline in an argument cannot forge a log line.
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" %s "$(printf "%%s" "$*" | tr "\\n\\r" "  ")" >> %q\nexit 1\n' "$tool" "$shim_log" > "$shims/$tool"
   chmod +x "$shims/$tool"
 done
 export PATH=$shims:$PATH
@@ -335,17 +343,28 @@ export FONTCONFIG_FILE=$work/fonts.conf
 
 # The SAVE_AS_DIALOG opt-in (see the header): themed, gtk or zenity, only
 # in the container.
+# FERRISPAD_CONTAINER=1 is only a variable: a container is also proven by
+# Docker's /.dockerenv and by no user display behind the outer half. The
+# marker path is a plain shell variable, set here, never read from the
+# environment; --selftest changes it in a subshell only.
+container_marker=/.dockerenv
+in_container() {
+  [ "${FERRISPAD_CONTAINER:-}" = 1 ] && [ -e "$container_marker" ] && [ -z "${SHOOT_OUTER_DISPLAY:-}" ]
+}
 save_as_allowed() {
   case "${SAVE_AS_DIALOG:-}" in themed|gtk|zenity) ;; *) return 1 ;; esac
-  [ "${FERRISPAD_CONTAINER:-}" = 1 ]
+  in_container
 }
 # A process whose memory maps hold GTK (the maps file is an argument for
 # --selftest).
 gtk_mapped() { grep -q 'libgtk' "$1" 2>/dev/null; }
-# The real zenity's Save As call, as the gate logs it: --file-selection and
-# --save, in either order.
+# The gate's log lines for the calls it let through (write_zenity_gate):
+# fixed strings, with no argument of the call in them, plus one
+# "zenity(args) …" line per Save As with its arguments on one line.
+zenity_real_version='zenity(real) --version'
+zenity_real_save='zenity(real) --file-selection --save'
 zenity_save_call() { # zenity_save_call LOG — print the gate's Save As lines
-  grep -E '^zenity\(real\) ' "$1" 2>/dev/null | grep -E ' --file-selection( |$)' | grep -E ' --save( |$)'
+  grep -xF "$zenity_real_save" "$1" 2>/dev/null
 }
 # At the end of an opt-in run, whatever the scenario did: the backend's own
 # check (the maps file and the shim log are arguments for --selftest).
@@ -379,7 +398,7 @@ untolerated_shim_calls() {
   if save_as_allowed && [ -n "$save_as_ran" ]; then
     case "$SAVE_AS_DIALOG" in
       themed) grep -vx 'zenity --version' "$1" || true ;;
-      zenity) grep -vxF -e 'zenity(real) --version' -e "$(zenity_save_call "$1")" "$1" || true ;;
+      zenity) grep -vxF -e "$zenity_real_version" -e "$zenity_real_save" "$1" | grep -v '^zenity(args) ' || true ;;
       *) cat "$1" ;;
     esac
   else
@@ -387,25 +406,54 @@ untolerated_shim_calls() {
   fi
 }
 # The zenity gate (SAVE_AS_DIALOG=zenity): writes the shim directory's
-# zenity, which runs the real one ($1, an absolute path) for the version
-# probe and a Save As file selection only, and logs every call.
+# zenity, which runs the real one ($1, an absolute path) for two argument
+# lists only, read one argument at a time:
+#   - exactly `--version` (FerrisPad's probe and FLTK's);
+#   - FLTK's Save As (Fl_Native_File_Chooser_Zenity.cxx, build_command), in
+#     its order: [--title TITLE] --file-selection --save
+#     [--confirm-overwrite] [--filename=PATH] [--file-filter=F]...
+# Anything else (another mode, --multiple, --directory, --display, a flag
+# hidden in a value, an extra argument) is logged and fails, as the shim
+# did. The log lines carry no argument text except the one-line
+# "zenity(args)" record, newlines flattened, so no value can forge a line.
 write_zenity_gate() { # write_zenity_gate REAL-ZENITY SHIM-DIR LOG
   cat > "$2/zenity" <<EOF
 #!/bin/sh
-pass=""
-case " \$* " in
-  " --version ") pass=1 ;;
-  *" --file-selection "*) case " \$* " in *" --save "*) pass=1 ;; esac ;;
-esac
-if [ -n "\$pass" ]; then
-  echo "zenity(real) \$*" >> $(printf %q "$3")
-  exec $(printf %q "$1") "\$@"
+log=$(printf %q "$3")
+real=$(printf %q "$1")
+flat() { printf '%s' "\$*" | tr '\n\r' '  '; }
+# FLTK's Save As argument list, one argument at a time (its own "\$@").
+fltk_save_as() {
+  if [ "\${1:-}" = --title ]; then
+    [ \$# -ge 2 ] || return 1
+    shift 2
+  fi
+  [ "\${1:-}" = --file-selection ] && [ "\${2:-}" = --save ] || return 1
+  shift 2
+  if [ "\${1:-}" = --confirm-overwrite ]; then shift; fi
+  case "\${1:-}" in --filename=*) shift ;; esac
+  while [ \$# -gt 0 ]; do
+    case "\$1" in --file-filter=*) shift ;; *) return 1 ;; esac
+  done
+  return 0
+}
+if [ \$# -eq 1 ] && [ "\$1" = --version ]; then
+  echo 'zenity(real) --version' >> "\$log"
+  exec "\$real" --version
 fi
-echo "zenity \$*" >> $(printf %q "$3")
+if fltk_save_as "\$@"; then
+  echo 'zenity(real) --file-selection --save' >> "\$log"
+  printf 'zenity(args) %s\n' "\$(flat "\$@")" >> "\$log"
+  exec "\$real" "\$@"
+fi
+printf 'zenity %s\n' "\$(flat "\$@")" >> "\$log"
 exit 1
 EOF
   chmod +x "$2/zenity"
 }
+# Whether `shot NAME REGEX` may take zenity's "Save As" window: only when
+# REGEX matches that title.
+shot_falls_back_to_save_as() { [[ "Save As" =~ $1 ]]; }
 # The windows titled "Save As" of the app (pid $1) or of a process with
 # this run's marker: the dialog's process is the app (themed, gtk) or the
 # zenity it started.
@@ -453,24 +501,34 @@ if [ -n "$selftest" ]; then
     check "key refuses ctrl+shift+s" 'forbidden_key ctrl+shift+s'
     check "key allows ctrl+t" '! forbidden_key ctrl+t'
     # The SAVE_AS_DIALOG opt-in (T0202, T0204): themed, gtk, zenity; container only.
-    check "save_as is refused without the opt-in" '! (unset SAVE_AS_DIALOG; FERRISPAD_CONTAINER=1; save_as_allowed)'
+    # The checks stand in a container with a marker of their own, so they
+    # pass on a Linux host too; the real marker is checked below.
+    : > "$work/dockerenv"
+    check "a container is FERRISPAD_CONTAINER=1, its marker and no user display" '(FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; in_container)'
+    check "FERRISPAD_CONTAINER=1 alone is no container" '! (FERRISPAD_CONTAINER=1 container_marker=$work/no-such-marker SHOOT_OUTER_DISPLAY=; in_container) && ! (FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=:0; in_container) && ! (FERRISPAD_CONTAINER=0 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; in_container)'
+    check "gtk and zenity are refused with the variable but no container marker" '! (SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 container_marker=$work/no-such-marker SHOOT_OUTER_DISPLAY=; save_as_allowed) && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/no-such-marker SHOOT_OUTER_DISPLAY=; save_as_allowed)'
+    check "gtk and zenity are refused with a user display behind the run" '! (SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=:0; save_as_allowed) && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=:1; save_as_allowed)'
+    check "the container marker is the script's own, not the environment's" '[ "$(grep -c "^container_marker=" "$self")" = 1 ] && grep -qx "container_marker=/.dockerenv" "$self"'
+    check "the opt-in comes from the scenario: SAVE_AS_DIALOG is reset before it is sourced" '[ "$(awk "/^SAVE_AS_DIALOG=\"\"\$/ { r = NR } /^source \"\\\$scen\"\$/ { s = NR } END { print (r && s && r < s) }" "$self")" = 1 ]'
+    check "shot falls back to zenity's window only for a Save As regex" 'shot_falls_back_to_save_as "Save As" && shot_falls_back_to_save_as "^Save As$" && shot_falls_back_to_save_as "Save" && ! shot_falls_back_to_save_as "Open" && ! shot_falls_back_to_save_as "^Find$"'
+    check "save_as is refused without the opt-in" '! (unset SAVE_AS_DIALOG; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed)'
     check "the opt-in is refused outside the container" '! (SAVE_AS_DIALOG=themed; unset FERRISPAD_CONTAINER; save_as_allowed)'
     check "gtk and zenity are refused outside the container" '! (SAVE_AS_DIALOG=gtk; unset FERRISPAD_CONTAINER; save_as_allowed) && ! (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=0; save_as_allowed)'
-    check "the opt-in takes no other backend" '! (SAVE_AS_DIALOG=kdialog; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG=portal; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG="gtk zenity"; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG=GTK; FERRISPAD_CONTAINER=1; save_as_allowed)'
-    check "the opt-in is honoured in the container" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; save_as_allowed) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1; save_as_allowed) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1; save_as_allowed)'
-    check "key still refuses ctrl+shift+s with the opt-in" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1; forbidden_key ctrl+o)'
+    check "the opt-in takes no other backend" '! (SAVE_AS_DIALOG=kdialog; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed) && ! (SAVE_AS_DIALOG=portal; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed) && ! (SAVE_AS_DIALOG="gtk zenity"; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed) && ! (SAVE_AS_DIALOG=GTK; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed)'
+    check "the opt-in is honoured in the container" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; save_as_allowed)'
+    check "key still refuses ctrl+shift+s with the opt-in" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; forbidden_key ctrl+o)'
     printf '%s\n' "7f00-7f01 r-xp 0 00:00 0 /nix/store/x-gtk+3/lib/libgtk-3.so.0" > "$work/maps-gtk"
     printf '%s\n' "7f00-7f01 r-xp 0 00:00 0 /nix/store/x-fltk/lib/libfltk.so" > "$work/maps-none"
     check "the GTK check finds a mapped libgtk" 'gtk_mapped "$work/maps-gtk" && ! gtk_mapped "$work/maps-none"'
     printf '%s\n' "zenity --version" "zenity --file-selection --save" > "$work/shim-calls"
-    check "the opt-in tolerates only the zenity probe" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" = "zenity --file-selection --save" ]'
-    check "the probe is not tolerated before save_as ran" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran= untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
+    check "the opt-in tolerates only the zenity probe" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" = "zenity --file-selection --save" ]'
+    check "the probe is not tolerated before save_as ran" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran= untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
     : > "$work/empty-log"
-    check "themed: the end-of-run check fails a run that mapped libgtk" '! (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/empty-log" >/dev/null 2>&1) && (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/empty-log")'
+    check "themed: the end-of-run check fails a run that mapped libgtk" '! (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-gtk" "$work/empty-log" >/dev/null 2>&1) && (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-none" "$work/empty-log")'
     check "without the opt-in every shim call counts" '[ "$(unset SAVE_AS_DIALOG; untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
     # gtk (T0204): libgtk must be mapped at the end; no shim call tolerated.
-    check "gtk: the end-of-run check needs a mapped libgtk" '(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/empty-log") && ! (SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/empty-log" >/dev/null 2>&1)'
-    check "gtk: no shim call is tolerated, not even the probe" '[ "$(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
+    check "gtk: the end-of-run check needs a mapped libgtk" '(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-gtk" "$work/empty-log") && ! (SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-none" "$work/empty-log" >/dev/null 2>&1)'
+    check "gtk: no shim call is tolerated, not even the probe" '[ "$(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
     # zenity (T0204): the gate lets the real zenity run for the probe and a
     # Save As only; the run needs that Save As, and no libgtk in the app.
     mkdir -p "$work/zgate"
@@ -479,14 +537,35 @@ if [ -n "$selftest" ]; then
     : > "$work/zgate/gate.log"
     write_zenity_gate "$work/zgate/real-zenity" "$work/zgate" "$work/zgate/gate.log"
     "$work/zgate/zenity" --version
-    "$work/zgate/zenity" --file-selection --save --title=Save\ As --filename=/x/Untitled.txt
-    "$work/zgate/zenity" --info --text=x || true
-    "$work/zgate/zenity" --file-selection --title=Open || true
-    check "zenity gate: the probe and Save As reach the real zenity, nothing else" '[ "$(cut -d" " -f2 "$work/zgate/real.log" | tr "\n" " ")" = "--version --file-selection " ] && [ "$(wc -l < "$work/zgate/real.log")" = 2 ]'
-    check "zenity gate: the refused calls are logged as shim calls" '[ "$(grep -c "^zenity --" "$work/zgate/gate.log")" = 2 ] && [ "$(grep -c "^zenity(real) " "$work/zgate/gate.log")" = 2 ]'
-    check "zenity: only the probe and Save As through the gate are tolerated" '[ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/zgate/gate.log" | wc -l)" = 2 ] && [ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran= untolerated_shim_calls "$work/zgate/gate.log" | wc -l)" = 4 ]'
-    check "zenity: a call that hit the shim is not tolerated" '[ -n "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" ]'
-    check "zenity: the end-of-run check needs the real Save As and no libgtk" '(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/zgate/gate.log") && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/shim-calls" >/dev/null 2>&1) && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/zgate/gate.log" >/dev/null 2>&1)'
+    "$work/zgate/zenity" --title "Save As" --file-selection --save --filename=/x/Untitled.txt
+    : > "$work/zgate/real.log"; : > "$work/zgate/gate.log"
+    # gate_passes ARGS... — the gate ran the real zenity with exactly ARGS.
+    gate_passes() {
+      : > "$work/zgate/real.log"
+      "$work/zgate/zenity" "$@" && [ "$(cat "$work/zgate/real.log")" = "real $*" ]
+    }
+    # gate_refuses ARGS... — the gate failed, the real zenity never ran, and
+    # the log got one line, starting "zenity " (a failing shim call).
+    gate_refuses() {
+      local before
+      : > "$work/zgate/real.log"
+      before=$(wc -l < "$work/zgate/gate.log")
+      ! "$work/zgate/zenity" "$@" && [ ! -s "$work/zgate/real.log" ] &&
+        [ "$(wc -l < "$work/zgate/gate.log")" = $((before + 1)) ] &&
+        tail -1 "$work/zgate/gate.log" | grep -q '^zenity '
+    }
+    check "zenity gate: the probe reaches the real zenity" 'gate_passes --version'
+    check "zenity gate: FLTK's Save As reaches the real zenity" 'gate_passes --title "Save As" --file-selection --save --filename=/x/Untitled.txt && gate_passes --file-selection --save && gate_passes --title T --file-selection --save --confirm-overwrite --filename=/x/a.txt "--file-filter=Text|*.txt" "--file-filter=All|*"'
+    check "zenity gate: a mode in a value is not a mode" 'gate_refuses --info "--text=x --file-selection --save y" && gate_refuses --title "--file-selection --save" --info && gate_refuses "--file-selection --save"'
+    check "zenity gate: other modes and Save As with extra flags are refused" 'gate_refuses --info --text=x && gate_refuses --file-selection && gate_refuses --file-selection --directory && gate_refuses --file-selection --save --multiple && gate_refuses --file-selection --multiple --save && gate_refuses --save --file-selection && gate_refuses --version --info && gate_refuses --title'
+    check "zenity gate: --display is refused anywhere" 'gate_refuses --display=:0 --file-selection --save && gate_refuses --file-selection --save --display=:0 && gate_refuses --title T --display :0 --file-selection --save && gate_refuses --file-selection --save --filename=/x --display=:0'
+    gate_refuses --info "--text=$(printf 'a\nzenity(real) --file-selection --save\nzenity(real) --version')" || true
+    check "zenity gate: a newline in an argument forges no log line" '[ "$(grep -cxF "zenity(real) --version" "$work/zgate/gate.log")" = 1 ] && [ "$(grep -cxF "zenity(real) --file-selection --save" "$work/zgate/gate.log")" = 3 ] && [ "$(grep -c "^zenity(args) " "$work/zgate/gate.log")" = 3 ] && [ "$(grep -vcE "^zenity(\(real\)|\(args\))? " "$work/zgate/gate.log")" = 0 ] && tail -1 "$work/zgate/gate.log" | grep -q "^zenity --info --text=a zenity(real)"'
+    check "zenity: only the gate's fixed lines are tolerated" '[ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/zgate/gate.log" | grep -vc "^zenity --")" = 0 ] && [ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/zgate/gate.log" | wc -l)" = "$(grep -c "^zenity --" "$work/zgate/gate.log")" ]'
+    printf '%s\n' "zenity(real) --file-selection --save --multiple" "zenity(real) --version --info" "zenity --info" > "$work/zgate/near"
+    check "zenity: a near-miss of a fixed line is not tolerated" '[ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/zgate/near" | wc -l)" = 3 ] && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-none" "$work/zgate/near" >/dev/null 2>&1)'
+    check "zenity: a call that hit the shim is not tolerated" '[ -n "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY= save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" ]'
+    check "zenity: the end-of-run check needs the real Save As and no libgtk" '(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-none" "$work/zgate/gate.log") && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-none" "$work/shim-calls" >/dev/null 2>&1) && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 container_marker=$work/dockerenv SHOOT_OUTER_DISPLAY=; backend_at_end "$work/maps-gtk" "$work/zgate/gate.log" >/dev/null 2>&1)'
     check "the selftest's zenity is still the failing shim" '[ "$(command -v zenity)" = "$shims/zenity" ] && ! grep -q "zenity(real)" "$shims/zenity"'
     # The app's environment: only the allowlist, with private HOME and TMPDIR.
     appenv=$(env -i "${app_env[@]}" /usr/bin/env)
@@ -510,11 +589,13 @@ fi
 # ---- the run -------------------------------------------------------------------
 SETTINGS_EXTRA=""
 OPEN_FILES=()
+# Only the scenario opts in: never the caller's environment (T0204 review).
+SAVE_AS_DIALOG=""
 # shellcheck source=/dev/null
 source "$scen"
 declare -F scenario >/dev/null || { echo "$scen defines no scenario function" >&2; exit 2; }
 if [ -n "${SAVE_AS_DIALOG:-}" ] && ! save_as_allowed; then
-  refuse "SAVE_AS_DIALOG=$SAVE_AS_DIALOG: only 'themed', 'gtk' or 'zenity', and only in the Linux container (FERRISPAD_CONTAINER=1), whose only display is this run's Xvfb"
+  refuse "SAVE_AS_DIALOG=$SAVE_AS_DIALOG: only 'themed', 'gtk' or 'zenity', and only inside the Linux container of scripts/linux-container.sh, whose only display is this run's Xvfb"
 fi
 # The backend's packages, from the flake.lock's nixpkgs (T0204), for the app
 # only: the shell running this script gets none of them.
@@ -698,7 +779,9 @@ shot() {
   if [ -n "${2:-}" ]; then
     target=$(xdotool search --all --onlyvisible --pid "$pid" --name "$2" 2>/dev/null | tail -1 || true)
     # A zenity Save As is zenity's window, not the app's (T0204).
-    if [ -z "$target" ] && [ "${SAVE_AS_DIALOG:-}" = zenity ] && [ -n "$save_as_ran" ]; then
+    # Only for a REGEX that matches its title; any other one fails as before.
+    if [ -z "$target" ] && [ "${SAVE_AS_DIALOG:-}" = zenity ] && [ -n "$save_as_ran" ] &&
+       shot_falls_back_to_save_as "$2"; then
       target=$(save_as_windows "$pid" | awk '{ print $1 }' | tail -1)
     fi
     [ -n "$target" ] || die "no window matching '$2' for shot $1"

@@ -168,10 +168,11 @@ the details):
   `key` refuses `ctrl+o`, `ctrl+s` and `ctrl+shift+s`. The one exception
   is the `SAVE_AS_DIALOG=themed|gtk|zenity` opt-in and its `save_as`
   helper (T0202, T0204), honoured only inside the Linux container
-  (`FERRISPAD_CONTAINER=1`): `themed` is FLTK's own chooser, `gtk` the
+  (`FERRISPAD_CONTAINER=1`, Docker's `/.dockerenv` and no user display): `themed` is FLTK's own chooser, `gtk` the
   GTK 3 chooser (GTK from the flake.lock's nixpkgs, for the app only, no
   portal), `zenity` the real zenity behind a gate in the shim directory
-  that lets only its version probe and the Save As through. Each is
+  that lets through, argument by argument, only `--version` and FLTK's
+  own Save As argument list. Each is
   checked at the end of the run (libgtk mapped or not, the real zenity's
   `--file-selection --save`); see `docs/pr/scenarios/README.md`;
 - **one process group:** the app runs in its own group, which is killed
