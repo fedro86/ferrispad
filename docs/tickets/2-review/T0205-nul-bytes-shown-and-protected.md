@@ -114,8 +114,8 @@ The first red tests (they failed on `master` abde355 for the bug's reason):
   reload and session restore of the same file give the same whole content.
   Before the fix: both buffers are `"Port: 64839"`.
 
-The round trip, red first on 4a59af1 (the refusal build), where the old
-refusal made them fail:
+The round trip, red first on a49e46b (the refusal build, as reviewed),
+where the old refusal made them fail:
 
 - `editing_a_nul_file_saves_its_nul_bytes`: open, type `x`, Save; the
   file on disk is `x` followed by the original bytes, the 0x00 in place.
@@ -229,7 +229,7 @@ because of the NUL:
 - `restoring_a_nul_file_loads_whole`: "restore: the buffer stops at the
   NUL: \"Port: 64839\"".
 
-On 4a59af1 plus the new checks (the refusal build), through
+On a49e46b plus the new checks (the refusal build, as reviewed), through
 `scripts/gates.sh` with `FERRISPAD_GATES_CMD`:
 `T0205.saved/red-run-roundtrip.log`, run again with the `¤` rule in
 `T0205.saved/red-run-roundtrip-a4.log`. The four round-trip checks fail
