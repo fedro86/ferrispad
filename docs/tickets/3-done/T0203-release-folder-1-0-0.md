@@ -1,7 +1,7 @@
 ---
 id: T0203
 title: Plan the next release as 1.0.0 in the tickets and PR pages
-status: review
+status: done
 created: 2026-12-14
 severity: ~
 area: process
