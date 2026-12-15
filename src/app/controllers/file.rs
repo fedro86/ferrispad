@@ -589,7 +589,7 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         tabs_enabled: bool,
     ) -> Vec<FileAction> {
-        let (file_path, text, doc_id, partial_info) = {
+        let (file_path, text, format, doc_id, partial_info) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -598,6 +598,7 @@ impl FileController {
                 (
                     doc.file_path.clone(),
                     text,
+                    doc.disk_format(),
                     doc.id.0,
                     doc.partial_info.clone(),
                 )
@@ -643,10 +644,14 @@ impl FileController {
                         doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
                     }
 
+                    // The preview and the lint hook see line 1 as the editor
+                    // holds it: no byte order mark (T0206).
+                    let saved = format.without_bom(text_to_save);
+
                     // Call lint hook after successful save
                     let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
                         path: path.clone(),
-                        content: text_to_save.clone(),
+                        content: saved.clone(),
                     });
 
                     vec![
@@ -655,7 +660,7 @@ impl FileController {
                         FileAction::UpdatePreviewFile {
                             doc_id,
                             path: path.clone(),
-                            text: text_to_save,
+                            text: saved,
                         },
                         FileAction::ProcessLintResult(Box::new(lint_result)),
                     ]
@@ -689,7 +694,7 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (text, suggested_name, start_dir) = {
+        let (text, format, suggested_name, start_dir) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -697,6 +702,7 @@ impl FileController {
                 };
                 (
                     text,
+                    doc.disk_format(),
                     doc.suggested_save_name(),
                     save_as_start_dir(
                         doc.file_path.as_deref(),
@@ -717,6 +723,9 @@ impl FileController {
             }
             match fs::write(&path, &text) {
                 Ok(_) => {
+                    // The preview and the lint hook see line 1 as the editor
+                    // holds it: no byte order mark (T0206).
+                    let saved = format.without_bom(text);
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
                             doc.file_path = Some(path.clone());
@@ -737,7 +746,7 @@ impl FileController {
                         actions.push(FileAction::UpdatePreviewFile {
                             doc_id: id.0,
                             path: path.clone(),
-                            text: text.clone(),
+                            text: saved.clone(),
                         });
                     }
                     actions.push(FileAction::UpdateWindowTitle);
@@ -747,7 +756,7 @@ impl FileController {
                     // Call lint hook after successful save
                     let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
                         path,
-                        content: text,
+                        content: saved,
                     });
                     actions.push(FileAction::ProcessLintResult(Box::new(lint_result)));
 
@@ -2012,6 +2021,80 @@ pub mod main_thread_checks {
             &with_bom(&with_x(BOM_REST)),
             "Save As did not keep the BOM at the start",
         );
+    }
+
+    /// A plugin manager with one plugin whose lint hook reports how the
+    /// text it was given starts: "bom" for a U+FEFF, "text" otherwise.
+    fn bom_reporting_lint_plugin(dir: &std::path::Path) -> PluginManager {
+        let plugin_dir = dir.join("plugins").join("bom-report");
+        std::fs::create_dir_all(&plugin_dir).expect("plugin dir");
+        std::fs::write(
+            plugin_dir.join("init.lua"),
+            r#"
+            return {
+                name = "bom-report",
+                version = "1.0.0",
+                on_document_lint = function(api, path, content)
+                    local first = string.byte(content, 1)
+                    return { diagnostics = {
+                        { line = 1, message = (first == 239) and "bom" or "text" },
+                    } }
+                end,
+            }
+            "#,
+        )
+        .expect("plugin source");
+        let mut plugins = PluginManager::new(true);
+        plugins.load_plugins(&dir.join("plugins"));
+        plugins
+    }
+
+    /// The preview text and the lint plugin's report in a save's actions.
+    fn preview_and_lint(actions: &[FileAction]) -> (Option<String>, Option<String>) {
+        let preview = actions.iter().find_map(|a| match a {
+            FileAction::UpdatePreviewFile { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        let lint = actions.iter().find_map(|a| match a {
+            FileAction::ProcessLintResult(result) => {
+                result.diagnostics.first().map(|d| d.message.clone())
+            }
+            _ => None,
+        });
+        (preview, lint)
+    }
+
+    /// T0206, red first (ferrispad-a0's review): after Save and Save As of
+    /// a Markdown file with a BOM, the preview and the lint hook get the
+    /// text as the editor holds it, without the BOM. With it, the refreshed
+    /// preview turned the first heading into a paragraph, and line 1's lint
+    /// columns were one off against the buffer.
+    pub fn the_preview_and_lint_after_a_save_get_no_bom() {
+        const MD: &[u8] = b"# Title\n\ntext\n";
+        for save_as in [false, true] {
+            let (dir, _path, mut tabs, mut files, _) =
+                open_bytes(&format!("bom-preview-{save_as}"), &with_bom(MD));
+            let plugins = bom_reporting_lint_plugin(&dir);
+            let actions = if save_as {
+                let target = dir.join("saved-as.md").to_string_lossy().into_owned();
+                files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| Some(target))
+            } else {
+                files.file_save(&mut tabs, &plugins, (0, 0, 0), true)
+            };
+            let (preview, lint) = preview_and_lint(&actions);
+            let _ = std::fs::remove_dir_all(&dir);
+            let what = if save_as { "Save As" } else { "Save" };
+            let preview = preview.unwrap_or_else(|| panic!("{what}: no preview update"));
+            assert_eq!(
+                (preview.as_str(), lint.as_deref()),
+                ("# Title\n\ntext\n", Some("text")),
+                "{what}: the preview's text, and what the lint hook saw (\"bom\": a U+FEFF)"
+            );
+            assert!(
+                PreviewController::render_markdown(&preview).contains("<h1>Title</h1>"),
+                "{what}: the preview does not render the heading"
+            );
+        }
     }
 
     /// T0206, a guard (it holds today): a new document has no BOM, also

@@ -328,6 +328,39 @@ copy and its restore; the MCP and plugin readers; the tests.
 - **Windows**: pending, run by the orchestrator in winvm once CI has built
   the Windows x64 binary of the branch.
 
+### Review of 81cf6a8 (ferrispad-a0)
+
+ferrispad-a0 asked for changes: the rest held (gates, the red run, every
+read and write through the pair, the session cases).
+
+- **A and B: after a save, the Markdown preview and the lint hook got the
+  BOM.** `file_save` and `save_as_with` passed the text as written to the
+  file to `UpdatePreviewFile` and to `OnDocumentLint`. pulldown-cmark has no
+  BOM handling, so the refreshed preview turned `# Title` into a paragraph,
+  and the lint hook's line-1 columns were one off against the buffer. Red
+  first: `the_preview_and_lint_after_a_save_get_no_bom` (a test plugin whose
+  lint hook reports how its text starts) failed with
+  `("\u{feff}# Title\n\ntext\n", Some("bom"))`, expected
+  `("# Title\n\ntext\n", Some("text"))`:
+  `~/Code/personal/ferrispad-wt/T0206.saved/review-red-run.log`.
+  Fix: both get `DiskFormat::without_bom(text)`, the inverse of
+  `with_bom`. It takes off only the BOM the encode put in front (so a tail
+  or chunk that starts later keeps a leading U+FEFF of its own), keeps any
+  save-hook change, and leaves NUL bytes as written. ferrispad-a0
+  suggested `FileText::from_file(text).text`; that would also turn NUL bytes
+  back into placeholders, which changes T0205's recorded contract (the lint
+  hook gets NUL bytes as on disk), and would strip a late tail's U+FEFF.
+- **C7: a session copy equal to the file.** `temp_content != content` →
+  `true` survived. `the_bom_travels_with_the_copy_when_the_file_changed`
+  now has a fourth case: nothing changed between sessions, and the restored
+  document must be clean. It also checks the other three cases are dirty.
+- Green: `T0206.saved/review-green-run.log`, 30 checks and 8 library
+  tests. Mutants, one at a time (`T0206.saved/run-mutants-review.py`,
+  results in `mutants-review.out`): all 5 killed. Save, or Save As, gives
+  the preview and the lint hook the written text; `without_bom` never
+  strips, or strips any leading U+FEFF (a late tail's own); the restore
+  always takes the copy (C7).
+
 ### Release notes
 
 `CHANGELOG.md`, `[Unreleased]` → `### Fixed`: **UTF-8 Byte Order Mark**,
@@ -340,6 +373,19 @@ after T0205's NUL entry.
 - Files in UTF-16 or other encodings still fail to open with a message
   (out of scope).
 - Losing edits made after the last auto-save in a crash, as before.
+- From ferrispad-a0's review, recorded with no fix: the call sites of the
+  MCP and plugin readers (MCP's show-changes and preview-edit, the
+  `OnDocumentOpen` and `OnWidgetAction` fallbacks) are not tested one by
+  one; their helpers `read_disk_text` and `disk_text` are. Testing each
+  site would need an `AppState` or a plugin.
+- From the same review, rare: an untitled document restored from an old
+  session copy whose text began with U+FEFF has `bom` set; emptied, its
+  session content is `"\u{FEFF}"`, so the rule that skips empty untitled
+  documents does not skip it.
+- From the same review, not for this ticket: the streaming load decodes
+  each block lossily on its own, so a multi-byte character split by a block
+  boundary becomes U+FFFD. The orchestrator raises it as a ticket of its
+  own.
 
 ### Line endings in tail and chunk mode (found, not changed)
 

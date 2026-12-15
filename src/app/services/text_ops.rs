@@ -127,6 +127,18 @@ impl DiskFormat {
         }
         text
     }
+
+    /// The inverse of [`DiskFormat::with_bom`]: the text just written to
+    /// the file, without the byte order mark the encode put in front. The
+    /// Markdown preview and the lint hook after a save get this, so they
+    /// see line 1 as the editor holds it. NUL bytes stay as written
+    /// (T0205: the lint hook gets them as they are on disk).
+    pub fn without_bom(self, mut text: String) -> String {
+        if self.bom && text.starts_with(BOM) {
+            text.drain(..BOM.len_utf8());
+        }
+        text
+    }
 }
 
 /// The streaming load of a large file decodes it chunk by chunk (T0205,
@@ -722,8 +734,19 @@ mod tests {
             let (text, format) = DiskFormat::decode(raw.to_string(), at_start);
             assert_eq!(text, shown, "{raw:?}: the text");
             assert_eq!(format.bom, bom, "{raw:?}: the BOM");
-            assert_eq!(format.encode(text).as_deref(), Some(raw), "{raw:?}: back");
+            let written = format.encode(text.clone()).expect("a safe text");
+            assert_eq!(written, raw, "{raw:?}: back");
+            // What the preview and the lint hook get after a save: the
+            // written text without the BOM, NUL bytes as written.
+            assert_eq!(
+                format.without_bom(written),
+                text.replace('\u{FFFD}', "\0"),
+                "{raw:?}: after a save"
+            );
         }
+        // A text that starts with a U+FEFF of its own (a late tail) keeps it.
+        let (text, format) = DiskFormat::decode("\u{FEFF}line".into(), false);
+        assert_eq!(format.without_bom(text), "\u{FEFF}line");
         // The session copy of a text that cannot be written keeps its BOM.
         let (text, format) = DiskFormat::decode("\u{FEFF}a\0\u{FFFD}\u{A4}".into(), true);
         assert_eq!(format.encode(text.clone()), None);

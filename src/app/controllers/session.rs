@@ -1034,13 +1034,16 @@ pub mod main_thread_checks {
     pub fn the_bom_travels_with_the_copy_when_the_file_changed() {
         use crate::app::controllers::file::main_thread_checks::{BOM_REST, with_bom};
         let edited = b"Port: 64839\r\nsecond line\r\nx";
-        for (what, before, after, unchanged_text, saved) in [
+        // The last case is ferrispad-a0's C7: a copy equal to the file, in
+        // text and format, leaves the restored document clean.
+        for (what, before, after, unchanged_text, saved, dirty) in [
             (
                 "BOM removed between sessions",
                 with_bom(BOM_REST),
                 edited.to_vec(),
                 false,
                 with_bom(edited),
+                true,
             ),
             (
                 "BOM added between sessions",
@@ -1048,6 +1051,7 @@ pub mod main_thread_checks {
                 with_bom(edited),
                 false,
                 edited.to_vec(),
+                true,
             ),
             (
                 "BOM removed, the copy's text equal to the file's",
@@ -1055,6 +1059,15 @@ pub mod main_thread_checks {
                 BOM_REST.to_vec(),
                 true,
                 with_bom(BOM_REST),
+                true,
+            ),
+            (
+                "nothing changed: the copy equal to the file",
+                with_bom(BOM_REST),
+                with_bom(BOM_REST),
+                true,
+                with_bom(BOM_REST),
+                false,
             ),
         ] {
             let (dir, file) = bom_fixture("bom-moved", &before);
@@ -1074,11 +1087,16 @@ pub mod main_thread_checks {
 
             let mut tabs = restore_full(&data, &dir);
             let text = active_text(&tabs);
+            let restored_dirty = tabs.active_doc().expect("the document").is_dirty();
             let on_disk = save_active(&mut tabs, &file);
             let _ = std::fs::remove_dir_all(&dir);
             assert!(
                 !text.starts_with('\u{FEFF}'),
                 "{what}: the BOM is in the buffer"
+            );
+            assert_eq!(
+                restored_dirty, dirty,
+                "{what}: the restored document's unsaved-changes mark"
             );
             assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
         }

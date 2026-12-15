@@ -170,6 +170,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::typing_at_the_start_of_a_bom_file_saves_after_the_bom,
     ),
     ("save_as_keeps_the_bom", file::save_as_keeps_the_bom),
+    (
+        "the_preview_and_lint_after_a_save_get_no_bom",
+        file::the_preview_and_lint_after_a_save_get_no_bom,
+    ),
     ("a_new_document_has_no_bom", file::a_new_document_has_no_bom),
     ("bom_edge_files_round_trip", file::bom_edge_files_round_trip),
     (
