@@ -515,12 +515,11 @@ impl FileController {
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.buffer.set_text("");
-                doc.has_unsaved_changes.set(false);
+                // The one load (T0205): an empty text, and nothing of the
+                // old file stays, its NUL mark included.
+                doc.load_text(&FileText::default());
                 doc.set_untitled(1);
                 doc.syntax_name = None;
-                doc.checkpoints.clear();
-                doc.set_style_text("");
             }
             vec![
                 FileAction::UpdateWindowTitle,
@@ -669,6 +668,19 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         _tabs_enabled: bool,
     ) -> Vec<FileAction> {
+        self.save_as_with(tab_manager, plugins, theme_bg, native_save_dialog)
+    }
+
+    /// Save As, with `pick` asking for the path: the native dialog in the
+    /// app, a stand-in in the checks (T0205 review: a document that must
+    /// not be saved never reaches the dialog).
+    fn save_as_with(
+        &mut self,
+        tab_manager: &mut TabManager,
+        plugins: &PluginManager,
+        theme_bg: (u8, u8, u8),
+        pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
+    ) -> Vec<FileAction> {
         let (text, suggested_name, start_dir) = {
             if let Some(doc) = tab_manager.active_doc() {
                 if let Some(refusal) = save_refusal(doc) {
@@ -690,7 +702,7 @@ impl FileController {
         // The path is written as the dialog returns it: the suggestion's
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
         // `native_save_dialog`).
-        if let Some(path) = native_save_dialog(start_dir.as_deref(), &suggested_name, theme_bg) {
+        if let Some(path) = pick(start_dir.as_deref(), &suggested_name, theme_bg) {
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
@@ -1239,6 +1251,7 @@ fn strip_verbatim_prefix(p: std::path::PathBuf) -> std::path::PathBuf {
 pub mod main_thread_checks {
     use super::*;
     use crate::app::domain::messages::Message;
+    use std::cell::Cell;
 
     /// One untitled document holding "hello", typed and not saved.
     fn dirty_single_document() -> TabManager {
@@ -1491,20 +1504,66 @@ pub mod main_thread_checks {
                 .any(|a| matches!(a, FileAction::ShowError(_))),
             "Save wrote nothing but did not say why"
         );
-        // Save As asks the same question first, before its file dialog
-        // (calling it here would open that dialog if the check were gone).
-        let doc = tabs.active_doc().expect("the document");
-        assert!(
-            matches!(save_refusal(doc), Some(FileAction::ShowError(m)) if m.contains("NUL bytes")),
-            "Save As would write the file"
-        );
-        // A file without NUL bytes saves as before.
-        let plain = tabs.add_from_file(
+    }
+
+    /// T0205, review of #422: Save As refuses a file with NUL bytes before
+    /// it asks for a path, so the file dialog never opens and nothing is
+    /// written. A file without NUL bytes, even one that holds a real U+FFFD,
+    /// goes on to the dialog and is saved as before.
+    pub fn save_as_on_a_nul_file_never_asks_for_a_path() {
+        let (dir, path) = nul_file("nul-save-as");
+        let target = dir.join("saved-as.txt");
+        let target_str = target.to_string_lossy().into_owned();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let mut files = FileController::default();
+        let plugins = PluginManager::new(false);
+        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(0, "x");
+
+        let asked = Cell::new(false);
+        let actions = files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+            asked.set(true);
+            Some(target_str.clone())
+        });
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let written = target.exists();
+
+        // The control: a plain document goes to the picker and is written.
+        tabs.add_from_file(
             "plain.txt".into(),
             &FileText::from_file("a\u{FFFD}b".into()),
         );
-        let doc = tabs.doc_by_id(plain).expect("the plain document");
-        assert!(save_refusal(doc).is_none(), "a plain file is refused");
+        let plain_asked = Cell::new(false);
+        files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+            plain_asked.set(true);
+            Some(target_str.clone())
+        });
+        let plain_written = std::fs::read_to_string(&target).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            !asked.get(),
+            "Save As asked for a path for a file with NUL bytes"
+        );
+        assert!(!written, "Save As wrote a file with NUL bytes");
+        assert_eq!(on_disk, NUL_FILE, "Save As changed the file on disk");
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(m) if m.contains("NUL bytes"))),
+            "Save As wrote nothing but did not say why"
+        );
+        assert!(plain_asked.get(), "Save As did not ask for a plain file");
+        assert_eq!(
+            plain_written.as_deref(),
+            Some("a\u{FFFD}b"),
+            "a plain file was not saved"
+        );
     }
 
     /// T0205, red first: reloading the file from disk shows all of it too.
@@ -1526,6 +1585,83 @@ pub mod main_thread_checks {
         assert_eq!(buffer_text_no_leak(&doc.buffer), "no NUL now\n");
         assert!(!doc.holds_nul_bytes(), "the mark outlived the NUL");
         assert!(!actions.iter().any(|a| matches!(a, FileAction::Notice(_))));
+    }
+
+    /// T0205, review of #422: the streaming load of a large file maps each
+    /// NUL too, and the document it gives, with tabs on and off, is marked,
+    /// noticed once and never saved.
+    pub fn a_large_nul_file_streams_whole_and_is_never_saved() {
+        let (dir, path) = nul_file("nul-stream");
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            NUL_FILE.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+            panic!("the streaming load failed");
+        };
+        assert_eq!(
+            buffer_text_no_leak(&buffer),
+            NUL_FILE_SHOWN,
+            "the streaming load did not show the NUL as U+FFFD"
+        );
+        assert!(nul_bytes, "the streaming load lost the mark");
+
+        for tabs_enabled in [true, false] {
+            let what = format!("large file, tabs {tabs_enabled}");
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            let streamed = fltk::text::TextBuffer::default();
+            streamed.clone().set_text(NUL_FILE_SHOWN);
+            let actions = files.open_large_file_buffer(
+                path.clone(),
+                streamed,
+                true,
+                &mut tabs,
+                tabs_enabled,
+                &Cleared(()),
+            );
+            assert_whole(&tabs, &what);
+            assert_noticed(&actions, &what);
+            tabs.active_doc()
+                .expect("the document")
+                .buffer
+                .clone()
+                .insert(0, "x");
+            let saved = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            let on_disk = std::fs::read(&path).expect("the file is still there");
+            assert_eq!(on_disk, NUL_FILE, "{what}: Save changed the file on disk");
+            assert!(
+                saved.iter().any(|a| matches!(a, FileAction::ShowError(_))),
+                "{what}: Save did not say why"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T0205, review of #422, red first: with tabs off, File → New after a
+    /// file with NUL bytes reuses the same document. The new Untitled holds
+    /// none of the file, so nothing of the file's mark may stay on it: it
+    /// can be saved.
+    pub fn tabs_off_new_after_a_nul_file_can_be_saved() {
+        let (dir, path) = nul_file("nul-new");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        files.open_file(path, &mut tabs, &settings(), (0, 0, 0), false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_whole(&tabs, "open, tabs off");
+        let actions = files.file_new(&mut tabs, false);
+        assert!(asks_nothing(&actions), "a clean document was asked about");
+        let doc = tabs.active_doc().expect("the new document");
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "");
+        assert!(
+            save_refusal(doc).is_none(),
+            "the new Untitled kept the NUL file's mark and cannot be saved"
+        );
     }
 
     /// T0205: a tail or a chunk of a large file goes through the same load,

@@ -126,6 +126,18 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_nul_tail_or_chunk_is_never_saved,
     ),
     (
+        "tabs_off_new_after_a_nul_file_can_be_saved",
+        file::tabs_off_new_after_a_nul_file_can_be_saved,
+    ),
+    (
+        "save_as_on_a_nul_file_never_asks_for_a_path",
+        file::save_as_on_a_nul_file_never_asks_for_a_path,
+    ),
+    (
+        "a_large_nul_file_streams_whole_and_is_never_saved",
+        file::a_large_nul_file_streams_whole_and_is_never_saved,
+    ),
+    (
         "restoring_a_nul_file_loads_whole",
         session::restoring_a_nul_file_loads_whole,
     ),
@@ -140,6 +152,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "dirty_flip_is_reported_once",
         document::dirty_flip_is_reported_once,
+    ),
+    (
+        "load_text_keeps_nothing_of_the_old_text",
+        document::load_text_keeps_nothing_of_the_old_text,
     ),
     (
         "untitled_first_new_after_startup_is_untitled",

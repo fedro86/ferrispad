@@ -561,6 +561,71 @@ pub mod main_thread_checks {
         n
     }
 
+    /// T0205, review of #422: `load_text` keeps nothing of the old text: the
+    /// range, the highlight checkpoints, the lint results, the line count,
+    /// the styles and the unsaved changes all start again from the new one.
+    pub fn load_text_keeps_nothing_of_the_old_text() {
+        use crate::app::plugins::DiagnosticLevel;
+        use syntect::highlighting::{HighlightState, Highlighter, Theme};
+        use syntect::parsing::{ParseState, ScopeStack, SyntaxSetBuilder};
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut doc = Document::new_untitled(DocumentId(930_205), 1, sender);
+        doc.buffer.set_text("old text\nwith three\nlines\n");
+        doc.set_style_text(&"B".repeat(26));
+        doc.partial_info = PartialFileInfo::Tail { start_byte: 5 };
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add_plain_text_syntax();
+        let syntaxes = builder.build();
+        let theme = Theme::default();
+        doc.checkpoints.push(
+            ParseState::new(syntaxes.find_syntax_plain_text()),
+            HighlightState::new(&Highlighter::new(&theme), ScopeStack::new()),
+        );
+        doc.checkpoints.line_count = 3;
+        doc.diagnostics.push(Diagnostic {
+            line: 1,
+            column: None,
+            message: "old".into(),
+            level: DiagnosticLevel::Error,
+            source: "check".into(),
+            fix_message: None,
+            url: None,
+        });
+        doc.has_been_linted = true;
+        doc.cached_line_count = 99;
+        assert!(doc.is_dirty());
+
+        let text = "one\ntwo\n";
+        doc.load_text(&FileText::from_file(text.into()));
+
+        assert_eq!(
+            crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer),
+            text
+        );
+        assert!(
+            matches!(doc.partial_info, PartialFileInfo::Full),
+            "the old range stayed: {:?}",
+            doc.partial_info
+        );
+        assert!(doc.checkpoints.is_empty(), "old checkpoints stayed");
+        assert_eq!(
+            doc.checkpoints.line_count, 0,
+            "the old checkpoint count stayed"
+        );
+        assert!(doc.diagnostics.is_empty(), "old diagnostics stayed");
+        assert!(!doc.has_been_linted, "the old lint state stayed");
+        assert_eq!(doc.cached_line_count, 2, "the line count is the old one");
+        assert_eq!(
+            crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.style_buffer),
+            "A".repeat(text.len()),
+            "the old styles stayed"
+        );
+        assert!(!doc.is_dirty(), "a fresh load shows unsaved changes");
+        assert!(!doc.holds_nul_bytes());
+        doc.cleanup();
+    }
+
     /// T0093: the first edit of a clean document reports the clean → dirty
     /// flip once, so the title and the tab bar can show it; later edits do
     /// not; after a save (mark_clean) and the handler run, the next edit does
