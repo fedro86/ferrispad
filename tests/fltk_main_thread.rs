@@ -158,6 +158,10 @@ const CHECKS: &[(&str, fn())] = &[
         session::restoring_unsaved_nul_edits_keeps_the_nul_bytes,
     ),
     (
+        "restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused",
+        session::restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused,
+    ),
+    (
         "child_index_invariant_matches_bundled_fltk",
         scrollbar::child_index_invariant_matches_bundled_fltk,
     ),

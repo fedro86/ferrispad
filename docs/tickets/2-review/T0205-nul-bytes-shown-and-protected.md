@@ -124,7 +124,9 @@ where the old refusal made them fail:
   the NUL is 0x00 again and the real U+FFFD is kept.
 - `a_nul_file_with_both_placeholders_is_never_saved`: a file with a NUL,
   a real U+FFFD and a real U+00A4: Save is refused with a message naming
-  both characters, and the bytes stay as they were.
+  both characters, and the bytes stay as they were. Since the review of
+  5b39d11, the open's one notice must say "will not save it", never
+  "kept".
 - `save_as_writes_the_nul_bytes_back`: Save As of the reporter's file
   writes it, NUL byte included, to the new path.
 
@@ -136,7 +138,9 @@ With the fix, and kept from the review of #422 where they still apply:
 - `a_large_nul_file_streams_whole_and_saves_its_nul_bytes`: the streaming
   load shows the NUL as `¤`; `open_large_file_buffer`, tabs on and off,
   gives a document that knows it, one notice, and a save that writes the
-  NUL back.
+  NUL back. Since the review of 5b39d11, a large file without NUL bytes
+  but with a real `¤` and `�` streams as `NulBytes::None`, with no
+  notice, and its save writes both characters as themselves.
 - `save_as_never_asks_for_a_path_without_a_safe_placeholder`: for the
   refused case the path picker is never called and nothing is written; a
   plain document still goes through the picker.
@@ -144,6 +148,10 @@ With the fix, and kept from the review of #422 where they still apply:
   unsaved edits holds the NUL byte; restored from it, the edits show
   again and a save would write the NUL back, even when the file on disk
   has lost its NUL bytes meanwhile.
+- `restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused` (review
+  of 5b39d11): a file with NUL bytes, `�` and `¤`, edited and not saved,
+  saved in a session and restored: the document is still `Unsafe`, and
+  Save refuses it with the file unchanged.
 - `tabs_off_new_after_a_nul_file_can_be_saved` (red first in the review):
   with tabs off, File → New leaves nothing of the file's NUL mark.
 - `load_text_keeps_nothing_of_the_old_text` (`document.rs`).
@@ -305,13 +313,13 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
 ### Verification
 
 - The checks above are green through `scripts/gates.sh`
-  (`FERRISPAD_GATES_CMD`): `T0205.saved/green-run-roundtrip-a4.log`, 13
+  (`FERRISPAD_GATES_CMD`): `T0205.saved/green-run-review2.log`, 14
   passed, and `cargo test --lib nul_bytes`, 4 passed.
 - `scripts/gates.sh` passes on the whole change:
-  `T0205.saved/gates-roundtrip-a4.log`.
+  `T0205.saved/gates-review2.log`.
 - Mutants of the round trip, applied one at a time
   (`T0205.saved/mutate2.py`, `run-mutants2.py`, results in
-  `mutants-roundtrip-a4.out`, with the `¤` rule): all 18 are killed, each for its own reason.
+  `mutants-review2.out`): all 21 are killed, each for its own reason.
   They cover a0's earlier ones that still apply (M4 to M7 on the
   streaming load, M9 to M11 and M13 on `load_text`, M14 on File → New),
   and new ones: `text_for_disk` writing placeholders (R1), Save and Save
@@ -319,9 +327,10 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
   ignoring a real U+00A4 (R5), the session copy without NUL bytes (R6),
   the restore keeping the file's placeholder instead of the copy's (R7:
   it survived first, and the session check gained the "file changed
-  meanwhile" case that kills it), `Unsafe` saved anyway (R8), and the old
-  notice (R9).
-- **Windows**, the first build (the orchestrator, 2026-12-15): the CI
+  meanwhile" case that kills it), `Unsafe` saved anyway (R8), the old
+  notice (R9), and the three that survived a0's review of 5b39d11 (N7,
+  N8, N11, below).
+- **Windows**, the refusal build (the orchestrator, 2026-12-15): the CI
   Windows x64 build of 4a59af1, the refusal build, in the winvm guest
   (Windows 11, build 26200), on the reporter's own PowerShell file (UTF-8
   with a BOM, the NUL after `64839`). FerrisPad opened it whole with `�`
@@ -333,8 +342,26 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
   a diamond with a question mark. The toast was not seen on Windows: the
   scenario left Notepad's window on top. Shots:
   `~/.cache/ferrispad-winvm-T0205-out/`.
-  The round trip itself was not run on Windows: its load and save paths
-  are the same code on every platform, and the checks above cover them.
+- **Windows**, the round trip (the orchestrator, 2026-12-15): the CI
+  Windows x64 build of 5b39d11 in the winvm guest, on the reporter's
+  PowerShell files (UTF-8 with a BOM). Shots and bytes:
+  `~/.cache/ferrispad-winvm-T0205-rt-out/` (`scenario.log`).
+  - The reporter's file opens as `Port: 64839� [after NUL]`. After an
+    edit and Ctrl+S the `00` is on disk in place; Save As writes a copy
+    that holds the `00` too.
+  - With a real U+FFFD too, the NUL shows as `64839¤`, the real `�` on
+    line 2. After Save the `00` is back and `EF BF BD` is kept.
+  - With a real `�` and a real `¤` too, Save is refused with the dialog,
+    and the bytes stay unchanged.
+  - `�` and `¤` are legible in the Windows font, smaller than on Linux.
+    The toast was not seen: the first shot comes a few seconds after the
+    window appears, and a 4-second toast can be gone by then.
+  - Not this ticket: the typed `x` landed before the file's UTF-8 BOM
+    (`78 EF BB BF 50 …`). FerrisPad keeps the BOM as an invisible U+FEFF
+    at the start of the text, and Ctrl+Home puts the caret before it; a
+    save then moves the BOM after the `x`. `master` does the same, with or
+    without NUL bytes. A separate, pre-existing issue, raised with the
+    user by the orchestrator.
 - **Screenshots** of the round trip (new-pr's `compare.sh`, `origin/master`
   against the branch, light and dark, editor font 16 and 18), read edge by
   edge: `nul-bytes.sh` (`�`), `nul-bytes-alt.sh` (`¤` next to a real `�`)
@@ -354,6 +381,33 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
   parameter (`save_as_with`; the app passes `native_save_dialog`); the
   streaming load and `open_large_file_buffer` are checked; so is
   `load_text`. Results of that round: `T0205.saved/mutants-review.out`.
+
+### Review of #422 (ferrispad-a0), on the round trip (5b39d11)
+
+a0 found the code correct (every write goes through `text_for_disk`, no
+collision, files without NUL bytes unchanged, `Unsafe` refused on every
+path), and three of a0's 12 mutants surviving the whole suite. Each has a
+check now, red first: with its mutant applied, the new check fails
+(`T0205.saved/red-run-review2.out`, logs `mutant2-N7.log`,
+`mutant2-N8.log`, `mutant2-N11.log`).
+
+- **N7**, the streaming load always `Shown(¤)`, even without a NUL: every
+  real `¤` of every large file would be saved as 0x00. Now
+  `a_large_nul_file_streams_whole_and_saves_its_nul_bytes` also streams a
+  file with a real `¤` and `�` and no NUL: "a large file without NUL bytes
+  streamed as one with NUL bytes".
+- **N8**, `restore_unsaved_text` without the `Unsafe` guard: an `Unsafe`
+  file with unsaved edits would be saveable after a restart, with `�`
+  where its NUL bytes were. New check
+  `restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused`: "restore:
+  the file lost its mark, so it could be saved".
+- **N11**, the `Unsafe` notice replaced by "they are kept when you save":
+  `a_nul_file_with_both_placeholders_is_never_saved` now checks the open's
+  one notice: "the open's notice does not say the file will not be saved".
+- The known limit (*Notes*) now names every way text reaches the buffer,
+  not only typing and pasting.
+- Three nits are recorded under *Not changed*, not fixed: each fix is
+  either a new session field or a cosmetic change outside this ticket.
 
 ### Not changed
 
@@ -376,6 +430,23 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
   transient allocation the size of the file, for files over the streaming
   threshold. The tabs-on path still skips it (`skip_style_init`). Accepted
   in the review of #422.
+- Session restore across a restart (review of 5b39d11, recorded, not
+  fixed): the restore shows no NUL toast, and the copy of unsaved edits
+  chooses its placeholder again. A document shown with `¤` whose real `�`
+  were all deleted before the restart comes back shown with `�`. The
+  placeholder can change without a word, but the writes stay correct.
+- A rare loss, recorded, not fixed (review of 5b39d11): an `Unsafe`
+  document with unsaved edits, whose file is changed on disk to a text
+  without NUL bytes before the next start. The restore then loads the file
+  as an ordinary one, the guard has no mark to keep, and Save writes the
+  copy's placeholders as characters: the NUL bytes are lost without a
+  word. It needs an `Unsafe` file and an outside change between two
+  sessions. The fix would store the mark in the session entry, a new
+  field in the session file: a ticket of its own if wanted.
+- The Markdown/HTML preview (review of 5b39d11, cosmetic): "preview in
+  browser" renders the buffer's text, placeholders included, while the
+  refresh after a save renders the file on disk. For a file shown with
+  `¤`, the preview shows `¤` before a save and `�` after it.
 
 ## Notes
 
@@ -401,10 +472,12 @@ choosing, so the normal rule sees every lossy `�` and picks `¤` then.
      every large file with NUL bytes would show it. `¤` is in Latin-1, so
      every font has it; it is clear at sizes 16 and 18, and rare in text
      files.
-- **Known limit, by design:** a placeholder character that the user types
-  or pastes into such a document after it is loaded is also written as a
-  NUL byte on save (a `�` in a file shown with `�`, or a `¤` in one shown
-  with `¤`). The toast names the placeholder, so the user knows which one.
+- **Known limit, by design:** a placeholder character put into such a
+  document's buffer after it is loaded, by any means (typing, a paste,
+  Find & Replace, an accepted MCP edit, a plugin's edit), is also written
+  as a NUL byte on save (a `�` in a file shown with `�`, or a `¤` in one
+  shown with `¤`). The toast names the placeholder, so the user knows
+  which one.
 - **Why not read-only** (the user's decision, 2026-12-15, on the
   implementer's finding). FerrisPad has no read-only tab today. Its editor
   is one `Fl_Text_Editor` that all tabs share, FLTK has no read-only mode

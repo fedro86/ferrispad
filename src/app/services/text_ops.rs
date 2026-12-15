@@ -587,8 +587,9 @@ mod tests {
         }
         let (shown, mark) = show_nul_bytes("a\u{FFFD}b\u{A4}\0".to_string());
         assert_eq!(mark.restore(shown), None, "both: no safe placeholder");
-        // A placeholder typed after the load is written as a NUL too: the
-        // known limit of the design.
+        // A placeholder put into the text after the load, by any means
+        // (typing, a paste, Find & Replace, an MCP or plugin edit), is
+        // written as a NUL too: the known limit of the design.
         assert_eq!(
             NulBytes::Shown('\u{FFFD}')
                 .restore("x\u{FFFD}".into())

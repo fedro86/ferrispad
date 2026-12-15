@@ -1502,7 +1502,7 @@ pub mod main_thread_checks {
     /// before.
     pub fn save_as_never_asks_for_a_path_without_a_safe_placeholder() {
         let both = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
-        let (dir, path, mut tabs, mut files) = open_bytes("nul-save-as", both);
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-save-as", both);
         let target = dir.join("saved-as.txt");
         let target_str = target.to_string_lossy().into_owned();
         let plugins = PluginManager::new(false);
@@ -1627,14 +1627,65 @@ pub mod main_thread_checks {
                 "{what}: Save did not write the NUL byte back"
             );
         }
+
+        // A large file without NUL bytes streams as an ordinary file, even
+        // with a real U+00A4 in it: that character is saved as itself, never
+        // as a NUL byte (review of 5b39d11).
+        let plain = "Price: 5\u{A4}, a real \u{FFFD}\r\nno NUL here\r\n";
+        std::fs::write(&path, plain).expect("fixture");
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            plain.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
+            panic!("the streaming load failed");
+        };
+        assert_eq!(buffer_text_no_leak(&buffer), plain);
+        assert_eq!(
+            nul_bytes,
+            NulBytes::None,
+            "a large file without NUL bytes streamed as one with NUL bytes"
+        );
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        let actions = files.open_large_file_buffer(
+            path.clone(),
+            buffer,
+            nul_bytes,
+            &mut tabs,
+            true,
+            &Cleared(()),
+        );
+        assert!(
+            !actions.iter().any(|a| matches!(a, FileAction::Notice(_))),
+            "a large file without NUL bytes was noticed"
+        );
+        type_x(&tabs);
+        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            format!("x{plain}"),
+            "a large file without NUL bytes was not saved as it was"
+        );
     }
 
-    /// `bytes` written to a fresh file and opened in a new tab.
+    /// `bytes` written to a fresh file and opened in a new tab, with the
+    /// open's actions.
     fn open_bytes(
         name: &str,
         bytes: &[u8],
-    ) -> (std::path::PathBuf, String, TabManager, FileController) {
+    ) -> (
+        std::path::PathBuf,
+        String,
+        TabManager,
+        FileController,
+        Vec<FileAction>,
+    ) {
         let dir = scratch_dir(name);
         let file = dir.join("test_file.txt");
         std::fs::write(&file, bytes).expect("fixture");
@@ -1642,8 +1693,8 @@ pub mod main_thread_checks {
         let (sender, _receiver) = fltk::app::channel::<Message>();
         let mut tabs = TabManager::new(sender);
         let mut files = FileController::default();
-        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
-        (dir, path, tabs, files)
+        let actions = files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+        (dir, path, tabs, files, actions)
     }
 
     /// Types `x` at the start of the active document.
@@ -1659,7 +1710,7 @@ pub mod main_thread_checks {
     /// bytes is edited and saved like any other, and its NUL bytes are
     /// written back where they were.
     pub fn editing_a_nul_file_saves_its_nul_bytes() {
-        let (dir, path, mut tabs, mut files) = open_bytes("nul-roundtrip", NUL_FILE);
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-roundtrip", NUL_FILE);
         type_x(&tabs);
         let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
         let on_disk = std::fs::read(&path).expect("the file is still there");
@@ -1688,7 +1739,7 @@ pub mod main_thread_checks {
     /// NUL bytes as U+00A4 instead, and both come back as they were.
     pub fn a_nul_file_with_a_real_replacement_character_round_trips() {
         let bytes = "a\0b\u{FFFD}c\n".as_bytes();
-        let (dir, path, mut tabs, mut files) = open_bytes("nul-fffd", bytes);
+        let (dir, path, mut tabs, mut files, _) = open_bytes("nul-fffd", bytes);
         let shown = buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer);
         type_x(&tabs);
         files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
@@ -1709,7 +1760,7 @@ pub mod main_thread_checks {
     /// no safe placeholder: Save says so and writes nothing.
     pub fn a_nul_file_with_both_placeholders_is_never_saved() {
         let bytes = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
-        let (dir, path, mut tabs, mut files) = open_bytes("nul-both", bytes);
+        let (dir, path, mut tabs, mut files, opened) = open_bytes("nul-both", bytes);
         type_x(&tabs);
         let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
         let on_disk = std::fs::read(&path).expect("the file is still there");
@@ -1722,12 +1773,31 @@ pub mod main_thread_checks {
             )),
             "Save wrote nothing but did not say that both characters are in the file"
         );
+        // The open said so too, and never that the NUL bytes are kept
+        // (review of 5b39d11).
+        let notices: Vec<&String> = opened
+            .iter()
+            .filter_map(|a| match a {
+                FileAction::Notice(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices.len(),
+            1,
+            "the open gave {notices:?}, not one notice"
+        );
+        assert!(
+            notices[0].contains("will not save it") && !notices[0].contains("kept"),
+            "the open's notice does not say the file will not be saved: {:?}",
+            notices[0]
+        );
     }
 
     /// T0205, red first: Save As writes a file's NUL bytes back too, to
     /// the new path.
     pub fn save_as_writes_the_nul_bytes_back() {
-        let (dir, _path, mut tabs, mut files) = open_bytes("nul-save-as-new", NUL_FILE);
+        let (dir, _path, mut tabs, mut files, _) = open_bytes("nul-save-as-new", NUL_FILE);
         let target = dir.join("saved-as.txt");
         let target_str = target.to_string_lossy().into_owned();
         files.save_as_with(

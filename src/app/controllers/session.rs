@@ -724,6 +724,98 @@ pub mod main_thread_checks {
             "restore over a changed file: a save would not write the NUL bytes back"
         );
     }
+
+    /// T0205, review of 5b39d11: a file whose NUL bytes have no safe
+    /// placeholder stays refused after a restart with unsaved edits. Its
+    /// session copy holds the text as shown, without NUL bytes; restored
+    /// from it, the document is still marked, and Save writes nothing.
+    pub fn restoring_unsaved_edits_of_an_unsafe_nul_file_stays_refused() {
+        use crate::app::controllers::file::{FileAction, FileController};
+        use crate::app::services::text_ops::NulBytes;
+        let dir = std::env::temp_dir().join(format!(
+            "ferrispad-checks-{}-nul-restore-unsafe",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("test_file.txt");
+        let bytes = "a\0b\u{FFFD}c\u{A4}d\n";
+        std::fs::write(&file, bytes).expect("fixture");
+
+        // Save the session of the edited, unsaved file.
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        let id = open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::from_file(bytes.into()),
+        );
+        open.doc_by_id(id)
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(0, "x");
+        let (documents, active_index) = crate::app::services::session::session_documents(
+            &open,
+            SessionRestore::Full,
+            &dir,
+            "t0205-unsafe",
+        )
+        .expect("build the session entries");
+        assert!(
+            documents[0].temp_file.is_some(),
+            "the session kept no copy of the edits"
+        );
+
+        // Restore it, then Save.
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let settings = Rc::new(RefCell::new(AppSettings::default()));
+        let data = SessionData {
+            version: 1,
+            active_index,
+            documents,
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        };
+        SessionController::restore_data(
+            &mut tabs,
+            &settings,
+            SessionRestore::Full,
+            &data,
+            |name| std::fs::read_to_string(dir.join(name)).ok(),
+        );
+        let doc = tabs.active_doc().expect("the restored document");
+        let restored = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
+        let nul_bytes = doc.nul_bytes();
+        let actions = FileController::default().file_save(
+            &mut tabs,
+            &crate::app::plugins::PluginManager::new(false),
+            (0, 0, 0),
+            true,
+        );
+        let on_disk = std::fs::read(&file).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            restored, "xa\u{FFFD}b\u{FFFD}c\u{A4}d\n",
+            "restore: the unsaved edits are not shown"
+        );
+        assert_eq!(
+            nul_bytes,
+            NulBytes::Unsafe('\u{FFFD}'),
+            "restore: the file lost its mark, so it could be saved"
+        );
+        assert_eq!(
+            on_disk,
+            bytes.as_bytes(),
+            "restore: Save changed a file it cannot write back"
+        );
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(m) if m.contains("NUL bytes"))),
+            "restore: Save wrote nothing but did not say why"
+        );
+    }
 }
 
 #[cfg(test)]
