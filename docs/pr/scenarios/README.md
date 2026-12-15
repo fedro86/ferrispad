@@ -153,6 +153,7 @@ Coordinates are relative to the main window.
 | `nul-bytes-alt.sh` | `fixtures/nul-bytes-alt.txt`, a NUL byte and a real U+FFFD: the NUL shown as ¤, the same steps (T0205) | as `nul-bytes.sh` |
 | `nul-bytes-unsafe.sh` | `fixtures/nul-bytes-unsafe.txt`, a NUL byte with a real U+FFFD and a real U+00A4: the save is refused (T0205) | as `nul-bytes.sh` |
 | `bom.sh` | `fixtures/bom.txt`, UTF-8 with a byte order mark as Windows PowerShell writes it: the status bar's column at the end of line 1, then one character typed at the start, File → Save and File → Reload (T0206) | the BOM is zero-width: the column shows whether it is in the buffer; menu items as in `_nul-bytes-steps.sh` |
+| `split-char.sh` | a generated file over a 1 MB warning, loaded by the streaming load, whose 1 MiB block boundary falls inside an `è`: Open in the Large File Warning, then Ctrl+End to the lines with `è`, `€`, `à` and an emoji (T0207) | `generated-split-char.txt`, built and checked in the scenario; `large_file_warning_mb: 1` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

@@ -140,8 +140,8 @@ once (`String::from_utf8_lossy`), without its BOM, NUL bytes as `¤`.
   written as a guard; it fails today, so it moved to the red test.
 - `an_unedited_streamed_file_saves_byte_identical` fails: a file with a
   BOM, a NUL byte, a `€` cut at 1 MiB and a `😀` cut at 2 MiB, saved with no
-  edit, changes on disk ("at character 1048573: got \"aa���\"", 2097160
-  bytes for 2097157).
+  edit, changes on disk ("at character 1048573: got \"aa���\""; read
+  back, 2097160 characters where the file had 2097157).
 - The guard `invalid_bytes_at_a_block_boundary_load_as_today` passes, before
   and after: a lead byte that ends a block with no continuation, a stray
   continuation byte that starts one, an incomplete 4-byte lead before a
