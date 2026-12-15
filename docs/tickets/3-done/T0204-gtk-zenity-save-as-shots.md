@@ -1,7 +1,7 @@
 ---
 id: T0204
 title: Shoot the real GTK and zenity Save As dialogs in the Linux container
-status: review
+status: done
 created: 2026-12-15
 severity: ~
 area: process
