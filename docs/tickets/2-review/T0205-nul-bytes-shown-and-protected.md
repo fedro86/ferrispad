@@ -119,6 +119,14 @@ Red tests first (they must fail on `master` abde355 for the bug's reason):
 - `a_nul_tail_or_chunk_is_never_saved` (added with the fix): a tail or a
   chunk of a large file with a NUL loads whole, and its save, which writes
   that range back into the file, refuses.
+- Added in the review of #422: `tabs_off_new_after_a_nul_file_can_be_saved`
+  (red first: with tabs off, File → New kept the mark),
+  `save_as_on_a_nul_file_never_asks_for_a_path`,
+  `a_large_nul_file_streams_whole_and_is_never_saved` and
+  `load_text_keeps_nothing_of_the_old_text`. All of them, with the checks
+  above, through the gates' private display:
+  `FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- nul_ load_text_keeps' scripts/gates.sh`
+  (9 passed).
 
 Pure tests for the helper (no NUL, one NUL, several, a NUL at the start and
 at the end, a file that already contains `�`).
@@ -169,6 +177,8 @@ at the end, a file that already contains `�`).
   `add_from_buffer` the mark
 - `src/ui/dialogs/large_file.rs` — the streaming load maps each chunk
 - `src/app/state.rs` — `FileAction::Notice` shown as the Warning toast
+- `src/app/controllers/file.rs` — also File → New with tabs off, and
+  Save As's injectable picker (review of #422)
 - `tests/fltk_main_thread.rs` — the regression checks
 - `docs/pr/scenarios/nul-bytes.sh`, `fixtures/nul-bytes.txt` — the screenshots
 - `CHANGELOG.md` — the Fixed line
@@ -247,6 +257,53 @@ file, and the tail and chunk paths set their range after it.
 - **The look is the user's OK** (2026-12-15): `�` in the editor, the
   Warning toast and the refusal dialog, on the U+FFFD montages. A first
   build showed `␀` instead; see *Notes*.
+- **Windows** (the orchestrator, 2026-12-15): the CI Windows x64 build of
+  4a59af1 in the winvm guest (Windows 11, build 26200), on the reporter's
+  own PowerShell file (UTF-8 with a BOM, the NUL after `64839`).
+  FerrisPad opened it whole with `�` after `64839`; Save and Save As were
+  both refused with the Error message, and the file's bytes stayed
+  identical (`EF BB BF … 39 00 20 …`). Windows Notepad, for comparison,
+  opened it, saved without a word and turned the NUL into a space
+  (`39 00 20` became `39 20 20`). The `�` is smaller there than on Linux
+  (in the editor's font there) but reads as a diamond with a question mark.
+  The toast was not seen on Windows: the scenario left Notepad's window on
+  top. Shots: `~/.cache/ferrispad-winvm-T0205-out/`.
+
+### Review of #422 (ferrispad-a0)
+
+- **A bug, red first.** With tabs off, File → New after a file with NUL
+  bytes reuses the document, and `new_document` cleared the text but not
+  the mark: the new Untitled could not be saved, and the close or quit
+  Save refused it too. `tabs_off_new_after_a_nul_file_can_be_saved` failed
+  on 4a59af1 plus the new check, with "the new Untitled kept the NUL file's mark and
+  cannot be saved" (`T0205.saved/red-run-review.log`). The fix follows the
+  one-load rule: `new_document` calls `load_text(&FileText::default())`,
+  which also resets the range, the checkpoints, the styles and the line
+  count.
+- **Test gaps.** Save As now takes its path picker as a parameter
+  (`save_as_with`; the app passes `native_save_dialog`), and
+  `save_as_on_a_nul_file_never_asks_for_a_path` proves the picker is never
+  called for a marked document, while a plain one is still saved through
+  it. `a_large_nul_file_streams_whole_and_is_never_saved` runs the
+  streaming load on the fixture (private display), then
+  `open_large_file_buffer` with tabs on and off: the mark, one notice, Save
+  refused with the bytes on disk unchanged.
+  `load_text_keeps_nothing_of_the_old_text` (`document.rs`) starts from a
+  tail range, a checkpoint, a diagnostic, a stale line count, other styles
+  and unsaved changes, and checks that all of them start again.
+- The red and green runs go through `scripts/gates.sh` with
+  `FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- nul_ load_text_keeps'`:
+  `T0205.saved/red-run-review.log` (the new check failed, the five others
+  passed) and `T0205.saved/green-run-review.log` (9 passed).
+- The review's surviving mutants, applied again one at a time on f5b8b7e
+  (`T0205.saved/mutate.py`, results in `T0205.saved/mutants-review.out`),
+  are all killed now, each for its own reason: M2 (Save As without the
+  refusal: "Save As asked for a path"), M4 to M7 (the streaming load
+  without the mapping, `new_from_buffer` or the tabs-off large-file path
+  dropping the mark, no notice: `a_large_nul_file_streams_whole_and_is_never_saved`),
+  M9, M10, M11 and M13 (`load_text` keeping the range, the checkpoints and
+  diagnostics, the line count, the styles:
+  `load_text_keeps_nothing_of_the_old_text`).
 
 ### Read-only: not built
 
@@ -262,6 +319,16 @@ Save As refused.
   fixed.
 - Text that plugins or MCP edits put into a marked document is not
   blocked: the Save refusal covers it.
+- The MCP diff and split-view panes read the file from disk into their
+  own buffers, so they still show its text cut at a NUL. For a marked
+  file, MCP `show_changes` now always finds the buffer different from the
+  disk (U+FFFD against NUL): it shows a diff and reloads, which is
+  harmless (review of #422).
+- Memory: with tabs off, a large file's streaming load now goes through
+  `load_text`, which sets the styles with `"A".repeat(len)`: one more
+  transient allocation the size of the file, for files over the streaming
+  threshold. The tabs-on path still skips it (`skip_style_init`). Accepted
+  in the review of #422.
 
 ## Notes
 
