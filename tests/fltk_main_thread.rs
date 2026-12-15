@@ -197,6 +197,18 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_utf16_bom_file_is_not_taken_for_utf8,
     ),
     (
+        "a_character_split_by_a_block_boundary_loads_whole",
+        file::a_character_split_by_a_block_boundary_loads_whole,
+    ),
+    (
+        "an_unedited_streamed_file_saves_byte_identical",
+        file::an_unedited_streamed_file_saves_byte_identical,
+    ),
+    (
+        "invalid_bytes_at_a_block_boundary_load_as_today",
+        file::invalid_bytes_at_a_block_boundary_load_as_today,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),

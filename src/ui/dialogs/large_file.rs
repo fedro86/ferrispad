@@ -291,12 +291,49 @@ pub enum StreamLoadResult {
 
 /// Message sent from reader thread to main thread
 enum ChunkMessage {
-    /// A chunk of text data
-    Chunk(String),
+    /// The next bytes of the file, as read: the main thread's
+    /// [`DiskStream`] decodes them (T0207).
+    Chunk(Vec<u8>),
     /// Reading completed successfully
     Done,
     /// Error occurred
     Error(io::Error),
+}
+
+/// What one message from the reader thread did to the load.
+enum Step {
+    /// A block of this many bytes was read and its text appended.
+    Read(usize),
+    /// The whole file is in: how it sat on disk.
+    Done(DiskFormat),
+    /// Reading failed.
+    Failed(io::Error),
+}
+
+/// Takes one message from the reader thread: decodes a block through the
+/// stream and hands its text to `append`, or ends the load. The text of a
+/// character cut off by a block waits in `disk`; it is appended only with
+/// the block that completes it, or as U+FFFD at the end of the file. A load
+/// that fails or is cancelled appends nothing more (T0207).
+fn take_message(msg: ChunkMessage, disk: &mut DiskStream, mut append: impl FnMut(&str)) -> Step {
+    let mut add = |text: String| {
+        if !text.is_empty() {
+            append(&text);
+        }
+    };
+    match msg {
+        ChunkMessage::Chunk(bytes) => {
+            // FLTK would end the text at a NUL byte (T0205); the byte order
+            // mark stays out of the buffer (T0206).
+            add(disk.push(&bytes));
+            Step::Read(bytes.len())
+        }
+        ChunkMessage::Done => {
+            add(disk.flush());
+            Step::Done(disk.finish())
+        }
+        ChunkMessage::Error(e) => Step::Failed(e),
+    }
 }
 
 /// The "Loading File" progress window for `filename` of `size` bytes, built
@@ -440,31 +477,26 @@ pub fn load_to_buffer_with_progress(
         // Process all available chunks (don't block)
         loop {
             match rx.try_recv() {
-                Ok(ChunkMessage::Chunk(text)) => {
-                    bytes_loaded += text.len() as u64;
-                    // FLTK would end the chunk at a NUL byte (T0205); the
-                    // byte order mark stays out of the buffer (T0206).
-                    buf.append(&disk.show(text));
-
-                    // Update progress UI
-                    progress_bar.set_value(bytes_loaded as f64);
-                    size_frame.set_label(&format!(
-                        "{} / {}",
-                        format_size(bytes_loaded),
-                        format_size(total_size)
-                    ));
-                }
-                Ok(ChunkMessage::Done) => {
-                    dialog.hide();
-                    return StreamLoadResult::Success {
-                        buffer,
-                        format: disk.finish(),
-                    };
-                }
-                Ok(ChunkMessage::Error(e)) => {
-                    dialog.hide();
-                    return StreamLoadResult::Error(e);
-                }
+                Ok(msg) => match take_message(msg, &mut disk, |text| buf.append(text)) {
+                    Step::Read(n) => {
+                        bytes_loaded += n as u64;
+                        // Update progress UI
+                        progress_bar.set_value(bytes_loaded as f64);
+                        size_frame.set_label(&format!(
+                            "{} / {}",
+                            format_size(bytes_loaded),
+                            format_size(total_size)
+                        ));
+                    }
+                    Step::Done(format) => {
+                        dialog.hide();
+                        return StreamLoadResult::Success { buffer, format };
+                    }
+                    Step::Failed(e) => {
+                        dialog.hide();
+                        return StreamLoadResult::Error(e);
+                    }
+                },
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     dialog.hide();
@@ -525,9 +557,9 @@ fn read_file_in_chunks(path: &Path, cancelled: &AtomicBool, tx: mpsc::Sender<Chu
             return;
         }
 
-        // Convert chunk to string (lossy for robustness)
-        let text = String::from_utf8_lossy(&buffer[..n]).into_owned();
-        if tx.send(ChunkMessage::Chunk(text)).is_err() {
+        // The bytes as read: a block may end inside a character, which
+        // only the main thread's stream can join with the next block (T0207).
+        if tx.send(ChunkMessage::Chunk(buffer[..n].to_vec())).is_err() {
             // Receiver dropped, likely cancelled
             return;
         }
@@ -569,6 +601,41 @@ mod tests {
             matches!(&messages[0], ChunkMessage::Error(e) if e.kind() == io::ErrorKind::Interrupted),
             "expected an Interrupted error"
         );
+    }
+
+    // T0207: a load that ends while a character waits for its next block
+    // (the user cancels, or reading fails) appends nothing more and does
+    // not panic; Done turns the waiting bytes into one U+FFFD.
+    #[test]
+    fn a_load_that_stops_with_a_cut_character_appends_nothing_more() {
+        let block = || ChunkMessage::Chunk(b"ab\xE2\x82".to_vec());
+
+        let mut disk = DiskStream::default();
+        let mut text = String::new();
+        let step = take_message(block(), &mut disk, |t| text.push_str(t));
+        assert!(matches!(step, Step::Read(4)));
+        assert_eq!(text, "ab", "the cut character waits");
+        let cancelled = AtomicBool::new(false);
+        assert!(matches!(
+            cancel_stream(&cancelled),
+            StreamLoadResult::Cancelled
+        ));
+        assert_eq!(text, "ab", "cancel: nothing more appended");
+
+        let mut disk = DiskStream::default();
+        let mut text = String::new();
+        take_message(block(), &mut disk, |t| text.push_str(t));
+        let error = ChunkMessage::Error(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
+        let step = take_message(error, &mut disk, |t| text.push_str(t));
+        assert!(matches!(step, Step::Failed(_)));
+        assert_eq!(text, "ab", "an error: nothing more appended");
+
+        let mut disk = DiskStream::default();
+        let mut text = String::new();
+        take_message(block(), &mut disk, |t| text.push_str(t));
+        let step = take_message(ChunkMessage::Done, &mut disk, |t| text.push_str(t));
+        assert!(matches!(step, Step::Done(_)));
+        assert_eq!(text, "ab\u{FFFD}", "the end of the file");
     }
 
     // Pin: without cancellation the whole file arrives, in 1 MB chunks, then Done.

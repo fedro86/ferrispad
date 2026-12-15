@@ -141,25 +141,78 @@ impl DiskFormat {
     }
 }
 
-/// The streaming load of a large file decodes it chunk by chunk (T0205,
-/// T0206). Only the first chunk can start with the byte order mark. NUL
-/// bytes cannot wait for the whole text to choose their placeholder: each
-/// chunk is decoded lossily, so a U+FFFD there may be a byte that is not
-/// UTF-8, in any later chunk. They are always shown as U+00A4, which a
-/// lossy decoding never makes, and the text is unsafe if it held a U+00A4
-/// of its own.
+/// The streaming load of a large file reads it block by block (T0205,
+/// T0206, T0207), and this is its one decoder. [`DiskStream::push`] takes a
+/// block's bytes as read; a character cut by the block's end waits for the
+/// next block, so the text is the whole file's lossy decoding, whatever the
+/// block sizes. [`DiskStream::flush`] ends it. Only the start of the text
+/// can be the byte order mark. NUL bytes cannot wait for the whole text to
+/// choose their placeholder: bytes that are not UTF-8 become U+FFFD, in any
+/// block. They are always shown as U+00A4, which a lossy decoding never
+/// makes, and the text is unsafe if it held a U+00A4 of its own.
 #[derive(Debug, Default)]
 pub struct DiskStream {
     started: bool,
     bom: bool,
     nul: bool,
     alt: bool,
+    /// The bytes of a character the last block cut off (at most 3).
+    kept: Vec<u8>,
 }
 
 impl DiskStream {
-    /// One decoded chunk as the editor holds it: no byte order mark, its
-    /// NUL bytes shown as U+00A4.
-    pub fn show(&mut self, mut chunk: String) -> String {
+    /// The text of the next block of the file, as the editor holds it.
+    /// Bytes that are not UTF-8 become U+FFFD, one per invalid sequence, as
+    /// `String::from_utf8_lossy` gives for the whole file. The block's last
+    /// invalid run, which may be a character the block cut off, is kept for
+    /// the next block.
+    pub fn push(&mut self, block: &[u8]) -> String {
+        let joined;
+        let bytes = if self.kept.is_empty() {
+            block
+        } else {
+            self.kept.extend_from_slice(block);
+            joined = std::mem::take(&mut self.kept);
+            &joined[..]
+        };
+        let mut text = String::with_capacity(bytes.len());
+        let mut chunks = bytes.utf8_chunks().peekable();
+        while let Some(chunk) = chunks.next() {
+            text.push_str(chunk.valid());
+            let invalid = chunk.invalid();
+            if invalid.is_empty() {
+                continue;
+            }
+            // The block's last invalid run (at most 3 bytes) may be a
+            // character its end cut off: it waits for the next block, which
+            // decides. A run that is invalid on its own stays so there, and
+            // is the same U+FFFD one block later.
+            if chunks.peek().is_none() {
+                self.kept.extend_from_slice(invalid);
+            } else {
+                text.push(char::REPLACEMENT_CHARACTER);
+            }
+        }
+        if text.is_empty() {
+            text
+        } else {
+            self.show(text)
+        }
+    }
+
+    /// The end of the file: a character cut off by it is one U+FFFD, as
+    /// `String::from_utf8_lossy` gives for the whole file.
+    pub fn flush(&mut self) -> String {
+        if std::mem::take(&mut self.kept).is_empty() {
+            String::new()
+        } else {
+            self.show(char::REPLACEMENT_CHARACTER.to_string())
+        }
+    }
+
+    /// Decoded text as the editor holds it: no byte order mark at the start
+    /// of the file, its NUL bytes shown as U+00A4.
+    fn show(&mut self, mut chunk: String) -> String {
         if !self.started {
             self.started = true;
             self.bom = chunk.starts_with(BOM);
@@ -712,6 +765,78 @@ mod tests {
         assert_eq!(stream.show("\u{FEFF}b".into()), "\u{FEFF}b");
         assert!(!stream.finish().bom);
         assert!(!DiskStream::default().finish().bom, "an empty file");
+    }
+
+    /// The streamed text and format of `blocks`, read one after another.
+    fn stream_blocks<'a>(blocks: impl IntoIterator<Item = &'a [u8]>) -> (String, DiskFormat) {
+        let mut stream = DiskStream::default();
+        let mut text = String::new();
+        for block in blocks {
+            text.push_str(&stream.push(block));
+        }
+        text.push_str(&stream.flush());
+        (text, stream.finish())
+    }
+
+    /// T0207: the stream's text is the whole file decoded at once, without
+    /// its byte order mark, NUL bytes shown as U+00A4, wherever the blocks
+    /// end: split at every byte, and byte by byte.
+    #[test]
+    fn split_char_stream_matches_the_whole_file() {
+        let mut sample = b"\xEF\xBB\xBFa\0b".to_vec();
+        sample.extend_from_slice("è€😀 \u{FFFD}".as_bytes());
+        // An incomplete lead, then ASCII: one U+FFFD, then the ASCII.
+        sample.extend_from_slice(b"\xE2\x82a");
+        sample.extend_from_slice(b"\x80b\xF0\x9Fc\xFF\n");
+        // A file cut off inside a character.
+        sample.extend_from_slice(b"end\xF0\x9F\x98");
+        let samples: [(&str, &[u8]); 6] = [
+            ("the sample", &sample),
+            ("an empty file", b""),
+            ("only a BOM", b"\xEF\xBB\xBF"),
+            ("a BOM cut off by the file's end", b"\xEF\xBB"),
+            ("a BOM, then a character", "\u{FEFF}è".as_bytes()),
+            ("no BOM, a U+FEFF later", "a\u{FEFF}".as_bytes()),
+        ];
+        for (what, bytes) in samples {
+            let whole = String::from_utf8_lossy(bytes);
+            let bom = whole.starts_with(BOM);
+            let want = whole
+                .strip_prefix(BOM)
+                .unwrap_or(&whole)
+                .replace('\0', "\u{A4}");
+            let mut runs: Vec<(String, Vec<&[u8]>)> = (0..=bytes.len())
+                .map(|at| (format!("split at {at}"), vec![&bytes[..at], &bytes[at..]]))
+                .collect();
+            runs.push(("byte by byte".into(), bytes.chunks(1).collect()));
+            for (how, blocks) in runs {
+                let (text, format) = stream_blocks(blocks);
+                assert_eq!(text, want, "{what}, {how}: the text");
+                assert_eq!(format.bom, bom, "{what}, {how}: the BOM");
+                let nul = if bytes.contains(&0) {
+                    NulBytes::Shown('\u{A4}')
+                } else {
+                    NulBytes::None
+                };
+                assert_eq!(format.nul, nul, "{what}, {how}: the NUL bytes");
+            }
+        }
+    }
+
+    /// T0207: a character cut off by a block is not shown before the block
+    /// that completes it, and bytes kept for one never turn into a wrong
+    /// character: an incomplete lead followed by ASCII is U+FFFD and the
+    /// ASCII.
+    #[test]
+    fn split_char_waits_for_its_next_block() {
+        let mut stream = DiskStream::default();
+        assert_eq!(stream.push(b"a\xE2\x82"), "a");
+        assert_eq!(stream.push(b"\xAC b"), "\u{20AC} b");
+        assert_eq!(stream.push(b"\xE2\x82"), "");
+        assert_eq!(stream.push(b"a"), "\u{FFFD}a");
+        assert_eq!(stream.push(b"\xF0"), "");
+        assert_eq!(stream.flush(), "\u{FFFD}");
+        assert_eq!(stream.flush(), "", "flushed once");
     }
 
     /// T0206: decode takes the byte order mark off the start of a file, and
