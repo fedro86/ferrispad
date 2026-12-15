@@ -87,7 +87,7 @@
   </div>
   <p>The user decided on 2026-12-14 that the release after 0.9.11 is 1.0.0. This PR changes the planning records only: the crate version, the CHANGELOG and any announcement come at release time, from the user.</p>
   <ul>
-    <li>21 pages moved from <code>docs/pr/0.9.12/</code> to <code>docs/pr/1.0.0/</code>, which now holds 22;</li>
+    <li>21 pages moved from <code>docs/pr/0.9.12/</code> to <code>docs/pr/1.0.0/</code>, which now holds 23 with this page;</li>
     <li>21 tickets in <code>3-done/</code> say <code>release: 1.0.0</code>;</li>
     <li>four paths that named the old folder name the new one.</li>
   </ul>
@@ -109,6 +109,8 @@
       <td>Docs only. The 21 pages move with <code>git mv</code>, the 21 <code>release:</code> fields and four paths change, and the ticket goes to <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">this page</code></td>
       <td>Docs only: this presentation.</td></tr>
+    <tr><td><code class="sha">review fix</code></td>
+      <td>Review fix, docs only: the <code>git grep</code> check leaves out this ticket and this page, and two counts are corrected.</td></tr>
   </table>
   </div>
   <p>The size chip counts the diff without the pages: the 21 moved pages are renames (three of them with a one-line path change), the rest are the tickets.</p>
@@ -137,7 +139,7 @@
       <span class="expect">"No such file or directory", then 22 (the 21 moved pages and PR-415), 23 with this page.</span></li>
     <li><code>.agents/skills/new-pr/page_dir.sh docs/tickets/3-done/T0201-check-harness-links.md</code>
       <span class="expect"><code>docs/pr/1.0.0</code>.</span></li>
-    <li><code>git grep -n "0\.9\.12/"</code>
+    <li><code>git grep -n "0\.9\.12/" -- ':!docs/tickets/*/T0203-*' ':!docs/pr/1.0.0/PR-418-*'</code> (this ticket and this page quote the old folder on purpose)
       <span class="expect">one line only: the sample <code>sed</code> in <code>docs/pr/0.9.11/PR-247-pr-pages-by-release.html</code>.</span></li>
     <li><code>git diff --stat origin/master...ticket/T0203 -- Cargo.toml Cargo.lock THIRD-PARTY-NOTICES.md tests src</code>
       <span class="expect">nothing.</span></li>
@@ -183,7 +185,7 @@
 </section>
 
 <footer>
-  Presentation of PR #418 · branch <code>ticket/T0203</code> · commits <code>57133c4</code> → this page ·
+  Presentation of PR #418 · branch <code>ticket/T0203</code> · commits <code>57133c4</code> → the review fix ·
   ticket <code>docs/tickets/2-review/T0203-release-folder-1-0-0.md</code> · issue #416.
 </footer>
 </div>

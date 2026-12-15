@@ -103,7 +103,7 @@ and the release's history is split across two names.
 
 1. `grep -rn "^release: 0\.9\.12" docs/tickets`: nothing (21 before).
    `grep -rln "^release: 1\.0\.0" docs/tickets | wc -l`: 23 = the 21 moved
-   + T0202 + this ticket (2 before).
+   + T0202 + this ticket (1 before: T0202).
 2. `ls docs/pr/0.9.12`: "No such file or directory". `ls docs/pr/1.0.0 | wc -l`:
    22 = the 21 moved pages + PR-415.
 3. `.agents/skills/new-pr/page_dir.sh docs/tickets/3-done/T0201-check-harness-links.md`:
@@ -112,5 +112,7 @@ and the release's history is split across two names.
    is a `data:` URI, an `https:` link or an in-page `#anchor`
    (`grep -ohE '(src|href)="[^"#][^"]{0,60}' docs/pr/1.0.0/*.html | grep -v
    '^src="data:' | grep -v 'href="https\?:'` prints nothing), so nothing points
-   at `../0.9.12/`. `git grep -n "0\.9\.12/"` lists only the PR-247 sample.
+   at `../0.9.12/`. `git grep -n "0\.9\.12/" -- ':!docs/tickets/*/T0203-*'
+   ':!docs/pr/1.0.0/PR-418-*'` lists only the PR-247 sample (this ticket and
+   PR #418's page quote the old folder on purpose).
 5. `scripts/gates.sh`: green.
