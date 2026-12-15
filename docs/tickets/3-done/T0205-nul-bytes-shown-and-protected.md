@@ -1,7 +1,7 @@
 ---
 id: T0205
 title: A file with NUL bytes opens whole, each NUL shown, and saves with its NUL bytes in place
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-15
 severity: moderate      # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -447,6 +447,11 @@ check now, red first: with its mutant applied, the new check fails
   browser" renders the buffer's text, placeholders included, while the
   refresh after a save renders the file on disk. For a file shown with
   `¤`, the preview shows `¤` before a save and `�` after it.
+
+## User verification
+
+- 2026-12-15: the user read the PR #422 page at head 0d657f0 and approved it
+  ("ok 422"). The ticket moves to `3-done/`.
 
 ## Notes
 

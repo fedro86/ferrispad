@@ -92,7 +92,7 @@
     <li>Save, Save As and the session's copy of unsaved edits write the placeholder back as 0x00. Only a file that holds NUL bytes, <code>�</code> and <code>¤</code> has no safe placeholder: its Save and Save As are refused, with the reason.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0205</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0205</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>19</strong> files · +1878 / −121</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/422">PR #422 on GitHub</a></span>
@@ -120,9 +120,13 @@
       <td>The round trip, the user's new design, red test first: Save and Save As write each NUL back; <code>¤</code> as the second placeholder and in the streaming load; the session copy keeps the NUL bytes; the refusal only when both placeholders are in the file. The <code>nul-bytes-alt</code> and <code>nul-bytes-unsafe</code> scenarios.</td></tr>
     <tr><td><code class="sha">5b39d11c</code></td>
       <td>Docs only: this page and the ticket for the round trip.</td></tr>
+    <tr><td><code class="sha">0d657f08</code></td>
+      <td>The checks from ferrispad-a0's review of 5b39d11c (three surviving mutants, red first), and this page and the ticket. ferrispad-a0 approved it.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so.</td></tr>
   </table>
   </div>
-  <p>Then a commit adds the checks from ferrispad-a0's review of 5b39d11c (three surviving mutants, red first) and updates this page and the ticket. No merge of master: the branch starts at master abde355.</p>
+  <p>No merge of master: the branch starts at master abde355.</p>
 </section>
 
 <section class="card">
@@ -267,8 +271,8 @@
 </section>
 
 <footer>
-  Presentation of PR #422 · branch <code>ticket/T0205</code> · commits <code>345adc96</code> → <code>5b39d11c</code>, plus the commit with the review's checks that updates this page ·
-  ticket <code>docs/tickets/2-review/T0205-nul-bytes-shown-and-protected.md</code> · issue #421 · report #420.
+  Presentation of PR #422 · branch <code>ticket/T0205</code> · commits <code>345adc96</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0205-nul-bytes-shown-and-protected.md</code> · issue #421 · report #420.
 </footer>
 </div>
 </body>
