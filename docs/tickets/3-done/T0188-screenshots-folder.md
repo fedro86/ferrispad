@@ -5,7 +5,7 @@ status: done
 created: 2026-12-11
 severity: ~
 area: process
-release: 0.9.12
+release: 1.0.0
 depends-on: [T0184]
 issue: 382
 ---
@@ -118,7 +118,7 @@ Then run `scripts/gates.sh` (the pre-commit hook does).
   - `docs/guides/RELEASE_PROCESS.md` §8: the path to upload;
   - `docs/pr/scenarios/README.md`: the scenario row's README path.
 
-  Pages and tickets of merged PRs (`docs/pr/0.9.12/PR-380-…`,
+  Pages and tickets of merged PRs (`docs/pr/1.0.0/PR-380-…`,
   `docs/tickets/3-done/T0184-…`) keep the old paths: they record what was
   true when they landed.
 

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Next release 1.0.0</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #418 · ticket/T0203 → master · process</div>
+  <h1>The next release is 1.0.0 in the tickets and PR pages</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the tickets of the next release said <code>release: 0.9.12</code> and their pages sat in <code>docs/pr/0.9.12/</code>, while T0202's page was already in <code>docs/pr/1.0.0/</code>: one release under two names.</div>
+    <div><strong>After</strong> · every page of the next release is in <code>docs/pr/1.0.0/</code>, its tickets say <code>release: 1.0.0</code>, and <code>page_dir.sh</code> puts new pages there.</div>
+  </div>
+  <p>The user decided on 2026-12-14 that the release after 0.9.11 is 1.0.0. This PR changes the planning records only: the crate version, the CHANGELOG and any announcement come at release time, from the user.</p>
+  <ul>
+    <li>21 pages moved from <code>docs/pr/0.9.12/</code> to <code>docs/pr/1.0.0/</code>, which now holds 23 with this page;</li>
+    <li>21 tickets in <code>3-done/</code> say <code>release: 1.0.0</code>;</li>
+    <li>four paths that named the old folder name the new one.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0203</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>22</strong> files · +138 / −22</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/418">PR #418 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/416">issue #416</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">57133c4</code></td>
+      <td>Docs only. The 21 pages move with <code>git mv</code>, the 21 <code>release:</code> fields and four paths change, and the ticket goes to <code>3-done/</code>.</td></tr>
+    <tr><td><code class="sha">this page</code></td>
+      <td>Docs only: this presentation.</td></tr>
+    <tr><td><code class="sha">review fix</code></td>
+      <td>Review fix, docs only: the <code>git grep</code> check leaves out this ticket and this page, and two counts are corrected.</td></tr>
+  </table>
+  </div>
+  <p>The size chip counts the diff without the pages: the 21 moved pages are renames (three of them with a one-line path change), the rest are the tickets.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0203: plan the next release as 1.0.0</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · <code>page_dir.sh</code> on a ticket planned for the next release printed <code>docs/pr/0.9.12</code>.</div>
+    <div><strong>After</strong> · it prints <code>docs/pr/1.0.0</code>, and that folder holds the whole release.</div>
+  </div>
+  <p>The user's decision, 2026-12-14: the next release is 1.0.0, not 0.9.12. T0202 (#415) had already put its page in <code>docs/pr/1.0.0/</code>; this ticket waited for it to merge so that no page moved under an open PR.</p>
+  <ul>
+    <li><strong>The pages:</strong> each one moved with its own <code>git mv docs/pr/0.9.12/&lt;page&gt; docs/pr/1.0.0/</code>, since the target folder already existed. <code>docs/pr/0.9.12/</code> is gone.</li>
+    <li><strong>The tickets:</strong> T0165 and T0182 to T0201, all in <code>3-done/</code>. Only the front-matter line changed.</li>
+    <li><strong>The paths:</strong> the two <code>visual_check.sh docs/pr/0.9.12/PR-403-…</code> recipe lines in PR-403, which would no longer run; the example path <code>docs/pr/0.9.12/PR-380-…</code> in PR-384 and in T0188; the full-size shots in <code>docs/internal/pr/0.9.12/PR-411-shots/</code>, named in PR-411.</li>
+    <li><strong>Unchanged, on purpose:</strong> every other <code>0.9.12</code> in ticket and page bodies (history, such as test bundles built as <code>0.9.12</code>), the sample value in <code>docs/pr/0.9.11/PR-247-…</code>, <code>Cargo.toml</code> (0.9.11), <code>Cargo.lock</code>, <code>THIRD-PARTY-NOTICES.md</code> and <code>tests/msix_manifest.rs</code>. <code>docs/pr/README.md</code>, <code>docs/tickets/README.md</code> and the new-pr skill did not name 0.9.12.</li>
+  </ul>
+  <p><strong>No visible change:</strong> tickets and PR pages only; no source file changes.</p>
+  <div class="followup"><strong class="tag">For the coordinator.</strong> The user's copies in the main checkout's <code>docs/internal/pr/0.9.12/</code> (gitignored) are not moved by this PR; the coordinator moves them to <code>docs/internal/pr/1.0.0/</code>, including <code>PR-411-shots/</code>, which PR-411's page now names there.</div>
+  <h3>How to test T0203</h3>
+  <ol class="steps">
+    <li><code>grep -rn "^release: 0\.9\.12" docs/tickets; grep -rln "^release: 1\.0\.0" docs/tickets | wc -l</code>
+      <span class="expect">no line from the first; 23 from the second (21 before this PR, plus T0202 and T0203).</span></li>
+    <li><code>ls docs/pr/0.9.12; ls docs/pr/1.0.0 | wc -l</code>
+      <span class="expect">"No such file or directory", then 22 (the 21 moved pages and PR-415), 23 with this page.</span></li>
+    <li><code>.agents/skills/new-pr/page_dir.sh docs/tickets/3-done/T0201-check-harness-links.md</code>
+      <span class="expect"><code>docs/pr/1.0.0</code>.</span></li>
+    <li><code>git grep -n "0\.9\.12/" -- ':!docs/tickets/*/T0203-*' ':!docs/pr/1.0.0/PR-418-*'</code> (this ticket and this page quote the old folder on purpose)
+      <span class="expect">one line only: the sample <code>sed</code> in <code>docs/pr/0.9.11/PR-247-pr-pages-by-release.html</code>.</span></li>
+    <li><code>git diff --stat origin/master...ticket/T0203 -- Cargo.toml Cargo.lock THIRD-PARTY-NOTICES.md tests src</code>
+      <span class="expect">nothing.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> none: process only.</li>
+    <li>Settings, session files, plugins and themes: none changes.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>The crate version:</strong> <code>scripts/bump-version.sh 1.0.0</code>, with the CHANGELOG, at release time.</li>
+    <li><strong>The user's page copies:</strong> <code>docs/internal/pr/0.9.12/</code> → <code>1.0.0/</code>, on the main checkout, by the coordinator.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>A new ticket planned for the next release gets its page folder from <code>page_dir.sh</code>, and the moved pages open from there. Nothing here opens a FerrisPad window.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In this PR's worktree (<code>ticket/T0203</code>): <code>git status</code>
+      <span class="expect">clean.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>T=$(mktemp) &amp;&amp; sed 's/^release:.*/release: 1.0.0/' docs/tickets/_template.md &gt; $T &amp;&amp; .agents/skills/new-pr/page_dir.sh $T</code>
+      <span class="expect"><code>docs/pr/1.0.0</code>, a folder that exists.</span></li>
+    <li><code>open docs/pr/1.0.0/PR-385-windows-arm64-build.html docs/pr/1.0.0/PR-411-winvm-arm64-virtio-gpu-screen.html</code>
+      <span class="expect">both pages open in the browser with their screenshots: the images are inline, so the move breaks none.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code>
+      <span class="expect">the harness links line, then all green, zero warnings (2 min 50 s on the Mac for this branch).</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #418 · branch <code>ticket/T0203</code> · commits <code>57133c4</code> → the review fix ·
+  ticket <code>docs/tickets/3-done/T0203-release-folder-1-0-0.md</code> · issue #416.
+</footer>
+</div>
+</body>
+</html>
