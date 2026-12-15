@@ -65,7 +65,7 @@ applies, in this order.
 3. **Fix, to this behaviour** (the user's choice for #420, with the
    fallback the user approved on 2026-12-15):
    - the whole file is in the buffer and on screen, each NUL shown as
-     U+2400 SYMBOL FOR NULL (`␀`);
+     U+FFFD REPLACEMENT CHARACTER (`�`);
    - FerrisPad says once, on open, that the file holds NUL bytes and will
      not be saved, through a mechanism it already has (the Warning toast;
      no new dialog style);
@@ -73,8 +73,8 @@ applies, in this order.
      NUL bytes, with a message saying why, before anything is written
      (before the plugin save hooks and the file dialog). The close-tab
      and tabs-off "Save" answers go through Save, so they refuse too.
-     (Writing `␀` back would change the file's bytes. A file that already
-     held a real `␀` would make a reverse mapping wrong.)
+     (Writing `�` back would change the file's bytes. A file that already
+     held a real `�` would make a reverse mapping wrong.)
 4. **Verify**: the red tests are green, and the gates pass.
 
 ## Out of scope
@@ -121,7 +121,7 @@ Red tests first (they must fail on `master` abde355 for the bug's reason):
   that range back into the file, refuses.
 
 Pure tests for the helper (no NUL, one NUL, several, a NUL at the start and
-at the end, a file that already contains `␀`).
+at the end, a file that already contains `�`).
 
 ### Manual repro
 
@@ -132,8 +132,8 @@ at the end, a file that already contains `␀`).
    never an agent): `XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- /tmp/nul.txt`
    on Linux; `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad /tmp/nul.txt`
    on macOS.
-3. Expect: both lines, with `␀` after `64839`, and the notice (an orange
-   toast for 4 s: "test_file.txt contains NUL bytes, shown as ␀: FerrisPad
+3. Expect: both lines, with `�` after `64839`, and the notice (an orange
+   toast for 4 s: "test_file.txt contains NUL bytes, shown as �: FerrisPad
    will not save it"). Type a character: it is typed, and the tab shows
    unsaved changes. Ctrl+S, and File → Save As…: the "Error" message
    "… was not saved. The file contains NUL bytes, …", and no file dialog.
@@ -145,7 +145,7 @@ at the end, a file that already contains `␀`).
 
 ## Acceptance criteria
 
-- [x] A file with NUL bytes opens with its whole content, each NUL shown as `␀`.
+- [x] A file with NUL bytes opens with its whole content, each NUL shown as `�`.
 - [x] Save and Save As (and the close-tab and tabs-off Save answers)
       refuse a document that holds NUL bytes and say why, so no edit
       reaches the file on disk. Edits stay possible.
@@ -157,7 +157,7 @@ at the end, a file that already contains `␀`).
 - [x] Files without NUL bytes behave exactly as before (existing tests green).
 - [x] Regression tests added and green; they failed before the fix.
 - [x] `scripts/gates.sh` passes (fmt, clippy with `-D warnings`, tests).
-- [x] Screenshots with new-pr's `compare.sh` (the notice and the `␀`), light and dark.
+- [x] Screenshots with new-pr's `compare.sh` (the notice and the `�`), light and dark.
 
 ## Affected files
 
@@ -197,8 +197,8 @@ The class of the defect is "text read from a file reaches FLTK as a C
 string". Every load path read the file itself and wrote the buffer itself,
 so a fix in one path would have left the others. Now:
 
-- **One mapping.** `text_ops::show_nul_bytes` turns each NUL into U+2400
-  (`␀`) and says whether there was any. `FileText::from_file`
+- **One mapping.** `text_ops::show_nul_bytes` turns each NUL into U+FFFD
+  (`�`) and says whether there was any. `FileText::from_file`
   (`domain/document.rs`) is the only way file text becomes document text:
   the text for the buffer plus the "held NUL bytes" mark.
 - **One load.** `Document::load_text(&FileText)` sets the text, the plain
@@ -235,15 +235,18 @@ file, and the tail and chunk paths set their range after it.
 ### Verification
 
 - The red checks, plus `a_nul_tail_or_chunk_is_never_saved`, are green:
-  `T0205.saved/green-run.log` (5/5), and `cargo test --lib nul_bytes`
+  `T0205.saved/green-run-fffd.log` (5/5), and `cargo test --lib nul_bytes`
   (2/2).
-- `scripts/gates.sh` passes on the whole change: `T0205.saved/gates.log`.
+- `scripts/gates.sh` passes on the whole change: `T0205.saved/gates-fffd.log`.
 - Screenshots: `compare.sh docs/pr/scenarios/nul-bytes.sh` (master abde355
   vs the branch, light and dark, fonts 16 and 18). Master shows only
   `Port: 64839`, and its Save cuts the file on disk (the reload shows
-  `xPort: 64839`). The branch shows both lines with `␀` and the toast, and
+  `xPort: 64839`). The branch shows both lines with `�` and the toast, and
   refuses the Save with the Error dialog. After the reload, the file is
   unchanged.
+- **The look is the user's OK** (2026-12-15): `�` in the editor, the
+  Warning toast and the refusal dialog, on the U+FFFD montages. A first
+  build showed `␀` instead; see *Notes*.
 
 ### Read-only: not built
 
@@ -287,5 +290,14 @@ Save As refused.
   read-only" check that every edit path calls. Not opened: the user
   decides if and when. The fallback, Save and Save As refused with edits
   allowed, closes the data loss on its own.
+- **Why `�` and not `␀`** (the user's decision, 2026-12-15, on the
+  screenshots). The first build showed each NUL as U+2400 SYMBOL FOR NULL.
+  At normal size the font's glyph read as a smudge: the line looked like
+  `64839% [after NUL]`, and in the toast "shown as ␀" looked like "shown
+  as ’". Every font draws U+FFFD REPLACEMENT CHARACTER large and clear.
+  It is also what FerrisPad already shows for bytes that are not UTF-8
+  where it reads a large file lossily (the streaming load, tail and
+  chunk). A file that already holds a real `�` reads the same as a NUL,
+  which is one more reason the text is never written back.
 - Reply to the reporter on #420 only after the user's OK, in short plain
   prose.

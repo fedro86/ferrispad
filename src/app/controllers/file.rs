@@ -116,13 +116,13 @@ fn replace_active<'a>(
 }
 
 /// Why `doc` must not be written, if it must not (T0205): a file with NUL
-/// bytes is shown with `␀` in their place, so its text is not the file's.
+/// bytes is shown with U+FFFD in their place, so its text is not the file's.
 /// Save and Save As both ask here first, before the plugin save hooks and
 /// before any dialog.
 fn save_refusal(doc: &Document) -> Option<FileAction> {
     doc.holds_nul_bytes().then(|| {
         FileAction::ShowError(format!(
-            "{} was not saved.\n\nThe file contains NUL bytes, shown as \u{2400}. Saving would write \u{2400} in their place and change the file, so FerrisPad does not save it.",
+            "{} was not saved.\n\nThe file contains NUL bytes, shown as \u{FFFD}. Saving would write \u{FFFD} in their place and change the file, so FerrisPad does not save it.",
             doc.display_name
         ))
     })
@@ -132,7 +132,7 @@ fn save_refusal(doc: &Document) -> Option<FileAction> {
 fn nul_notice(nul_bytes: bool, path: &str) -> Option<FileAction> {
     nul_bytes.then(|| {
         FileAction::Notice(format!(
-            "{} contains NUL bytes, shown as \u{2400}: FerrisPad will not save it",
+            "{} contains NUL bytes, shown as \u{FFFD}: FerrisPad will not save it",
             crate::app::services::text_ops::extract_filename(path)
         ))
     })
@@ -963,7 +963,7 @@ impl FileController {
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
-        // The streaming load already showed each NUL as `␀` (T0205).
+        // The streaming load already showed each NUL as U+FFFD (T0205).
         let notice = nul_notice(nul_bytes, &path);
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
@@ -1408,12 +1408,12 @@ pub mod main_thread_checks {
         (dir, path)
     }
 
-    /// `NUL_FILE` as the editor shows it: the NUL as `␀`.
+    /// `NUL_FILE` as the editor shows it: the NUL as U+FFFD.
     pub const NUL_FILE_SHOWN: &str =
-        "Port: 64839\u{2400} [after NUL]\r\nThis line should be visible.\r\n";
+        "Port: 64839\u{FFFD} [after NUL]\r\nThis line should be visible.\r\n";
 
     /// The text after the NUL is in the active document's buffer, the NUL
-    /// shows as `␀`, and the document is marked so it is never saved.
+    /// shows as U+FFFD, and the document is marked so it is never saved.
     fn assert_whole(tabs: &TabManager, what: &str) {
         let doc = tabs.active_doc().expect("the document");
         let text = buffer_text_no_leak(&doc.buffer);
@@ -1421,7 +1421,10 @@ pub mod main_thread_checks {
             text.contains(" [after NUL]") && text.contains("This line should be visible."),
             "{what}: the buffer stops at the NUL: {text:?}"
         );
-        assert_eq!(text, NUL_FILE_SHOWN, "{what}: the NUL is not shown as ␀");
+        assert_eq!(
+            text, NUL_FILE_SHOWN,
+            "{what}: the NUL is not shown as \u{FFFD}"
+        );
         assert!(doc.holds_nul_bytes(), "{what}: the document is not marked");
         assert!(
             !doc.is_dirty(),
@@ -1496,7 +1499,10 @@ pub mod main_thread_checks {
             "Save As would write the file"
         );
         // A file without NUL bytes saves as before.
-        let plain = tabs.add_from_file("plain.txt".into(), &FileText::from_file("a␀b".into()));
+        let plain = tabs.add_from_file(
+            "plain.txt".into(),
+            &FileText::from_file("a\u{FFFD}b".into()),
+        );
         let doc = tabs.doc_by_id(plain).expect("the plain document");
         assert!(save_refusal(doc).is_none(), "a plain file is refused");
     }

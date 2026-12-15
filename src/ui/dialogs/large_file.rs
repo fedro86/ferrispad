@@ -276,7 +276,7 @@ pub fn show_file_too_large_dialog(
 /// Result of streaming load directly to TextBuffer
 pub enum StreamLoadResult {
     /// File loaded successfully into TextBuffer. `nul_bytes`: the file
-    /// held NUL bytes, shown as `␀` in the buffer (T0205).
+    /// held NUL bytes, shown as U+FFFD in the buffer (T0205).
     Success { buffer: TextBuffer, nul_bytes: bool },
     /// User cancelled the loading
     Cancelled,

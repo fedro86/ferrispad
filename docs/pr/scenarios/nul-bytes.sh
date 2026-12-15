@@ -1,7 +1,7 @@
 # Scenario: a file with a NUL byte, as in issue #420 (T0205). Before the
 # fix the text stops at "Port: 64839", and File → Save writes that cut
 # text to disk: File → Reload then shows it. After it, the whole file
-# shows, the NUL as ␀, a toast says why it is protected, Save is refused
+# shows, the NUL as �, a toast says why it is protected, Save is refused
 # with the reason, and Reload shows the file unchanged.
 # Menu items are clicked at their measured places (File menu, 16 px font).
 # The fixture is a copy in the run's own folder (shoot.sh): a save on

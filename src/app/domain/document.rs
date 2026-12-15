@@ -181,14 +181,14 @@ fn register_modify_callback(
 }
 
 /// A file's text as the editor holds it (T0205): what was read from disk,
-/// with each NUL byte shown as `␀`, and whether there were any. Every load
+/// with each NUL byte shown as U+FFFD, and whether there were any. Every load
 /// of a file into a document goes through [`Document::load_text`] with one
 /// of these, so no path can hand FLTK a NUL that would cut the text short.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileText {
     /// The text for the buffer: no NUL byte left.
     pub text: String,
-    /// The file held NUL bytes, now shown as `␀`.
+    /// The file held NUL bytes, now shown as U+FFFD.
     pub nul_bytes: bool,
 }
 
@@ -246,8 +246,8 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
-    /// The loaded file held NUL bytes, shown as `␀` (T0205). Writing the
-    /// buffer back would put `␀` in their place, so Save and Save As refuse.
+    /// The loaded file held NUL bytes, shown as U+FFFD (T0205). Writing the
+    /// buffer back would put U+FFFD in their place, so Save and Save As refuse.
     nul_bytes: bool,
     /// Pointer to the heap-allocated closure passed to FLTK's modify callback.
     /// Must be freed in cleanup() after removing the callback.
@@ -384,7 +384,7 @@ impl Document {
         self.nul_bytes = text.nul_bytes;
     }
 
-    /// The loaded file held NUL bytes, shown as `␀` (T0205): its text must
+    /// The loaded file held NUL bytes, shown as U+FFFD (T0205): its text must
     /// not be written back.
     pub fn holds_nul_bytes(&self) -> bool {
         self.nul_bytes
@@ -399,7 +399,7 @@ impl Document {
     /// to avoid another full-size allocation.
     ///
     /// `nul_bytes`: the file held NUL bytes, which the streaming load showed
-    /// as `␀` (T0205).
+    /// as U+FFFD (T0205).
     pub fn new_from_buffer(
         id: DocumentId,
         path: String,
