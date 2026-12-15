@@ -66,7 +66,7 @@ Coordinates are relative to the main window.
 | `focus_main` | Give the main window the keyboard again, for example after a dialog. It uses X input focus, not a click, so it changes nothing in the app. Keys then reach the shortcuts and the widget that last had the focus; to type into the editor after a dialog, click its text on purpose. |
 | `shot NAME [REGEX]` | PNG of the main window, or of the window whose title matches `REGEX`. At most 1600 px wide. |
 | `shot_screen NAME` | PNG of the whole virtual screen. |
-| `save_as` | File → Save As… by the menu. Only with `SAVE_AS_DIALOG=themed`, and only in the Linux container (below). |
+| `save_as` | File → Save As… by the menu. Only with `SAVE_AS_DIALOG=themed`, `gtk` or `zenity`, and only in the Linux container (below). |
 
 ### Rules
 
@@ -75,20 +75,36 @@ Coordinates are relative to the main window.
   fixtures with `OPEN_FILES`. File dialogs and browsers are what escaped
   to the user's desktop on 2026-11-27, and the shims now make them fail
   the run.
-- **The one exception: `SAVE_AS_DIALOG=themed`** (T0202). A scenario that
-  sets it may call `save_as`, which opens File → Save As… by the menu, to
-  shoot FLTK's own themed chooser. Nothing else changes: `key` still
-  refuses `ctrl+o`, `ctrl+s` and `ctrl+shift+s`, and every shim stays a
-  failing shim. `shoot.sh` honours it only inside the Linux container
-  (`FERRISPAD_CONTAINER=1`, as on the Mac), where no GTK library can load.
-  On a Linux host the system GTK might load and open a GTK dialog, so
-  there the run is refused before the app starts. FerrisPad's zenity
-  probe (`zenity --version`) hits the shim and fails, which is what makes
-  it pick the themed chooser; that one call is the only shim call the
-  opt-in tolerates. While the dialog is open, the run fails if the app
-  has mapped any `libgtk`, or if the window that opened is not the app's
-  own "Save As". GTK and zenity dialogs are never shot this way: that
-  would widen the isolation, and needs a ticket of its own.
+- **The one exception: `SAVE_AS_DIALOG=themed|gtk|zenity`** (T0202,
+  T0204). A scenario that sets it may call `save_as`, which opens File →
+  Save As… by the menu, to shoot one of FerrisPad's three Linux backends
+  (it tries GTK, then zenity, then its themed chooser). `key` still
+  refuses `ctrl+o`, `ctrl+s` and `ctrl+shift+s`, and kdialog, xdg-open,
+  gio and the other tools stay failing shims. `shoot.sh` honours it only
+  inside the Linux container (`FERRISPAD_CONTAINER=1`, as on the Mac),
+  whose only display is the run's Xvfb; on a Linux host, where a dialog
+  could reach the user's desktop, the run is refused before the app
+  starts, and so is any other value. In every case the dialog's window
+  must be titled "Save As" and belong to the app, or to a process with
+  the run's marker (zenity). Per backend:
+  - `themed`: the container has no GTK, and FerrisPad's zenity probe
+    (`zenity --version`) hits the shim, so it picks FLTK's chooser. That
+    probe is the only shim call tolerated; the app must never map
+    `libgtk`.
+  - `gtk`: GTK 3, its schemas and the Adwaita icons come from the
+    flake.lock's nixpkgs (fetched into the container's store, no build),
+    and only the app's `LD_LIBRARY_PATH` points at them. `GTK_USE_PORTAL=0`
+    and the portal-less private bus keep the dialog in the app. The app
+    must have mapped `libgtk`; no shim call is tolerated.
+  - `zenity`: the shim directory stays first in `PATH`; its `zenity`
+    becomes a gate that runs the real zenity (nixpkgs, GTK 4) for
+    `--version` and `--file-selection … --save …` only, and logs every
+    call; any other zenity call fails as before. The app gets no GTK. The
+    real zenity must have run the Save As, and the app must not map
+    `libgtk`.
+  GTK and zenity follow the desktop's settings, not FerrisPad's theme;
+  the container has none, so both draw Adwaita's light theme in
+  `--theme dark` too.
 - **Fixtures only.** Use the files in `fixtures/`, written for screenshots.
   Never use a user's real file, setting or session.
 - **Look at every shot**, edge by edge. Clipping, overflow and overlap are
@@ -126,6 +142,7 @@ Coordinates are relative to the main window.
 | `tab-group-colors.sh` | every tab group color, four groups expanded and three collapsed, then the pointer on a pill, a chip and an inactive tab's × (T0180) | a saved session with groups, hover shots at `--size 1400x400` |
 | `terminal-colors.sh` | the terminal panel printing `fixtures/terminal-colors.ans`: the 16 ANSI colors, an `ls`-like line, a test run, 256-color and RGB samples, reverse video and colored cell backgrounds (T0181) | a plugin menu item that opens a terminal (`plugins/terminal-demo`, its `cat` approved in `SETTINGS_EXTRA`); `on_document_open` does not run for a file opened on the command line |
 | `save-as-name.sh` | File → Save As… on a new document: the themed chooser's Filename field, empty before, `Untitled.txt` after; cancelled, nothing saved (T0202) | the `SAVE_AS_DIALOG=themed` opt-in and `save_as` |
+| `save-as-name-gtk.sh`, `save-as-name-zenity.sh` | `save-as-name.sh` in the GTK 3 chooser and in zenity's, `Untitled.txt` in the Name field (T0204) | the `SAVE_AS_DIALOG=gtk` and `zenity` opt-ins |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

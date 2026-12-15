@@ -33,7 +33,7 @@
 #      dialog, browser or opener starts;
 #   4. no file dialogs in scenarios: fixtures open on the command line
 #      (OPEN_FILES), and `key` refuses ctrl+o, ctrl+s and ctrl+shift+s.
-#      The one exception is the opt-in SAVE_AS_DIALOG=themed (T0202, below);
+#      The one exception is the opt-in SAVE_AS_DIALOG (T0202, T0204, below);
 #   5. the display is the Xvfb this run started (:90 and up), never :0/:1 or
 #      the user's DISPLAY; update and plugin-update checks are off, so a
 #      run makes no network requests;
@@ -72,27 +72,46 @@
 #   shot_screen NAME   PNG of the whole virtual screen
 #   save_as            File → Save As… by the menu, only with the opt-in
 #                      below; fails the run unless the window that opens is
-#                      FLTK's own "Save As" chooser
+#                      the "Save As" dialog of the backend the opt-in names
 # Do not click items that open a file dialog or a browser (File → Open…,
 # Save As…, the start page's Open File and Wiki buttons, Details links): the
 # shims make them fail, but the shot is then of nothing useful.
 #
-# SAVE_AS DIALOG OPT-IN (T0202). A scenario that sets SAVE_AS_DIALOG=themed
-# may call `save_as`, and nothing else changes: `key` still refuses
-# ctrl+o, ctrl+s and ctrl+shift+s, every shim stays a failing shim, and no
-# GTK, zenity or portal is added. The dialog it shows must be FLTK's own
-# themed chooser, drawn in this run's Xvfb, so:
+# SAVE_AS DIALOG OPT-IN (T0202, T0204). A scenario that sets
+# SAVE_AS_DIALOG=themed, gtk or zenity may call `save_as`, which opens File →
+# Save As… with that backend of FerrisPad's (GTK, else zenity, else FLTK's
+# themed chooser). `key` still refuses ctrl+o, ctrl+s and ctrl+shift+s, and
+# every other tool (kdialog, xdg-open, gio, …) stays a failing shim. In all
+# three:
 #   - the opt-in is honoured only inside the Linux container
-#     (FERRISPAD_CONTAINER=1, as on the Mac), where FerrisPad's GTK probe
-#     finds no libgtk; on a Linux host, where the system GTK might load
-#     and open a GTK dialog, the run is refused before the app starts;
-#   - with no GTK, FerrisPad probes `zenity --version`: that hits the
-#     failing shim, so it picks the themed chooser. That one probe line is
-#     the only shim call the opt-in tolerates; any other call still fails
-#     the run;
-#   - while the dialog is open, the app's /proc/<pid>/maps must hold no
-#     libgtk, and the dialog's window must be titled "Save As" and belong
-#     to the app's own process; else the run fails.
+#     (FERRISPAD_CONTAINER=1, as on the Mac), whose only display is this
+#     run's Xvfb; on a Linux host, where a dialog could reach the user's
+#     desktop, the run is refused before the app starts. Barriers 1, 2, 5,
+#     6 and 7 hold unchanged: private bus, display and environment;
+#   - the dialog's window must be titled "Save As" and belong to the app or
+#     to a process carrying this run's marker; else the run fails;
+#   - the check at the end of the run, whatever the scenario did, is the
+#     backend's own (below), and only the calls named there are tolerated,
+#     and only once `save_as` ran.
+# themed: the container has no GTK, and FerrisPad's zenity probe
+#   (`zenity --version`) hits the failing shim, so it picks the themed
+#   chooser. That probe is the only tolerated shim call; the app must never
+#   map libgtk.
+# gtk (T0204): GTK 3 from the flake.lock's nixpkgs (gtk3, its schemas, the
+#   Adwaita icons) is fetched into the container's store, and only the
+#   app's LD_LIBRARY_PATH points at it, so FerrisPad's dlopen of
+#   libgtk-3.so.0 succeeds. GTK_USE_PORTAL=0 and the portal-less private bus
+#   keep the dialog in-process. The app must have mapped libgtk at the end;
+#   no shim call is tolerated (zenity is not probed when GTK loads).
+# zenity (T0204): the shim directory stays first in PATH, and its zenity
+#   becomes a logging gate in front of the real zenity (nixpkgs, absolute
+#   path): only `zenity --version` and `zenity --file-selection … --save …`
+#   go through; any other zenity call is logged and fails, as before. The
+#   app gets no GTK, so it picks zenity. The real zenity must have run with
+#   --file-selection --save, and the app must not have mapped libgtk.
+# GTK follows the desktop's settings (XSettings, a portal), not FerrisPad's
+# theme: with none in the container, GTK and zenity draw Adwaita's light
+# theme in --theme dark too.
 #
 # Exit status: 0 on success; 1 if a barrier is missing, the window never
 # appears, the app exits or crashes during the scenario, the log shows a
@@ -261,7 +280,12 @@ for tool in zenity kdialog xdg-open gio gnome-open kde-open kde-open5 wslview \
 done
 export PATH=$shims:$PATH
 
-# Fresh config, data and cache; fixtures only.
+# Fresh config, data and cache; fixtures only. nix keeps the caller's (its
+# registry pins nixpkgs to the flake.lock, its cache is a volume).
+nix_xdg=(env)
+for v in XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME; do
+  if [ -n "${!v+x}" ]; then nix_xdg+=("$v=${!v}"); else nix_xdg+=(-u "$v"); fi
+done
 export XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data XDG_CACHE_HOME=$work/cache
 mkdir -p "$XDG_CONFIG_HOME/ferrispad" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$work/files" \
   "$work/home" "$work/tmp"
@@ -309,33 +333,89 @@ cat > "$work/fonts.conf" <<EOF
 EOF
 export FONTCONFIG_FILE=$work/fonts.conf
 
-# The SAVE_AS_DIALOG opt-in (see the header): only "themed", only in the
-# container.
+# The SAVE_AS_DIALOG opt-in (see the header): themed, gtk or zenity, only
+# in the container.
 save_as_allowed() {
-  [ "${SAVE_AS_DIALOG:-}" = themed ] && [ "${FERRISPAD_CONTAINER:-}" = 1 ]
+  case "${SAVE_AS_DIALOG:-}" in themed|gtk|zenity) ;; *) return 1 ;; esac
+  [ "${FERRISPAD_CONTAINER:-}" = 1 ]
 }
 # A process whose memory maps hold GTK (the maps file is an argument for
 # --selftest).
 gtk_mapped() { grep -q 'libgtk' "$1" 2>/dev/null; }
-# At the end of an opt-in run, whatever the scenario did: no GTK in the
-# app (the maps file is an argument for --selftest).
-gtk_at_end() {
-  if save_as_allowed && gtk_mapped "$1"; then
-    echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG run" >&2
-    return 1
-  fi
+# The real zenity's Save As call, as the gate logs it: --file-selection and
+# --save, in either order.
+zenity_save_call() { # zenity_save_call LOG — print the gate's Save As lines
+  grep -E '^zenity\(real\) ' "$1" 2>/dev/null | grep -E ' --file-selection( |$)' | grep -E ' --save( |$)'
+}
+# At the end of an opt-in run, whatever the scenario did: the backend's own
+# check (the maps file and the shim log are arguments for --selftest).
+backend_at_end() {
+  save_as_allowed || return 0
+  case "$SAVE_AS_DIALOG" in
+    themed)
+      if gtk_mapped "$1"; then
+        echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG=themed run" >&2; return 1
+      fi ;;
+    gtk)
+      if ! gtk_mapped "$1"; then
+        echo "shoot.sh: SAVE_AS_DIALOG=gtk, but the app never mapped libgtk" >&2; return 1
+      fi ;;
+    zenity)
+      if gtk_mapped "$1"; then
+        echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG=zenity run" >&2; return 1
+      fi
+      if [ -z "$(zenity_save_call "$2")" ]; then
+        echo "shoot.sh: SAVE_AS_DIALOG=zenity, but the real zenity never ran --file-selection --save" >&2; return 1
+      fi ;;
+  esac
   return 0
 }
-# The shim calls the opt-in tolerates: FerrisPad's zenity probe only, and
-# only once `save_as` has opened the dialog (save_as_ran): a probe from any
-# other dialog (File > Open) still fails the run.
+# The shim calls the opt-in tolerates, only once `save_as` has opened the
+# dialog (save_as_ran): a call from any other dialog (File > Open) still
+# fails the run. themed: the zenity probe that hit the shim. gtk: none.
+# zenity: the probe and the Save As call, both through the gate.
 save_as_ran=""
 untolerated_shim_calls() {
   if save_as_allowed && [ -n "$save_as_ran" ]; then
-    grep -vx 'zenity --version' "$1" || true
+    case "$SAVE_AS_DIALOG" in
+      themed) grep -vx 'zenity --version' "$1" || true ;;
+      zenity) grep -vxF -e 'zenity(real) --version' -e "$(zenity_save_call "$1")" "$1" || true ;;
+      *) cat "$1" ;;
+    esac
   else
     cat "$1"
   fi
+}
+# The zenity gate (SAVE_AS_DIALOG=zenity): writes the shim directory's
+# zenity, which runs the real one ($1, an absolute path) for the version
+# probe and a Save As file selection only, and logs every call.
+write_zenity_gate() { # write_zenity_gate REAL-ZENITY SHIM-DIR LOG
+  cat > "$2/zenity" <<EOF
+#!/bin/sh
+pass=""
+case " \$* " in
+  " --version ") pass=1 ;;
+  *" --file-selection "*) case " \$* " in *" --save "*) pass=1 ;; esac ;;
+esac
+if [ -n "\$pass" ]; then
+  echo "zenity(real) \$*" >> $(printf %q "$3")
+  exec $(printf %q "$1") "\$@"
+fi
+echo "zenity \$*" >> $(printf %q "$3")
+exit 1
+EOF
+  chmod +x "$2/zenity"
+}
+# The windows titled "Save As" of the app (pid $1) or of a process with
+# this run's marker: the dialog's process is the app (themed, gtk) or the
+# zenity it started.
+save_as_windows() {
+  local w wp ok_pids
+  ok_pids=" $1 $(marked | tr '\n' ' ') "
+  for w in $(xdotool search --all --onlyvisible --name '^Save As$' 2>/dev/null); do
+    wp=$(xdotool getwindowpid "$w" 2>/dev/null) || continue
+    case "$ok_pids" in *" $wp "*) echo "$w $wp" ;; esac
+  done
 }
 
 # 4. Keys that open a file dialog are refused (also used by --selftest).
@@ -372,20 +452,42 @@ if [ -n "$selftest" ]; then
     check "key refuses ctrl+o" 'forbidden_key ctrl+o'
     check "key refuses ctrl+shift+s" 'forbidden_key ctrl+shift+s'
     check "key allows ctrl+t" '! forbidden_key ctrl+t'
-    # The SAVE_AS_DIALOG opt-in (T0202): themed only, container only.
+    # The SAVE_AS_DIALOG opt-in (T0202, T0204): themed, gtk, zenity; container only.
     check "save_as is refused without the opt-in" '! (unset SAVE_AS_DIALOG; FERRISPAD_CONTAINER=1; save_as_allowed)'
     check "the opt-in is refused outside the container" '! (SAVE_AS_DIALOG=themed; unset FERRISPAD_CONTAINER; save_as_allowed)'
-    check "the opt-in takes no other backend" '! (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1; save_as_allowed)'
-    check "the opt-in is honoured in the container" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; save_as_allowed)'
-    check "key still refuses ctrl+shift+s with the opt-in" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; forbidden_key ctrl+shift+s)'
+    check "gtk and zenity are refused outside the container" '! (SAVE_AS_DIALOG=gtk; unset FERRISPAD_CONTAINER; save_as_allowed) && ! (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=0; save_as_allowed)'
+    check "the opt-in takes no other backend" '! (SAVE_AS_DIALOG=kdialog; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG=portal; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG="gtk zenity"; FERRISPAD_CONTAINER=1; save_as_allowed) && ! (SAVE_AS_DIALOG=GTK; FERRISPAD_CONTAINER=1; save_as_allowed)'
+    check "the opt-in is honoured in the container" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; save_as_allowed) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1; save_as_allowed) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1; save_as_allowed)'
+    check "key still refuses ctrl+shift+s with the opt-in" '(SAVE_AS_DIALOG=themed; FERRISPAD_CONTAINER=1; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=gtk; FERRISPAD_CONTAINER=1; forbidden_key ctrl+shift+s) && (SAVE_AS_DIALOG=zenity; FERRISPAD_CONTAINER=1; forbidden_key ctrl+o)'
     printf '%s\n' "7f00-7f01 r-xp 0 00:00 0 /nix/store/x-gtk+3/lib/libgtk-3.so.0" > "$work/maps-gtk"
     printf '%s\n' "7f00-7f01 r-xp 0 00:00 0 /nix/store/x-fltk/lib/libfltk.so" > "$work/maps-none"
     check "the GTK check finds a mapped libgtk" 'gtk_mapped "$work/maps-gtk" && ! gtk_mapped "$work/maps-none"'
     printf '%s\n' "zenity --version" "zenity --file-selection --save" > "$work/shim-calls"
     check "the opt-in tolerates only the zenity probe" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" = "zenity --file-selection --save" ]'
     check "the probe is not tolerated before save_as ran" '[ "$(SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1 save_as_ran= untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
-    check "the end-of-run GTK check fails a run that mapped libgtk" '! (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; gtk_at_end "$work/maps-gtk" >/dev/null 2>&1) && (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; gtk_at_end "$work/maps-none")'
+    : > "$work/empty-log"
+    check "themed: the end-of-run check fails a run that mapped libgtk" '! (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/empty-log" >/dev/null 2>&1) && (SAVE_AS_DIALOG=themed FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/empty-log")'
     check "without the opt-in every shim call counts" '[ "$(unset SAVE_AS_DIALOG; untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
+    # gtk (T0204): libgtk must be mapped at the end; no shim call tolerated.
+    check "gtk: the end-of-run check needs a mapped libgtk" '(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/empty-log") && ! (SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/empty-log" >/dev/null 2>&1)'
+    check "gtk: no shim call is tolerated, not even the probe" '[ "$(SAVE_AS_DIALOG=gtk FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls" | wc -l)" = 2 ]'
+    # zenity (T0204): the gate lets the real zenity run for the probe and a
+    # Save As only; the run needs that Save As, and no libgtk in the app.
+    mkdir -p "$work/zgate"
+    printf '#!/bin/sh\necho "real $*" >> %q\n' "$work/zgate/real.log" > "$work/zgate/real-zenity"
+    chmod +x "$work/zgate/real-zenity"
+    : > "$work/zgate/gate.log"
+    write_zenity_gate "$work/zgate/real-zenity" "$work/zgate" "$work/zgate/gate.log"
+    "$work/zgate/zenity" --version
+    "$work/zgate/zenity" --file-selection --save --title=Save\ As --filename=/x/Untitled.txt
+    "$work/zgate/zenity" --info --text=x || true
+    "$work/zgate/zenity" --file-selection --title=Open || true
+    check "zenity gate: the probe and Save As reach the real zenity, nothing else" '[ "$(cut -d" " -f2 "$work/zgate/real.log" | tr "\n" " ")" = "--version --file-selection " ] && [ "$(wc -l < "$work/zgate/real.log")" = 2 ]'
+    check "zenity gate: the refused calls are logged as shim calls" '[ "$(grep -c "^zenity --" "$work/zgate/gate.log")" = 2 ] && [ "$(grep -c "^zenity(real) " "$work/zgate/gate.log")" = 2 ]'
+    check "zenity: only the probe and Save As through the gate are tolerated" '[ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/zgate/gate.log" | wc -l)" = 2 ] && [ "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran= untolerated_shim_calls "$work/zgate/gate.log" | wc -l)" = 4 ]'
+    check "zenity: a call that hit the shim is not tolerated" '[ -n "$(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1 save_as_ran=1 untolerated_shim_calls "$work/shim-calls")" ]'
+    check "zenity: the end-of-run check needs the real Save As and no libgtk" '(SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/zgate/gate.log") && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-none" "$work/shim-calls" >/dev/null 2>&1) && ! (SAVE_AS_DIALOG=zenity FERRISPAD_CONTAINER=1; backend_at_end "$work/maps-gtk" "$work/zgate/gate.log" >/dev/null 2>&1)'
+    check "the selftest's zenity is still the failing shim" '[ "$(command -v zenity)" = "$shims/zenity" ] && ! grep -q "zenity(real)" "$shims/zenity"'
     # The app's environment: only the allowlist, with private HOME and TMPDIR.
     appenv=$(env -i "${app_env[@]}" /usr/bin/env)
     check "app env drops the session's variables" '! grep -qE "^(WAYLAND_DISPLAY|AT_SPI_BUS_ADDRESS|SESSION_MANAGER|BROWSER|XDG_SESSION|GNOME_|SSH_AUTH_SOCK)" <<<"$appenv"'
@@ -412,8 +514,32 @@ OPEN_FILES=()
 source "$scen"
 declare -F scenario >/dev/null || { echo "$scen defines no scenario function" >&2; exit 2; }
 if [ -n "${SAVE_AS_DIALOG:-}" ] && ! save_as_allowed; then
-  refuse "SAVE_AS_DIALOG=$SAVE_AS_DIALOG: only 'themed', and only in the Linux container (FERRISPAD_CONTAINER=1), where no GTK dialog can load"
+  refuse "SAVE_AS_DIALOG=$SAVE_AS_DIALOG: only 'themed', 'gtk' or 'zenity', and only in the Linux container (FERRISPAD_CONTAINER=1), whose only display is this run's Xvfb"
 fi
+# The backend's packages, from the flake.lock's nixpkgs (T0204), for the app
+# only: the shell running this script gets none of them.
+store_path() { "${nix_xdg[@]}" nix build --no-link --print-out-paths "nixpkgs#$1" | head -1; }
+case "${SAVE_AS_DIALOG:-}" in
+  gtk)
+    gtk3=$(store_path gtk3.out) && schemas=$(store_path gsettings-desktop-schemas) &&
+      adwaita=$(store_path adwaita-icon-theme) && hicolor=$(store_path hicolor-icon-theme) &&
+      rsvg=$(store_path librsvg) || refuse "SAVE_AS_DIALOG=gtk: could not fetch GTK 3 from nixpkgs"
+    [ -e "$gtk3/lib/libgtk-3.so.0" ] || refuse "SAVE_AS_DIALOG=gtk: no libgtk-3.so.0 in $gtk3"
+    data_dirs=$(printf '%s:' "$gtk3"/share/gsettings-schemas/* "$schemas"/share/gsettings-schemas/*)
+    app_env+=(
+      "LD_LIBRARY_PATH=$gtk3/lib" "XDG_DATA_DIRS=$data_dirs$adwaita/share:$hicolor/share"
+      "GTK_USE_PORTAL=0" "GDK_DEBUG=no-portals" "NO_AT_BRIDGE=1" "GSETTINGS_BACKEND=memory"
+    )
+    loaders=$(echo "$rsvg"/lib/gdk-pixbuf-2.0/*/loaders.cache)
+    [ -f "$loaders" ] && app_env+=("GDK_PIXBUF_MODULE_FILE=$loaders")
+    ;;
+  zenity)
+    real_zenity=$(store_path zenity)/bin/zenity
+    [ -x "$real_zenity" ] || refuse "SAVE_AS_DIALOG=zenity: no zenity from nixpkgs"
+    write_zenity_gate "$real_zenity" "$shims" "$shim_log"
+    app_env+=("GTK_USE_PORTAL=0" "GDK_DEBUG=no-portals" "NO_AT_BRIDGE=1" "GSETTINGS_BACKEND=memory")
+    ;;
+esac
 fixtures=$(dirname "$scen")/fixtures
 args=()
 for f in "${OPEN_FILES[@]}"; do
@@ -467,7 +593,19 @@ done
 [ -n "$wid" ] || die "no FerrisPad window after 30 s (see $log)"
 
 # ---- helpers ----------------------------------------------------------------
-cpu_ticks() { awk '{print $14 + $15}' "/proc/$pid/stat" 2>/dev/null || echo gone; }
+cpu_ticks() { awk '{print $14 + $15}' "/proc/${1:-$pid}/stat" 2>/dev/null || echo gone; }
+# Wait until another process of the run (a dialog's) uses no CPU, at most S s.
+wait_idle_pid() {
+  local p=$1 limit=${2:-15} last now i
+  last=$(cpu_ticks "$p")
+  for i in $(seq 1 $((limit * 4))); do
+    sleep 0.25
+    now=$(cpu_ticks "$p")
+    [ "$now" = gone ] && return 0
+    if [ "$now" = "$last" ]; then sleep 0.25; return 0; fi
+    last=$now
+  done
+}
 wait_idle() {
   local limit=${1:-15} last now i
   last=$(cpu_ticks)
@@ -492,22 +630,42 @@ key() {
 type() { xdotool type --delay 25 -- "$1"; wait_idle; }
 # File → Save As… by the menu, with the SAVE_AS_DIALOG opt-in only. The
 # keyboard walks the File menu (New, Open…, Open Recent, Save, Save As…);
-# the checks below fail the run if anything else opened.
+# the checks below fail the run if anything else opened. GTK and zenity
+# take longer to start than the themed chooser: up to 30 s.
 save_as() {
-  save_as_allowed || die "save_as needs SAVE_AS_DIALOG=themed, in the Linux container"
-  local dlg i
+  save_as_allowed || die "save_as needs SAVE_AS_DIALOG=themed, gtk or zenity, in the Linux container"
+  local dlg="" dpid="" i
   save_as_ran=1
   menu File
   for i in 1 2 3 4 5; do xdotool key Down; sleep 0.1; done
   xdotool key Return
-  for i in $(seq 1 20); do
-    dlg=$(xdotool search --all --onlyvisible --pid "$pid" --name '^Save As$' 2>/dev/null | tail -1 || true)
+  for i in $(seq 1 120); do
+    read -r dlg dpid < <(save_as_windows "$pid" | tail -1) || true
     [ -n "$dlg" ] && break
+    kill -0 "$pid" 2>/dev/null || die "the app exited during save_as (see $log)"
     sleep 0.25
   done
-  [ -n "$dlg" ] || die "save_as: no 'Save As' window of the app's own process opened"
-  gtk_mapped "/proc/$pid/maps" && die "save_as: the app loaded GTK; only the themed chooser may be shot"
+  [ -n "$dlg" ] || die "save_as: no 'Save As' window of the app or of this run's processes opened"
+  case "$SAVE_AS_DIALOG" in
+    themed|zenity)
+      gtk_mapped "/proc/$pid/maps" && die "save_as: the app loaded GTK; SAVE_AS_DIALOG=$SAVE_AS_DIALOG must not" ;;
+    gtk)
+      gtk_mapped "/proc/$pid/maps" || die "save_as: SAVE_AS_DIALOG=gtk, but the app has not mapped libgtk" ;;
+  esac
+  case "$SAVE_AS_DIALOG" in
+    zenity) [ "$dpid" != "$pid" ] || die "save_as: the 'Save As' window is the app's, not zenity's" ;;
+    *) [ "$dpid" = "$pid" ] || die "save_as: the 'Save As' window belongs to process $dpid, not the app" ;;
+  esac
   [ -z "$(untolerated_shim_calls "$shim_log")" ] || die "save_as: the app called a shimmed tool: $(tr '\n' ';' < "$shim_log")"
+  echo "save_as: $SAVE_AS_DIALOG dialog, window $dlg of process $dpid ($(tr '\0' ' ' < "/proc/$dpid/cmdline" 2>/dev/null | cut -c1-120))" >> "$log"
+  case "$SAVE_AS_DIALOG" in
+    gtk) echo "save_as: libgtk mapped: $(grep -o '/[^ ]*libgtk[^ ]*' "/proc/$pid/maps" | sort -u | tr '\n' ' ')" >> "$log" ;;
+    zenity) sed 's/^/save_as: gate: /' "$shim_log" >> "$log" ;;
+  esac
+  # The pointer, left on the menu bar, would rest on the dialog (at 0,0
+  # with no window manager) and show a tooltip: park it in the corner.
+  xdotool mousemove 1919 1199
+  wait_idle_pid "$dpid"
   wait_idle
 }
 # The keyboard focus, with no window manager to give it (T0129). X input
@@ -539,6 +697,10 @@ shot() {
   local file=$out/$1-$theme.png target=$wid geo x y w h
   if [ -n "${2:-}" ]; then
     target=$(xdotool search --all --onlyvisible --pid "$pid" --name "$2" 2>/dev/null | tail -1 || true)
+    # A zenity Save As is zenity's window, not the app's (T0204).
+    if [ -z "$target" ] && [ "${SAVE_AS_DIALOG:-}" = zenity ] && [ -n "$save_as_ran" ]; then
+      target=$(save_as_windows "$pid" | awk '{ print $1 }' | tail -1)
+    fi
     [ -n "$target" ] || die "no window matching '$2' for shot $1"
   fi
   geo=$(xdotool getwindowgeometry --shell "$target")
@@ -559,13 +721,13 @@ wait_idle
 focus_main
 scenario
 kill -0 "$pid" 2>/dev/null || die "the app exited during the scenario (see $log)"
-gtk_ok=1
-gtk_at_end "/proc/$pid/maps" 2>>"$log" || gtk_ok=""
+backend_ok=1
+backend_at_end "/proc/$pid/maps" "$shim_log" 2>>"$log" || backend_ok=""
 stop_group
 wait "$pid" 2>/dev/null || true
 status=0
-if [ -z "$gtk_ok" ]; then
-  echo "shoot.sh: the app loaded GTK during a SAVE_AS_DIALOG run (see $log)" >&2
+if [ -z "$backend_ok" ]; then
+  echo "shoot.sh: the SAVE_AS_DIALOG=$SAVE_AS_DIALOG check at the end failed (see $log)" >&2
   status=1
 fi
 if pgrep -g "$pid" >/dev/null 2>&1; then

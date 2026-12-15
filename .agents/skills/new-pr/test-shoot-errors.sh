@@ -15,13 +15,13 @@ tmp=$(mktemp -d "$HOME/.cache/ferrispad-test-shoot-errors.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 fails=0
 
-expect_refusal() { # expect_refusal CASE MESSAGE-PART SHOOT-ARGS...
+expect_refusal() { # expect_refusal CASE MESSAGE-PART SHOOT-ARGS... (exit 2, or WANT_STATUS)
   local name=$1 want=$2 err status
   shift 2
   err=$("$here/shoot.sh" "$@" 2>&1 >/dev/null)
   status=$?
-  if [ "$status" -ne 2 ]; then
-    echo "FAIL $name: exit $status (want 2); stderr: ${err:-<empty>}"; fails=$((fails + 1))
+  if [ "$status" -ne "${WANT_STATUS:-2}" ]; then
+    echo "FAIL $name: exit $status (want ${WANT_STATUS:-2}); stderr: ${err:-<empty>}"; fails=$((fails + 1))
   elif [[ $err != *"$want"* ]]; then
     echo "FAIL $name: stderr '${err:-<empty>}' lacks '$want'"; fails=$((fails + 1))
   else
@@ -41,6 +41,15 @@ expect_refusal missing-fixture "no fixture: " \
 # An option the inner half doesn't know.
 expect_refusal usage "usage: shoot.sh" \
   /usr/bin/true "$tmp/out" "$tmp/scen/missing-fixture.sh" --bogus
+
+# A SAVE_AS_DIALOG backend the opt-in does not know (T0204): refused
+# before the app starts, a barrier (exit 1).
+cat > "$tmp/scen/other-backend.sh" <<'EOF'
+SAVE_AS_DIALOG=kdialog
+scenario() { :; }
+EOF
+WANT_STATUS=1 expect_refusal save-as-other-backend "only 'themed', 'gtk' or 'zenity'" \
+  /usr/bin/true "$tmp/out" "$tmp/scen/other-backend.sh"
 
 if [ "$fails" -eq 0 ]; then
   echo "all ok"
