@@ -256,11 +256,11 @@ impl SessionController {
                         // differs from the disk file (i.e., there are real unsaved
                         // edits). set_text() fires the modify callback which marks
                         // the document dirty, so skip it when content is identical.
-                        // The temp copy is the buffer's own text, so it holds
-                        // no NUL; mapped anyway, as anything read (T0205).
-                        let temp_content = FileText::from_file(temp_content).text;
-                        if temp_content != content.text {
-                            doc.buffer.set_text(&temp_content);
+                        // The temp copy holds the text as it goes to the file,
+                        // NUL bytes included: shown like the file (T0205).
+                        let temp_content = FileText::from_file(temp_content);
+                        if temp_content.text != content.text {
+                            doc.restore_unsaved_text(&temp_content);
                         }
                         // Keep the session identity (save back to this file),
                         // unless another live instance still writes it
@@ -288,7 +288,7 @@ impl SessionController {
             {
                 let id = tab_manager.add_untitled();
                 if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                    doc.buffer.set_text(&FileText::from_file(temp_content).text);
+                    doc.restore_unsaved_text(&FileText::from_file(temp_content));
                     // Keep the session identity (save back to this file),
                     // unless another live instance still writes it (T0101).
                     let owner = session::entry_owner(doc_session, session_data);
@@ -611,7 +611,118 @@ pub mod main_thread_checks {
             text,
             crate::app::controllers::file::main_thread_checks::NUL_FILE_SHOWN
         );
-        assert!(doc.holds_nul_bytes(), "restore: the document is not marked");
+        assert_eq!(
+            doc.nul_bytes(),
+            crate::app::services::text_ops::NulBytes::Shown('\u{FFFD}'),
+            "restore: the document does not know its NUL placeholder"
+        );
+    }
+
+    /// T0205: unsaved edits of a file with NUL bytes survive a restart.
+    /// The session's copy holds the text as it goes to the file, NUL bytes
+    /// included; restored from it, the edits show again and a save would
+    /// write the NUL bytes where they were.
+    pub fn restoring_unsaved_nul_edits_keeps_the_nul_bytes() {
+        use crate::app::controllers::file::main_thread_checks::{NUL_FILE, NUL_FILE_SHOWN};
+        let dir = std::env::temp_dir().join(format!(
+            "ferrispad-checks-{}-nul-restore-unsaved",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("test_file.txt");
+        std::fs::write(&file, NUL_FILE).expect("fixture");
+        let mut edited = b"x".to_vec();
+        edited.extend_from_slice(NUL_FILE);
+
+        // Save the session of the edited, unsaved file.
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        let raw = String::from_utf8(NUL_FILE.to_vec()).expect("UTF-8 fixture");
+        let id = open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::from_file(raw),
+        );
+        open.doc_by_id(id)
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(0, "x");
+        let (documents, active_index) = crate::app::services::session::session_documents(
+            &open,
+            SessionRestore::Full,
+            &dir,
+            "t0205",
+        )
+        .expect("build the session entries");
+        let temp = documents[0].temp_file.clone().expect("a copy of the edits");
+        let copy = std::fs::read(dir.join(&temp)).expect("the session's copy");
+
+        // Restore it.
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let settings = Rc::new(RefCell::new(AppSettings::default()));
+        let data = SessionData {
+            version: 1,
+            active_index,
+            documents,
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        };
+        SessionController::restore_data(
+            &mut tabs,
+            &settings,
+            SessionRestore::Full,
+            &data,
+            |name| std::fs::read_to_string(dir.join(name)).ok(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            String::from_utf8_lossy(&copy),
+            String::from_utf8_lossy(&edited),
+            "the session's copy does not hold the NUL byte"
+        );
+        let doc = tabs.active_doc().expect("the restored document");
+        assert_eq!(
+            crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer),
+            format!("x{NUL_FILE_SHOWN}"),
+            "restore: the unsaved edits are not shown"
+        );
+        assert!(doc.is_dirty(), "restore: the unsaved edits show as saved");
+        assert_eq!(
+            doc.text_for_disk().map(String::into_bytes),
+            Some(edited.clone()),
+            "restore: a save would not write the NUL bytes back"
+        );
+
+        // The file on disk lost its NUL bytes meanwhile: the copy's own
+        // placeholder still decides how its NUL bytes are written.
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        std::fs::write(&file, "no NUL now\n").expect("fixture");
+        let mut entry = file_session(&file);
+        entry.temp_file = Some("edits.tmp".into());
+        entry.was_dirty = true;
+        let data = SessionData {
+            version: 1,
+            active_index: 0,
+            documents: vec![entry],
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        };
+        let copy_text = String::from_utf8(edited.clone()).expect("UTF-8 copy");
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        SessionController::restore_data(&mut tabs, &settings, SessionRestore::Full, &data, |_| {
+            Some(copy_text.clone())
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let doc = tabs.active_doc().expect("the restored document");
+        assert_eq!(
+            doc.text_for_disk().map(String::into_bytes),
+            Some(edited),
+            "restore over a changed file: a save would not write the NUL bytes back"
+        );
     }
 }
 

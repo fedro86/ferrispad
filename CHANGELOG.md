@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **File names with "@"**: A file name containing "@" now shows as written in the File Too Large and Loading File dialogs and in the status bar. Before, the "@" was read as a symbol code and everything from it on was hidden: `notes @home.log` showed as `notes`, and the status bar lost its line and column too.
-- **Files with NUL Bytes**: A text file that contains a NUL byte (0x00) now opens whole, with each NUL shown as `�`, and a notice says that FerrisPad will not save it. Before, the text stopped at the first NUL with no warning, and saving the file cut everything after it from the disk. Save and Save As now refuse such a file and say why, so its bytes stay as they are.
+- **Files with NUL Bytes**: A text file that contains a NUL byte (0x00) now opens whole, with each NUL shown as `�` (or as `¤` when the file already holds a `�`, and in files large enough to load in chunks), and it can be edited and saved: Save and Save As write each NUL back where it was. Before, the text stopped at the first NUL with no warning, and saving the file cut everything after it from the disk. A file that holds both `�` and `¤` besides its NUL bytes is not saved, and FerrisPad says why.
 
 ## [0.9.11] - 2026-12-11
 

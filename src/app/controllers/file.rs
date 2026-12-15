@@ -12,6 +12,7 @@ use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
     FileSizeCheck, TAIL_LINE_COUNT, check_file_size, read_chunk, read_tail, save_partial,
 };
+use crate::app::services::text_ops::NulBytes;
 use crate::ui::dialogs::large_file::{
     StreamLoadResult, TooLargeAction, load_to_buffer_with_progress, show_file_too_large_dialog,
     show_large_file_warning,
@@ -115,27 +116,33 @@ fn replace_active<'a>(
     tab_manager.active_doc_mut()
 }
 
-/// Why `doc` must not be written, if it must not (T0205): a file with NUL
-/// bytes is shown with U+FFFD in their place, so its text is not the file's.
-/// Save and Save As both ask here first, before the plugin save hooks and
-/// before any dialog.
-fn save_refusal(doc: &Document) -> Option<FileAction> {
-    doc.holds_nul_bytes().then(|| {
+/// The active document's text as it goes to the file (T0205): each NUL
+/// placeholder written back as a NUL byte, through
+/// [`Document::text_for_disk`]. A file that held NUL bytes, U+FFFD and
+/// U+00A4 has no safe placeholder: it is refused, with the reason. Save and
+/// Save As both ask here first, before the plugin save hooks and before any
+/// dialog.
+fn disk_text(doc: &Document) -> Result<String, FileAction> {
+    doc.text_for_disk().ok_or_else(|| {
         FileAction::ShowError(format!(
-            "{} was not saved.\n\nThe file contains NUL bytes, shown as \u{FFFD}. Saving would write \u{FFFD} in their place and change the file, so FerrisPad does not save it.",
+            "{} was not saved.\n\nThe file contains NUL bytes, and also both \u{FFFD} and \u{A4}, the characters FerrisPad shows NUL bytes with. It could not tell them apart when writing the file, so it does not save it.",
             doc.display_name
         ))
     })
 }
 
 /// The notice for a file with NUL bytes that was just loaded (T0205).
-fn nul_notice(nul_bytes: bool, path: &str) -> Option<FileAction> {
-    nul_bytes.then(|| {
-        FileAction::Notice(format!(
-            "{} contains NUL bytes, shown as \u{FFFD}: FerrisPad will not save it",
-            crate::app::services::text_ops::extract_filename(path)
-        ))
-    })
+fn nul_notice(nul_bytes: NulBytes, path: &str) -> Option<FileAction> {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    match nul_bytes {
+        NulBytes::None => None,
+        NulBytes::Shown(c) => Some(FileAction::Notice(format!(
+            "{name} contains NUL bytes, shown as {c}: they are kept when you save"
+        ))),
+        NulBytes::Unsafe(c) => Some(FileAction::Notice(format!(
+            "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
+        ))),
+    }
 }
 
 /// Kind of external change detected for an open document.
@@ -584,12 +591,13 @@ impl FileController {
     ) -> Vec<FileAction> {
         let (file_path, text, doc_id, partial_info) = {
             if let Some(doc) = tab_manager.active_doc() {
-                if let Some(refusal) = save_refusal(doc) {
-                    return vec![refusal];
-                }
+                let text = match disk_text(doc) {
+                    Ok(text) => text,
+                    Err(refusal) => return vec![refusal],
+                };
                 (
                     doc.file_path.clone(),
-                    buffer_text_no_leak(&doc.buffer),
+                    text,
                     doc.id.0,
                     doc.partial_info.clone(),
                 )
@@ -683,11 +691,12 @@ impl FileController {
     ) -> Vec<FileAction> {
         let (text, suggested_name, start_dir) = {
             if let Some(doc) = tab_manager.active_doc() {
-                if let Some(refusal) = save_refusal(doc) {
-                    return vec![refusal];
-                }
+                let text = match disk_text(doc) {
+                    Ok(text) => text,
+                    Err(refusal) => return vec![refusal],
+                };
                 (
-                    buffer_text_no_leak(&doc.buffer),
+                    text,
                     doc.suggested_save_name(),
                     save_as_start_dir(
                         doc.file_path.as_deref(),
@@ -970,12 +979,12 @@ impl FileController {
         &self,
         path: String,
         buffer: fltk::text::TextBuffer,
-        nul_bytes: bool,
+        nul_bytes: NulBytes,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
-        // The streaming load already showed each NUL as U+FFFD (T0205).
+        // The streaming load already showed each NUL as U+00A4 (T0205).
         let notice = nul_notice(nul_bytes, &path);
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
@@ -1428,6 +1437,11 @@ pub mod main_thread_checks {
     /// The text after the NUL is in the active document's buffer, the NUL
     /// shows as U+FFFD, and the document is marked so it is never saved.
     fn assert_whole(tabs: &TabManager, what: &str) {
+        assert_whole_as(tabs, what, '\u{FFFD}');
+    }
+
+    /// `assert_whole`, with the NUL shown as `placeholder`.
+    fn assert_whole_as(tabs: &TabManager, what: &str, placeholder: char) {
         let doc = tabs.active_doc().expect("the document");
         let text = buffer_text_no_leak(&doc.buffer);
         assert!(
@@ -1435,10 +1449,15 @@ pub mod main_thread_checks {
             "{what}: the buffer stops at the NUL: {text:?}"
         );
         assert_eq!(
-            text, NUL_FILE_SHOWN,
-            "{what}: the NUL is not shown as \u{FFFD}"
+            text,
+            NUL_FILE_SHOWN.replace('\u{FFFD}', placeholder.encode_utf8(&mut [0; 4])),
+            "{what}: the NUL is not shown as {placeholder}"
         );
-        assert!(doc.holds_nul_bytes(), "{what}: the document is not marked");
+        assert_eq!(
+            doc.nul_bytes(),
+            NulBytes::Shown(placeholder),
+            "{what}: the document does not know its NUL placeholder"
+        );
         assert!(
             !doc.is_dirty(),
             "{what}: a fresh load shows unsaved changes"
@@ -1449,7 +1468,7 @@ pub mod main_thread_checks {
     fn assert_noticed(actions: &[FileAction], what: &str) {
         let notices = actions
             .iter()
-            .filter(|a| matches!(a, FileAction::Notice(m) if m.contains("NUL bytes")))
+            .filter(|a| matches!(a, FileAction::Notice(m) if m.contains("NUL bytes") && m.contains("kept when you save")))
             .count();
         assert_eq!(notices, 1, "{what}: expected one NUL notice");
     }
@@ -1476,54 +1495,18 @@ pub mod main_thread_checks {
         }
     }
 
-    /// T0205, red first: a typed character and Save leave the file's bytes
-    /// as they were, and the save says why it did not write.
-    pub fn saving_a_nul_file_writes_nothing() {
-        let (dir, path) = nul_file("nul-save");
-        let (sender, _receiver) = fltk::app::channel::<Message>();
-        let mut tabs = TabManager::new(sender);
-        let mut files = FileController::default();
-        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
-        tabs.active_doc()
-            .expect("the document")
-            .buffer
-            .clone()
-            .insert(0, "x");
-        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
-        let on_disk = std::fs::read(&path).expect("the file is still there");
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            on_disk,
-            NUL_FILE,
-            "Save changed the file on disk: {:?}",
-            String::from_utf8_lossy(&on_disk)
-        );
-        assert!(
-            actions
-                .iter()
-                .any(|a| matches!(a, FileAction::ShowError(_))),
-            "Save wrote nothing but did not say why"
-        );
-    }
-
-    /// T0205, review of #422: Save As refuses a file with NUL bytes before
-    /// it asks for a path, so the file dialog never opens and nothing is
-    /// written. A file without NUL bytes, even one that holds a real U+FFFD,
-    /// goes on to the dialog and is saved as before.
-    pub fn save_as_on_a_nul_file_never_asks_for_a_path() {
-        let (dir, path) = nul_file("nul-save-as");
+    /// T0205, review of #422: Save As refuses a file whose NUL bytes have
+    /// no safe placeholder before it asks for a path, so the file dialog
+    /// never opens and nothing is written. A file without NUL bytes, even
+    /// one that holds a real U+FFFD, goes on to the dialog and is saved as
+    /// before.
+    pub fn save_as_never_asks_for_a_path_without_a_safe_placeholder() {
+        let both = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
+        let (dir, path, mut tabs, mut files) = open_bytes("nul-save-as", both);
         let target = dir.join("saved-as.txt");
         let target_str = target.to_string_lossy().into_owned();
-        let (sender, _receiver) = fltk::app::channel::<Message>();
-        let mut tabs = TabManager::new(sender);
-        let mut files = FileController::default();
         let plugins = PluginManager::new(false);
-        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
-        tabs.active_doc()
-            .expect("the document")
-            .buffer
-            .clone()
-            .insert(0, "x");
+        type_x(&tabs);
 
         let asked = Cell::new(false);
         let actions = files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
@@ -1548,10 +1531,13 @@ pub mod main_thread_checks {
 
         assert!(
             !asked.get(),
-            "Save As asked for a path for a file with NUL bytes"
+            "Save As asked for a path for a file with no safe NUL placeholder"
         );
-        assert!(!written, "Save As wrote a file with NUL bytes");
-        assert_eq!(on_disk, NUL_FILE, "Save As changed the file on disk");
+        assert!(
+            !written,
+            "Save As wrote a file with no safe NUL placeholder"
+        );
+        assert_eq!(on_disk, both, "Save As changed the file on disk");
         assert!(
             actions
                 .iter()
@@ -1583,14 +1569,14 @@ pub mod main_thread_checks {
         let _ = std::fs::remove_dir_all(&dir);
         let doc = tabs.active_doc().expect("the document");
         assert_eq!(buffer_text_no_leak(&doc.buffer), "no NUL now\n");
-        assert!(!doc.holds_nul_bytes(), "the mark outlived the NUL");
+        assert_eq!(doc.nul_bytes(), NulBytes::None, "the mark outlived the NUL");
         assert!(!actions.iter().any(|a| matches!(a, FileAction::Notice(_))));
     }
 
-    /// T0205, review of #422: the streaming load of a large file maps each
-    /// NUL too, and the document it gives, with tabs on and off, is marked,
-    /// noticed once and never saved.
-    pub fn a_large_nul_file_streams_whole_and_is_never_saved() {
+    /// T0205, review of #422: the streaming load of a large file shows each
+    /// NUL as U+00A4, and the document it gives, with tabs on and off, knows
+    /// it, is noticed once, and saves its NUL bytes back.
+    pub fn a_large_nul_file_streams_whole_and_saves_its_nul_bytes() {
         let (dir, path) = nul_file("nul-stream");
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
@@ -1600,12 +1586,19 @@ pub mod main_thread_checks {
         let StreamLoadResult::Success { buffer, nul_bytes } = loaded else {
             panic!("the streaming load failed");
         };
+        let shown = NUL_FILE_SHOWN.replace('\u{FFFD}', "\u{A4}");
         assert_eq!(
             buffer_text_no_leak(&buffer),
-            NUL_FILE_SHOWN,
-            "the streaming load did not show the NUL as U+FFFD"
+            shown,
+            "the streaming load did not show the NUL as U+00A4"
         );
-        assert!(nul_bytes, "the streaming load lost the mark");
+        assert_eq!(
+            nul_bytes,
+            NulBytes::Shown('\u{A4}'),
+            "the streaming load lost the mark"
+        );
+        let mut expected = b"x".to_vec();
+        expected.extend_from_slice(NUL_FILE);
 
         for tabs_enabled in [true, false] {
             let what = format!("large file, tabs {tabs_enabled}");
@@ -1613,32 +1606,143 @@ pub mod main_thread_checks {
             let mut tabs = TabManager::new(sender);
             tabs.add_untitled();
             let mut files = FileController::default();
+            std::fs::write(&path, NUL_FILE).expect("fixture");
             let streamed = fltk::text::TextBuffer::default();
-            streamed.clone().set_text(NUL_FILE_SHOWN);
+            streamed.clone().set_text(&shown);
             let actions = files.open_large_file_buffer(
                 path.clone(),
                 streamed,
-                true,
+                NulBytes::Shown('\u{A4}'),
                 &mut tabs,
                 tabs_enabled,
                 &Cleared(()),
             );
-            assert_whole(&tabs, &what);
+            assert_whole_as(&tabs, &what, '\u{A4}');
             assert_noticed(&actions, &what);
-            tabs.active_doc()
-                .expect("the document")
-                .buffer
-                .clone()
-                .insert(0, "x");
-            let saved = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            type_x(&tabs);
+            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
             let on_disk = std::fs::read(&path).expect("the file is still there");
-            assert_eq!(on_disk, NUL_FILE, "{what}: Save changed the file on disk");
-            assert!(
-                saved.iter().any(|a| matches!(a, FileAction::ShowError(_))),
-                "{what}: Save did not say why"
+            assert_eq!(
+                on_disk, expected,
+                "{what}: Save did not write the NUL byte back"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `bytes` written to a fresh file and opened in a new tab.
+    fn open_bytes(
+        name: &str,
+        bytes: &[u8],
+    ) -> (std::path::PathBuf, String, TabManager, FileController) {
+        let dir = scratch_dir(name);
+        let file = dir.join("test_file.txt");
+        std::fs::write(&file, bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let mut files = FileController::default();
+        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+        (dir, path, tabs, files)
+    }
+
+    /// Types `x` at the start of the active document.
+    fn type_x(tabs: &TabManager) {
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(0, "x");
+    }
+
+    /// T0205, the user's design of 2026-12-15, red first: a file with NUL
+    /// bytes is edited and saved like any other, and its NUL bytes are
+    /// written back where they were.
+    pub fn editing_a_nul_file_saves_its_nul_bytes() {
+        let (dir, path, mut tabs, mut files) = open_bytes("nul-roundtrip", NUL_FILE);
+        type_x(&tabs);
+        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut expected = b"x".to_vec();
+        expected.extend_from_slice(NUL_FILE);
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            String::from_utf8_lossy(&expected),
+            "Save did not write the edit with the NUL byte in place"
+        );
+        assert_eq!(on_disk, expected);
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(_))),
+            "Save showed an error"
+        );
+        assert!(
+            !tabs.active_doc().expect("the document").is_dirty(),
+            "the saved document still shows unsaved changes"
+        );
+    }
+
+    /// T0205, red first: a file that already holds a real U+FFFD shows its
+    /// NUL bytes as U+00A4 instead, and both come back as they were.
+    pub fn a_nul_file_with_a_real_replacement_character_round_trips() {
+        let bytes = "a\0b\u{FFFD}c\n".as_bytes();
+        let (dir, path, mut tabs, mut files) = open_bytes("nul-fffd", bytes);
+        let shown = buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer);
+        type_x(&tabs);
+        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            shown, "a\u{A4}b\u{FFFD}c\n",
+            "the NUL is not shown as U+00A4 next to a real U+FFFD"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&on_disk),
+            "xa\0b\u{FFFD}c\n",
+            "Save did not write the NUL back and keep the real U+FFFD"
+        );
+    }
+
+    /// T0205, red first: a file that holds NUL bytes, U+FFFD and U+00A4 has
+    /// no safe placeholder: Save says so and writes nothing.
+    pub fn a_nul_file_with_both_placeholders_is_never_saved() {
+        let bytes = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
+        let (dir, path, mut tabs, mut files) = open_bytes("nul-both", bytes);
+        type_x(&tabs);
+        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(on_disk, bytes, "Save changed the file on disk");
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                FileAction::ShowError(m) if m.contains('\u{FFFD}') && m.contains('\u{A4}')
+            )),
+            "Save wrote nothing but did not say that both characters are in the file"
+        );
+    }
+
+    /// T0205, red first: Save As writes a file's NUL bytes back too, to
+    /// the new path.
+    pub fn save_as_writes_the_nul_bytes_back() {
+        let (dir, _path, mut tabs, mut files) = open_bytes("nul-save-as-new", NUL_FILE);
+        let target = dir.join("saved-as.txt");
+        let target_str = target.to_string_lossy().into_owned();
+        files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |_, _, _| Some(target_str.clone()),
+        );
+        let written = std::fs::read(&target).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            written.as_deref().map(String::from_utf8_lossy),
+            Some(String::from_utf8_lossy(NUL_FILE)),
+            "Save As did not write the file with its NUL byte"
+        );
     }
 
     /// T0205, review of #422, red first: with tabs off, File → New after a
@@ -1659,14 +1763,15 @@ pub mod main_thread_checks {
         let doc = tabs.active_doc().expect("the new document");
         assert_eq!(buffer_text_no_leak(&doc.buffer), "");
         assert!(
-            save_refusal(doc).is_none(),
-            "the new Untitled kept the NUL file's mark and cannot be saved"
+            doc.nul_bytes() == NulBytes::None,
+            "the new Untitled kept the NUL file's mark"
         );
     }
 
     /// T0205: a tail or a chunk of a large file goes through the same load,
-    /// and its save (which writes that range back into the file) refuses.
-    pub fn a_nul_tail_or_chunk_is_never_saved() {
+    /// and its save, which writes that range back into the file, writes its
+    /// NUL bytes back too.
+    pub fn a_nul_tail_or_chunk_saves_its_nul_bytes() {
         let raw = String::from_utf8(NUL_FILE.to_vec()).expect("UTF-8 fixture");
         for (tabs_enabled, chunk) in [(true, false), (false, false), (true, true), (false, true)] {
             let what = format!("tabs {tabs_enabled}, chunk {chunk}");
@@ -1706,13 +1811,15 @@ pub mod main_thread_checks {
                 .buffer
                 .clone()
                 .insert(0, "x");
-            let saved = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
             let on_disk = std::fs::read(&path).expect("the file is still there");
             let _ = std::fs::remove_dir_all(&dir);
-            assert_eq!(on_disk, NUL_FILE, "{what}: Save changed the file on disk");
-            assert!(
-                saved.iter().any(|a| matches!(a, FileAction::ShowError(_))),
-                "{what}: Save did not say why"
+            let mut expected = b"x".to_vec();
+            expected.extend_from_slice(NUL_FILE);
+            assert_eq!(
+                String::from_utf8_lossy(&on_disk),
+                String::from_utf8_lossy(&expected),
+                "{what}: Save did not write the range back with its NUL byte"
             );
         }
     }

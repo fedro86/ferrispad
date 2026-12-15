@@ -10,7 +10,7 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
-use crate::app::services::text_ops::{extract_filename, show_nul_bytes};
+use crate::app::services::text_ops::{NulBytes, extract_filename, show_nul_bytes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
@@ -181,15 +181,15 @@ fn register_modify_callback(
 }
 
 /// A file's text as the editor holds it (T0205): what was read from disk,
-/// with each NUL byte shown as U+FFFD, and whether there were any. Every load
-/// of a file into a document goes through [`Document::load_text`] with one
-/// of these, so no path can hand FLTK a NUL that would cut the text short.
+/// with each NUL byte shown as a placeholder, and which one. Every load of a
+/// file into a document goes through [`Document::load_text`] with one of
+/// these, so no path can hand FLTK a NUL that would cut the text short.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileText {
     /// The text for the buffer: no NUL byte left.
     pub text: String,
-    /// The file held NUL bytes, now shown as U+FFFD.
-    pub nul_bytes: bool,
+    /// How the file's NUL bytes are shown, if it held any.
+    pub nul_bytes: NulBytes,
 }
 
 impl FileText {
@@ -246,9 +246,9 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
-    /// The loaded file held NUL bytes, shown as U+FFFD (T0205). Writing the
-    /// buffer back would put U+FFFD in their place, so Save and Save As refuse.
-    nul_bytes: bool,
+    /// How the loaded file's NUL bytes are shown (T0205): a save writes
+    /// that placeholder back as NUL bytes, see [`Document::text_for_disk`].
+    nul_bytes: NulBytes,
     /// Pointer to the heap-allocated closure passed to FLTK's modify callback.
     /// Must be freed in cleanup() after removing the callback.
     modify_cb_data: *mut c_void,
@@ -345,7 +345,7 @@ impl Document {
             current_line,
             untitled_number: Some(number),
             restored_temp_file: None,
-            nul_bytes: false,
+            nul_bytes: NulBytes::None,
             modify_cb_data,
         }
     }
@@ -384,10 +384,32 @@ impl Document {
         self.nul_bytes = text.nul_bytes;
     }
 
-    /// The loaded file held NUL bytes, shown as U+FFFD (T0205): its text must
-    /// not be written back.
-    pub fn holds_nul_bytes(&self) -> bool {
+    /// How the loaded file's NUL bytes are shown (T0205).
+    pub fn nul_bytes(&self) -> NulBytes {
         self.nul_bytes
+    }
+
+    /// The buffer's text as it goes to the file: each NUL placeholder
+    /// written back as a NUL byte (T0205). `None` when the file held both
+    /// placeholders as well, so no placeholder is safe: such a text is
+    /// never written. Every save and the session's copy of an unsaved
+    /// document go through here.
+    pub fn text_for_disk(&self) -> Option<String> {
+        self.nul_bytes
+            .restore(crate::app::infrastructure::buffer::buffer_text_no_leak(
+                &self.buffer,
+            ))
+    }
+
+    /// Replace the text with an unsaved one (a session's copy of unsaved
+    /// edits, T0205): an edit, so the document shows unsaved changes, with
+    /// the copy's own NUL placeholder. A file whose NUL bytes have no safe
+    /// placeholder keeps that mark: its copy could not hold them.
+    pub fn restore_unsaved_text(&mut self, text: &FileText) {
+        self.buffer.set_text(&text.text);
+        if !matches!(self.nul_bytes, NulBytes::Unsafe(_)) {
+            self.nul_bytes = text.nul_bytes;
+        }
     }
 
     /// Create a document from a pre-populated TextBuffer (memory-optimized path).
@@ -398,15 +420,15 @@ impl Document {
     /// Note: For large files (>100MB), we skip the style buffer initialization
     /// to avoid another full-size allocation.
     ///
-    /// `nul_bytes`: the file held NUL bytes, which the streaming load showed
-    /// as U+FFFD (T0205).
+    /// `nul_bytes`: how the streaming load showed the file's NUL bytes
+    /// (T0205).
     pub fn new_from_buffer(
         id: DocumentId,
         path: String,
         buffer: TextBuffer,
         sender: Sender<Message>,
         skip_style_init: bool,
-        nul_bytes: bool,
+        nul_bytes: NulBytes,
     ) -> Self {
         let display_name = extract_filename(&path);
 
@@ -622,7 +644,7 @@ pub mod main_thread_checks {
             "the old styles stayed"
         );
         assert!(!doc.is_dirty(), "a fresh load shows unsaved changes");
-        assert!(!doc.holds_nul_bytes());
+        assert_eq!(doc.nul_bytes(), NulBytes::None);
         doc.cleanup();
     }
 

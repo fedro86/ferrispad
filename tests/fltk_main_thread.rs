@@ -114,32 +114,48 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_file_with_a_nul_byte_loads_whole,
     ),
     (
-        "saving_a_nul_file_writes_nothing",
-        file::saving_a_nul_file_writes_nothing,
-    ),
-    (
         "reloading_a_nul_file_loads_whole",
         file::reloading_a_nul_file_loads_whole,
     ),
     (
-        "a_nul_tail_or_chunk_is_never_saved",
-        file::a_nul_tail_or_chunk_is_never_saved,
+        "a_nul_tail_or_chunk_saves_its_nul_bytes",
+        file::a_nul_tail_or_chunk_saves_its_nul_bytes,
     ),
     (
         "tabs_off_new_after_a_nul_file_can_be_saved",
         file::tabs_off_new_after_a_nul_file_can_be_saved,
     ),
     (
-        "save_as_on_a_nul_file_never_asks_for_a_path",
-        file::save_as_on_a_nul_file_never_asks_for_a_path,
+        "editing_a_nul_file_saves_its_nul_bytes",
+        file::editing_a_nul_file_saves_its_nul_bytes,
     ),
     (
-        "a_large_nul_file_streams_whole_and_is_never_saved",
-        file::a_large_nul_file_streams_whole_and_is_never_saved,
+        "a_nul_file_with_a_real_replacement_character_round_trips",
+        file::a_nul_file_with_a_real_replacement_character_round_trips,
+    ),
+    (
+        "a_nul_file_with_both_placeholders_is_never_saved",
+        file::a_nul_file_with_both_placeholders_is_never_saved,
+    ),
+    (
+        "save_as_writes_the_nul_bytes_back",
+        file::save_as_writes_the_nul_bytes_back,
+    ),
+    (
+        "save_as_never_asks_for_a_path_without_a_safe_placeholder",
+        file::save_as_never_asks_for_a_path_without_a_safe_placeholder,
+    ),
+    (
+        "a_large_nul_file_streams_whole_and_saves_its_nul_bytes",
+        file::a_large_nul_file_streams_whole_and_saves_its_nul_bytes,
     ),
     (
         "restoring_a_nul_file_loads_whole",
         session::restoring_a_nul_file_loads_whole,
+    ),
+    (
+        "restoring_unsaved_nul_edits_keeps_the_nul_bytes",
+        session::restoring_unsaved_nul_edits_keeps_the_nul_bytes,
     ),
     (
         "child_index_invariant_matches_bundled_fltk",

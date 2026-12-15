@@ -151,7 +151,7 @@ impl TabManager {
         path: String,
         buffer: TextBuffer,
         skip_style_init: bool,
-        nul_bytes: bool,
+        nul_bytes: crate::app::services::text_ops::NulBytes,
     ) -> DocumentId {
         let id = self.next_document_id();
         let doc =

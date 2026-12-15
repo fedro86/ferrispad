@@ -13,22 +13,104 @@ pub fn extract_filename(path: &str) -> String {
         .unwrap_or_else(|| "Unknown".to_string())
 }
 
-/// U+FFFD REPLACEMENT CHARACTER: how the editor shows a NUL byte of a file
-/// (T0205).
-pub const NUL_REPLACEMENT: char = '\u{FFFD}';
+/// U+FFFD REPLACEMENT CHARACTER: how the editor shows a file's NUL bytes,
+/// when the file holds no U+FFFD of its own (T0205).
+pub const NUL_PLACEHOLDER: char = '\u{FFFD}';
 
-/// `text` as the editor can hold it, and whether it held NUL bytes.
+/// U+00A4 CURRENCY SIGN: the placeholder when the file already holds a
+/// U+FFFD, and always in the streaming load of large files (T0205).
+pub const NUL_PLACEHOLDER_ALT: char = '\u{A4}';
+
+/// How a text read from a file shows its NUL bytes (T0205).
 ///
-/// FLTK's text buffer takes and returns C strings, so a NUL (0x00) would
-/// end the text there: the rest of the file would be lost on screen and,
-/// after a save, on disk (T0205). Each NUL becomes [`NUL_REPLACEMENT`] instead.
-/// The mapping cannot be undone (the file may hold a real U+FFFD too), so a
-/// text that held NUL bytes must not be written back.
-pub fn show_nul_bytes(text: String) -> (String, bool) {
-    if text.contains('\0') {
-        (text.replace('\0', &NUL_REPLACEMENT.to_string()), true)
+/// FLTK's text buffer takes and returns C strings, so a NUL (0x00) would end
+/// the text there: the rest of the file would be lost on screen and, after
+/// a save, on disk. Each NUL is shown as a placeholder character instead,
+/// one that occurs nowhere else in the text, so a save can write each one
+/// back as a NUL (the user's design, 2026-12-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NulBytes {
+    /// The text held no NUL byte.
+    #[default]
+    None,
+    /// Each NUL is shown as this character, which the text held nowhere
+    /// else: a save writes it back as a NUL.
+    Shown(char),
+    /// The text held U+FFFD and U+00A4 as well, so no placeholder is safe:
+    /// each NUL is shown as this character, and the text is never saved.
+    Unsafe(char),
+}
+
+impl NulBytes {
+    /// The character the NUL bytes are shown as, if there were any.
+    pub fn shown_as(self) -> Option<char> {
+        match self {
+            NulBytes::None => None,
+            NulBytes::Shown(c) | NulBytes::Unsafe(c) => Some(c),
+        }
+    }
+
+    /// `text` as it goes back to the file: each placeholder written as a
+    /// NUL again. `None` when no placeholder is safe.
+    pub fn restore(self, text: String) -> Option<String> {
+        match self {
+            NulBytes::None => Some(text),
+            NulBytes::Shown(c) if text.contains(c) => Some(text.replace(c, "\0")),
+            NulBytes::Shown(_) => Some(text),
+            NulBytes::Unsafe(_) => None,
+        }
+    }
+}
+
+/// `text` as the editor can hold it, and how it shows its NUL bytes: as
+/// U+FFFD, or as U+00A4 when the text already holds a U+FFFD. With both in
+/// the text, the NULs are shown as U+FFFD and marked unsafe.
+pub fn show_nul_bytes(text: String) -> (String, NulBytes) {
+    if !text.contains('\0') {
+        return (text, NulBytes::None);
+    }
+    let mark = if !text.contains(NUL_PLACEHOLDER) {
+        NulBytes::Shown(NUL_PLACEHOLDER)
+    } else if !text.contains(NUL_PLACEHOLDER_ALT) {
+        NulBytes::Shown(NUL_PLACEHOLDER_ALT)
     } else {
-        (text, false)
+        NulBytes::Unsafe(NUL_PLACEHOLDER)
+    };
+    let shown_as = mark.shown_as().unwrap_or(NUL_PLACEHOLDER);
+    (text.replace('\0', shown_as.encode_utf8(&mut [0; 4])), mark)
+}
+
+/// The streaming load of a large file shows NUL bytes chunk by chunk, so it
+/// cannot choose its placeholder after reading the whole text. It decodes
+/// each chunk lossily, so a U+FFFD there may be a byte that is not UTF-8,
+/// in any later chunk: it always shows NUL bytes as U+00A4, which a lossy
+/// decoding never makes, and the text is unsafe if it held a U+00A4 of
+/// its own (T0205).
+#[derive(Debug, Default)]
+pub struct NulStream {
+    nul: bool,
+    alt: bool,
+}
+
+impl NulStream {
+    /// One decoded chunk, its NUL bytes shown as U+00A4.
+    pub fn show(&mut self, chunk: String) -> String {
+        self.alt |= chunk.contains(NUL_PLACEHOLDER_ALT);
+        if chunk.contains('\0') {
+            self.nul = true;
+            chunk.replace('\0', NUL_PLACEHOLDER_ALT.encode_utf8(&mut [0; 4]))
+        } else {
+            chunk
+        }
+    }
+
+    /// How the whole text shows its NUL bytes.
+    pub fn finish(&self) -> NulBytes {
+        match (self.nul, self.alt) {
+            (false, _) => NulBytes::None,
+            (true, false) => NulBytes::Shown(NUL_PLACEHOLDER_ALT),
+            (true, true) => NulBytes::Unsafe(NUL_PLACEHOLDER_ALT),
+        }
     }
 }
 
@@ -440,39 +522,103 @@ mod tests {
 
     /// T0205: the pure NUL mapping, on the cases a file can hold.
     #[test]
-    fn nul_bytes_are_shown_as_the_replacement_character() {
+    fn nul_bytes_are_shown_as_a_placeholder() {
         let shown = |text: &str| show_nul_bytes(text.to_string());
-        assert_eq!(shown("plain text\n"), ("plain text\n".to_string(), false));
-        assert_eq!(shown(""), (String::new(), false));
+        let fffd = NulBytes::Shown('\u{FFFD}');
+        assert_eq!(
+            shown("plain text\n"),
+            ("plain text\n".into(), NulBytes::None)
+        );
+        assert_eq!(shown(""), (String::new(), NulBytes::None));
         assert_eq!(
             shown("Port: 64839\0 [after NUL]\r\nnext\r\n"),
-            (
-                "Port: 64839\u{FFFD} [after NUL]\r\nnext\r\n".to_string(),
-                true
-            )
+            ("Port: 64839\u{FFFD} [after NUL]\r\nnext\r\n".into(), fffd)
         );
         assert_eq!(
             shown("a\0b\0\0c"),
-            ("a\u{FFFD}b\u{FFFD}\u{FFFD}c".to_string(), true)
+            ("a\u{FFFD}b\u{FFFD}\u{FFFD}c".into(), fffd)
         );
-        assert_eq!(shown("\0start"), ("\u{FFFD}start".to_string(), true));
-        assert_eq!(shown("end\0"), ("end\u{FFFD}".to_string(), true));
-        assert_eq!(shown("\0"), ("\u{FFFD}".to_string(), true));
+        assert_eq!(shown("\0start"), ("\u{FFFD}start".into(), fffd));
+        assert_eq!(shown("end\0"), ("end\u{FFFD}".into(), fffd));
+        assert_eq!(shown("\0"), ("\u{FFFD}".into(), fffd));
+        // A real U+00A4 alone does not stop U+FFFD.
+        assert_eq!(shown("\u{A4}\0"), ("\u{A4}\u{FFFD}".into(), fffd));
     }
 
-    /// T0205: a file that already holds U+FFFD, and no NUL, is not
-    /// marked; with a NUL too, both read the same, which is why such a
-    /// text is never written back.
+    /// T0205: the placeholder occurs nowhere else in the text: U+00A4 when
+    /// the file holds a U+FFFD, unsafe when it holds both.
     #[test]
-    fn nul_bytes_a_real_replacement_character_is_kept() {
+    fn nul_bytes_the_placeholder_never_collides() {
+        let shown = |text: &str| show_nul_bytes(text.to_string());
         assert_eq!(
-            show_nul_bytes("a\u{FFFD}b".to_string()),
-            ("a\u{FFFD}b".to_string(), false)
+            shown("a\u{FFFD}b"),
+            ("a\u{FFFD}b".into(), NulBytes::None),
+            "a real U+FFFD without a NUL is left alone"
         );
         assert_eq!(
-            show_nul_bytes("a\u{FFFD}b\0".to_string()),
-            ("a\u{FFFD}b\u{FFFD}".to_string(), true)
+            shown("a\u{FFFD}b\0"),
+            ("a\u{FFFD}b\u{A4}".into(), NulBytes::Shown('\u{A4}'))
         );
+        assert_eq!(
+            shown("a\u{FFFD}b\u{A4}\0"),
+            (
+                "a\u{FFFD}b\u{A4}\u{FFFD}".into(),
+                NulBytes::Unsafe('\u{FFFD}')
+            )
+        );
+    }
+
+    /// T0205: what a save writes is the file as it was, with the edits.
+    #[test]
+    fn nul_bytes_round_trip() {
+        for original in [
+            "plain\n",
+            "Port: 64839\0 [after NUL]\r\nnext\r\n",
+            "\0\0",
+            "a\u{FFFD}b\0c\0",
+            "\u{A4}\0",
+        ] {
+            let (shown, mark) = show_nul_bytes(original.to_string());
+            assert_eq!(
+                mark.restore(shown).as_deref(),
+                Some(original),
+                "{original:?}"
+            );
+        }
+        let (shown, mark) = show_nul_bytes("a\u{FFFD}b\u{A4}\0".to_string());
+        assert_eq!(mark.restore(shown), None, "both: no safe placeholder");
+        // A placeholder typed after the load is written as a NUL too: the
+        // known limit of the design.
+        assert_eq!(
+            NulBytes::Shown('\u{FFFD}')
+                .restore("x\u{FFFD}".into())
+                .as_deref(),
+            Some("x\0")
+        );
+    }
+
+    /// T0205: the streaming load shows NUL bytes as U+00A4 in every chunk,
+    /// keeps a lossy U+FFFD as it is, and is unsafe with a real U+00A4.
+    #[test]
+    fn nul_bytes_in_a_stream() {
+        let mut stream = NulStream::default();
+        assert_eq!(stream.show("a\u{FFFD}b".into()), "a\u{FFFD}b");
+        assert_eq!(stream.finish(), NulBytes::None);
+        assert_eq!(stream.show("c\0d".into()), "c\u{A4}d");
+        assert_eq!(stream.show("\0".into()), "\u{A4}");
+        assert_eq!(stream.finish(), NulBytes::Shown('\u{A4}'));
+        let shown = "a\u{FFFD}bc\u{A4}d\u{A4}".to_string();
+        assert_eq!(
+            stream.finish().restore(shown).as_deref(),
+            Some("a\u{FFFD}bc\0d\0")
+        );
+        assert_eq!(stream.show("e\u{A4}".into()), "e\u{A4}");
+        assert_eq!(stream.finish(), NulBytes::Unsafe('\u{A4}'));
+        // A real U+00A4 in an earlier chunk counts too.
+        let mut stream = NulStream::default();
+        stream.show("\u{A4}".into());
+        stream.show("\0".into());
+        assert_eq!(stream.finish(), NulBytes::Unsafe('\u{A4}'));
     }
 
     #[test]
