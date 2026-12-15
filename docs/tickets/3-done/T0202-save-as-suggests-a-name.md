@@ -1,7 +1,7 @@
 ---
 id: T0202
 title: Suggest a file name with .txt in the Save As dialog, without forcing it
-status: review
+status: done
 created: 2026-12-14
 severity: minor
 area: ui
