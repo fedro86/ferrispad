@@ -320,6 +320,11 @@ copy and its restore; the MCP and plugin readers; the tests.
   only the text; MCP or a hook reads the raw file; `load_text` or the
   streamed document drops the format; the restore drops T0205's `Unsafe`
   guard.
+- Screenshots (`docs/pr/scenarios/bom.sh`, `compare.sh`, master d99b77c
+  against fa8a521): the text looks the same, but the status bar's column at
+  the end of line 1 is `Col 16` on master and `Col 13` on the branch (it
+  counts bytes; the BOM is three). After an `x`, Save and Reload: `Col 17`
+  against `Col 14`. Shown on PR #424's page.
 - **Windows**: pending, run by the orchestrator in winvm once CI has built
   the Windows x64 binary of the branch.
 
