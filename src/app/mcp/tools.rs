@@ -417,6 +417,15 @@ fn show_diff_view(
     fltk::app::awake();
 }
 
+/// The text of the file at `path` as the editor shows it (T0206): no byte
+/// order mark, NUL bytes shown as their placeholder. It is compared with
+/// what the editor holds, and shown in a diff.
+fn read_disk_text(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path)
+        .map(|raw| crate::app::domain::document::FileText::from_file(raw).text)
+        .map_err(|e| format!("Cannot read file: {}", e))
+}
+
 fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> {
     let path = args
         .get("path")
@@ -438,8 +447,7 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
         buffer_text_no_leak(&doc.buffer)
     };
 
-    let disk_content =
-        std::fs::read_to_string(path).map_err(|e| format!("Cannot read file: {}", e))?;
+    let disk_content = read_disk_text(path)?;
 
     if buffer_content == disk_content {
         return Ok(json!({"shown": false, "reason": "no changes"}).to_string());
@@ -481,8 +489,7 @@ fn tool_preview_edit(state: &mut AppState, args: &Value) -> Result<String, Strin
         .unwrap_or("");
 
     // Read the current file content
-    let current_content =
-        std::fs::read_to_string(path).map_err(|e| format!("Cannot read file: {}", e))?;
+    let current_content = read_disk_text(path)?;
 
     // Apply the proposed edit to generate the new content
     if !current_content.contains(old_string) {
@@ -542,5 +549,22 @@ fn cursor_line(state: &AppState) -> i32 {
     match buf {
         Some(b) => b.count_lines(0, pos) + 1,
         None => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T0206: the file on disk is read the way the editor shows it. A file
+    /// with a BOM is compared without it, so MCP's show-changes finds no
+    /// change in an unedited file, and a diff never shows it.
+    #[test]
+    fn mcp_reads_a_bom_file_without_the_bom() {
+        let dir = tempfile::tempdir().expect("scratch dir");
+        let file = dir.path().join("bom.txt");
+        std::fs::write(&file, b"\xEF\xBB\xBFPort: 64839\r\n").expect("fixture");
+        let text = read_disk_text(&file.to_string_lossy()).expect("read the file");
+        assert_eq!(text, "Port: 64839\r\n", "MCP read the BOM as text");
     }
 }

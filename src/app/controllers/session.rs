@@ -257,9 +257,13 @@ impl SessionController {
                         // edits). set_text() fires the modify callback which marks
                         // the document dirty, so skip it when content is identical.
                         // The temp copy holds the text as it goes to the file,
-                        // NUL bytes included: shown like the file (T0205).
+                        // NUL bytes and byte order mark included, and is
+                        // decoded like the file (T0205, T0206). A copy that
+                        // differs only in its disk format (another program
+                        // added or removed the file's byte order mark since)
+                        // is restored too: the format travels with the copy.
                         let temp_content = FileText::from_file(temp_content);
-                        if temp_content.text != content.text {
+                        if temp_content != content {
                             doc.restore_unsaved_text(&temp_content);
                         }
                         // Keep the session identity (save back to this file),
@@ -815,6 +819,322 @@ pub mod main_thread_checks {
                 .any(|a| matches!(a, FileAction::ShowError(m) if m.contains("NUL bytes"))),
             "restore: Save wrote nothing but did not say why"
         );
+    }
+    // ===== T0206: a UTF-8 byte order mark stays at the start =====
+
+    /// A scratch folder and a file in it holding `bytes`.
+    fn bom_fixture(name: &str, bytes: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("ferrispad-checks-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("bom.txt");
+        std::fs::write(&file, bytes).expect("fixture");
+        (dir, file)
+    }
+
+    /// `file` opened in a fresh tab manager, as the user opens it.
+    fn open_for_session(file: &std::path::Path) -> TabManager {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        let raw = std::fs::read_to_string(file).expect("a UTF-8 fixture");
+        open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::from_file(raw),
+        );
+        open
+    }
+
+    /// Inserts `text` at `pos` of the active document, as typing does.
+    fn type_at(tabs: &TabManager, pos: i32, text: &str) {
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(pos, text);
+    }
+
+    /// The session entries of `open`, written in `dir` as the auto-save and
+    /// the quit write them (both go through `session_documents`).
+    fn write_session(open: &TabManager, dir: &std::path::Path) -> SessionData {
+        let (documents, active_index) = crate::app::services::session::session_documents(
+            open,
+            SessionRestore::Full,
+            dir,
+            "t0206",
+        )
+        .expect("build the session entries");
+        SessionData {
+            version: 1,
+            active_index,
+            documents,
+            last_open_directory: None,
+            groups: vec![],
+            instance_id: None,
+        }
+    }
+
+    /// `data` restored at the next start (Full), its copies read from `dir`.
+    fn restore_full(data: &SessionData, dir: &std::path::Path) -> TabManager {
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let settings = Rc::new(RefCell::new(AppSettings::default()));
+        SessionController::restore_data(&mut tabs, &settings, SessionRestore::Full, data, |name| {
+            std::fs::read_to_string(dir.join(name)).ok()
+        });
+        tabs
+    }
+
+    /// The active document's text.
+    fn active_text(tabs: &TabManager) -> String {
+        crate::app::infrastructure::buffer::buffer_text_no_leak(
+            &tabs.active_doc().expect("the restored document").buffer,
+        )
+    }
+
+    /// Saves the active document; `file`'s bytes after the save.
+    fn save_active(tabs: &mut TabManager, file: &std::path::Path) -> Vec<u8> {
+        crate::app::controllers::file::FileController::default().file_save(
+            tabs,
+            &crate::app::plugins::PluginManager::new(false),
+            (0, 0, 0),
+            true,
+        );
+        std::fs::read(file).expect("the file is still there")
+    }
+
+    /// `assert_eq!` on bytes, shown as text when it fails.
+    fn assert_bytes(on_disk: &[u8], expected: &[u8], what: &str) {
+        assert_eq!(
+            String::from_utf8_lossy(on_disk),
+            String::from_utf8_lossy(expected),
+            "{what}"
+        );
+        assert_eq!(on_disk, expected, "{what}");
+    }
+
+    /// T0206, red first: a file with a BOM, closed with unsaved edits (or
+    /// after an auto-save, then a crash): the next start restores the
+    /// edits, and the save writes the BOM once, at the start. Edits made
+    /// after the last auto-save are lost in a crash, as before; the BOM is
+    /// still right. With session restore off, no copy is written (a guard).
+    pub fn a_restored_bom_file_saves_its_bom_once() {
+        use crate::app::controllers::file::main_thread_checks::{BOM_REST, with_bom, with_x};
+        let (dir, file) = bom_fixture("bom-restore", &with_bom(BOM_REST));
+        let open = open_for_session(&file);
+        type_at(&open, 0, "x");
+        let data = write_session(&open, &dir);
+        type_at(&open, 0, "lost ");
+
+        let mut tabs = restore_full(&data, &dir);
+        let text = active_text(&tabs);
+        let dirty = tabs.active_doc().expect("the restored document").is_dirty();
+        let on_disk = save_active(&mut tabs, &file);
+
+        let (off, _) = crate::app::services::session::session_documents(
+            &open,
+            SessionRestore::Off,
+            &dir,
+            "t0206-off",
+        )
+        .expect("build the session entries");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            text.as_bytes(),
+            with_x(BOM_REST),
+            "restore: the BOM is in the buffer, or the edits are not restored"
+        );
+        assert!(dirty, "restore: the unsaved edits show as saved");
+        assert_bytes(
+            &on_disk,
+            &with_bom(&with_x(BOM_REST)),
+            "restore: the BOM is not saved once, at the start",
+        );
+        assert!(off.is_empty(), "session restore off: something was saved");
+    }
+
+    /// T0206, red first: a crash in the first 30 s, before any auto-save of
+    /// the edits: the session holds no copy, so the file itself is
+    /// restored, and its BOM comes from the file.
+    pub fn a_bom_file_restored_without_a_copy_takes_the_bom_from_the_file() {
+        use crate::app::controllers::file::main_thread_checks::{BOM_REST, with_bom, with_x};
+        let (dir, file) = bom_fixture("bom-no-copy", &with_bom(BOM_REST));
+        let data = write_session(&open_for_session(&file), &dir);
+        let copied = data.documents[0].temp_file.is_some();
+
+        let mut tabs = restore_full(&data, &dir);
+        let text = active_text(&tabs);
+        type_at(&tabs, 0, "x");
+        let on_disk = save_active(&mut tabs, &file);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(!copied, "a clean file got a copy");
+        assert_eq!(
+            text.as_bytes(),
+            BOM_REST,
+            "restore: the BOM is in the buffer"
+        );
+        assert_bytes(
+            &on_disk,
+            &with_bom(&with_x(BOM_REST)),
+            "restore from the file: the BOM is not saved at the start",
+        );
+    }
+
+    /// T0206, red first: a copy of unsaved edits written by the previous
+    /// version holds the BOM as a U+FEFF at the start of its text. It comes
+    /// back as a BOM, saved once. A copy where the user had typed before
+    /// that U+FEFF (the bug this ticket fixes) keeps it as text, where it
+    /// was: nothing is guessed.
+    pub fn an_old_bom_temp_copy_restores_as_a_bom() {
+        use crate::app::controllers::file::main_thread_checks::{BOM_REST, with_bom};
+        for (what, copy, shown, saved) in [
+            (
+                "a copy with a leading U+FEFF",
+                "\u{FEFF}Port: 64839 edited\r\n",
+                "Port: 64839 edited\r\n",
+                with_bom(b"Port: 64839 edited\r\n"),
+            ),
+            (
+                "a copy typed before the U+FEFF",
+                "x\u{FEFF}Port: 64839\r\n",
+                "x\u{FEFF}Port: 64839\r\n",
+                "x\u{FEFF}Port: 64839\r\n".as_bytes().to_vec(),
+            ),
+        ] {
+            let (dir, file) = bom_fixture("bom-old-copy", &with_bom(BOM_REST));
+            std::fs::write(dir.join("old.tmp"), copy).expect("the old copy");
+            let mut entry = file_session(&file);
+            entry.temp_file = Some("old.tmp".into());
+            entry.was_dirty = true;
+            let data = SessionData {
+                version: 1,
+                active_index: 0,
+                documents: vec![entry],
+                last_open_directory: None,
+                groups: vec![],
+                instance_id: None,
+            };
+            let mut tabs = restore_full(&data, &dir);
+            let text = active_text(&tabs);
+            let on_disk = save_active(&mut tabs, &file);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(text, shown, "{what}: the buffer");
+            assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0206, red first: the BOM travels with the copy of unsaved edits,
+    /// not with the file as it is at the next start. Another program may
+    /// add or remove the file's BOM between two sessions: the restored
+    /// edits are saved with the BOM of the text they were copied from,
+    /// also when the copy's text equals the file's new text.
+    pub fn the_bom_travels_with_the_copy_when_the_file_changed() {
+        use crate::app::controllers::file::main_thread_checks::{BOM_REST, with_bom};
+        let edited = b"Port: 64839\r\nsecond line\r\nx";
+        // The last case is ferrispad-a0's C7: a copy equal to the file, in
+        // text and format, leaves the restored document clean.
+        for (what, before, after, unchanged_text, saved, dirty) in [
+            (
+                "BOM removed between sessions",
+                with_bom(BOM_REST),
+                edited.to_vec(),
+                false,
+                with_bom(edited),
+                true,
+            ),
+            (
+                "BOM added between sessions",
+                BOM_REST.to_vec(),
+                with_bom(edited),
+                false,
+                edited.to_vec(),
+                true,
+            ),
+            (
+                "BOM removed, the copy's text equal to the file's",
+                with_bom(BOM_REST),
+                BOM_REST.to_vec(),
+                true,
+                with_bom(BOM_REST),
+                true,
+            ),
+            (
+                "nothing changed: the copy equal to the file",
+                with_bom(BOM_REST),
+                with_bom(BOM_REST),
+                true,
+                with_bom(BOM_REST),
+                false,
+            ),
+        ] {
+            let (dir, file) = bom_fixture("bom-moved", &before);
+            let open = open_for_session(&file);
+            let end = open.active_doc().expect("the document").buffer.length();
+            type_at(&open, end, "x");
+            if unchanged_text {
+                // Unsaved, but the same text again: typed, then deleted.
+                open.active_doc()
+                    .expect("the document")
+                    .buffer
+                    .clone()
+                    .remove(end, end + 1);
+            }
+            let data = write_session(&open, &dir);
+            std::fs::write(&file, &after).expect("the other program's change");
+
+            let mut tabs = restore_full(&data, &dir);
+            let text = active_text(&tabs);
+            let restored_dirty = tabs.active_doc().expect("the document").is_dirty();
+            let on_disk = save_active(&mut tabs, &file);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                !text.starts_with('\u{FEFF}'),
+                "{what}: the BOM is in the buffer"
+            );
+            assert_eq!(
+                restored_dirty, dirty,
+                "{what}: the restored document's unsaved-changes mark"
+            );
+            assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0206: a file with a BOM whose NUL bytes have no safe placeholder.
+    /// Its session copy cannot hold the NUL bytes, but it keeps the BOM in
+    /// front; the restored document still knows both its BOM and that it
+    /// is never saved.
+    pub fn an_unsafe_bom_file_keeps_its_bom_across_a_restart() {
+        use crate::app::controllers::file::main_thread_checks::{BOM, with_bom};
+        use crate::app::services::text_ops::NulBytes;
+        let bytes = with_bom("a\0b\u{FFFD}c\u{A4}d\n".as_bytes());
+        let (dir, file) = bom_fixture("bom-unsafe", &bytes);
+        let open = open_for_session(&file);
+        type_at(&open, 0, "x");
+        let data = write_session(&open, &dir);
+        let temp = data.documents[0]
+            .temp_file
+            .clone()
+            .expect("a copy of the edits");
+        let copy = std::fs::read(dir.join(&temp)).expect("the session's copy");
+
+        let mut tabs = restore_full(&data, &dir);
+        let format = tabs
+            .active_doc()
+            .expect("the restored document")
+            .disk_format();
+        let on_disk = save_active(&mut tabs, &file);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(copy.starts_with(BOM), "the session's copy lost the BOM");
+        assert!(format.bom, "restore: the document lost its BOM");
+        assert!(
+            matches!(format.nul, NulBytes::Unsafe(_)),
+            "restore: the document can be saved"
+        );
+        assert_eq!(on_disk, bytes, "restore: Save changed the file");
     }
 }
 

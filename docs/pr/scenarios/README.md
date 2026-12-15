@@ -152,6 +152,7 @@ Coordinates are relative to the main window.
 | `nul-bytes.sh` | `fixtures/nul-bytes.txt`, the file of issue #420 with one NUL byte: opened, one character typed, File → Save, then File → Reload to show what is on disk (T0205) | steps shared in `_nul-bytes-steps.sh`: menu items clicked at measured places; a fixture whose save on `master` cuts the run's own copy |
 | `nul-bytes-alt.sh` | `fixtures/nul-bytes-alt.txt`, a NUL byte and a real U+FFFD: the NUL shown as ¤, the same steps (T0205) | as `nul-bytes.sh` |
 | `nul-bytes-unsafe.sh` | `fixtures/nul-bytes-unsafe.txt`, a NUL byte with a real U+FFFD and a real U+00A4: the save is refused (T0205) | as `nul-bytes.sh` |
+| `bom.sh` | `fixtures/bom.txt`, UTF-8 with a byte order mark as Windows PowerShell writes it: the status bar's column at the end of line 1, then one character typed at the start, File → Save and File → Reload (T0206) | the BOM is zero-width: the column shows whether it is in the buffer; menu items as in `_nul-bytes-steps.sh` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
