@@ -209,6 +209,22 @@ const CHECKS: &[(&str, fn())] = &[
         file::invalid_bytes_at_a_block_boundary_load_as_today,
     ),
     (
+        "a_crlf_tail_or_chunk_keeps_its_line_endings",
+        file::a_crlf_tail_or_chunk_keeps_its_line_endings,
+    ),
+    (
+        "a_chunk_past_the_last_line_appends_what_is_typed",
+        file::a_chunk_past_the_last_line_appends_what_is_typed,
+    ),
+    (
+        "a_chunk_after_a_byte_that_is_not_utf8_opens",
+        file::a_chunk_after_a_byte_that_is_not_utf8_opens,
+    ),
+    (
+        "a_chunk_with_a_byte_that_is_not_utf8_is_refused",
+        file::a_chunk_with_a_byte_that_is_not_utf8_is_refused,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),

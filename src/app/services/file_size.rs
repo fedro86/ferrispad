@@ -54,39 +54,46 @@ pub fn check_file_size(
     })
 }
 
-/// Byte offset just past the `skip`-th `\n` in `bytes` (`0` when `skip == 0`).
-/// If `bytes` holds fewer than `skip` newlines, returns `bytes.len()`.
-///
-/// This counts *raw* line terminators, so a CRLF `\r\n` contributes both of its
-/// bytes and a byte-split multibyte sequence is irrelevant to the count. It
-/// replaces the old `str::lines()`-based `len() + 1` arithmetic, which dropped
-/// the `\r` of every CRLF line (undercounting the offset by one byte per line)
-/// and could also miscount when `String::from_utf8_lossy` changed a line's byte
-/// length at a read-chunk boundary (T0014).
-fn byte_offset_after_lines(bytes: &[u8], skip: usize) -> usize {
-    if skip == 0 {
-        return 0;
-    }
+/// The text of a range's bytes, decoded once (T0208). A range whose bytes
+/// are not UTF-8 is refused, as a whole open refuses such a file: shown
+/// with U+FFFD, its save would rewrite bytes nobody edited. The byte order
+/// mark and NUL bytes are the caller's (`FileText::from_range`).
+fn range_text(bytes: Vec<u8>) -> io::Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the lines asked for are not valid UTF-8",
+        )
+    })
+}
+
+/// Where the last `lines` lines of `bytes` start: just past the `lines`-th
+/// `\n` from the end, not counting a `\n` that ends the last line; `0` when
+/// `bytes` holds fewer lines. Counted on the raw bytes, so a CRLF line and a
+/// character cut by the start of `bytes` count like any other (T0014).
+fn tail_start(bytes: &[u8], lines: usize) -> usize {
+    let body = bytes.strip_suffix(b"\n").unwrap_or(bytes);
     let mut seen = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
+    for (i, &b) in body.iter().enumerate().rev() {
         if b == b'\n' {
             seen += 1;
-            if seen == skip {
+            if seen == lines {
                 return i + 1;
             }
         }
     }
-    bytes.len()
+    0
 }
 
 /// Read the last N lines of a file efficiently.
 ///
-/// Reads from the end of the file backwards in chunks to find newlines,
-/// avoiding loading the entire file into memory.
+/// Reads from the end of the file backwards in blocks until it holds more
+/// than `lines` line ends, so it never loads the whole file.
 ///
-/// Returns `(content, start_byte)` where `start_byte` is the byte offset in
-/// the original file where the returned content begins. This offset is used
-/// by `save_partial` to write edits back to the correct position.
+/// Returns `(content, start_byte)`: `content` is the text of the file's
+/// bytes from `start_byte` to its end, line endings and last newline
+/// included (T0208), so `save_partial` writes back only what was edited.
+/// A tail whose bytes are not UTF-8 is refused (`InvalidData`).
 pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let file_size = file.metadata()?.len();
@@ -95,22 +102,6 @@ pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
         return Ok((String::new(), file_size));
     }
 
-    // For small files, just read the whole thing
-    if file_size < 1024 * 1024 {
-        let mut content = String::new();
-        file.seek(SeekFrom::Start(0))?;
-        file.read_to_string(&mut content)?;
-
-        let all_lines: Vec<&str> = content.lines().collect();
-        let start = all_lines.len().saturating_sub(lines);
-        let tail = all_lines[start..].join("\n");
-        // Byte offset of the first returned line, measured on the real file
-        // bytes so CRLF terminators are counted exactly (T0014).
-        let skipped_bytes = byte_offset_after_lines(content.as_bytes(), start);
-        return Ok((tail, skipped_bytes as u64));
-    }
-
-    // For large files, read backwards in chunks
     let mut chunk_size: u64 = 1024 * 1024; // 1MB
     let mut collected_bytes: Vec<u8> = Vec::new();
     let mut newline_count = 0;
@@ -132,29 +123,21 @@ pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
         chunk_size = (chunk_size * 2).min(16 * 1024 * 1024);
     }
 
-    // Convert to string and get last N lines
-    let content = String::from_utf8_lossy(&collected_bytes);
-    let all_lines: Vec<&str> = content.lines().collect();
-    let start = all_lines.len().saturating_sub(lines);
-    let tail = all_lines[start..].join("\n");
-
-    // Absolute byte offset: `position` is where we started reading, plus the
-    // byte offset of the tail within `collected_bytes`, measured on the raw
-    // bytes (not the lossy string) so CRLF terminators and any boundary-split
-    // multibyte sequence are counted exactly (T0014).
-    let skipped_bytes = byte_offset_after_lines(&collected_bytes, start);
-    let start_byte = position + skipped_bytes as u64;
-
-    Ok((tail, start_byte))
+    let start = tail_start(&collected_bytes, lines);
+    let tail = range_text(collected_bytes.split_off(start))?;
+    Ok((tail, position + start as u64))
 }
 
 /// Read a specific line range from a file.
 ///
 /// Reads lines from `start_line` to `end_line` (1-indexed, inclusive).
 ///
-/// Returns `(content, start_byte, end_byte)` where `start_byte` and
-/// `end_byte` are the byte offsets of the chunk in the original file.
-/// Used by `save_partial` to splice edits back into the correct position.
+/// Returns `(content, start_byte, end_byte)`: `content` is the text of the
+/// file's bytes `[start_byte, end_byte)`, line endings and the last line's
+/// newline included (T0208). A range past the file's last line is the
+/// empty range at its end, so saving it adds to the file and changes
+/// nothing before it. A range whose bytes are not UTF-8 is refused
+/// (`InvalidData`); a byte that is not UTF-8 before it does not matter.
 pub fn read_chunk(
     path: &Path,
     start_line: usize,
@@ -168,52 +151,29 @@ pub fn read_chunk(
     let mut reader = io::BufReader::new(file);
 
     use std::io::BufRead;
-    let mut result = String::new();
+    let mut range = Vec::new();
+    let mut line = Vec::new();
     let mut current_line = 0usize;
     let mut byte_pos: u64 = 0;
-    let mut start_byte: u64 = 0;
-    let mut line_buf = String::new();
+    let mut start_byte = None;
 
-    loop {
-        line_buf.clear();
-        let n = reader.read_line(&mut line_buf)?;
+    while current_line < end_line {
+        line.clear();
+        // Bytes up to and with the `\n`: no UTF-8 check, no ending dropped.
+        let n = reader.read_until(b'\n', &mut line)?;
         if n == 0 {
             break; // EOF
         }
-
         current_line += 1;
-
-        if current_line < start_line {
-            byte_pos += n as u64;
-            continue;
+        if current_line >= start_line {
+            start_byte.get_or_insert(byte_pos);
+            range.extend_from_slice(&line);
         }
-
-        if current_line == start_line {
-            start_byte = byte_pos;
-        }
-
         byte_pos += n as u64;
-
-        if current_line > end_line {
-            break;
-        }
-
-        if !result.is_empty() {
-            result.push('\n');
-        }
-        // Strip the trailing newline from read_line
-        let trimmed = line_buf.trim_end_matches('\n').trim_end_matches('\r');
-        result.push_str(trimmed);
     }
 
-    let end_byte = if current_line <= end_line {
-        byte_pos // hit EOF before end_line
-    } else {
-        // byte_pos is past the line after end_line; end_byte is where end_line ends
-        byte_pos - line_buf.len() as u64
-    };
-
-    Ok((result, start_byte, end_byte))
+    let start_byte = start_byte.unwrap_or(byte_pos);
+    Ok((range_text(range)?, start_byte, byte_pos))
 }
 
 /// Save edited content back to the correct position in the original file.
@@ -608,10 +568,276 @@ mod tests {
             "offset must land on a real line boundary, not a lossy-shifted one"
         );
         // And the tail must be the last three clean lines.
-        assert_eq!(tail, "01字5678\n01字5678\n01字5678");
+        assert_eq!(tail, "01字5678\n01字5678\n01字5678\n");
         assert_eq!(
             &original[start_byte as usize..],
             b"01\xe5\xad\x975678\n01\xe5\xad\x975678\n01\xe5\xad\x975678\n",
         );
+    }
+
+    /// T0208: a tail or a chunk is the exact text of the bytes it covers,
+    /// line endings and last newline included, and its save writes back
+    /// only what was changed.
+    mod line_endings {
+        use super::super::*;
+        use std::io::Write;
+
+        /// Files whose ranges are read: every line ending a file can have.
+        fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
+            let long = "y".repeat(20_000);
+            vec![
+                ("CRLF", b"one\r\ntwo\r\nthree\r\n".to_vec()),
+                ("CRLF, no last newline", b"one\r\ntwo\r\nthree".to_vec()),
+                ("LF", b"one\ntwo\nthree\n".to_vec()),
+                ("LF, no last newline", b"one\ntwo\nthree".to_vec()),
+                ("mixed", b"one\r\ntwo\nthree\r\nfour\n".to_vec()),
+                ("lone CR", b"one\rstill one\r\ntwo\r\r\nthree\r".to_vec()),
+                ("BOM", b"\xEF\xBB\xBFone\r\ntwo\r\n".to_vec()),
+                ("NUL", b"one\0 after\r\ntwo\r\n".to_vec()),
+                (
+                    "line longer than a read buffer",
+                    format!("one\r\n{long}\r\nthree\r\n").into_bytes(),
+                ),
+                ("one line", b"only\r\n".to_vec()),
+                ("empty lines", b"\r\n\r\n\n".to_vec()),
+                (
+                    "accents",
+                    "caff\u{e8}\r\n\u{20ac} 5\r\n\u{1F600}\r\n"
+                        .as_bytes()
+                        .to_vec(),
+                ),
+            ]
+        }
+
+        /// A file over the 1 MiB the tail reads from the end at a time.
+        fn large() -> Vec<u8> {
+            let mut bytes = Vec::new();
+            let mut n = 0u32;
+            while bytes.len() <= 1024 * 1024 + 100 {
+                n += 1;
+                let end: &[u8] = if n.is_multiple_of(3) { b"\n" } else { b"\r\n" };
+                bytes.extend_from_slice(format!("line {n:07}").as_bytes());
+                bytes.extend_from_slice(end);
+            }
+            bytes.extend_from_slice(b"last, no newline");
+            bytes
+        }
+
+        fn write(bytes: &[u8]) -> tempfile::NamedTempFile {
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(bytes).unwrap();
+            file.flush().unwrap();
+            file
+        }
+
+        /// Where each line starts: byte 0, and after each `\n` but a last one.
+        fn line_starts(bytes: &[u8]) -> Vec<usize> {
+            if bytes.is_empty() {
+                return Vec::new();
+            }
+            let mut starts = vec![0];
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'\n' && i + 1 < bytes.len() {
+                    starts.push(i + 1);
+                }
+            }
+            starts
+        }
+
+        /// Lines `first..=last` (1-indexed), as bytes: `[start, end)`.
+        fn chunk_bounds(bytes: &[u8], first: usize, last: usize) -> (usize, usize) {
+            let starts = line_starts(bytes);
+            if first > starts.len() {
+                return (bytes.len(), bytes.len());
+            }
+            (
+                starts[first - 1],
+                starts.get(last).copied().unwrap_or(bytes.len()),
+            )
+        }
+
+        /// The last `lines` lines, as bytes: `[start, end of file)`.
+        fn tail_start(bytes: &[u8], lines: usize) -> usize {
+            let starts = line_starts(bytes);
+            if lines == 0 || starts.is_empty() {
+                return bytes.len();
+            }
+            starts[starts.len().saturating_sub(lines)]
+        }
+
+        fn text_of(bytes: &[u8]) -> String {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+
+        /// `bytes` with `x` put at `at`.
+        fn with_x_at(bytes: &[u8], at: usize) -> Vec<u8> {
+            let mut out = bytes[..at].to_vec();
+            out.push(b'x');
+            out.extend_from_slice(&bytes[at..]);
+            out
+        }
+
+        /// The tail and chunk ranges a test reads in a file of `lines` lines.
+        fn tails(lines: usize) -> Vec<usize> {
+            (0..=lines + 1).collect()
+        }
+
+        fn chunks(lines: usize) -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            for first in 1..=lines + 2 {
+                for last in first..=lines + 2 {
+                    out.push((first, last));
+                }
+            }
+            out
+        }
+
+        fn check_ranges(what: &str, bytes: &[u8], tails: &[usize], chunks: &[(usize, usize)]) {
+            let file = write(bytes);
+            for &n in tails {
+                let (text, start) = read_tail(file.path(), n).unwrap();
+                let want = tail_start(bytes, n);
+                assert_eq!(start, want as u64, "{what}, tail {n}: start_byte");
+                assert_eq!(
+                    text,
+                    text_of(&bytes[want..]),
+                    "{what}, tail {n}: not the text of its bytes"
+                );
+            }
+            for &(first, last) in chunks {
+                let (text, start, end) = read_chunk(file.path(), first, last).unwrap();
+                let (s, e) = chunk_bounds(bytes, first, last);
+                assert_eq!(
+                    (start, end),
+                    (s as u64, e as u64),
+                    "{what}, lines {first}-{last}: the byte range"
+                );
+                assert_eq!(
+                    text,
+                    text_of(&bytes[s..e]),
+                    "{what}, lines {first}-{last}: not the text of its bytes"
+                );
+            }
+        }
+
+        #[test]
+        fn every_range_is_the_text_of_its_bytes() {
+            for (what, bytes) in fixtures() {
+                let lines = line_starts(&bytes).len();
+                check_ranges(what, &bytes, &tails(lines), &chunks(lines));
+            }
+            let bytes = large();
+            let lines = line_starts(&bytes).len();
+            check_ranges(
+                "large",
+                &bytes,
+                &[1, 2, 3, 1000, lines - 1, lines, lines + 1],
+                &[(1, 1), (2, 4), (lines - 2, lines), (lines, lines + 5)],
+            );
+            // A line longer than the block the tail reads from the end: the
+            // last block holds the last two line ends and no line start.
+            let mut bytes = vec![b'x'; 2 * 1024 * 1024];
+            bytes.extend_from_slice(b"\r\nshort\r\n");
+            check_ranges(
+                "a line longer than the tail's block",
+                &bytes,
+                &[1, 2, 3],
+                &[(1, 1), (1, 2)],
+            );
+        }
+
+        /// Saves `text + "x"` over `[start, end)`, and the range unedited.
+        fn check_save(what: &str, bytes: &[u8], text: &str, start: u64, end: u64) {
+            let file = write(bytes);
+            save_partial(file.path(), text, start, end).unwrap();
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                bytes,
+                "{what}: an unedited range did not save byte-identical"
+            );
+            let file = write(bytes);
+            save_partial(file.path(), &format!("{text}x"), start, end).unwrap();
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                with_x_at(bytes, end as usize),
+                "{what}: more than the edit changed"
+            );
+        }
+
+        #[test]
+        fn an_edited_range_saves_only_the_edit() {
+            let mut all = fixtures();
+            all.push(("large", large()));
+            for (what, bytes) in all {
+                let lines = line_starts(&bytes).len();
+                let file = write(&bytes);
+                for n in [1, 2, lines] {
+                    let (text, start) = read_tail(file.path(), n).unwrap();
+                    let end = bytes.len() as u64;
+                    check_save(&format!("{what}, tail {n}"), &bytes, &text, start, end);
+                }
+                for (first, last) in [(1, 1), (1, 2), (2, 2), (2, lines), (1, lines)] {
+                    let (text, start, end) = read_chunk(file.path(), first, last).unwrap();
+                    let what = format!("{what}, lines {first}-{last}");
+                    check_save(&what, &bytes, &text, start, end);
+                }
+            }
+        }
+
+        /// A chunk asked for past the file's last line is an empty range at
+        /// the end of the file: saving it changes nothing before it.
+        #[test]
+        fn a_chunk_past_the_last_line_saves_nothing_over_the_file() {
+            let bytes = b"one\r\ntwo\r\n";
+            let file = write(bytes);
+            let (text, start, end) = read_chunk(file.path(), 5, 9).unwrap();
+            assert_eq!(text, "");
+            check_save("lines 5-9 of 2", bytes, &text, start, end);
+        }
+
+        /// A byte that is not UTF-8 before the range does not matter: the
+        /// tail and the chunk after it open (they were refused).
+        #[test]
+        fn a_byte_that_is_not_utf8_before_the_range_does_not_refuse_it() {
+            let bytes = b"caf\xe9\r\ntwo\r\nthree\r\n";
+            let file = write(bytes);
+            let (text, start) = read_tail(file.path(), 2).expect("the tail opens");
+            assert_eq!((text.as_str(), start), ("two\r\nthree\r\n", 6));
+            let (text, start, end) = read_chunk(file.path(), 2, 2).expect("the chunk opens");
+            assert_eq!((text.as_str(), start, end), ("two\r\n", 6, 11));
+        }
+
+        /// A range whose own bytes are not UTF-8 is refused, as a whole open
+        /// refuses such a file: its save would rewrite bytes nobody edited.
+        #[test]
+        fn a_range_with_a_byte_that_is_not_utf8_is_refused() {
+            let bytes = b"one\r\ncaf\xe9\r\nthree\r\n";
+            let file = write(bytes);
+            for (what, read) in [
+                ("tail 2", read_tail(file.path(), 2).map(|(text, _)| text)),
+                ("tail 9", read_tail(file.path(), 9).map(|(text, _)| text)),
+                (
+                    "lines 2-2",
+                    read_chunk(file.path(), 2, 2).map(|(text, ..)| text),
+                ),
+                (
+                    "lines 1-3",
+                    read_chunk(file.path(), 1, 3).map(|(text, ..)| text),
+                ),
+            ] {
+                let err = read.expect_err(&format!("{what}: a range that is not UTF-8 opened"));
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{what}");
+                assert_eq!(
+                    err.to_string(),
+                    "the lines asked for are not valid UTF-8",
+                    "{what}"
+                );
+            }
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                bytes,
+                "the file changed"
+            );
+        }
     }
 }
