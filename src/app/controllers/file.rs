@@ -2263,13 +2263,11 @@ pub mod main_thread_checks {
                         tabs_enabled,
                         &cleared,
                     );
-                    // A chunk or a tail is read line by line and joined
-                    // with LF, without the last line ending, and saved that
-                    // way, as before: line endings are not this ticket's
-                    // subject.
+                    // A chunk or a tail keeps its line endings and its last
+                    // newline (T0208).
                     (
-                        "Port: 64839\nsecond line",
-                        with_bom(b"xPort: 64839\nsecond line"),
+                        "Port: 64839\r\nsecond line\r\n",
+                        with_bom(b"xPort: 64839\r\nsecond line\r\n"),
                     )
                 }
                 "tail" => {
@@ -2283,8 +2281,8 @@ pub mod main_thread_checks {
                         &cleared,
                     );
                     (
-                        "Port: 64839\nsecond line",
-                        with_bom(b"xPort: 64839\nsecond line"),
+                        "Port: 64839\r\nsecond line\r\n",
+                        with_bom(b"xPort: 64839\r\nsecond line\r\n"),
                     )
                 }
                 "late chunk" => {
@@ -2309,8 +2307,8 @@ pub mod main_thread_checks {
                         &cleared,
                     );
                     (
-                        "\u{FEFF}second line",
-                        with_bom("Port: 64839\r\nx\u{FEFF}second line".as_bytes()),
+                        "\u{FEFF}second line\r\n",
+                        with_bom("Port: 64839\r\nx\u{FEFF}second line\r\n".as_bytes()),
                     )
                 }
                 _ => {
@@ -2331,8 +2329,8 @@ pub mod main_thread_checks {
                         &cleared,
                     );
                     (
-                        "\u{FEFF}second line",
-                        with_bom("Port: 64839\r\nx\u{FEFF}second line".as_bytes()),
+                        "\u{FEFF}second line\r\n",
+                        with_bom("Port: 64839\r\nx\u{FEFF}second line\r\n".as_bytes()),
                     )
                 }
             };
@@ -2602,6 +2600,173 @@ pub mod main_thread_checks {
                 "{what}: Save did not write each U+FFFD as EF BF BD"
             );
         }
+    }
+
+    // ===== T0208: a tail or a chunk keeps its line endings =====
+
+    /// T0208, red first: a tail or a chunk of a CRLF file shows its lines
+    /// as a whole open shows them, and typing one character and saving
+    /// changes only that character: every CRLF stays, and so does the
+    /// range's last line ending. The chunk's label keeps its line numbers.
+    pub fn a_crlf_tail_or_chunk_keeps_its_line_endings() {
+        const CRLF: &[u8] = b"one\r\ntwo\r\nthree\r\nfour\r\n";
+        let (dir, _path, tabs, _files, _) = open_bytes("crlf-whole", CRLF);
+        let whole = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+        for (tabs_enabled, chunk) in [(true, false), (false, false), (true, true), (false, true)] {
+            let what = format!("tabs {tabs_enabled}, chunk {chunk}");
+            let dir = scratch_dir(&format!("crlf-part-{tabs_enabled}-{chunk}"));
+            let file = dir.join("crlf.txt");
+            std::fs::write(&file, CRLF).expect("fixture");
+            let path = file.to_string_lossy().into_owned();
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            let cleared = Cleared(());
+            let (start, end) = if chunk {
+                let (content, start, end) = read_chunk(&file, 2, 3).expect("read the chunk");
+                files.open_chunk_content(
+                    path.clone(),
+                    content,
+                    "crlf.txt",
+                    2,
+                    3,
+                    start,
+                    end,
+                    &mut tabs,
+                    tabs_enabled,
+                    &cleared,
+                );
+                (start as usize, end as usize)
+            } else {
+                let (content, start) = read_tail(&file, 2).expect("read the tail");
+                files.open_tail_content(
+                    path.clone(),
+                    content,
+                    start,
+                    &mut tabs,
+                    tabs_enabled,
+                    &cleared,
+                );
+                (start as usize, CRLF.len())
+            };
+            let label = tabs
+                .active_doc()
+                .expect("the document")
+                .display_name
+                .clone();
+            let text = active_text(&tabs);
+            let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                text,
+                whole[start..end],
+                "{what}: the range does not show what a whole open shows"
+            );
+            if chunk {
+                assert_eq!(label, "crlf.txt (lines 2-3)", "{what}: the label");
+            }
+            let mut expected = CRLF[..start].to_vec();
+            expected.extend_from_slice(&with_x(&CRLF[start..]));
+            assert_bytes(
+                &on_disk,
+                &expected,
+                &format!("{what}: the save changed more than the typed x"),
+            );
+        }
+    }
+
+    /// Opens lines `first..=last` of `bytes` (written to a fresh file) as a
+    /// chunk, types `x` at its start and saves; the chunk's text, its
+    /// `(start_byte, end_byte)` and the file's bytes after the save.
+    fn chunk_typed_and_saved(
+        name: &str,
+        bytes: &[u8],
+        first: usize,
+        last: usize,
+    ) -> (String, (usize, usize), Vec<u8>) {
+        let dir = scratch_dir(name);
+        let file = dir.join("chunk.txt");
+        std::fs::write(&file, bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        let (content, start, end) = read_chunk(&file, first, last).expect("read the chunk");
+        files.open_chunk_content(
+            path.clone(),
+            content,
+            "chunk.txt",
+            first,
+            last,
+            start,
+            end,
+            &mut tabs,
+            true,
+            &Cleared(()),
+        );
+        let text = active_text(&tabs);
+        let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        (text, (start as usize, end as usize), on_disk)
+    }
+
+    /// T0208, red first: a chunk asked for past the file's last line opens
+    /// empty, as the empty range at the end of the file. What is typed in
+    /// it is saved at the end, and the file's bytes before it stay as they
+    /// were (it was emptied before: the range was the whole file).
+    pub fn a_chunk_past_the_last_line_appends_what_is_typed() {
+        const FILE: &[u8] = b"one\r\ntwo\r\n";
+        let (text, range, on_disk) = chunk_typed_and_saved("chunk-past-end", FILE, 5, 9);
+        assert_eq!(text, "", "the chunk is not empty");
+        assert_eq!(
+            range,
+            (FILE.len(), FILE.len()),
+            "not the empty range at the end"
+        );
+        let mut expected = FILE.to_vec();
+        expected.push(b'x');
+        assert_bytes(&on_disk, &expected, "the typed x is not added at the end");
+    }
+
+    /// T0208, red first: a chunk of a file with bytes that are not UTF-8
+    /// opens (it was refused). Inside the range such a byte reads as U+FFFD,
+    /// as the streaming load of a large file reads it (T0207), and is saved
+    /// as U+FFFD's bytes, EF BF BD: a known limit, not a fix. The bytes
+    /// outside the range stay untouched. A whole open of a file this small
+    /// refuses it, as before: that is not this ticket's subject.
+    pub fn a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load() {
+        const FILE: &[u8] = b"caf\xe9 1\r\ncaf\xe9 2\r\ncaf\xe9 3\r\n";
+        let (text, (start, end), on_disk) = chunk_typed_and_saved("chunk-not-utf8", FILE, 2, 2);
+        let (dir, _path, streamed, _format) = stream_bytes("stream-not-utf8", FILE);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, _path, tabs, _files, actions) = open_bytes("whole-not-utf8", FILE);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            tabs.active_doc().is_none() && matches!(actions.as_slice(), [FileAction::ShowError(_)]),
+            "a whole open of a small file that is not UTF-8 is no longer refused"
+        );
+        assert_eq!((start, end), (8, 16), "the chunk's byte range");
+        assert_eq!(text, "caf\u{FFFD} 2\r\n", "the chunk's text");
+        assert_eq!(
+            streamed, "caf\u{FFFD} 1\r\ncaf\u{FFFD} 2\r\ncaf\u{FFFD} 3\r\n",
+            "the streamed load's text"
+        );
+        assert_eq!(
+            streamed.split_inclusive('\n').nth(1),
+            Some(text.as_str()),
+            "the chunk does not read as the streamed load reads its line"
+        );
+        let mut expected = FILE[..start].to_vec();
+        expected.extend_from_slice("xcaf\u{FFFD} 2\r\n".as_bytes());
+        expected.extend_from_slice(&FILE[end..]);
+        assert_bytes(
+            &on_disk,
+            &expected,
+            "the chunk's save: U+FFFD inside, the bytes outside untouched",
+        );
     }
 }
 
