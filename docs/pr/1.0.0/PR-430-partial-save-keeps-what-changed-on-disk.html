@@ -90,11 +90,11 @@
     <li><strong>write only if the part's bytes are still there.</strong> That is exactly when replacing them loses nothing: every byte before and after them is kept as it is;</li>
     <li>a tail records its end at the open and saves like a line range, through the same <code>save_partial</code>;</li>
     <li>one open for every part, which also records the file's time, so the focus check sees a part change;</li>
-    <li>Reload reads the same lines again; Save As makes the copy a whole file.</li>
+    <li>Reload reads the same lines again; Save As makes the copy a whole file, suggests a name of its own and never writes the part over its own file.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0209</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>12</strong> files · +1457 / −345</span>
+    <span class="chip"><strong>13</strong> files · +1964 / −352</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/430">PR #430 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/429">issue #429</a></span>
@@ -108,8 +108,12 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">db74f97</code></td>
       <td>Red tests and the fix: <code>FilePart</code> and the identity check in <code>save_partial</code>, the save, Save As, Reload and the one open in the controller, the viewer's Open, the CHANGELOG line, the ticket, and the <code>partial-save-*</code> screenshot scenarios.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">f206591</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">ec682c1</code></td>
+      <td>The review by ferrispad-a0 (A to F below): the Save As name and its refusal of the part's own file, a failed reload reported once, an edited part asked about only when its own lines changed, the temp file removed on an error, two more tests, ten more mutants, the ticket's notes.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: this page, for the review.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at master 6f6fd5b, with T0208 landed.</p>
@@ -178,23 +182,34 @@
     </ul>
     Two guards pass before and after: a chunk with bytes changed only after it saves the edit, and a deleted file is not created.</div>
   <div class="followup"><strong class="tag">Known limits.</strong> The check and the write are separate calls, and no file lock binds other programs portably: bytes another program writes in between, a fraction of a millisecond, can be lost. A writer without <code>O_APPEND</code> keeps its own offset, so after a save that changes the part's length its next write lands where the old bytes were. The orchestrator asked for both to be stated here and in the ticket.</div>
-  <div class="followup"><strong class="tag">A part now gets the focus check.</strong> A part never had a file time, so "File Changed on Disk" never came up for one. Now an unedited part reloads without asking when the window gets the focus (the shot above), and an edited one asks Reload or Keep Mine, as a whole file does. Keep Mine is safe: the save checks the bytes anyway.</div>
+  <div class="followup"><strong class="tag">A part now gets the focus check.</strong> A part never had a file time, so "File Changed on Disk" never came up for one. Now an unedited part reloads without asking when the window gets the focus (the shot above). An edited part asks Reload or Keep Mine only when its own lines changed, or the file got shorter than its end: lines appended after it, as in a live log, are not asked about (the review's C), since its save keeps them. Keep Mine is safe: the save checks the bytes anyway.</div>
+  <h3>The review by ferrispad-a0</h3>
+  <p>At <code class="sha">f206591</code>, changes requested, all made in <code class="sha">ec682c1</code>, red first where it was a defect (<code>T0209.saved/red-run-review.log</code>):</p>
+  <ul>
+    <li><strong>A, blocking: Save As of a part.</strong> It suggested the file's own name, and saving there replaced the whole log with the part's lines. Now it suggests a name of its own that keeps the extension, <code>app (tail).log</code> or <code>app (lines 2-10000).log</code>. A target that is the part's own file (the same device and inode on Unix, so any spelling and a hard link; the same canonical path elsewhere) is refused, nothing is written, and the tab stays an unsaved part: "'app.log' is the file these lines were read from: saving them as 'app.log' would replace the whole file with them, so nothing was saved. Choose another name to keep your edit in another file." Red: <code>partial_save_save_as_of_a_part_suggests_a_name_of_its_own</code> (<code>left: "app.log"</code>), <code>partial_save_save_as_of_a_part_over_its_own_file_writes_nothing</code> (the file became the part).</li>
+    <li><strong>B: a failed reload repeated at every focus.</strong> A part whose reload fails (its newest lines are no longer UTF-8) now takes the file's time, so the error shows once per change. Red: <code>partial_save_a_failed_reload_is_reported_once</code>.</li>
+    <li><strong>C: an edited part of a live log asked about at every focus.</strong> The focus check re-hashes the part's own bytes; while they are on disk, it takes the new time without a prompt. Red: <code>partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed</code>; the guard <code>partial_save_an_unedited_part_of_a_grown_file_is_reported</code> keeps an unedited part reloading.</li>
+    <li><strong>D: tests</strong> for a reloaded part's byte order mark (only a part from byte 0 drops it) and the deleted file's whole message.</li>
+    <li><strong>E:</strong> a failed copy or rename in the temp-file path removes its <code>.ferrispad_save_</code> file; a copy-pasted test comment rewritten.</li>
+    <li><strong>F, written in the ticket:</strong> the in-place write is not atomic (a full disk or a crash can damage up to 8 MiB after the part; accepted); the temp-file path resets the file's mode and owner (as before this ticket; a possible follow-up); a viewer part's line numbers are approximate, and the viewer's decode is T0210's.</li>
+  </ul>
+  <div class="followup"><strong class="tag">No shot of A's refusal yet.</strong> Save As opens the real GTK or zenity dialog, which <code>compare.sh</code> drives only inside the arm64 Linux container (T0204). This Linux host cannot run that container (no arm64 emulation), so the montage is pending a run on the Mac. The message is the existing error popup, like the two above; its text is checked whole by the test.</div>
   <div class="why"><strong>Why the bytes, not the file's size and time.</strong> Size and mtime would refuse the main case, a log that only grew, where the save is safe; and a coarse mtime misses a rewrite of the same size. The part's own bytes are exactly what the save replaces, so checking them is the condition for losing nothing.</div>
   <h3>How to test T0209</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- partial_save tail_or_chunk past_the_last not_utf8' scripts/gates.sh</code> (macOS: the UI-test line of <code>AGENTS.md</code>, with these filters)
-      <span class="expect">18 passed: the twelve <code>partial_save</code> checks, and T0205 to T0208's tail and chunk checks, which open through the new helper with their values unchanged.</span></li>
-    <li><code>FERRISPAD_GATES_CMD='nix develop --command cargo test --lib -- file_size' scripts/gates.sh</code>
-      <span class="expect">28 passed, among them <code>tests::identity</code>: a changed file refused and left as it is (a line before, a byte inside, cut inside, emptied), a reversed range refused without a panic, a missing file not created, bytes after kept and the saved part saving again, every block of a 3 MiB part checked, the inode kept up to 8 MiB after the part and not one byte more, a shorter edit leaving nothing behind.</span></li>
+      <span class="expect">24 passed: the eighteen <code>partial_save</code> checks, and T0205 to T0208's tail and chunk checks, which open through the new helper with their values unchanged.</span></li>
+    <li><code>FERRISPAD_GATES_CMD='nix develop --command cargo test --lib -- file_size save_name' scripts/gates.sh</code>
+      <span class="expect">33 passed: the save names (<code>part_save_name_keeps_the_extension</code>: <code>app (tail).log</code>, <code>Makefile (tail)</code>, <code>.bashrc (tail)</code>), and in <code>tests::identity</code> the same file by device and inode whatever the spelling, a part on disk only while its own bytes are, a changed file refused and left as it is (a line before, a byte inside, cut inside, emptied), a reversed range refused without a panic, a missing file not created, bytes after kept and the saved part saving again, every block of a 3 MiB part checked, the inode kept up to 8 MiB after the part and not one byte more, a shorter edit leaving nothing behind.</span></li>
     <li>Mutants, one at a time (<code>T0209.saved/run-mutants.py</code>):
-      <span class="expect">16 of 16 killed: no SHA-256 check; no size check; no reversed-range check; only the first block hashed; a shorter edit never cut; the 8 MiB limit exclusive; always rebuilt; in place without the suffix; the save returning the old part; the saved part not stored; Save As keeping the part; a part not reloaded; the reloaded part not stored; a part opened with tabs on, then off, with no mtime; a tail reopened with another line count.</span></li>
+      <span class="expect">26 of 26 killed. The review's ten: the file's own name suggested; Save As over the part's own file allowed; <code>same_file</code> comparing paths only; a failed reload keeping the old time; an edited part always asked about; an unedited part settled too; a settled part keeping the old time; a reloaded part always, then never, dropping a byte order mark; a deleted file getting the generic error. The first sixteen, killed again: no SHA-256 check; no size check; no reversed-range check; only the first block hashed; a shorter edit never cut; the 8 MiB limit exclusive; always rebuilt; in place without the suffix; the save returning the old part; the saved part not stored; Save As keeping the part; a part not reloaded; the reloaded part not stored; a part opened with tabs on, then off, with no mtime; a tail reopened with another line count.</span></li>
   </ol>
 </section>
 
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG</strong> (Unreleased → Fixed): "<strong>Saving Part of a Large File</strong>: Saving a part of a file too large to edit whole (Open Tail, Open Lines, or Open in the read-only viewer) now writes only over the lines it was read from, and only while the file still holds them. Lines another program appended after the part was opened, as a logger does, are kept. If the file changed before or inside the part, was replaced or emptied, or was deleted, nothing is saved and FerrisPad says why; Save As still keeps your edit in another file. Before, the save cut off everything appended after a tail and wrote over whatever now stood at the old place. A part saved twice, or saved as another file and then saved again, is also written where it belongs now. File &gt; Reload, and the check when the window gets the focus, now open the same part again with the file's new content; before, they left the old lines on screen."</li>
+    <li><strong>CHANGELOG</strong> (Unreleased → Fixed): "<strong>Saving Part of a Large File</strong>: Saving a part of a file too large to edit whole (Open Tail, Open Lines, or Open in the read-only viewer) now writes only over the lines it was read from, and only while the file still holds them. Lines another program appended after the part was opened, as a logger does, are kept. If the file changed before or inside the part, was replaced or emptied, or was deleted, nothing is saved and FerrisPad says why; Save As still keeps your edit in another file. Save As of such a part now suggests a name of its own, such as <code>app (tail).log</code>, and refuses to save it over the file it was read from, which would have replaced the whole file with the part's lines. Before, the save cut off everything appended after a tail and wrote over whatever now stood at the old place. A part saved twice, or saved as another file and then saved again, is also written where it belongs now. File &gt; Reload, and the check when the window gets the focus, now open the same part again with the file's new content; before, they left the old lines on screen. A part you are editing is no longer asked about when only lines after it changed, as in a log that keeps growing."</li>
     <li>No settings, plugin or theme change. Session files are unchanged: a part in a session is T0211's. The tab labels (<code>name (tail)</code>, <code>name (lines X-Y)</code>) are unchanged.</li>
   </ul>
 </section>
@@ -224,13 +239,19 @@
     <li>File Too Large → Open Tail; type <code>x</code> at the start of the tab; don't save.
       <span class="expect">the tab <code>app.log (tail)</code>, with an unsaved dot.</span></li>
     <li>In another terminal: <code>for i in 1 2 3 4 5; do echo "appended $i" &gt;&gt; $D/app.log; done</code>. Back in FerrisPad (the window gets the focus).
-      <span class="expect">"File Changed on Disk": Reload or Keep Mine. On master: no prompt.</span></li>
-    <li>Keep Mine; Ctrl+S; then <code>tail -3 $D/app.log</code>
+      <span class="expect">no prompt: the tail's own lines are still in the file, and the save will keep the appended ones.</span></li>
+    <li>Ctrl+S; then <code>tail -3 $D/app.log</code>
       <span class="expect"><code>appended 3</code>, <code>appended 4</code>, <code>appended 5</code>, and the tab saved. On master: the file ends at <code>line 200000</code>.</span></li>
     <li>File → Reload
       <span class="expect">the tab holds the last 10 000 lines as they are now: it ends with <code>appended 1</code> to <code>5</code>, and the line with the <code>x</code>, five lines before the new tail, is no longer in it. On master: Reload did nothing.</span></li>
-    <li>Type <code>y</code>; in the other terminal <code>sed -i '$s/appended 5/APPENDED 5/' $D/app.log</code>; Ctrl+S (Keep Mine if asked); then <code>tail -1 $D/app.log</code>
+    <li>Type <code>y</code>; in the other terminal <code>sed -i '$s/appended 5/APPENDED 5/' $D/app.log</code>; back in FerrisPad
+      <span class="expect">"File Changed on Disk": Reload or Keep Mine, since the tail's own last line changed. On master: no prompt.</span></li>
+    <li>Keep Mine; Ctrl+S; then <code>tail -1 $D/app.log</code>
       <span class="expect">"'app.log' changed on disk where these lines were read from, so nothing was saved." with Save As and File &gt; Reload; the tab keeps its dot; <code>APPENDED 5</code> on disk.</span></li>
+    <li>File → Save As
+      <span class="expect">the dialog suggests <code>app (tail).log</code>. On master: <code>app.log</code>.</span></li>
+    <li>In that dialog, choose <code>app.log</code> itself (and confirm the overwrite if the dialog asks); then <code>tail -1 $D/app.log; wc -l &lt; $D/app.log</code>
+      <span class="expect">"'app.log' is the file these lines were read from: saving them as 'app.log' would replace the whole file with them, so nothing was saved. …"; the tab keeps its dot; <code>APPENDED 5</code> and <code>200005</code>: the log is untouched. On master: the log became the 10 000 lines of the tail.</span></li>
     <li>File → Save As, to <code>$D/copy.log</code>; type <code>z</code>; Ctrl+S; then <code>head -c 1 $D/copy.log; tail -1 $D/app.log</code>
       <span class="expect"><code>z</code>, and <code>APPENDED 5</code>: the copy is saved whole, the log is untouched. On master: the second save of the copy crashed (debug) or wrote past its end.</span></li>
     <li>File Too Large → Open Lines 2 to 4 of <code>app.log</code>; type <code>x</code>; <code>rm $D/app.log</code>; Ctrl+S
@@ -244,7 +265,7 @@
 </section>
 
 <footer>
-  Presentation of PR #430 · branch <code>ticket/T0209</code> · commits <code>db74f97</code> → this commit ·
+  Presentation of PR #430 · branch <code>ticket/T0209</code> · commits <code>db74f97</code> → <code>ec682c1</code> → this commit ·
   ticket <code>docs/tickets/2-review/T0209-partial-save-keeps-what-changed-on-disk.md</code> · issue #429.
 </footer>
 </div>
