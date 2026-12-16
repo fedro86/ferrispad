@@ -154,6 +154,7 @@ Coordinates are relative to the main window.
 | `nul-bytes-unsafe.sh` | `fixtures/nul-bytes-unsafe.txt`, a NUL byte with a real U+FFFD and a real U+00A4: the save is refused (T0205) | as `nul-bytes.sh` |
 | `bom.sh` | `fixtures/bom.txt`, UTF-8 with a byte order mark as Windows PowerShell writes it: the status bar's column at the end of line 1, then one character typed at the start, File → Save and File → Reload (T0206) | the BOM is zero-width: the column shows whether it is in the buffer; menu items as in `_nul-bytes-steps.sh` |
 | `split-char.sh` | a generated file over a 1 MB warning, loaded by the streaming load, whose 1 MiB block boundary falls inside an `è`: Open in the Large File Warning, then Ctrl+End to the lines with `è`, `€`, `à` and an emoji (T0207) | `generated-split-char.txt`, built and checked in the scenario; `large_file_warning_mb: 1` |
+| `latin1-lines.sh` | a generated CRLF file over a 1 MB editable limit, with a Latin-1 `é` on line 1: Open Lines (1–10000) in the File Too Large dialog; before the fix, the error message over the main window (T0208) | `generated-latin1-lines.txt`, built and checked in the scenario; `max_editable_size_mb: 1` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
