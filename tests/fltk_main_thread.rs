@@ -225,6 +225,54 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_chunk_with_a_byte_that_is_not_utf8_is_refused,
     ),
     (
+        "partial_save_a_tail_keeps_lines_appended_after_the_open",
+        file::partial_save_a_tail_keeps_lines_appended_after_the_open,
+    ),
+    (
+        "partial_save_a_tail_of_a_rotated_file_writes_nothing",
+        file::partial_save_a_tail_of_a_rotated_file_writes_nothing,
+    ),
+    (
+        "partial_save_a_tail_of_a_truncated_file_writes_nothing",
+        file::partial_save_a_tail_of_a_truncated_file_writes_nothing,
+    ),
+    (
+        "partial_save_a_chunk_after_a_line_inserted_before_it_writes_nothing",
+        file::partial_save_a_chunk_after_a_line_inserted_before_it_writes_nothing,
+    ),
+    (
+        "partial_save_a_chunk_whose_own_bytes_changed_writes_nothing",
+        file::partial_save_a_chunk_whose_own_bytes_changed_writes_nothing,
+    ),
+    (
+        "partial_save_a_chunk_with_bytes_changed_after_it_saves_the_edit",
+        file::partial_save_a_chunk_with_bytes_changed_after_it_saves_the_edit,
+    ),
+    (
+        "partial_save_a_viewer_page_after_a_line_inserted_before_it_writes_nothing",
+        file::partial_save_a_viewer_page_after_a_line_inserted_before_it_writes_nothing,
+    ),
+    (
+        "partial_save_a_part_saved_twice_keeps_its_range",
+        file::partial_save_a_part_saved_twice_keeps_its_range,
+    ),
+    (
+        "partial_save_a_part_saved_as_another_file_is_that_whole_file",
+        file::partial_save_a_part_saved_as_another_file_is_that_whole_file,
+    ),
+    (
+        "partial_save_after_the_file_was_deleted_writes_nothing",
+        file::partial_save_after_the_file_was_deleted_writes_nothing,
+    ),
+    (
+        "partial_save_a_changed_part_is_noticed_on_focus",
+        file::partial_save_a_changed_part_is_noticed_on_focus,
+    ),
+    (
+        "partial_save_reload_reopens_the_same_part",
+        file::partial_save_reload_reopens_the_same_part,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),

@@ -9,6 +9,9 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 /// Default number of lines to read in tail mode
 pub const TAIL_LINE_COUNT: usize = 10_000;
 
@@ -176,40 +179,153 @@ pub fn read_chunk(
     Ok((range_text(range)?, start_byte, byte_pos))
 }
 
-/// Save edited content back to the correct position in the original file.
+/// How a part of a file is opened again (Reload): the same lines (T0209).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartKind {
+    /// The last `lines` lines: Open Tail.
+    Tail { lines: usize },
+    /// Lines `first..=last`: Open Lines, or a page of the read-only viewer.
+    Lines { first: usize, last: usize },
+}
+
+/// A part of a file open in a tab (T0209): the bytes `start..end` it was
+/// read from, their SHA-256, and how to open it again. A save writes over
+/// those bytes only while the file still holds them ([`save_partial`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePart {
+    pub start: u64,
+    pub end: u64,
+    pub sha256: [u8; 32],
+    pub kind: PartKind,
+}
+
+impl FilePart {
+    /// The part read as `bytes`, from byte `start` of the file.
+    pub fn new(start: u64, bytes: &[u8], kind: PartKind) -> Self {
+        Self {
+            start,
+            end: start + bytes.len() as u64,
+            sha256: Sha256::digest(bytes).into(),
+            kind,
+        }
+    }
+}
+
+/// Why a part was not saved.
+#[derive(Debug)]
+pub enum PartSaveError {
+    /// The file no longer holds the part's bytes where they were read:
+    /// something changed them, or before them, or cut the file short.
+    Changed,
+    /// The file could not be read or written (missing, permissions, ...).
+    Io(io::Error),
+}
+
+impl From<io::Error> for PartSaveError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// What follows a part, up to this size, is moved in place when the part's
+/// length changes; past it the file is rebuilt in a temp file (T0209).
+pub const IN_PLACE_SUFFIX: u64 = 8 * 1024 * 1024;
+
+/// The block a range is read in: hashing and copying never hold a whole
+/// part in memory.
+const BLOCK: usize = 1024 * 1024;
+
+/// The SHA-256 of the file's bytes `start..end`, read in blocks.
+fn range_sha256(file: &mut std::fs::File, start: u64, end: u64) -> io::Result<[u8; 32]> {
+    file.seek(SeekFrom::Start(start))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BLOCK];
+    let mut left = end - start;
+    while left > 0 {
+        let n = left.min(BLOCK as u64) as usize;
+        file.read_exact(&mut buf[..n])?;
+        hasher.update(&buf[..n]);
+        left -= n as u64;
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Copies the next `len` bytes of `src` to `dst`, a block at a time.
+fn copy_bytes(src: &mut std::fs::File, dst: &mut std::fs::File, len: u64) -> io::Result<()> {
+    use std::io::Write;
+    let mut buf = vec![0u8; BLOCK.min(len as usize)];
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(BLOCK as u64) as usize;
+        src.read_exact(&mut buf[..n])?;
+        dst.write_all(&buf[..n])?;
+        left -= n as u64;
+    }
+    Ok(())
+}
+
+/// Save a part's edited text over the bytes it was read from (T0209).
 ///
-/// - **Tail** (`end_byte == file_size`): seeks to `start_byte`, writes content,
-///   and truncates.  Instant regardless of file size.
-/// - **Chunk, same byte length**: overwrites in place.  Instant.
-/// - **Chunk, different byte length**: writes prefix + content + suffix to a
-///   temp file in the same directory, then atomically renames over the original.
-pub fn save_partial(path: &Path, content: &str, start_byte: u64, end_byte: u64) -> io::Result<()> {
+/// Nothing is written unless the file still holds the part's bytes, the
+/// same SHA-256 at the same place: that is when replacing them loses
+/// nothing. Bytes added or changed after the part (a log that grew) are
+/// kept; a change before the part or inside it, or a file now shorter than
+/// its end, is [`PartSaveError::Changed`].
+///
+/// - **Same length**: the text is written over the part, in place.
+/// - **Other length, at most [`IN_PLACE_SUFFIX`] after the part**: the text
+///   and the bytes after the part are written from its start, in place, and
+///   the file is cut only if it got shorter. The file stays the same file,
+///   so a program that still writes it (a logger) keeps writing to it.
+/// - **Other length, more after the part**: prefix + text + suffix go to a
+///   temp file in the same folder, which replaces the file.
+///
+/// Known limit: the check and the write are separate calls. Bytes another
+/// program writes between them, or after them at an offset it kept from
+/// before (a writer without `O_APPEND`), can be lost or misplaced.
+///
+/// Returns the part as saved: the same start, the text's end and SHA-256.
+pub fn save_partial(
+    path: &Path,
+    content: &str,
+    part: &FilePart,
+) -> Result<FilePart, PartSaveError> {
     use std::fs::{File, OpenOptions};
     use std::io::Write;
 
-    let file_size = std::fs::metadata(path)?.len();
-    let original_len = end_byte - start_byte;
+    let saved = FilePart::new(part.start, content.as_bytes(), part.kind);
+    let (start, end) = (part.start, part.end);
     let new_len = content.len() as u64;
-    let is_tail = end_byte >= file_size;
+    let suffix = {
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+        let file_size = file.metadata()?.len();
+        if end < start || end > file_size || range_sha256(&mut file, start, end)? != part.sha256 {
+            return Err(PartSaveError::Changed);
+        }
+        let suffix = file_size - end;
+        if new_len == end - start || suffix <= IN_PLACE_SUFFIX {
+            let mut tail = Vec::new();
+            if new_len != end - start {
+                tail.resize(suffix as usize, 0);
+                file.seek(SeekFrom::Start(end))?;
+                file.read_exact(&mut tail)?;
+            }
+            file.seek(SeekFrom::Start(start))?;
+            file.write_all(content.as_bytes())?;
+            file.write_all(&tail)?;
+            let new_size = start + new_len + tail.len() as u64;
+            if new_len != end - start && new_size < file_size {
+                file.set_len(new_size)?;
+            }
+            file.flush()?;
+            return Ok(saved);
+        }
+        suffix
+    };
 
-    if is_tail || original_len == new_len {
-        // Fast path: seek + overwrite (+ truncate for tail / size change)
-        let mut file = OpenOptions::new().write(true).open(path)?;
-        file.seek(SeekFrom::Start(start_byte))?;
-        file.write_all(content.as_bytes())?;
-
-        let new_file_size = if is_tail {
-            start_byte + new_len
-        } else {
-            file_size // same-size chunk: file size unchanged
-        };
-        file.set_len(new_file_size)?;
-        file.flush()?;
-        return Ok(());
-    }
-
-    // Slow path: content length changed for a mid-file chunk.
-    // Write prefix + new content + suffix to a temp file, then rename.
+    // More than IN_PLACE_SUFFIX after a part whose length changed: write
+    // prefix + new content + suffix to a temp file, then rename. The file
+    // above is closed first (Windows renames no open file).
     let dir = path.parent().unwrap_or(Path::new("."));
     let temp_path = dir.join(format!(
         ".ferrispad_save_{}",
@@ -219,38 +335,17 @@ pub fn save_partial(path: &Path, content: &str, start_byte: u64, end_byte: u64) 
     {
         let mut src = File::open(path)?;
         let mut dst = File::create(&temp_path)?;
-        const BUF: usize = 8 * 1024 * 1024; // 8 MB copy buffer
-
-        // Copy prefix [0..start_byte)
-        let mut remaining = start_byte;
-        let mut buf = vec![0u8; BUF];
-        while remaining > 0 {
-            let to_read = (remaining as usize).min(BUF);
-            src.read_exact(&mut buf[..to_read])?;
-            dst.write_all(&buf[..to_read])?;
-            remaining -= to_read as u64;
-        }
-
-        // Write edited content
+        copy_bytes(&mut src, &mut dst, start)?;
         dst.write_all(content.as_bytes())?;
-
-        // Copy suffix [end_byte..file_size)
-        src.seek(SeekFrom::Start(end_byte))?;
-        remaining = file_size - end_byte;
-        while remaining > 0 {
-            let to_read = (remaining as usize).min(BUF);
-            src.read_exact(&mut buf[..to_read])?;
-            dst.write_all(&buf[..to_read])?;
-            remaining -= to_read as u64;
-        }
-
+        src.seek(SeekFrom::Start(end))?;
+        copy_bytes(&mut src, &mut dst, suffix)?;
         dst.flush()?;
     }
 
     // Atomic rename (same filesystem)
     std::fs::rename(&temp_path, path)?;
 
-    Ok(())
+    Ok(saved)
 }
 
 /// Format file size for display (e.g., "1.5 GB")
@@ -514,7 +609,9 @@ mod tests {
         assert!(!tail.contains("line 17"));
 
         // Save the tail back exactly as the app does (end_byte = file size).
-        save_partial(file.path(), &tail, start_byte, original.len() as u64).unwrap();
+        let part = FilePart::new(start_byte, tail.as_bytes(), PartKind::Tail { lines: 3 });
+        assert_eq!(part.end, original.len() as u64);
+        save_partial(file.path(), &tail, &part).unwrap();
 
         // The prefix (lines 1-17, CRLF intact) must survive byte-for-byte; with
         // the undercounted offset it was overwritten and truncated.
@@ -748,15 +845,17 @@ mod tests {
 
         /// Saves `text + "x"` over `[start, end)`, and the range unedited.
         fn check_save(what: &str, bytes: &[u8], text: &str, start: u64, end: u64) {
+            let part = FilePart::new(start, text.as_bytes(), PartKind::Tail { lines: 1 });
+            assert_eq!(part.end, end, "{what}: the part's end");
             let file = write(bytes);
-            save_partial(file.path(), text, start, end).unwrap();
+            save_partial(file.path(), text, &part).unwrap();
             assert_eq!(
                 std::fs::read(file.path()).unwrap(),
                 bytes,
                 "{what}: an unedited range did not save byte-identical"
             );
             let file = write(bytes);
-            save_partial(file.path(), &format!("{text}x"), start, end).unwrap();
+            save_partial(file.path(), &format!("{text}x"), &part).unwrap();
             assert_eq!(
                 std::fs::read(file.path()).unwrap(),
                 with_x_at(bytes, end as usize),
@@ -837,6 +936,194 @@ mod tests {
                 std::fs::read(file.path()).unwrap(),
                 bytes,
                 "the file changed"
+            );
+        }
+    }
+
+    /// T0209: a part is saved over its bytes only while the file still
+    /// holds them.
+    mod identity {
+        use super::*;
+
+        const SIX: &[u8] = b"line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
+
+        fn write(bytes: &[u8]) -> tempfile::NamedTempFile {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), bytes).unwrap();
+            file
+        }
+
+        /// Lines 3-4 of SIX, as Open Lines reads them.
+        fn lines_3_4(path: &Path) -> (String, FilePart) {
+            let (text, start, end) = read_chunk(path, 3, 4).unwrap();
+            let part = FilePart::new(
+                start,
+                text.as_bytes(),
+                PartKind::Lines { first: 3, last: 4 },
+            );
+            assert_eq!((part.start, part.end), (start, end));
+            (text, part)
+        }
+
+        fn refused(result: Result<FilePart, PartSaveError>) -> bool {
+            matches!(result, Err(PartSaveError::Changed))
+        }
+
+        #[test]
+        fn a_changed_file_is_refused_and_left_as_it_is() {
+            let cases: [(&str, &[u8]); 4] = [
+                (
+                    "a line inserted before",
+                    b"line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\n",
+                ),
+                (
+                    "a byte of the part changed",
+                    b"line 1\nline 2\nline 3\nline 4!line 5\nline 6\n",
+                ),
+                ("cut inside the part", b"line 1\nline 2\nline 3\nli"),
+                ("emptied", b""),
+            ];
+            for (what, now) in cases {
+                let file = write(SIX);
+                let (text, part) = lines_3_4(file.path());
+                std::fs::write(file.path(), now).unwrap();
+                assert!(
+                    refused(save_partial(file.path(), &format!("x{text}"), &part)),
+                    "{what}: not refused"
+                );
+                assert_eq!(
+                    std::fs::read(file.path()).unwrap(),
+                    now,
+                    "{what}: the file changed"
+                );
+            }
+        }
+
+        #[test]
+        fn a_reversed_range_is_refused_without_a_panic() {
+            let file = write(SIX);
+            let part = FilePart {
+                start: 21,
+                end: 14,
+                ..FilePart::new(14, b"line 3\n", PartKind::Lines { first: 3, last: 3 })
+            };
+            assert!(refused(save_partial(file.path(), "x", &part)));
+            assert_eq!(std::fs::read(file.path()).unwrap(), SIX);
+        }
+
+        #[test]
+        fn a_missing_file_is_not_created() {
+            let file = write(SIX);
+            let (text, part) = lines_3_4(file.path());
+            let path = file.path().to_path_buf();
+            drop(file);
+            let result = save_partial(&path, &text, &part);
+            assert!(
+                matches!(&result, Err(PartSaveError::Io(e)) if e.kind() == io::ErrorKind::NotFound),
+                "{result:?}"
+            );
+            assert!(!path.exists(), "the save created the file");
+        }
+
+        /// Bytes after the part changed, or added (a log that grew): the
+        /// part's bytes are still there, so the save writes the edit and
+        /// keeps them. The returned part is the saved text, and saving with
+        /// it again replaces exactly that text.
+        #[test]
+        fn bytes_after_the_part_are_kept_and_the_saved_part_saves_again() {
+            let file = write(SIX);
+            let (text, part) = lines_3_4(file.path());
+            let mut now = SIX[..35].to_vec();
+            now.extend_from_slice(b"LINE 6 changed\nappended\n");
+            std::fs::write(file.path(), &now).unwrap();
+            let edit = format!("xx{text}");
+            let saved = save_partial(file.path(), &edit, &part).unwrap();
+            let expected = |edit: &str| {
+                let mut bytes = now[..14].to_vec();
+                bytes.extend_from_slice(edit.as_bytes());
+                bytes.extend_from_slice(&now[28..]);
+                bytes
+            };
+            assert_eq!(std::fs::read(file.path()).unwrap(), expected(&edit));
+            assert_eq!(
+                saved,
+                FilePart::new(14, edit.as_bytes(), part.kind),
+                "the returned part is not the saved text"
+            );
+            let saved = save_partial(file.path(), "y", &saved).unwrap();
+            assert_eq!(std::fs::read(file.path()).unwrap(), expected("y"));
+            assert_eq!(saved, FilePart::new(14, b"y", part.kind));
+        }
+
+        /// A part longer than the block it is hashed in: a change at its
+        /// last byte is still seen.
+        #[test]
+        fn every_block_of_a_long_part_is_checked() {
+            let mut bytes = vec![b'a'; 3 * BLOCK + 10];
+            bytes.push(b'\n');
+            let file = write(&bytes);
+            let part = FilePart::new(0, &bytes, PartKind::Lines { first: 1, last: 1 });
+            let mut now = bytes.clone();
+            let last = now.len() - 2;
+            now[last] = b'b';
+            std::fs::write(file.path(), &now).unwrap();
+            assert!(refused(save_partial(file.path(), "x\n", &part)));
+            assert_eq!(std::fs::read(file.path()).unwrap(), now);
+            std::fs::write(file.path(), &bytes).unwrap();
+            save_partial(file.path(), "x\n", &part).unwrap();
+            assert_eq!(std::fs::read(file.path()).unwrap(), b"x\n");
+        }
+
+        /// The file's identity (inode) after saving a part whose length
+        /// changed, with `after` bytes after it.
+        #[cfg(unix)]
+        fn same_file_after_save(after: usize) -> bool {
+            use std::os::unix::fs::MetadataExt;
+            let mut bytes = SIX.to_vec();
+            bytes.extend(std::iter::repeat_n(b'z', after));
+            let file = write(&bytes);
+            let (text, part) = lines_3_4(file.path());
+            let before = std::fs::metadata(file.path()).unwrap().ino();
+            save_partial(file.path(), &format!("x{text}"), &part).unwrap();
+            let mut expected = bytes[..14].to_vec();
+            expected.push(b'x');
+            expected.extend_from_slice(&bytes[14..]);
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                expected,
+                "{after} bytes after"
+            );
+            std::fs::metadata(file.path()).unwrap().ino() == before
+        }
+
+        /// Up to IN_PLACE_SUFFIX after the part, the save stays in the same
+        /// file (a logger still writing it keeps writing to it); past it,
+        /// the file is rebuilt and replaced.
+        #[cfg(unix)]
+        #[test]
+        fn a_short_suffix_is_moved_in_place_and_a_long_one_rebuilt() {
+            let in_place = IN_PLACE_SUFFIX as usize - 14;
+            assert!(same_file_after_save(0), "a tail was rebuilt");
+            assert!(
+                same_file_after_save(in_place),
+                "IN_PLACE_SUFFIX after was rebuilt"
+            );
+            assert!(
+                !same_file_after_save(in_place + 1),
+                "a long suffix was moved in place"
+            );
+        }
+
+        /// A shorter edit cuts the file at the end of what follows the
+        /// part; nothing stays behind it.
+        #[test]
+        fn a_shorter_edit_leaves_nothing_behind() {
+            let file = write(SIX);
+            let (_, part) = lines_3_4(file.path());
+            save_partial(file.path(), "", &part).unwrap();
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                b"line 1\nline 2\nline 5\nline 6\n"
             );
         }
     }

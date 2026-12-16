@@ -20,7 +20,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::{DialogTheme, SCROLLBAR_SIZE, show_themed_message};
-use crate::app::services::file_size::format_size;
+use crate::app::services::file_size::{FilePart, PartKind, format_size};
 use crate::ui::scrollbar::style_scrollbars;
 
 /// Size of each page in bytes (1MB chunks for smooth scrolling)
@@ -319,10 +319,9 @@ impl ViewerState {
 /// Data returned when the user clicks "Open" in the read-only viewer.
 pub struct ViewerOpenRequest {
     pub content: String,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub start_byte: u64,
-    pub end_byte: u64,
+    /// The page's bytes, where they are in the file and their lines: its
+    /// save writes over them only while the file still holds them (T0209).
+    pub part: FilePart,
 }
 
 /// The read-only viewer's window and widgets, built but not shown (a seam
@@ -770,10 +769,14 @@ pub fn show_readonly_viewer(
 
         *open_req.borrow_mut() = Some(ViewerOpenRequest {
             content,
-            start_line,
-            end_line,
-            start_byte: page_start as u64,
-            end_byte: page_end as u64,
+            part: FilePart::new(
+                page_start as u64,
+                slice,
+                PartKind::Lines {
+                    first: start_line,
+                    last: end_line,
+                },
+            ),
         });
         win_open.hide();
     });

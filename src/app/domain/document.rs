@@ -9,6 +9,7 @@ use super::messages::Message;
 use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
+use crate::app::services::file_size::FilePart;
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
 use crate::app::services::text_ops::{DiskFormat, NulBytes, extract_filename};
 
@@ -215,10 +216,10 @@ pub enum PartialFileInfo {
     /// Normal file — the buffer contains the entire file.
     #[default]
     Full,
-    /// Tail view — buffer contains content starting at `start_byte` to the end of the file.
-    Tail { start_byte: u64 },
-    /// Chunk view — buffer contains content from `start_byte` to `end_byte` (exclusive).
-    Chunk { start_byte: u64, end_byte: u64 },
+    /// A part of the file (a tail, a line range, a viewer page): the bytes
+    /// it was read from, which its save writes over only while the file
+    /// still holds them (T0209).
+    Part(FilePart),
 }
 
 pub struct Document {
@@ -631,7 +632,11 @@ pub mod main_thread_checks {
         let mut doc = Document::new_untitled(DocumentId(930_205), 1, sender);
         doc.buffer.set_text("old text\nwith three\nlines\n");
         doc.set_style_text(&"B".repeat(26));
-        doc.partial_info = PartialFileInfo::Tail { start_byte: 5 };
+        doc.partial_info = PartialFileInfo::Part(FilePart::new(
+            5,
+            b"old",
+            crate::app::services::file_size::PartKind::Tail { lines: 1 },
+        ));
         let mut builder = SyntaxSetBuilder::new();
         builder.add_plain_text_syntax();
         let syntaxes = builder.build();
