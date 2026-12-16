@@ -95,6 +95,10 @@ pub struct DiskFormat {
     pub bom: bool,
     /// How the file's NUL bytes are shown in the text.
     pub nul: NulBytes,
+    /// The file held bytes that are not UTF-8, each invalid sequence shown
+    /// as U+FFFD (T0210): a save writes them as U+FFFD, `EF BF BD`. Only a
+    /// decode that replaced bytes sets it, never a real U+FFFD in the file.
+    pub not_utf8: bool,
 }
 
 impl DiskFormat {
@@ -108,7 +112,14 @@ impl DiskFormat {
             raw.drain(..BOM.len_utf8());
         }
         let (text, nul) = show_nul_bytes(raw);
-        (text, DiskFormat { bom, nul })
+        (
+            text,
+            DiskFormat {
+                bom,
+                nul,
+                not_utf8: false,
+            },
+        )
     }
 
     /// `text` as it goes back to the file: the byte order mark first if the
@@ -156,6 +167,8 @@ pub struct DiskStream {
     bom: bool,
     nul: bool,
     alt: bool,
+    /// A U+FFFD was shown for bytes that are not UTF-8 (T0210).
+    not_utf8: bool,
     /// The bytes of a character the last block cut off (at most 3).
     kept: Vec<u8>,
 }
@@ -191,6 +204,7 @@ impl DiskStream {
                 self.kept.extend_from_slice(invalid);
             } else {
                 text.push(char::REPLACEMENT_CHARACTER);
+                self.not_utf8 = true;
             }
         }
         if text.is_empty() {
@@ -206,6 +220,7 @@ impl DiskStream {
         if std::mem::take(&mut self.kept).is_empty() {
             String::new()
         } else {
+            self.not_utf8 = true;
             self.show(char::REPLACEMENT_CHARACTER.to_string())
         }
     }
@@ -236,7 +251,11 @@ impl DiskStream {
             (true, false) => NulBytes::Shown(NUL_PLACEHOLDER_ALT),
             (true, true) => NulBytes::Unsafe(NUL_PLACEHOLDER_ALT),
         };
-        DiskFormat { bom: self.bom, nul }
+        DiskFormat {
+            bom: self.bom,
+            nul,
+            not_utf8: self.not_utf8,
+        }
     }
 }
 
@@ -821,6 +840,49 @@ mod tests {
                 assert_eq!(format.nul, nul, "{what}, {how}: the NUL bytes");
             }
         }
+    }
+
+    /// T0210, red first: the stream says when it replaced bytes that are
+    /// not UTF-8, wherever the blocks end (a sequence cut by a block is one
+    /// replacement, and it counts); a real U+FFFD in the file is not one.
+    #[test]
+    fn a_stream_says_when_it_replaced_bytes() {
+        let samples: [(&str, &[u8], bool); 8] = [
+            ("a Latin-1 byte", b"caf\xE9\nplain\n", true),
+            ("an invalid byte at the end", b"ab\xFF", true),
+            (
+                "a character cut off by the file's end",
+                b"end\xF0\x9F\x98",
+                true,
+            ),
+            ("an incomplete lead, then ASCII", b"x\xE2\x82a", true),
+            ("a BOM, then a Latin-1 byte", b"\xEF\xBB\xBFcaf\xE9", true),
+            ("a real U+FFFD", "a real \u{FFFD}\n".as_bytes(), false),
+            (
+                "a BOM, a NUL and a U+00A4",
+                b"\xEF\xBB\xBFa\0\xC2\xA4",
+                false,
+            ),
+            ("an empty file", b"", false),
+        ];
+        for (what, bytes, replaced) in samples {
+            let mut runs: Vec<(String, Vec<&[u8]>)> = (0..=bytes.len())
+                .map(|at| (format!("split at {at}"), vec![&bytes[..at], &bytes[at..]]))
+                .collect();
+            runs.push(("byte by byte".into(), bytes.chunks(1).collect()));
+            let whole = String::from_utf8_lossy(bytes);
+            for (how, blocks) in runs {
+                let (text, format) = stream_blocks(blocks);
+                assert_eq!(
+                    text.matches('\u{FFFD}').count(),
+                    whole.matches('\u{FFFD}').count(),
+                    "{what}, {how}: the replacements"
+                );
+                assert_eq!(format.not_utf8, replaced, "{what}, {how}: the mark");
+            }
+        }
+        let (_, format) = DiskFormat::decode("a real \u{FFFD}".into(), true);
+        assert!(!format.not_utf8, "a text read whole is all UTF-8");
     }
 
     /// T0207: a character cut off by a block is not shown before the block

@@ -20,7 +20,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::{DialogTheme, SCROLLBAR_SIZE, show_themed_message};
-use crate::app::services::file_size::{FilePart, PartKind, format_size};
+use crate::app::services::file_size::format_size;
 use crate::ui::scrollbar::style_scrollbars;
 
 /// Size of each page in bytes (1MB chunks for smooth scrolling)
@@ -35,6 +35,11 @@ struct ViewerState {
     search_pos: usize,
     /// First line number of the currently displayed content (1-based)
     current_start_line: usize,
+    /// Its last line number: the line holding its last byte (T0210).
+    current_end_line: usize,
+    /// The bytes of the whole lines `current_start_line..=current_end_line`,
+    /// which hold every byte shown: what Open puts in a tab (T0210).
+    current_span: (usize, usize),
     /// Width of the line-number prefix (digits + separator) for current page
     current_prefix_width: usize,
 }
@@ -49,6 +54,8 @@ impl ViewerState {
             current_page: 0,
             search_pos: 0,
             current_start_line: 1,
+            current_end_line: 1,
+            current_span: (0, 0),
             current_prefix_width: 0,
         }
     }
@@ -64,18 +71,17 @@ impl ViewerState {
         // Get the slice from memory map
         let slice = &self.mmap[start..end];
 
-        // Convert to string (lossy for binary files)
+        // Convert to string (lossy for binary files): shown only, never
+        // saved (Open reads whole lines again, T0210).
         let text = String::from_utf8_lossy(slice);
 
-        // Count line numbers at start and end of current view
-        let lines_before: usize = self.mmap[..start].iter().filter(|&&b| b == b'\n').count();
-        let lines_in_page: usize = slice.iter().filter(|&&b| b == b'\n').count();
-        let start_line = lines_before + 1;
-        let end_line = start_line + lines_in_page;
+        let (start_line, end_line, span) = self.page_lines(start, end);
 
         // Prepend real line numbers to each line
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         self.current_start_line = start_line;
+        self.current_end_line = end_line;
+        self.current_span = span;
         self.current_prefix_width = Self::line_number_prefix_width(end_line);
         buffer.set_text(&prefixed);
 
@@ -135,6 +141,37 @@ impl ViewerState {
         self.go_to_page(target_page, buffer, pos_label);
     }
 
+    /// The lines of the bytes `start..end` (a page): the first line holding
+    /// one of them, the last one (the line holding byte `end - 1`), and the
+    /// bytes of those whole lines (T0210).
+    fn page_lines(&self, start: usize, end: usize) -> (usize, usize, (usize, usize)) {
+        let nl = |b: &u8| *b == b'\n';
+        let first = self.mmap[..start].iter().filter(|b| nl(b)).count() + 1;
+        let inner = end.saturating_sub(1).max(start);
+        let last = first + self.mmap[start..inner].iter().filter(|b| nl(b)).count();
+        let span_start = self.mmap[..start].iter().rposition(nl).map_or(0, |i| i + 1);
+        let span_end = if end > start && self.mmap[end - 1] == b'\n' {
+            end
+        } else {
+            self.mmap[end..]
+                .iter()
+                .position(nl)
+                .map_or(self.file_size, |i| end + i + 1)
+        };
+        (first, last, (span_start, span_end))
+    }
+
+    /// What the Open button hands to the editor: the whole lines shown,
+    /// read again as Open Lines reads them (T0210).
+    fn open_request(&self) -> ViewerOpenRequest {
+        let (start, end) = self.current_span;
+        ViewerOpenRequest {
+            first: self.current_start_line,
+            last: self.current_end_line,
+            len: (end - start.min(end)) as u64,
+        }
+    }
+
     /// Load a specific line range into buffer (for chunk-based viewing)
     fn load_line_range(
         &mut self,
@@ -161,6 +198,8 @@ impl ViewerState {
         // Prepend real line numbers
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         self.current_start_line = start_line;
+        self.current_end_line = end_line;
+        self.current_span = (start_offset, end_offset);
         self.current_prefix_width = Self::line_number_prefix_width(end_line);
         buffer.set_text(&prefixed);
 
@@ -316,12 +355,17 @@ impl ViewerState {
     }
 }
 
-/// Data returned when the user clicks "Open" in the read-only viewer.
+/// Data returned when the user clicks "Open" in the read-only viewer: the
+/// whole lines shown, which the editor reads again as Open Lines does
+/// (T0210).
 pub struct ViewerOpenRequest {
-    pub content: String,
-    /// The page's bytes, where they are in the file and their lines: its
-    /// save writes over them only while the file still holds them (T0209).
-    pub part: FilePart,
+    /// The first line shown (1-based).
+    pub first: usize,
+    /// The last line shown.
+    pub last: usize,
+    /// The bytes of those whole lines: more than the editor can hold is
+    /// refused before it is read.
+    pub len: u64,
 }
 
 /// The read-only viewer's window and widgets, built but not shown (a seam
@@ -480,7 +524,7 @@ pub fn build_readonly_viewer(
     spacer_left.set_color(theme.bg);
 
     let mut open_btn = theme.button().with_label("Open (editable)");
-    open_btn.set_tooltip("Open current page as editable chunk");
+    open_btn.set_tooltip("Open the whole lines shown as an editable chunk");
     btn_row.fixed(&open_btn, 140);
 
     let mut spacer_right = Frame::default();
@@ -756,28 +800,7 @@ pub fn show_readonly_viewer(
     let open_req = Rc::clone(&open_request);
     let mut win_open = window.clone();
     open_btn.set_callback(move |_| {
-        let s = state_open.borrow();
-        let start_line = s.current_start_line;
-        let page_start = s.current_page * PAGE_SIZE;
-        let page_end = (page_start + PAGE_SIZE).min(s.file_size);
-        let slice = &s.mmap[page_start..page_end];
-        let lines_in_page = slice.iter().filter(|&&b| b == b'\n').count();
-        let end_line = start_line + lines_in_page;
-
-        // Extract raw content directly from the mmap (no re-read needed)
-        let content = String::from_utf8_lossy(slice).into_owned();
-
-        *open_req.borrow_mut() = Some(ViewerOpenRequest {
-            content,
-            part: FilePart::new(
-                page_start as u64,
-                slice,
-                PartKind::Lines {
-                    first: start_line,
-                    last: end_line,
-                },
-            ),
-        });
+        *open_req.borrow_mut() = Some(state_open.borrow().open_request());
         win_open.hide();
     });
 
@@ -828,4 +851,196 @@ pub fn show_readonly_viewer(
     super::run_dialog(&window);
 
     open_request.borrow_mut().take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::controllers::file::viewer_part;
+    use crate::app::services::file_size::save_partial;
+
+    /// A scratch file holding `bytes`, and the viewer on it at `page`, as
+    /// the page buttons leave it.
+    fn viewer_at(
+        name: &str,
+        bytes: &[u8],
+        page: usize,
+    ) -> (tempfile::TempDir, std::path::PathBuf, ViewerState) {
+        let dir = tempfile::tempdir().expect("scratch dir");
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("fixture");
+        let file = std::fs::File::open(&path).expect("the fixture");
+        // SAFETY: the test owns the file and does not change it while the
+        // map is read.
+        let mmap = unsafe { Mmap::map(&file) }.expect("map the fixture");
+        let mut state = ViewerState::new(mmap, bytes.len());
+        state.current_page = page;
+        let start = page * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(bytes.len());
+        let (first, last, span) = state.page_lines(start, end);
+        state.current_start_line = first;
+        state.current_end_line = last;
+        state.current_span = span;
+        (dir, path, state)
+    }
+
+    /// Lines of ASCII up to byte `boundary - cut` (the last one cut short
+    /// by it), then `ch`, whose first `cut` bytes fall before `boundary`,
+    /// then a few short lines.
+    fn char_across(boundary: usize, ch: char, cut: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut n = 0;
+        while bytes.len() + 20 < boundary - cut {
+            bytes.extend_from_slice(format!("line {n:08}\n").as_bytes());
+            n += 1;
+        }
+        bytes.resize(boundary - cut, b'a');
+        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+        for i in 0..5 {
+            bytes.extend_from_slice(format!("after {i}\n").as_bytes());
+        }
+        bytes
+    }
+
+    /// What Open puts in the tab must be whole lines of the file, holding
+    /// every byte of the page, and save back unedited byte for byte.
+    fn check_open(what: &str, bytes: &[u8], page: usize, failures: &mut Vec<String>) {
+        let (_dir, path, state) = viewer_at("big.txt", bytes, page);
+        let page_start = page * PAGE_SIZE;
+        let page_end = (page_start + PAGE_SIZE).min(bytes.len());
+        let (text, part) = match viewer_part(&path, state.open_request(), u64::MAX) {
+            Ok(opened) => opened,
+            Err(e) => {
+                failures.push(format!("{what}: not opened: {e}"));
+                return;
+            }
+        };
+        let (start, end) = (part.start as usize, part.end as usize);
+        if text.contains('\u{FFFD}') {
+            failures.push(format!("{what}: opened with U+FFFD"));
+        }
+        if start > page_start || end < page_end {
+            failures.push(format!(
+                "{what}: {start}..{end} misses the page {page_start}..{page_end}"
+            ));
+        }
+        if !(start == 0 || bytes[start - 1] == b'\n')
+            || !(end == bytes.len() || bytes[end - 1] == b'\n')
+        {
+            failures.push(format!("{what}: {start}..{end} cuts a line"));
+        }
+        if text.as_bytes() != &bytes[start.min(end)..end] {
+            failures.push(format!("{what}: the text is not the bytes {start}..{end}"));
+        }
+        if let Err(e) = save_partial(&path, &text, &part) {
+            failures.push(format!("{what}: the unedited save failed: {e:?}"));
+        } else if std::fs::read(&path).expect("the file") != bytes {
+            failures.push(format!("{what}: the unedited save changed the file"));
+        }
+    }
+
+    /// T0210, red first: a page whose 1 MiB edge falls inside a 2-, 3- or
+    /// 4-byte character, at its start or its end, opens as whole lines,
+    /// with no U+FFFD, and saves back unedited byte for byte.
+    #[test]
+    fn the_viewers_open_never_cuts_a_character() {
+        let mut failures = Vec::new();
+        for ch in ['è', '€', '😀'] {
+            for cut in 1..ch.len_utf8() {
+                let bytes = char_across(PAGE_SIZE, ch, cut);
+                for page in [0, 1] {
+                    check_open(
+                        &format!("{ch:?} cut at {cut}, page {}", page + 1),
+                        &bytes,
+                        page,
+                        &mut failures,
+                    );
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0210, red first: a page whose edge falls inside a line opens that
+    /// whole line, on both pages.
+    #[test]
+    fn the_viewers_open_never_cuts_a_line() {
+        let mut failures = Vec::new();
+        let bytes = char_across(PAGE_SIZE, 'a', 0);
+        for page in [0, 1] {
+            check_open(
+                &format!("ASCII, page {}", page + 1),
+                &bytes,
+                page,
+                &mut failures,
+            );
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0210, red first: a page holding a byte that is not UTF-8 is refused,
+    /// as Open Lines refuses such lines (T0208), and the file is untouched.
+    #[test]
+    fn the_viewers_open_refuses_a_byte_that_is_not_utf8() {
+        let mut bytes = char_across(PAGE_SIZE, 'a', 0);
+        bytes.splice(10..10, [0xE9]);
+        let (_dir, path, state) = viewer_at("big.txt", &bytes, 0);
+        let opened = viewer_part(&path, state.open_request(), u64::MAX);
+        let refused = opened.as_ref().map(|_| ()).map_err(String::as_str);
+        assert_eq!(
+            refused,
+            Err("Failed to read file chunk: the lines asked for are not valid UTF-8"),
+            "the page was opened"
+        );
+        assert_eq!(std::fs::read(&path).expect("the file"), bytes);
+    }
+
+    /// T0210: whole lines longer than the editor takes are refused before
+    /// they are read, with what to do instead; at the limit they open.
+    #[test]
+    fn the_viewers_open_refuses_lines_longer_than_the_editor_takes() {
+        // One line of 1.5 MiB: page 1 shows its start.
+        let mut bytes = vec![b'a'; PAGE_SIZE * 3 / 2];
+        bytes.push(b'\n');
+        let (_dir, path, state) = viewer_at("long.txt", &bytes, 0);
+        let len = bytes.len() as u64;
+        let refused = viewer_part(&path, state.open_request(), len - 1);
+        let message = refused.err().unwrap_or_default();
+        assert!(
+            message.starts_with("Lines 1-1 of 'long.txt' hold")
+                && message.ends_with("Use Open Lines with a smaller range."),
+            "the refusal: {message:?}"
+        );
+        let opened = viewer_part(&path, state.open_request(), len);
+        assert_eq!(opened.map(|(t, _)| t.len() as u64), Ok(len), "at the limit");
+    }
+
+    /// T0210, red first: the label's last line is the line holding the
+    /// page's last byte, the line Open gives last: a page that ends with a
+    /// newline ends at that line, not one after it.
+    #[test]
+    fn the_viewers_label_ends_at_the_pages_last_line() {
+        let mut bytes = Vec::new();
+        while bytes.len() < PAGE_SIZE {
+            bytes.extend_from_slice(b"0123456789abcde\n");
+        }
+        bytes.extend_from_slice(b"page 2\n");
+        let in_page_1 = PAGE_SIZE / 16;
+        let (_dir, _path, state) = viewer_at("lines.txt", &bytes, 0);
+        assert_eq!(
+            state.page_lines(0, PAGE_SIZE),
+            (1, in_page_1, (0, PAGE_SIZE)),
+            "page 1, ending with a newline"
+        );
+        assert_eq!(
+            state.page_lines(PAGE_SIZE, bytes.len()),
+            (in_page_1 + 1, in_page_1 + 1, (PAGE_SIZE, bytes.len())),
+            "page 2"
+        );
+        assert_eq!(
+            state.page_lines(8, PAGE_SIZE - 8),
+            (1, in_page_1, (0, PAGE_SIZE)),
+            "inside a line at both ends"
+        );
+    }
 }
