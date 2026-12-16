@@ -1004,7 +1004,7 @@ mod tests {
         assert_eq!(
             refused.as_deref(),
             Some(
-                "Line 1 of 'one.txt' hold bytes that are not UTF-8, so they were not opened for editing."
+                "Line 1 of 'one.txt' holds bytes that are not UTF-8, so it was not opened for editing."
             ),
             "one line"
         );
@@ -1023,7 +1023,8 @@ mod tests {
         let message = refused.err().unwrap_or_default();
         // The user's review: one line is "Line N", several "Lines A-B".
         assert!(
-            message.starts_with("Line 1 of 'long.txt' hold")
+            message.starts_with("Line 1 of 'long.txt' holds")
+                && message.contains("at once, so it was not opened.")
                 && message.ends_with("Use Open Lines with a smaller range."),
             "the refusal: {message:?}"
         );
@@ -1036,7 +1037,8 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(
-            message.starts_with("Lines 1-2 of 'two.txt' hold"),
+            message.starts_with("Lines 1-2 of 'two.txt' hold ")
+                && message.contains("at once, so they were not opened."),
             "two lines: {message:?}"
         );
     }

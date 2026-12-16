@@ -145,14 +145,15 @@ pub(crate) fn viewer_part(
 ) -> Result<(String, FilePart), String> {
     let (first, last) = (req.first, req.last);
     let name = crate::app::services::text_ops::extract_filename(&path.to_string_lossy());
-    let lines = if first == last {
-        format!("Line {first}")
+    // One line is "Line N … holds … it", several "Lines A-B … hold … they".
+    let (lines, holds, they) = if first == last {
+        (format!("Line {first}"), "holds", "it was")
     } else {
-        format!("Lines {first}-{last}")
+        (format!("Lines {first}-{last}"), "hold", "they were")
     };
     if req.len > max_bytes {
         return Err(format!(
-            "{lines} of '{name}' hold {}, more than the {} FerrisPad edits at once, so they were not opened.\n\nUse Open Lines with a smaller range.",
+            "{lines} of '{name}' {holds} {}, more than the {} FerrisPad edits at once, so {they} not opened.\n\nUse Open Lines with a smaller range.",
             format_size(req.len),
             format_size(max_bytes)
         ));
@@ -160,7 +161,9 @@ pub(crate) fn viewer_part(
     read_part(path, PartKind::Lines { first, last }).map_err(|e| {
         // `InvalidData` is read_part's refusal of bytes that are not UTF-8.
         if e.kind() == std::io::ErrorKind::InvalidData {
-            format!("{lines} of '{name}' hold bytes that are not UTF-8, so they were not opened for editing.")
+            format!(
+                "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
+            )
         } else {
             format!("Failed to read file chunk: {e}")
         }
