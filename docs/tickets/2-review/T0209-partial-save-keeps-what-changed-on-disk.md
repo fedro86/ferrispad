@@ -303,6 +303,14 @@ The changes:
   So its tab label can be off by one, and Reload reads the whole lines
   `first..=last`, not the page. How the viewer cuts and decodes its page
   is T0210's.
+- A part whose file changed time is hashed again at the next focus (the
+  settled check of C, and Reload). That is nothing for a tail, but a
+  chunk of hundreds of MB can pause the window for a second or two;
+  only after the file changed, and only at a focus (the orchestrator,
+  at `d1eb5d3`).
+- `same_file` counts a file it cannot open for reading (a write-only
+  file) as the part's own, so Save As to such a file is refused with the
+  own-file message. It fails closed by design; the case is rare.
 
 ### Tests added
 
@@ -377,9 +385,8 @@ Changes requested; the rule itself held up. Red runs in
     `part_save_name`: the file's stem, the part in brackets, the
     extension kept (`app (lines 2-10000).log`, `app (tail).log`,
     `Makefile (tail)`). And Save As of a part fails closed: a target that
-    is the part's own file (`same_file`: the same device and inode on
-    Unix, the same canonical path elsewhere, so any spelling and a hard
-    link) is refused with "'app.log' is the file these lines were read
+    is the part's own file (`same_file`, any spelling and a hard link;
+    see *Review, second round* for how it compares) is refused with "'app.log' is the file these lines were read
     from: saving them as 'app.log' would replace the whole file with
     them, so nothing was saved. Choose another name to keep your edit in
     another file." Nothing is written; the part stays a part, unsaved.
@@ -432,6 +439,41 @@ Changes requested; the rule itself held up. Red runs in
 
   Not covered by a test: E's temp-file removal after a failed copy or
   rename (a rename failure cannot be caused portably in a test).
+
+### Review, second round (ferrispad-a0 and the orchestrator, at `d1eb5d3`)
+
+No code objection left except one, made a fix by the orchestrator: on
+Windows `same_file` compared canonical paths, which miss a hard link, and
+a miss fails open (Save As writes the part over the whole file).
+
+- `same_file` now asks `same_file::is_same_file`: the device and inode on
+  Unix, the volume serial and file index on Windows, one rule for both.
+  The `same-file` crate (1.0.6) was already built through syntect's
+  `walkdir`; it is now a direct dependency at the locked version, and
+  `Cargo.lock` gains no package (only the line in FerrisPad's own
+  dependency list).
+- `is_same_file` opens both files for reading. So `same_file` first
+  checks that both are regular files: a missing file, a FIFO or a device
+  is never a part's file (`false`), and a FIFO is never opened, which
+  would block the window until a writer came. An error from the compare
+  other than not-found fails closed (`true`).
+- The hard-link test runs on every OS now, not only Unix; two tests are
+  new, `same_file_does_not_open_a_fifo` (with a 5 s timeout) and
+  `same_file_fails_closed_when_it_cannot_compare` (a file with mode
+  `0200`; it returns early when run as root, which reads it anyway).
+- The limit on hashing at a focus, and the fail-closed one, are under
+  *Known limits*.
+
+Green: `T0209.saved/green-run-samefile.log`, 24 FLTK checks and 35 lib
+tests; clippy `-D warnings` clean. Mutants, results in
+`T0209.saved/mutants-samefile.out`, all killed:
+
+| Mutant | Killed by |
+|---|---|
+| M18 Save As over the part's own file allowed (run again) | `partial_save_save_as_of_a_part_over_its_own_file_writes_nothing` |
+| M19 `same_file` compares paths only (now: `a == b` instead of the identity check) | the same; `same_file_follows_the_file_not_the_spelling`, `same_file_fails_closed_when_it_cannot_compare` |
+| M27 `same_file` fails open when it cannot compare | `same_file_fails_closed_when_it_cannot_compare` |
+| M28 `same_file` opens what is not a regular file | `same_file_does_not_open_a_fifo` |
 
 ## Notes
 

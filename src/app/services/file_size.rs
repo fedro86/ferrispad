@@ -278,24 +278,23 @@ pub fn part_on_disk(path: &Path, part: &FilePart) -> io::Result<bool> {
     holds_part(&mut file, file_size, part)
 }
 
-/// Whether `a` and `b` name the same file (T0209): the same device and
-/// inode on Unix, the same canonical path elsewhere. `false` when either
-/// does not exist.
+/// Whether `a` and `b` name the same regular file (T0209), whatever the
+/// spelling, a link or a hard link: `same_file::is_same_file` compares the
+/// device and inode on Unix, the volume serial and file index on Windows.
+///
+/// - `false` when either does not exist, or is not a regular file: a part
+///   is read from a regular file, and opening a FIFO would block.
+/// - `true` when the two cannot be compared (a file that cannot be opened
+///   for reading): the caller refuses to write over its own file, so a
+///   doubt fails closed.
 pub fn same_file(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (std::fs::metadata(a), std::fs::metadata(b)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-            _ => false,
-        }
+    let regular = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file());
+    if !regular(a) || !regular(b) {
+        return false;
     }
-    #[cfg(not(unix))]
-    {
-        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
+    match same_file::is_same_file(a, b) {
+        Ok(same) => same,
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
     }
 }
 
@@ -1199,12 +1198,48 @@ mod tests {
             assert!(same_file(&a, &dir.path().join(".").join("a.log")));
             assert!(!same_file(&a, &b), "another file with the same bytes");
             assert!(!same_file(&a, &dir.path().join("missing.log")));
-            #[cfg(unix)]
-            {
-                let link = dir.path().join("link.log");
-                std::fs::hard_link(&a, &link).unwrap();
-                assert!(same_file(&a, &link), "a hard link");
+            assert!(!same_file(&dir.path().join("missing.log"), &a));
+            let link = dir.path().join("link.log");
+            std::fs::hard_link(&a, &link).unwrap();
+            assert!(same_file(&a, &link), "a hard link");
+        }
+
+        /// A FIFO is never a part's file, and is not opened: opening it
+        /// for reading would block until a writer comes.
+        #[cfg(unix)]
+        #[test]
+        fn same_file_does_not_open_a_fifo() {
+            let dir = tempfile::tempdir().unwrap();
+            let a = dir.path().join("a.log");
+            let fifo = dir.path().join("pipe");
+            std::fs::write(&a, SIX).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(same_file(&a, &fifo));
+            });
+            let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(answer, Ok(false), "the FIFO was opened and blocked");
+        }
+
+        /// A file that cannot be opened for reading cannot be compared:
+        /// it counts as the same file, so Save As refuses it.
+        #[cfg(unix)]
+        #[test]
+        fn same_file_fails_closed_when_it_cannot_compare() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let a = dir.path().join("a.log");
+            let locked = dir.path().join("locked.log");
+            std::fs::write(&a, SIX).unwrap();
+            std::fs::write(&locked, SIX).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o200)).unwrap();
+            if std::fs::File::open(&locked).is_ok() {
+                // Root reads it anyway: the doubt this test needs never arises.
+                return;
             }
+            assert!(same_file(&a, &locked));
         }
 
         /// A shorter edit cuts the file at the end of what follows the

@@ -24,6 +24,7 @@ dependencies = [
  "portable-pty",
  "pulldown-cmark",
  "regex-lite",
+ "same-file",
  "semver",
  "serde",
  "serde_json",
