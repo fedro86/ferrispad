@@ -1,7 +1,7 @@
 ---
 id: T0209
 title: Saving a tail or a line range never overwrites what changed in the file after it was opened
-status: review            # todo | review | done
+status: done              # todo | review | done
 created: 2026-12-16
 severity: severe        # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -474,6 +474,10 @@ tests; clippy `-D warnings` clean. Mutants, results in
 | M19 `same_file` compares paths only (now: `a == b` instead of the identity check) | the same; `same_file_follows_the_file_not_the_spelling`, `same_file_fails_closed_when_it_cannot_compare` |
 | M27 `same_file` fails open when it cannot compare | `same_file_fails_closed_when_it_cannot_compare` |
 | M28 `same_file` opens what is not a regular file | `same_file_does_not_open_a_fifo` |
+
+## User verification
+
+- 2026-12-16: ferrispad-a0 approved PR #430 at head bb2f912; the user verified it and approved it ("ok 430"). The ticket moves to `3-done/`.
 
 ## Notes
 
