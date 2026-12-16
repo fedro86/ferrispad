@@ -192,22 +192,29 @@ fn ask_not_utf8(theme_bg: (u8, u8, u8), message: &str) -> bool {
     ) == Some(1)
 }
 
+/// The most characters of a file name in a notice (T0210).
+const NOTICE_NAME_CHARS: usize = 40;
+
 /// The notice for a file that was just loaded with NUL bytes (T0205) or
 /// bytes that are not UTF-8 (T0210). One toast shows one message, so a file
 /// with both gets one notice that says both.
+///
+/// The toast is one line that does not wrap: the name is shortened in its
+/// middle to [`NOTICE_NAME_CHARS`], and the messages stay short.
 fn format_notice(format: DiskFormat, path: &str) -> Option<FileAction> {
-    let name = crate::app::services::text_ops::extract_filename(path);
+    use crate::app::services::text_ops::{extract_filename, shorten_middle};
+    let name = shorten_middle(&extract_filename(path), NOTICE_NAME_CHARS);
     let r = '\u{FFFD}';
     let message = match (format.nul, format.not_utf8) {
         (NulBytes::None, false) => return None,
         (NulBytes::None, true) => format!(
-            "{name} contains bytes that are not UTF-8, shown as {r}: a save writes them as {r}, and asks first"
+            "{name} contains bytes that are not UTF-8, shown as {r}: Save asks before writing them as {r}"
         ),
         (NulBytes::Shown(c), false) => {
             format!("{name} contains NUL bytes, shown as {c}: they are kept when you save")
         }
         (NulBytes::Shown(c), true) => format!(
-            "{name} contains bytes that are not UTF-8, shown as {r}, and NUL bytes, shown as {c}: the NUL bytes are kept when you save, the others are written as {r}, and FerrisPad asks first"
+            "{name} contains bytes that are not UTF-8, shown as {r}, and NUL bytes, shown as {c}: Save keeps the NUL bytes and asks before writing {r}"
         ),
         (NulBytes::Unsafe(c), _) => format!(
             "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
@@ -3836,6 +3843,38 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0210: the open's notice is one line that does not wrap, so a long
+    /// file name is shortened in its middle, and the notice that says both
+    /// NUL bytes and bytes that are not UTF-8 stays short (montage review:
+    /// it was cut at the window's edge).
+    #[test]
+    fn a_notice_shortens_a_long_file_name() {
+        let long = format!("/tmp/{}-not-utf8.txt", "night-shift-export".repeat(5));
+        let both = DiskFormat {
+            bom: false,
+            nul: NulBytes::Shown('\u{A4}'),
+            not_utf8: true,
+        };
+        let Some(FileAction::Notice(message)) = format_notice(both, &long) else {
+            panic!("no notice");
+        };
+        let name = message.split(" contains ").next().expect("the name");
+        assert_eq!(name.chars().count(), NOTICE_NAME_CHARS, "{message}");
+        assert!(
+            name.contains('…') && name.ends_with("-not-utf8.txt"),
+            "{message}"
+        );
+        assert!(
+            message.chars().count() <= 170,
+            "{} chars: {message}",
+            message.chars().count()
+        );
+        let Some(FileAction::Notice(short)) = format_notice(both, "/tmp/big.txt") else {
+            panic!("no notice");
+        };
+        assert!(short.starts_with("big.txt contains "), "{short}");
+    }
 
     /// Save As starts in the document's own folder, else the last folder
     /// (review of #415): a saved document is not saved next to another one.
