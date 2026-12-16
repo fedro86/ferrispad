@@ -1,7 +1,7 @@
 ---
 id: T0210
 title: A file whose bytes are not all UTF-8 is never saved over them without the user knowing
-status: todo            # todo | review | done
+status: review          # todo | review | done
 created: 2026-12-16
 severity: moderate      # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -118,11 +118,11 @@ FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread --
 scripts/gates.sh                     # all of it
 ```
 
-- Before the fix, a test such as
-  `a_streamed_file_with_bytes_that_are_not_utf8_is_not_saved_silently`
+- Before the fix,
+  `not_utf8_a_streamed_file_is_not_saved_silently`
   FAILS: the save writes `EF BF BD` where the file had `E9`, and nothing
   asked.
-- Before the fix, a test such as
+- Before the fix,
   `the_viewers_open_never_cuts_a_character` FAILS: a page whose edge
   falls inside `€` opens with `�`, and an unedited save changes the file.
 
@@ -146,15 +146,15 @@ nix develop -c cargo run -- $D/l1.txt       # Large File Warning → Open
 
 ## Acceptance criteria
 
-- [ ] No path writes `EF BF BD` over a byte that was not UTF-8 unless the
+- [x] No path writes `EF BF BD` over a byte that was not UTF-8 unless the
       user decided it, knowing.
-- [ ] The notice at the open and the choice at the save are shown with
+- [x] The notice at the open and the choice at the save are shown with
       montages, light and dark, and the user approved them.
-- [ ] The viewer's Open never cuts a character or a line; an unedited
+- [x] The viewer's Open never cuts a character or a line; an unedited
       save is byte-identical.
-- [ ] Red tests added for the edge cases, failing on master for the bug's
+- [x] Red tests added for the edge cases, failing on master for the bug's
       reason; green after the fix.
-- [ ] `scripts/gates.sh` green, zero warnings.
+- [x] `scripts/gates.sh` green, zero warnings.
 
 ## Affected files
 
@@ -165,6 +165,141 @@ nix develop -c cargo run -- $D/l1.txt       # Large File Warning → Open
   decode.
 - `src/app/controllers/file.rs` — the notice at the open, the decision at
   the save.
+
+## What was done
+
+### Red run
+
+The run is saved in `~/Code/personal/ferrispad-wt/T0210.saved/red-run.log`
+(`6930223` plus the tests, through `scripts/gates.sh`). Ten checks fail
+because of the bug they check:
+
+- `not_utf8_a_streamed_file_is_not_saved_silently`: nothing asked, and the
+  save the test cancels wrote `"xcaf\xef\xbf\xbd\nplain line\n"` where the
+  file was `"caf\xe9\nplain line\n"`.
+- `not_utf8_a_streamed_file_with_nul_bytes_keeps_them`: the same, with a
+  NUL: `"xcaf\xef\xbf\xbd\x00z\n"`.
+- `not_utf8_a_streamed_file_with_a_bom_keeps_it` and
+  `not_utf8_a_sequence_cut_by_a_block_counts`: the same, with a BOM, and
+  with an invalid sequence cut by a 1 MiB block.
+- `not_utf8_save_as_asks_first`: (questions, dialogs, a file written) was
+  `(0, 1, true)`, expected `(1, 0, false)`: Save As opened its dialog and
+  wrote without asking.
+- `a_streamed_file_not_utf8_comes_back_with_its_mark` (session): the
+  restored tab was `(None, false)`, untitled and unmarked: the file's tab
+  was lost, as `read_to_string` refused it.
+- `a_stream_says_when_it_replaced_bytes` (lib): the stream had no mark.
+- `the_viewers_open_never_cuts_a_character`,
+  `the_viewers_open_never_cuts_a_line`,
+  `the_viewers_open_refuses_a_byte_that_is_not_utf8` (lib): the page
+  opened as it was cut, with `�` for the cut character and for the byte.
+
+The guard `not_utf8_a_real_replacement_character_is_not_asked_about`
+passes before and after: a real U+FFFD in a file that is all UTF-8 asks
+nothing.
+
+### Simplified, not patched
+
+One rule: **only the streamed load decodes lossily, and it marks it.**
+
+- **The viewer's Open is Open Lines** for the whole lines the page shows
+  (`read_part`, `PartKind::Lines`). No character and no line is cut, and
+  lines that are not UTF-8 are refused as Open Lines refuses them. The
+  viewer's own lossy decode is gone. `ViewerOpenRequest` is now `{ first,
+  last, len }`, and `viewer_part` (`controllers/file.rs`) reads it.
+- **The mark:** `DiskFormat.not_utf8`, set by `DiskStream` when it emits
+  U+FFFD for bytes. A real U+FFFD never sets it. It travels with the
+  document's format, as the BOM and NUL do (T0205, T0206).
+- **At the open:** one notice, `format_notice` (it replaces `nul_notice`),
+  says what was found and what a save does. The toast is one line, so the
+  file name is shortened in its middle to 40 characters.
+- **At the save:** Save and Save As ask (`not_utf8_question`) only when
+  the mark is set **and** the text still holds a U+FFFD (orchestrator,
+  2026-12-16). They ask before the plugin hooks and before Save As's file
+  dialog. The mark is cleared only after a successful write
+  (`Document::written_as_utf8`).
+- **The question's Enter is Cancel** (the user's review, 2026-12-17):
+  "Save Anyway" loses the original bytes, so it takes a click, or Tab
+  then Space. Escape and the close button cancel too. The buttons follow
+  the Large File Warning's layout (`b0` "Save Anyway", `b1` "Cancel").
+- **The viewer's refusals** say why (the user's review): lines longer
+  than the editor takes (`max_editable_bytes`, new in `file_size.rs`) are
+  refused before they are read, and lines that are not UTF-8 get a
+  message of their own ("… hold bytes that are not UTF-8, so they were not
+  opened for editing."). Both say "Line N" for one line and "Lines A-B"
+  for several, and agree in number ("Line 1 … holds … so it was not
+  opened"). Open Lines keeps T0208's message.
+- **The viewer's label** ends at the line holding the page's last byte,
+  the last line its Open gives (`page_lines`): a page ending with `\n`
+  counted one line more.
+- **Session restore** reads a file in the large-file band with
+  `FileText::from_bytes_lossy`: the bytes that are not UTF-8 become
+  U+FFFD, with the mark, as its streamed open does. Other files are read
+  as before.
+
+Auto-save and the session copy write the session copy, never the file
+(checked by the session check, which compares the file's bytes).
+
+### The wording (the user's OK on the montages, relayed by the orchestrator, 2026-12-17)
+
+- Notice: "`<name>` contains bytes that are not UTF-8, shown as �: Save
+  asks before writing them as �". With NUL bytes: "… and NUL bytes, shown
+  as ¤: Save keeps the NUL bytes and asks before writing �".
+- Save: "'`<name>`' contained bytes that are not UTF-8, shown as �.
+  Saving writes each of them as the character �, on every line, edited or
+  not: the original bytes are lost. Save anyway?" [Cancel] [Save Anyway],
+  Cancel the default.
+- Save As: "… The new file gets the character � in their place;
+  '`<name>`' keeps its bytes. Save anyway?"
+- After the first shots: "(EF BF BD)" was dropped (it wrapped mid-token
+  in the popup), and the notices were shortened (the combined one was cut
+  at the window's edge with a long name).
+
+### Known limits
+
+- Reload of a large file that is not UTF-8 is not covered here.
+- A toast is one line: a very narrow window can still cut it.
+- The Large File Warning cuts a long file name (an earlier defect, the
+  themed popup wraps only at spaces): T0212.
+
+### Tests added
+
+- FLTK (`tests/fltk_main_thread.rs`): the six above, plus
+  `not_utf8_a_failed_save_keeps_the_mark` and
+  `not_utf8_nothing_left_to_replace_is_not_asked_about`; T0207's
+  `invalid_bytes_at_a_block_boundary_load_as_today` now answers the
+  question.
+- Lib: `a_stream_says_when_it_replaced_bytes` (8 samples, every split
+  and byte by byte), the four viewer tests above plus
+  `the_viewers_open_refuses_lines_longer_than_the_editor_takes` and
+  `the_viewers_label_ends_at_the_pages_last_line`,
+  `a_notice_shortens_a_long_file_name`, and
+  `enter_on_the_not_utf8_question_does_not_save`.
+
+The review changes had their own red run
+(`T0210.saved/review-red-run.log`, at `7a27470`):
+`enter_on_the_not_utf8_question_does_not_save` (Enter's button was
+`"Save Anyway"`), and the two viewer refusals (`"Lines 1-1 of
+'long.txt'"`; `"Failed to read file chunk: the lines asked for are not
+valid UTF-8"`). Green: `T0210.saved/review-green-run.log`.
+
+Enter is checked at the layout (`choice_layout`'s default and the answer
+it maps to): FLTK offers no way to fake a key event in-process. The
+scenarios `not-utf8-open.sh` and `not-utf8-save-as.sh` answer the
+question with a real Enter on the private Xvfb, and the shot after shows
+the tab still modified and no file dialog.
+
+### Verification
+
+- `scripts/gates.sh`: green at `5ea7a0e`
+  (`T0210.saved/gates-final.log`): fmt, clippy `-D warnings`, lib 940
+  passed (1 ignored, as on master), `fltk_main_thread` 101 passed, the
+  other integration tests green.
+- Montages (light and dark, `origin/master` vs the branch, read edge by
+  edge, nothing clipped): `not-utf8-open` and `viewer-open-*` at
+  `0978061`/`5ea7a0e`, `not-utf8-nul-long-name` at `7a27470`,
+  `not-utf8-save-as` (branch only) at `0978061`; the scenarios are in
+  `docs/pr/scenarios/`.
 
 ## Notes
 
