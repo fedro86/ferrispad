@@ -1,7 +1,7 @@
 ---
 id: T0207
 title: A large file loaded in blocks keeps every character that crosses a block boundary
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-15
 severity: severe        # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -221,6 +221,11 @@ No existing test changed: T0205's and T0206's stream tests
 
 `CHANGELOG.md`, `[Unreleased]` → `### Fixed`: **Large Files with Accented
 Letters or Emoji**.
+
+## User verification
+
+- 2026-12-16: ferrispad-a0 approved PR #426 at head 7c1fe42; the user
+  verified it and approved it ("ok 426"). The ticket moves to `3-done/`.
 
 ## Notes
 
