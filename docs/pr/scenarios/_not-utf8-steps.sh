@@ -29,8 +29,12 @@ not_utf8_fixture() {
 }
 not_utf8_fixture
 
-# The Large File Warning (420x142): Open is its rightmost button.
+# The Large File Warning (420x142 with a short name, larger with a long
+# one): Open is its rightmost button, 57 px from its right edge and 30 px
+# from its bottom.
 open_large() {
-  click_in '^Large File Warning$' 363 112
+  local WIDTH HEIGHT
+  eval "$(xdotool getwindowgeometry --shell "$(window_of '^Large File Warning$')" | grep -E '^(WIDTH|HEIGHT)=')"
+  click_in '^Large File Warning$' $((WIDTH - 57)) $((HEIGHT - 30))
   wait_idle
 }

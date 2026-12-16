@@ -168,12 +168,10 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
     let name = crate::app::services::text_ops::extract_filename(name);
     let r = '\u{FFFD}';
     let what = if save_as {
-        format!(
-            "The new file gets the character {r} (EF BF BD) in their place; '{name}' keeps its bytes."
-        )
+        format!("The new file gets the character {r} in their place; '{name}' keeps its bytes.")
     } else {
         format!(
-            "Saving writes each of them as the character {r} (EF BF BD), on every line, edited or not: the original bytes are lost."
+            "Saving writes each of them as the character {r}, on every line, edited or not: the original bytes are lost."
         )
     };
     Some(format!(
