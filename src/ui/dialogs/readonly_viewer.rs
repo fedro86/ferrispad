@@ -358,6 +358,7 @@ impl ViewerState {
 /// Data returned when the user clicks "Open" in the read-only viewer: the
 /// whole lines shown, which the editor reads again as Open Lines does
 /// (T0210).
+#[derive(Debug, Clone, Copy)]
 pub struct ViewerOpenRequest {
     /// The first line shown (1-based).
     pub first: usize,
@@ -985,14 +986,28 @@ mod tests {
         let mut bytes = char_across(PAGE_SIZE, 'a', 0);
         bytes.splice(10..10, [0xE9]);
         let (_dir, path, state) = viewer_at("big.txt", &bytes, 0);
-        let opened = viewer_part(&path, state.open_request(), u64::MAX);
+        let req = state.open_request();
+        let opened = viewer_part(&path, req, u64::MAX);
         let refused = opened.as_ref().map(|_| ()).map_err(String::as_str);
-        assert_eq!(
-            refused,
-            Err("Failed to read file chunk: the lines asked for are not valid UTF-8"),
-            "the page was opened"
+        let expected = format!(
+            "Lines {}-{} of 'big.txt' hold bytes that are not UTF-8, so they were not opened for editing.",
+            req.first, req.last
         );
+        assert!(req.first < req.last, "the page holds several lines");
+        assert_eq!(refused, Err(expected.as_str()), "the page was opened");
         assert_eq!(std::fs::read(&path).expect("the file"), bytes);
+
+        // The user's review: one line is "Line N".
+        let one = b"Order 4821: caff\xe9\n".to_vec();
+        let (_dir, path, state) = viewer_at("one.txt", &one, 0);
+        let refused = viewer_part(&path, state.open_request(), u64::MAX).err();
+        assert_eq!(
+            refused.as_deref(),
+            Some(
+                "Line 1 of 'one.txt' hold bytes that are not UTF-8, so they were not opened for editing."
+            ),
+            "one line"
+        );
     }
 
     /// T0210: whole lines longer than the editor takes are refused before
@@ -1006,13 +1021,24 @@ mod tests {
         let len = bytes.len() as u64;
         let refused = viewer_part(&path, state.open_request(), len - 1);
         let message = refused.err().unwrap_or_default();
+        // The user's review: one line is "Line N", several "Lines A-B".
         assert!(
-            message.starts_with("Lines 1-1 of 'long.txt' hold")
+            message.starts_with("Line 1 of 'long.txt' hold")
                 && message.ends_with("Use Open Lines with a smaller range."),
             "the refusal: {message:?}"
         );
         let opened = viewer_part(&path, state.open_request(), len);
         assert_eq!(opened.map(|(t, _)| t.len() as u64), Ok(len), "at the limit");
+
+        let two = b"0123456789\nabcdefghij\n";
+        let (_dir, path, state) = viewer_at("two.txt", two, 0);
+        let message = viewer_part(&path, state.open_request(), 10)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            message.starts_with("Lines 1-2 of 'two.txt' hold"),
+            "two lines: {message:?}"
+        );
     }
 
     /// T0210, red first: the label's last line is the line holding the

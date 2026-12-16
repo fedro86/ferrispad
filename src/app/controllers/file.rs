@@ -135,24 +135,36 @@ fn disk_text(doc: &Document) -> Result<String, FileAction> {
 /// The text and the part that the read-only viewer's Open puts in a tab
 /// (T0210): the whole lines it showed, read again as Open Lines reads them,
 /// so no character and no line is cut, and lines that are not UTF-8 are
-/// refused (T0208). Lines longer than `max_bytes` in all are refused before
-/// they are read. `Err`: the message for the user.
+/// refused, with a message of the viewer's own (Open Lines keeps T0208's).
+/// Lines longer than `max_bytes` in all are refused before they are read.
+/// `Err`: the message for the user, which says "Line N" for one line.
 pub(crate) fn viewer_part(
     path: &std::path::Path,
     req: crate::ui::dialogs::readonly_viewer::ViewerOpenRequest,
     max_bytes: u64,
 ) -> Result<(String, FilePart), String> {
     let (first, last) = (req.first, req.last);
+    let name = crate::app::services::text_ops::extract_filename(&path.to_string_lossy());
+    let lines = if first == last {
+        format!("Line {first}")
+    } else {
+        format!("Lines {first}-{last}")
+    };
     if req.len > max_bytes {
-        let name = crate::app::services::text_ops::extract_filename(&path.to_string_lossy());
         return Err(format!(
-            "Lines {first}-{last} of '{name}' hold {}, more than the {} FerrisPad edits at once, so they were not opened.\n\nUse Open Lines with a smaller range.",
+            "{lines} of '{name}' hold {}, more than the {} FerrisPad edits at once, so they were not opened.\n\nUse Open Lines with a smaller range.",
             format_size(req.len),
             format_size(max_bytes)
         ));
     }
-    read_part(path, PartKind::Lines { first, last })
-        .map_err(|e| format!("Failed to read file chunk: {e}"))
+    read_part(path, PartKind::Lines { first, last }).map_err(|e| {
+        // `InvalidData` is read_part's refusal of bytes that are not UTF-8.
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            format!("{lines} of '{name}' hold bytes that are not UTF-8, so they were not opened for editing.")
+        } else {
+            format!("Failed to read file chunk: {e}")
+        }
+    })
 }
 
 /// The question a save puts before it writes U+FFFD where the file had
@@ -182,14 +194,27 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
 /// Ask the user, in the themed popup, whether to save a text whose bytes
 /// that were not UTF-8 are written as U+FFFD (T0210): `true` to save.
 fn ask_not_utf8(theme_bg: (u8, u8, u8), message: &str) -> bool {
-    crate::ui::dialogs::show_themed_choice(
+    let (b0, b1, b2) = NOT_UTF8_BUTTONS;
+    save_anyway(crate::ui::dialogs::show_themed_choice(
         theme_bg,
         "Bytes That Are Not UTF-8",
         message,
-        "Cancel",
-        "Save Anyway",
-        "",
-    ) == Some(1)
+        b0,
+        b1,
+        b2,
+    ))
+}
+
+/// The buttons of the not-UTF-8 question, as `show_themed_choice`'s
+/// `b0`, `b1`, `b2`.
+/// `b1`, Cancel, is the default: Enter does not lose the original bytes,
+/// only the "Save Anyway" button does (the user's review). Delete Theme
+/// and the Large File Warning use the same layout.
+const NOT_UTF8_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
+
+/// Whether the not-UTF-8 question's answer is to save.
+fn save_anyway(choice: Option<usize>) -> bool {
+    choice == Some(0)
 }
 
 /// The most characters of a file name in a notice (T0210).
@@ -3843,6 +3868,36 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0210, the user's review: the not-UTF-8 question loses the original
+    /// bytes when it saves, so Enter (the layout's default) answers Cancel,
+    /// as Escape and the close button do; only the "Save Anyway" button
+    /// saves.
+    #[test]
+    fn enter_on_the_not_utf8_question_does_not_save() {
+        let (b0, b1, b2) = NOT_UTF8_BUTTONS;
+        let layout = crate::ui::dialogs::choice_layout(b0, b1, b2);
+        let label = |index| {
+            layout
+                .buttons
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map(|(_, label)| *label)
+        };
+        assert_eq!(label(layout.default), Some("Cancel"), "Enter's button");
+        assert!(!save_anyway(Some(layout.default)), "Enter saved");
+        assert!(!save_anyway(None), "Escape or the close button saved");
+        let save = layout
+            .buttons
+            .iter()
+            .find(|(_, label)| *label == "Save Anyway")
+            .map(|(i, _)| *i);
+        assert_eq!(
+            save.map(|i| save_anyway(Some(i))),
+            Some(true),
+            "Save Anyway"
+        );
+    }
 
     /// T0210: the open's notice is one line that does not wrap, so a long
     /// file name is shortened in its middle, and the notice that says both
