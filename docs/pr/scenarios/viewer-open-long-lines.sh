@@ -5,7 +5,8 @@
 # Steps: _viewer-open-steps.sh.
 VIEWER_FIXTURE=generated-viewer-one-line.txt
 viewer_one_line() {
-  { { yes 'abcdefghij' || true; } | tr -d '\n' | head -c 3000000; echo; } > "$1"
+  # `|| true`: head closing the pipe ends yes and tr with SIGPIPE.
+  { { yes 'abcdefghij' | tr -d '\n' || true; } | head -c 3000000; echo; } > "$1"
 }
 VIEWER_FIXTURE_CMD=viewer_one_line
 # shellcheck source=/dev/null
