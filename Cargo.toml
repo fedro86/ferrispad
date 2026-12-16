@@ -53,6 +53,9 @@ getrandom = "0.2"
 # Already in the tree through syntect (dump-load): inflates the embedded
 # third-party notices (T0133)
 flate2 = "1.1"
+# Already in the tree through syntect (walkdir): whether Save As of a part
+# targets the part's own file, hard links included, on every OS (T0209)
+same-file = "1.0.6"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 tikv-jemallocator = "0.6"

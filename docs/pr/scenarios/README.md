@@ -156,6 +156,9 @@ Coordinates are relative to the main window.
 | `split-char.sh` | a generated file over a 1 MB warning, loaded by the streaming load, whose 1 MiB block boundary falls inside an `è`: Open in the Large File Warning, then Ctrl+End to the lines with `è`, `€`, `à` and an emoji (T0207) | `generated-split-char.txt`, built and checked in the scenario; `large_file_warning_mb: 1` |
 | `latin1-lines.sh` | a generated CRLF file over a 1 MB editable limit, with a Latin-1 `é` on line 1: Open Lines 2–10000 in the File Too Large dialog (refused before T0208 for the `é` before the range; opens after it) | `generated-latin1-lines.txt`, built and checked in the scenario; `max_editable_size_mb: 1` |
 | `latin1-lines-refused.sh` | `latin1-lines.sh` with Open Lines 1–10000, whose own bytes hold the `é`: refused before and after T0208, with its new message after | the same fixture |
+| `partial-save-changed.sh` | lines 2–10000 of a generated 2.4 MB log, one character typed, a line inserted at the file's start by the scenario, then File → Save: before T0209 written at the old offsets without a word, after it refused with a message (T0209) | the run's own copy changed between two steps (`$work/files`), shared steps in `_partial-save-steps.sh` |
+| `partial-save-deleted.sh` | the same, with the file deleted before File → Save: the message for a file that no longer exists (T0209) | as `partial-save-changed.sh` |
+| `partial-save-reload.sh` | the tail of the same log, five lines appended, then the focus to the Find dialog and back: an unedited part reloads without asking (T0209) | a focus change without a window manager (`close`, `editor`) |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

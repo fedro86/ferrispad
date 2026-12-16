@@ -10,7 +10,8 @@ use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
-    FileSizeCheck, TAIL_LINE_COUNT, check_file_size, read_chunk, read_tail, save_partial,
+    FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
+    part_on_disk, read_chunk, read_tail, same_file, save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -334,11 +335,6 @@ impl FileController {
                 match show_file_too_large_dialog(path_ref, size, theme_bg, max_mb) {
                     TooLargeAction::Cancel => return vec![],
                     TooLargeAction::ViewReadOnly => {
-                        let filename = path_ref
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("file")
-                            .to_string();
                         let (code_font, code_size) = {
                             let s = settings.borrow();
                             (s.current_font(), s.font_size as i32)
@@ -347,14 +343,10 @@ impl FileController {
                             path_ref, theme_bg, code_font, code_size,
                         ) {
                             // User clicked "Open" — content already extracted from mmap
-                            return self.open_chunk_content(
+                            return self.open_part_content(
                                 path,
                                 req.content,
-                                &filename,
-                                req.start_line,
-                                req.end_line,
-                                req.start_byte,
-                                req.end_byte,
+                                req.part,
                                 tab_manager,
                                 tabs_enabled,
                                 cleared,
@@ -362,52 +354,40 @@ impl FileController {
                         }
                         return vec![];
                     }
-                    TooLargeAction::OpenTail => match read_tail(path_ref, TAIL_LINE_COUNT) {
-                        Ok((content, start_byte)) => {
-                            return self.open_tail_content(
+                    TooLargeAction::OpenTail => {
+                        let kind = PartKind::Tail {
+                            lines: TAIL_LINE_COUNT,
+                        };
+                        return match read_part(path_ref, kind) {
+                            Ok((content, part)) => self.open_part_content(
                                 path,
                                 content,
-                                start_byte,
+                                part,
                                 tab_manager,
                                 tabs_enabled,
                                 cleared,
-                            );
-                        }
-                        Err(e) => {
-                            return vec![FileAction::ShowError(format!(
+                            ),
+                            Err(e) => vec![FileAction::ShowError(format!(
                                 "Failed to read file tail: {}",
                                 e
-                            ))];
-                        }
-                    },
-                    TooLargeAction::OpenChunk(start_line, end_line) => {
-                        let filename = path_ref
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("file")
-                            .to_string();
-                        match read_chunk(path_ref, start_line, end_line) {
-                            Ok((content, start_byte, end_byte)) => {
-                                return self.open_chunk_content(
-                                    path,
-                                    content,
-                                    &filename,
-                                    start_line,
-                                    end_line,
-                                    start_byte,
-                                    end_byte,
-                                    tab_manager,
-                                    tabs_enabled,
-                                    cleared,
-                                );
-                            }
-                            Err(e) => {
-                                return vec![FileAction::ShowError(format!(
-                                    "Failed to read file chunk: {}",
-                                    e
-                                ))];
-                            }
-                        }
+                            ))],
+                        };
+                    }
+                    TooLargeAction::OpenChunk(first, last) => {
+                        return match read_part(path_ref, PartKind::Lines { first, last }) {
+                            Ok((content, part)) => self.open_part_content(
+                                path,
+                                content,
+                                part,
+                                tab_manager,
+                                tabs_enabled,
+                                cleared,
+                            ),
+                            Err(e) => vec![FileAction::ShowError(format!(
+                                "Failed to read file chunk: {}",
+                                e
+                            ))],
+                        };
                     }
                 }
             }
@@ -616,32 +596,25 @@ impl FileController {
             let text_to_save = hook_result.modified_content.unwrap_or(text);
 
             let save_result = match &partial_info {
-                PartialFileInfo::Full => fs::write(path, &text_to_save),
-                PartialFileInfo::Tail { start_byte } => {
-                    save_partial(
-                        std::path::Path::new(path),
-                        &text_to_save,
-                        *start_byte,
-                        // end_byte = file size (tail extends to EOF)
-                        fs::metadata(path).map(|m| m.len()).unwrap_or(*start_byte),
-                    )
+                PartialFileInfo::Full => fs::write(path, &text_to_save)
+                    .map(|_| None)
+                    .map_err(|e| format!("Error saving file: {}", e)),
+                PartialFileInfo::Part(part) => {
+                    save_partial(std::path::Path::new(path), &text_to_save, part)
+                        .map(Some)
+                        .map_err(|e| part_not_saved(path, e))
                 }
-                PartialFileInfo::Chunk {
-                    start_byte,
-                    end_byte,
-                } => save_partial(
-                    std::path::Path::new(path),
-                    &text_to_save,
-                    *start_byte,
-                    *end_byte,
-                ),
             };
 
             match save_result {
-                Ok(_) => {
+                Ok(saved_part) => {
                     if let Some(doc) = tab_manager.active_doc_mut() {
                         doc.mark_clean();
                         doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
+                        // The part now ends where the saved text ends (T0209).
+                        if let Some(part) = saved_part {
+                            doc.partial_info = PartialFileInfo::Part(part);
+                        }
                     }
 
                     // The preview and the lint hook see line 1 as the editor
@@ -665,9 +638,7 @@ impl FileController {
                         FileAction::ProcessLintResult(Box::new(lint_result)),
                     ]
                 }
-                Err(e) => {
-                    vec![FileAction::ShowError(format!("Error saving file: {}", e))]
-                }
+                Err(message) => vec![FileAction::ShowError(message)],
             }
         } else {
             self.file_save_as(tab_manager, plugins, theme_bg, tabs_enabled)
@@ -694,11 +665,16 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (text, format, suggested_name, start_dir) = {
+        let (text, format, suggested_name, start_dir, part_of) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
                     Err(refusal) => return vec![refusal],
+                };
+                // The file a part was read from (T0209).
+                let part_of = match doc.partial_info {
+                    PartialFileInfo::Part(_) => doc.file_path.clone(),
+                    PartialFileInfo::Full => None,
                 };
                 (
                     text,
@@ -708,6 +684,7 @@ impl FileController {
                         doc.file_path.as_deref(),
                         self.last_open_directory.as_deref(),
                     ),
+                    part_of,
                 )
             } else {
                 return vec![];
@@ -718,6 +695,13 @@ impl FileController {
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
         // `native_save_dialog`).
         if let Some(path) = pick(start_dir.as_deref(), &suggested_name, theme_bg) {
+            // A part saved as the file it was read from would replace the
+            // whole file with its lines: refused, nothing written (T0209).
+            if let Some(own) = part_of
+                && same_file(std::path::Path::new(&own), std::path::Path::new(&path))
+            {
+                return vec![FileAction::ShowError(part_not_saved_over_its_file(&own))];
+            }
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
@@ -729,6 +713,9 @@ impl FileController {
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
                             doc.file_path = Some(path.clone());
+                            // The new file is this text, whole: a part's
+                            // range was in the file it came from (T0209).
+                            doc.partial_info = PartialFileInfo::Full;
                             doc.update_display_name();
                             doc.mark_clean();
                             doc.disk_mtime =
@@ -771,29 +758,41 @@ impl FileController {
         }
     }
 
-    /// Reload a single document from disk.
+    /// Reload a single document from disk: a whole file, or a part opened
+    /// again as it is now, its same lines (T0209).
     pub fn reload_file(&self, doc_id: DocumentId, tab_manager: &mut TabManager) -> Vec<FileAction> {
-        let (path, is_partial) = {
+        let (path, part) = {
             if let Some(doc) = tab_manager.doc_by_id(doc_id) {
                 let path = match doc.file_path.as_ref() {
                     Some(p) => p.clone(),
                     None => return vec![], // untitled
                 };
-                let is_partial =
-                    doc.display_name.contains("(tail)") || doc.display_name.contains("(lines ");
-                (path, is_partial)
+                let part = match &doc.partial_info {
+                    PartialFileInfo::Full => None,
+                    PartialFileInfo::Part(part) => Some(part.kind),
+                };
+                (path, part)
             } else {
                 return vec![];
             }
         };
 
-        if is_partial {
-            return vec![];
-        }
-
-        let text = match fs::read_to_string(&path).map(FileText::from_file) {
-            Ok(text) => text,
+        let read = match part {
+            None => fs::read_to_string(&path).map(|raw| (FileText::from_file(raw), None)),
+            Some(kind) => read_part(std::path::Path::new(&path), kind).map(|(content, part)| {
+                (FileText::from_range(content, part.start == 0), Some(part))
+            }),
+        };
+        let is_part = part.is_some();
+        let (text, part) = match read {
+            Ok(read) => read,
             Err(e) => {
+                // A part that cannot be read again (its newest lines are
+                // not UTF-8) keeps the file's mtime: the error shows once
+                // per change, not again at every focus (T0209).
+                if is_part && let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
+                    doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                }
                 return vec![FileAction::ShowError(format!(
                     "Error reloading file: {}",
                     e
@@ -805,6 +804,9 @@ impl FileController {
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
             doc.load_text(&text);
             doc.disk_mtime = new_mtime;
+            if let Some(part) = part {
+                doc.partial_info = PartialFileInfo::Part(part);
+            }
         }
 
         let mut actions = vec![
@@ -840,10 +842,15 @@ impl FileController {
     }
 
     /// Check which open documents have been modified or deleted externally.
+    ///
+    /// An edited part whose own bytes are still on disk (a log that only
+    /// grew after it) is not reported: its save is safe, so it takes the
+    /// new mtime without a prompt (T0209).
     pub fn check_external_modifications(
-        tab_manager: &TabManager,
+        tab_manager: &mut TabManager,
     ) -> Vec<(DocumentId, String, bool, ExternalChange)> {
         let mut modified = Vec::new();
+        let mut settled = Vec::new();
         for doc in tab_manager.documents() {
             let path = match doc.file_path.as_ref() {
                 Some(p) => p,
@@ -855,6 +862,13 @@ impl FileController {
             };
             match fs::metadata(path).and_then(|m| m.modified()) {
                 Ok(current_mtime) if current_mtime != stored_mtime => {
+                    if let PartialFileInfo::Part(part) = &doc.partial_info
+                        && doc.is_dirty()
+                        && part_on_disk(std::path::Path::new(path), part).unwrap_or(false)
+                    {
+                        settled.push((doc.id, current_mtime));
+                        continue;
+                    }
                     modified.push((
                         doc.id,
                         path.clone(),
@@ -880,6 +894,11 @@ impl FileController {
                     ));
                 }
                 _ => {} // unchanged
+            }
+        }
+        for (id, mtime) in settled {
+            if let Some(doc) = tab_manager.doc_by_id_mut(id) {
+                doc.disk_mtime = Some(mtime);
             }
         }
         modified
@@ -1041,26 +1060,26 @@ impl FileController {
         }
     }
 
-    /// Open content from a file tail (last N lines).
-    fn open_tail_content(
+    /// Open a part of a file (a tail, lines, a viewer page) in a tab:
+    /// `content` is the text of the part's bytes, `part` records where they
+    /// were read and how to read them again (T0209).
+    fn open_part_content(
         &self,
         path: String,
         content: String,
-        start_byte: u64,
+        part: FilePart,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
-        use crate::app::domain::document::PartialFileInfo;
+        let label = part_label(&path, part.kind);
         // Only a range that starts at byte 0 can hold the byte order mark.
-        let text = FileText::from_range(content, start_byte == 0);
-        let filename = std::path::Path::new(&path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
+        let text = FileText::from_range(content, part.start == 0);
+        // The focus check compares it, so a part changed on disk is reloaded
+        // or prompted about like a whole file (it had none, and was skipped).
+        let disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
-        if tabs_enabled {
+        let mut actions = if tabs_enabled {
             let empty_untitled = if tab_manager.count() == 1 {
                 tab_manager.active_doc().and_then(|doc| {
                     if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
@@ -1079,107 +1098,85 @@ impl FileController {
             }
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.display_name = format!("{} (tail)", filename);
-                doc.partial_info = PartialFileInfo::Tail { start_byte };
+                doc.display_name = label;
+                doc.partial_info = PartialFileInfo::Part(part);
+                doc.disk_mtime = disk_mtime;
             }
-
-            let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
-            actions.extend(nul_notice(text.format.nul, &path));
-            actions.push(FileAction::DeferOpenHooks {
-                path,
-                content: text.text,
-            });
-            actions
+            vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&text);
                 doc.file_path = Some(path.clone());
-                doc.display_name = format!("{} (tail)", filename);
-                doc.partial_info = PartialFileInfo::Tail { start_byte };
+                doc.display_name = label;
+                doc.partial_info = PartialFileInfo::Part(part);
+                doc.disk_mtime = disk_mtime;
             }
-            let mut actions = vec![FileAction::UpdateWindowTitle];
-            actions.extend(nul_notice(text.format.nul, &path));
-            actions.push(FileAction::DeferOpenHooks {
-                path,
-                content: text.text,
-            });
-            actions
-        }
+            vec![FileAction::UpdateWindowTitle]
+        };
+        actions.extend(nul_notice(text.format.nul, &path));
+        actions.push(FileAction::DeferOpenHooks {
+            path,
+            content: text.text,
+        });
+        actions
     }
+}
 
-    /// Open content from a specific line range (chunk).
-    #[allow(clippy::too_many_arguments)]
-    fn open_chunk_content(
-        &self,
-        path: String,
-        content: String,
-        filename: &str,
-        start_line: usize,
-        end_line: usize,
-        start_byte: u64,
-        end_byte: u64,
-        tab_manager: &mut TabManager,
-        tabs_enabled: bool,
-        cleared: &Cleared,
-    ) -> Vec<FileAction> {
-        use crate::app::domain::document::PartialFileInfo;
-
-        let chunk_label = format!("{} (lines {}-{})", filename, start_line, end_line);
-        // Only a range that starts at byte 0 can hold the byte order mark.
-        let text = FileText::from_range(content, start_byte == 0);
-
-        if tabs_enabled {
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
-
-            let id = tab_manager.add_from_file(path.clone(), &text);
-            if let Some(untitled_id) = empty_untitled {
-                tab_manager.remove(untitled_id);
-            }
-
-            if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.display_name = chunk_label;
-                doc.partial_info = PartialFileInfo::Chunk {
-                    start_byte,
-                    end_byte,
-                };
-            }
-
-            let mut actions = vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar];
-            actions.extend(nul_notice(text.format.nul, &path));
-            actions.push(FileAction::DeferOpenHooks {
-                path,
-                content: text.text,
-            });
-            actions
-        } else {
-            if let Some(doc) = replace_active(tab_manager, cleared) {
-                doc.load_text(&text);
-                doc.file_path = Some(path.clone());
-                doc.display_name = chunk_label;
-                doc.partial_info = PartialFileInfo::Chunk {
-                    start_byte,
-                    end_byte,
-                };
-            }
-            let mut actions = vec![FileAction::UpdateWindowTitle];
-            actions.extend(nul_notice(text.format.nul, &path));
-            actions.push(FileAction::DeferOpenHooks {
-                path,
-                content: text.text,
-            });
-            actions
-        }
+/// What the user is told when a part of `path` was not saved (T0209).
+fn part_not_saved(path: &str, error: PartSaveError) -> String {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    match error {
+        PartSaveError::Changed => format!(
+            "'{name}' changed on disk where these lines were read from, so nothing was saved.\n\n\
+             Use Save As to keep your edit in another file, or File > Reload to open \
+             the lines again (your edit will be lost)."
+        ),
+        PartSaveError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => format!(
+            "'{name}' no longer exists, so nothing was saved.\n\n\
+             Use Save As to keep your edit in another file."
+        ),
+        PartSaveError::Io(e) => format!("Error saving file: {}", e),
     }
+}
+
+/// What the user is told when a part's Save As names the file the part
+/// was read from (T0209).
+fn part_not_saved_over_its_file(path: &str) -> String {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    format!(
+        "'{name}' is the file these lines were read from: saving them as \
+         '{name}' would replace the whole file with them, so nothing was saved.\n\n\
+         Choose another name to keep your edit in another file."
+    )
+}
+
+/// A part's tab name: `app.log (tail)`, `app.log (lines 3-4)`.
+fn part_label(path: &str, kind: PartKind) -> String {
+    let filename = std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    format!("{filename} ({})", kind.label())
+}
+
+/// Reads `kind`'s part of the file as it is now: the last lines of a tail,
+/// the same line numbers of a range (T0209).
+fn read_part(path: &std::path::Path, kind: PartKind) -> std::io::Result<(String, FilePart)> {
+    let (content, start) = match kind {
+        PartKind::Tail { lines } => read_tail(path, lines)?,
+        PartKind::Lines { first, last } => {
+            let (content, start, _) = read_chunk(path, first, last)?;
+            (content, start)
+        }
+    };
+    let part = FilePart::new(start, content.as_bytes(), kind);
+    Ok((content, part))
 }
 
 /// What a path given on the command line resolves to.
@@ -1712,6 +1709,27 @@ pub mod main_thread_checks {
         (dir, path, tabs, files, actions)
     }
 
+    /// Opens `kind`'s part of the file at `path` as the File Too Large
+    /// dialog does (T0209); the part's range.
+    fn open_kind(
+        files: &mut FileController,
+        tabs: &mut TabManager,
+        path: &str,
+        kind: PartKind,
+        tabs_enabled: bool,
+    ) -> FilePart {
+        let (content, part) = read_part(std::path::Path::new(path), kind).expect("read the part");
+        files.open_part_content(
+            path.to_string(),
+            content,
+            part.clone(),
+            tabs,
+            tabs_enabled,
+            &Cleared(()),
+        );
+        part
+    }
+
     /// Types `x` at the start of the active document.
     fn type_x(tabs: &TabManager) {
         tabs.active_doc()
@@ -1866,29 +1884,19 @@ pub mod main_thread_checks {
             tabs.add_untitled();
             let mut files = FileController::default();
             let cleared = Cleared(());
-            let actions = if chunk {
-                files.open_chunk_content(
-                    path.clone(),
-                    raw.clone(),
-                    "test_file.txt",
-                    1,
-                    2,
-                    0,
-                    NUL_FILE.len() as u64,
-                    &mut tabs,
-                    tabs_enabled,
-                    &cleared,
-                )
+            let kind = if chunk {
+                PartKind::Lines { first: 1, last: 2 }
             } else {
-                files.open_tail_content(
-                    path.clone(),
-                    raw.clone(),
-                    0,
-                    &mut tabs,
-                    tabs_enabled,
-                    &cleared,
-                )
+                PartKind::Tail { lines: 2 }
             };
+            let actions = files.open_part_content(
+                path.clone(),
+                raw.clone(),
+                FilePart::new(0, NUL_FILE, kind),
+                &mut tabs,
+                tabs_enabled,
+                &cleared,
+            );
             assert_whole(&tabs, &what);
             assert_noticed(&actions, &what);
             tabs.active_doc()
@@ -2247,21 +2255,14 @@ pub mod main_thread_checks {
             let mut tabs = TabManager::new(sender);
             tabs.add_untitled();
             let mut files = FileController::default();
-            let cleared = Cleared(());
             let (shown, expected) = match mode {
                 "chunk" => {
-                    let (content, start, end) = read_chunk(&file, 1, 2).expect("read the chunk");
-                    files.open_chunk_content(
-                        path.clone(),
-                        content,
-                        "bom.txt",
-                        1,
-                        2,
-                        start,
-                        end,
+                    open_kind(
+                        &mut files,
                         &mut tabs,
+                        &path,
+                        PartKind::Lines { first: 1, last: 2 },
                         tabs_enabled,
-                        &cleared,
                     );
                     // A chunk or a tail keeps its line endings and its last
                     // newline (T0208).
@@ -2271,14 +2272,12 @@ pub mod main_thread_checks {
                     )
                 }
                 "tail" => {
-                    let (content, start) = read_tail(&file, 2).expect("read the tail");
-                    files.open_tail_content(
-                        path.clone(),
-                        content,
-                        start,
+                    open_kind(
+                        &mut files,
                         &mut tabs,
+                        &path,
+                        PartKind::Tail { lines: 2 },
                         tabs_enabled,
-                        &cleared,
                     );
                     (
                         "Port: 64839\r\nsecond line\r\n",
@@ -2293,18 +2292,12 @@ pub mod main_thread_checks {
                         with_bom("Port: 64839\r\n\u{FEFF}second line\r\n".as_bytes()),
                     )
                     .expect("fixture");
-                    let (content, start, end) = read_chunk(&file, 2, 2).expect("read the chunk");
-                    files.open_chunk_content(
-                        path.clone(),
-                        content,
-                        "bom.txt",
-                        2,
-                        2,
-                        start,
-                        end,
+                    open_kind(
+                        &mut files,
                         &mut tabs,
+                        &path,
+                        PartKind::Lines { first: 2, last: 2 },
                         tabs_enabled,
-                        &cleared,
                     );
                     (
                         "\u{FEFF}second line\r\n",
@@ -2319,14 +2312,12 @@ pub mod main_thread_checks {
                         with_bom("Port: 64839\r\n\u{FEFF}second line\r\n".as_bytes()),
                     )
                     .expect("fixture");
-                    let (content, start) = read_tail(&file, 1).expect("read the tail");
-                    files.open_tail_content(
-                        path.clone(),
-                        content,
-                        start,
+                    open_kind(
+                        &mut files,
                         &mut tabs,
+                        &path,
+                        PartKind::Tail { lines: 1 },
                         tabs_enabled,
-                        &cleared,
                     );
                     (
                         "\u{FEFF}second line\r\n",
@@ -2623,34 +2614,13 @@ pub mod main_thread_checks {
             let mut tabs = TabManager::new(sender);
             tabs.add_untitled();
             let mut files = FileController::default();
-            let cleared = Cleared(());
-            let (start, end) = if chunk {
-                let (content, start, end) = read_chunk(&file, 2, 3).expect("read the chunk");
-                files.open_chunk_content(
-                    path.clone(),
-                    content,
-                    "crlf.txt",
-                    2,
-                    3,
-                    start,
-                    end,
-                    &mut tabs,
-                    tabs_enabled,
-                    &cleared,
-                );
-                (start as usize, end as usize)
+            let kind = if chunk {
+                PartKind::Lines { first: 2, last: 3 }
             } else {
-                let (content, start) = read_tail(&file, 2).expect("read the tail");
-                files.open_tail_content(
-                    path.clone(),
-                    content,
-                    start,
-                    &mut tabs,
-                    tabs_enabled,
-                    &cleared,
-                );
-                (start as usize, CRLF.len())
+                PartKind::Tail { lines: 2 }
             };
+            let part = open_kind(&mut files, &mut tabs, &path, kind, tabs_enabled);
+            let (start, end) = (part.start as usize, part.end as usize);
             let label = tabs
                 .active_doc()
                 .expect("the document")
@@ -2694,19 +2664,14 @@ pub mod main_thread_checks {
         let mut tabs = TabManager::new(sender);
         tabs.add_untitled();
         let mut files = FileController::default();
-        let (content, start, end) = read_chunk(&file, first, last).expect("read the chunk");
-        files.open_chunk_content(
-            path.clone(),
-            content,
-            "chunk.txt",
-            first,
-            last,
-            start,
-            end,
+        let part = open_kind(
+            &mut files,
             &mut tabs,
+            &path,
+            PartKind::Lines { first, last },
             true,
-            &Cleared(()),
         );
+        let (start, end) = (part.start, part.end);
         let text = active_text(&tabs);
         let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2773,6 +2738,622 @@ pub mod main_thread_checks {
             );
         }
         assert_bytes(&on_disk, FILE, "the file changed");
+    }
+
+    // ===== T0209: a partial save keeps what changed on disk =====
+
+    /// Six numbered lines, 7 bytes each: line `n` is bytes `7(n-1)..7n`.
+    const SIX: &[u8] = b"line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
+
+    /// A part of a file, opened as FerrisPad opens it.
+    #[derive(Clone, Copy, Debug)]
+    enum Part {
+        /// The last `n` lines: Open Tail.
+        Tail(usize),
+        /// Lines `first..=last`: Open Lines.
+        Lines(usize, usize),
+        /// The bytes `start..end`, cut anywhere: the read-only viewer's
+        /// Open, which cuts its page by bytes.
+        Page(usize, usize),
+    }
+
+    /// A part of `app.log`, open in a tab. The file's folder goes with it.
+    struct OpenPart {
+        dir: std::path::PathBuf,
+        path: String,
+        tabs: TabManager,
+        files: FileController,
+    }
+
+    impl OpenPart {
+        /// The file's bytes now; empty when it is gone.
+        fn on_disk(&self) -> Vec<u8> {
+            std::fs::read(&self.path).unwrap_or_default()
+        }
+
+        /// Another program writes `bytes` as the whole file.
+        fn rewrite(&self, bytes: &[u8]) {
+            std::fs::write(&self.path, bytes).expect("rewrite the file");
+        }
+
+        /// Another program appends `bytes` to the file, as a logger does.
+        fn append(&self, bytes: &[u8]) {
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&self.path)
+                .and_then(|mut f| f.write_all(bytes))
+                .expect("append to the file");
+        }
+
+        /// "Keep Mine" in the File Changed on Disk prompt: the tab takes
+        /// the file's mtime now and keeps its text.
+        fn keep_mine(&mut self) {
+            let mtime = std::fs::metadata(&self.path)
+                .ok()
+                .and_then(|m| m.modified().ok());
+            if let Some(doc) = self.tabs.active_doc_mut() {
+                doc.disk_mtime = mtime;
+            }
+        }
+
+        /// Ctrl+S; the save's actions.
+        fn save(&mut self) -> Vec<FileAction> {
+            self.files
+                .file_save(&mut self.tabs, &PluginManager::new(false), (0, 0, 0), true)
+        }
+
+        /// Types `x` at the start of the part and saves it.
+        fn type_x_and_save(&mut self) -> Vec<FileAction> {
+            type_x(&self.tabs);
+            self.save()
+        }
+
+        /// Opens `part` of the file, as the File Too Large dialog (a tail,
+        /// lines) and the read-only viewer (a page) open it.
+        fn open(&mut self, part: Part) {
+            let path = self.path.clone();
+            let file = std::path::Path::new(&path);
+            match part {
+                Part::Tail(lines) => {
+                    open_kind(
+                        &mut self.files,
+                        &mut self.tabs,
+                        &path,
+                        PartKind::Tail { lines },
+                        true,
+                    );
+                }
+                Part::Lines(first, last) => {
+                    open_kind(
+                        &mut self.files,
+                        &mut self.tabs,
+                        &path,
+                        PartKind::Lines { first, last },
+                        true,
+                    );
+                }
+                Part::Page(start, end) => {
+                    // As the viewer's Open builds its request.
+                    let bytes = std::fs::read(file).expect("read the page");
+                    let page = &bytes[start..end];
+                    let first = 1 + bytes[..start].iter().filter(|&&b| b == b'\n').count();
+                    let last = first + page.iter().filter(|&&b| b == b'\n').count();
+                    self.files.open_part_content(
+                        path.clone(),
+                        String::from_utf8_lossy(page).into_owned(),
+                        FilePart::new(start as u64, page, PartKind::Lines { first, last }),
+                        &mut self.tabs,
+                        true,
+                        &Cleared(()),
+                    );
+                }
+            }
+        }
+    }
+
+    impl Drop for OpenPart {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Writes `bytes` to a fresh `app.log` and opens `part` of it in a tab.
+    fn open_part(name: &str, bytes: &[u8], part: Part) -> OpenPart {
+        let dir = scratch_dir(name);
+        let file = dir.join("app.log");
+        std::fs::write(&file, bytes).expect("fixture");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut opened = OpenPart {
+            dir,
+            path: file.to_string_lossy().into_owned(),
+            tabs,
+            files: FileController::default(),
+        };
+        opened.open(part);
+        opened
+    }
+
+    /// `bytes` with an `x` typed at byte `at`.
+    fn x_at(bytes: &[u8], at: usize) -> Vec<u8> {
+        let mut out = bytes[..at].to_vec();
+        out.extend_from_slice(&with_x(&bytes[at..]));
+        out
+    }
+
+    fn shows_error(actions: &[FileAction]) -> bool {
+        actions
+            .iter()
+            .any(|a| matches!(a, FileAction::ShowError(_)))
+    }
+
+    /// The save wrote nothing (the file still holds `on_disk`, what the
+    /// other program left there), told the user, and kept the edit unsaved.
+    fn assert_refused(o: &OpenPart, actions: &[FileAction], on_disk: &[u8], what: &str) {
+        assert_bytes(
+            &o.on_disk(),
+            on_disk,
+            &format!("{what}: the save wrote over the file"),
+        );
+        assert!(shows_error(actions), "{what}: the user was not told");
+        assert!(
+            o.tabs.active_doc().expect("the document").is_dirty(),
+            "{what}: the edit is marked as saved"
+        );
+    }
+
+    /// T0209, red first: another program appends lines after a tail was
+    /// opened, the user answers "Keep Mine" and saves. The edit is saved,
+    /// and the appended lines are still in the file, byte for byte (the
+    /// save truncated the file at the end of the tail).
+    pub fn partial_save_a_tail_keeps_lines_appended_after_the_open() {
+        let mut o = open_part("t0209-tail-append", SIX, Part::Tail(2));
+        o.append(b"appended 1\nappended 2\n");
+        let grown = o.on_disk();
+        o.keep_mine();
+        let actions = o.type_x_and_save();
+        assert_bytes(
+            &o.on_disk(),
+            &x_at(&grown, 28),
+            "the appended lines are not kept",
+        );
+        assert!(!shows_error(&actions), "the save failed");
+    }
+
+    /// T0209, red first: the file was replaced by a shorter one (a log
+    /// rotation) after its tail was opened, still longer than the tail's
+    /// start. The save writes nothing over the new file and says so (it
+    /// wrote the old tail over the new file's end).
+    pub fn partial_save_a_tail_of_a_rotated_file_writes_nothing() {
+        const ROTATED: &[u8] = b"rotated 1\nrotated 2\nrotated 3\n";
+        let mut o = open_part("t0209-tail-rotated", SIX, Part::Tail(2));
+        o.rewrite(ROTATED);
+        let actions = o.type_x_and_save();
+        assert_refused(&o, &actions, ROTATED, "a rotated file");
+    }
+
+    /// T0209, red first: the file was truncated to nothing after its tail
+    /// was opened. The save writes nothing (the tail's start lay past the
+    /// file's end) and says so.
+    pub fn partial_save_a_tail_of_a_truncated_file_writes_nothing() {
+        let mut o = open_part("t0209-tail-truncated", SIX, Part::Tail(2));
+        o.rewrite(b"");
+        let actions = o.type_x_and_save();
+        assert_refused(&o, &actions, b"", "a truncated file");
+    }
+
+    /// T0209, red first: a line was inserted before a chunk after it was
+    /// opened. The save writes nothing at the old offsets, which now hold
+    /// other lines, and says so.
+    pub fn partial_save_a_chunk_after_a_line_inserted_before_it_writes_nothing() {
+        let mut o = open_part("t0209-chunk-insert", SIX, Part::Lines(3, 4));
+        let mut now = b"line 0\n".to_vec();
+        now.extend_from_slice(SIX);
+        o.rewrite(&now);
+        let actions = o.type_x_and_save();
+        assert_refused(&o, &actions, &now, "a line inserted before the lines");
+    }
+
+    /// T0209, red first: the chunk's own bytes changed on disk after it was
+    /// opened. The save writes nothing over them and says so.
+    pub fn partial_save_a_chunk_whose_own_bytes_changed_writes_nothing() {
+        let mut o = open_part("t0209-chunk-own", SIX, Part::Lines(3, 4));
+        let now = b"line 1\nline 2\nLINE 3\nline 4\nline 5\nline 6\n";
+        o.rewrite(now);
+        let actions = o.type_x_and_save();
+        assert_refused(&o, &actions, now, "the lines changed on disk");
+    }
+
+    /// T0209 guard (passes before the fix): bytes after a chunk changed on
+    /// disk, the chunk's own bytes and every byte before them did not.
+    /// Decision: that save is safe, it replaces exactly the bytes the user
+    /// saw. The edit is saved and the new bytes after it are kept.
+    pub fn partial_save_a_chunk_with_bytes_changed_after_it_saves_the_edit() {
+        let mut o = open_part("t0209-chunk-after", SIX, Part::Lines(2, 3));
+        let mut now = SIX[..35].to_vec();
+        now.extend_from_slice(b"LINE 6 changed\nline 7\n");
+        o.rewrite(&now);
+        let actions = o.type_x_and_save();
+        assert_bytes(
+            &o.on_disk(),
+            &x_at(&now, 7),
+            "the edit is not saved, or the new lines after it are lost",
+        );
+        assert!(!shows_error(&actions), "the save failed");
+    }
+
+    /// T0209, red first: a page opened from the read-only viewer (cut inside
+    /// a line) follows the same rule as Open Lines: after a line is inserted
+    /// before the page, its save writes nothing at the old offsets and says
+    /// so.
+    pub fn partial_save_a_viewer_page_after_a_line_inserted_before_it_writes_nothing() {
+        let mut o = open_part("t0209-page-insert", SIX, Part::Page(10, 31));
+        let mut now = b"line 0\n".to_vec();
+        now.extend_from_slice(SIX);
+        o.rewrite(&now);
+        let actions = o.type_x_and_save();
+        assert_refused(&o, &actions, &now, "a line inserted before the page");
+    }
+
+    /// T0209, red first: a part saved twice, its length changed by the
+    /// first save. The second save replaces what the first one wrote (the
+    /// chunk's end stayed where it was before the first save).
+    pub fn partial_save_a_part_saved_twice_keeps_its_range() {
+        for (part, start) in [(Part::Tail(2), 28), (Part::Lines(2, 3), 7)] {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0209-twice-{start}"), SIX, part);
+            o.type_x_and_save();
+            let actions = o.type_x_and_save();
+            assert_bytes(
+                &o.on_disk(),
+                &x_at(&x_at(SIX, start), start),
+                &format!("{what}: the second save did not replace the first one"),
+            );
+            assert!(!shows_error(&actions), "{what}: the second save failed");
+        }
+    }
+
+    /// T0209, red first: a tail saved as another file is that file, whole:
+    /// the next save writes the whole copy and leaves the first file alone
+    /// (it wrote at the tail's offset in the copy).
+    pub fn partial_save_a_part_saved_as_another_file_is_that_whole_file() {
+        let mut o = open_part("t0209-save-as", SIX, Part::Tail(2));
+        let copy = o.dir.join("copy.log").to_string_lossy().into_owned();
+        let to = copy.clone();
+        o.files.save_as_with(
+            &mut o.tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            move |_, _, _| Some(to),
+        );
+        o.type_x_and_save();
+        assert_bytes(
+            &std::fs::read(&copy).unwrap_or_default(),
+            b"xline 5\nline 6\n",
+            "the copy is not the tail with the typed x",
+        );
+        assert_bytes(&o.on_disk(), SIX, "the first file changed");
+    }
+
+    /// T0209 guard (passes before the fix): the file was deleted after a
+    /// part was opened. The save writes nothing (no file holding only the
+    /// part at its old offset), says so, and keeps the edit for Save As.
+    pub fn partial_save_after_the_file_was_deleted_writes_nothing() {
+        for (part, n) in [(Part::Tail(2), 1), (Part::Lines(2, 3), 2)] {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0209-deleted-{n}"), SIX, part);
+            std::fs::remove_file(&o.path).expect("delete the file");
+            let actions = o.type_x_and_save();
+            assert!(
+                !std::path::Path::new(&o.path).exists(),
+                "{what}: the save created the file"
+            );
+            let told = actions.iter().find_map(|a| match a {
+                FileAction::ShowError(message) => Some(message.as_str()),
+                _ => None,
+            });
+            assert_eq!(
+                told,
+                Some(
+                    "'app.log' no longer exists, so nothing was saved.\n\n\
+                     Use Save As to keep your edit in another file."
+                ),
+                "{what}: the user was not told the file is gone"
+            );
+            assert!(
+                o.tabs.active_doc().expect("the document").is_dirty(),
+                "{what}: the edit is marked as saved"
+            );
+        }
+    }
+
+    /// T0209 review (ferrispad-a0): a part read again by Reload takes off a
+    /// byte order mark only when it starts at byte 0, as its open does: a
+    /// tail of the whole file shows no BOM and saves it back, a later tail
+    /// whose first line starts with U+FEFF keeps it as text.
+    pub fn partial_save_a_reloaded_part_keeps_a_bom_only_at_byte_0() {
+        let late = with_bom("Port: 64839\r\n\u{FEFF}second line\r\n".as_bytes());
+        for (what, bytes, lines, shown, saved) in [
+            (
+                "a tail from byte 0",
+                with_bom(BOM_REST),
+                2,
+                "Port: 64839\r\nsecond line\r\n",
+                with_bom(&with_x(BOM_REST)),
+            ),
+            (
+                "a later tail",
+                late.clone(),
+                1,
+                "\u{FEFF}second line\r\n",
+                x_at(&late, BOM.len() + 13),
+            ),
+        ] {
+            let mut o = open_part(
+                &format!("t0209-reload-bom-{lines}"),
+                &bytes,
+                Part::Tail(lines),
+            );
+            let id = o.tabs.active_id().expect("the part");
+            o.files.reload_file(id, &mut o.tabs);
+            assert_eq!(active_text(&o.tabs), shown, "{what}: the reloaded text");
+            o.type_x_and_save();
+            assert_bytes(
+                &o.on_disk(),
+                &saved,
+                &format!("{what}: the save after the reload"),
+            );
+        }
+    }
+
+    /// T0209: a part changed on disk is noticed when the window gets the
+    /// focus, with tabs on and off, like a whole file (a part had no mtime,
+    /// so the check skipped it: no prompt, no reload).
+    pub fn partial_save_a_changed_part_is_noticed_on_focus() {
+        for tabs_enabled in [true, false] {
+            let dir = scratch_dir(&format!("t0209-focus-{tabs_enabled}"));
+            let file = dir.join("app.log");
+            std::fs::write(&file, SIX).expect("fixture");
+            let path = file.to_string_lossy().into_owned();
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            open_kind(
+                &mut files,
+                &mut tabs,
+                &path,
+                PartKind::Tail { lines: 2 },
+                tabs_enabled,
+            );
+            let unchanged = FileController::check_external_modifications(&mut tabs).len();
+            std::fs::write(&file, b"rotated\n").expect("rewrite");
+            // Another mtime than the open's, whatever the clock's grain.
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(std::time::UNIX_EPOCH))
+                .expect("set the mtime");
+            let changed: Vec<_> = FileController::check_external_modifications(&mut tabs)
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                unchanged, 0,
+                "tabs {tabs_enabled}: an unchanged part was reported"
+            );
+            assert_eq!(
+                changed,
+                vec![tabs.active_id().expect("the part")],
+                "tabs {tabs_enabled}: the changed part was not noticed"
+            );
+        }
+    }
+
+    /// Gives the file another mtime than any it had, whatever the clock's
+    /// grain: what the focus check compares.
+    fn set_mtime(path: &str, secs: u64) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| {
+                f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            })
+            .expect("set the mtime");
+    }
+
+    /// The tabs the focus check reports as changed on disk.
+    fn reported(tabs: &mut TabManager) -> Vec<DocumentId> {
+        FileController::check_external_modifications(tabs)
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect()
+    }
+
+    /// T0209 review (ferrispad-a0), red first: Save As of a part suggests a
+    /// name of its own that keeps the extension, never the file's own name
+    /// (T0202 suggested `app.log`, and confirming it replaced the whole
+    /// file with the part's lines).
+    pub fn partial_save_save_as_of_a_part_suggests_a_name_of_its_own() {
+        for (part, name) in [
+            (Part::Tail(2), "app (tail).log"),
+            (Part::Lines(2, 3), "app (lines 2-3).log"),
+        ] {
+            let mut o = open_part(&format!("t0209-save-as-name-{name}"), SIX, part);
+            let mut suggested = String::new();
+            o.files.save_as_with(
+                &mut o.tabs,
+                &PluginManager::new(false),
+                (0, 0, 0),
+                |_, name, _| {
+                    suggested = name.to_string();
+                    None
+                },
+            );
+            assert_eq!(suggested, name, "{part:?}: the suggested name");
+        }
+    }
+
+    /// T0209 review (ferrispad-a0), red first: Save As of a part to the
+    /// file it was read from, by any spelling of its path or a hard link,
+    /// writes nothing and says so: it would replace the whole file with the
+    /// part's lines. The part stays a part, with its edit unsaved.
+    pub fn partial_save_save_as_of_a_part_over_its_own_file_writes_nothing() {
+        let mut targets = vec!["same", "dot"];
+        if cfg!(unix) {
+            targets.push("link");
+        }
+        for target in targets {
+            let mut o = open_part(&format!("t0209-save-as-own-{target}"), SIX, Part::Tail(2));
+            let to = match target {
+                "same" => o.path.clone(),
+                "dot" => o
+                    .dir
+                    .join(".")
+                    .join("app.log")
+                    .to_string_lossy()
+                    .into_owned(),
+                _ => {
+                    let link = o.dir.join("link.log");
+                    std::fs::hard_link(&o.path, &link).expect("hard link");
+                    link.to_string_lossy().into_owned()
+                }
+            };
+            type_x(&o.tabs);
+            let actions = o.files.save_as_with(
+                &mut o.tabs,
+                &PluginManager::new(false),
+                (0, 0, 0),
+                move |_, _, _| Some(to),
+            );
+            assert_refused(
+                &o,
+                &actions,
+                SIX,
+                &format!("Save As over the file ({target})"),
+            );
+            let doc = o.tabs.active_doc().expect("the document");
+            assert_eq!(
+                (doc.display_name.as_str(), doc.file_path.as_deref()),
+                ("app.log (tail)", Some(o.path.as_str())),
+                "{target}: the part is no longer the part of its file"
+            );
+        }
+    }
+
+    /// T0209 review (ferrispad-a0), red first: a reload of a part that fails
+    /// (the tail's newest line now holds a byte that is not UTF-8, which
+    /// T0208 refuses) is reported once per change: the focus that follows
+    /// its error popup does not reload and fail again.
+    pub fn partial_save_a_failed_reload_is_reported_once() {
+        let mut o = open_part("t0209-reload-fails", SIX, Part::Tail(2));
+        o.append(b"caf\xe9 7\n");
+        set_mtime(&o.path, 1000);
+        let id = o.tabs.active_id().expect("the part");
+        assert_eq!(reported(&mut o.tabs), vec![id], "the change was not seen");
+        let actions = o.files.reload_file(id, &mut o.tabs);
+        assert!(shows_error(&actions), "the failed reload was not reported");
+        assert_eq!(
+            reported(&mut o.tabs),
+            Vec::<DocumentId>::new(),
+            "the next focus reloads and fails again"
+        );
+    }
+
+    /// T0209 review: an unedited part of a log that grew is still reported,
+    /// so the focus reloads it and shows the new lines.
+    pub fn partial_save_an_unedited_part_of_a_grown_file_is_reported() {
+        let mut o = open_part("t0209-focus-unedited", SIX, Part::Tail(2));
+        let id = o.tabs.active_id().expect("the part");
+        o.append(b"appended\n");
+        set_mtime(&o.path, 1000);
+        assert_eq!(reported(&mut o.tabs), vec![id], "not reported");
+    }
+
+    /// T0209 review (ferrispad-a0), red first: an edited part of a log that
+    /// keeps growing is not asked about on every focus. When only bytes
+    /// after it changed, its save is safe: the tab takes the new mtime
+    /// without a prompt. When its own bytes changed, or the file got
+    /// shorter than its end, it is still reported.
+    pub fn partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed() {
+        let mut o = open_part("t0209-focus-edited", SIX, Part::Lines(2, 3));
+        type_x(&o.tabs);
+        let id = o.tabs.active_id().expect("the part");
+        o.append(b"appended\n");
+        set_mtime(&o.path, 1000);
+        assert_eq!(
+            reported(&mut o.tabs),
+            Vec::<DocumentId>::new(),
+            "lines appended after the part: asked about"
+        );
+        let mtime = std::fs::metadata(&o.path).and_then(|m| m.modified()).ok();
+        assert_eq!(
+            o.tabs.active_doc().expect("the part").disk_mtime,
+            mtime,
+            "the tab did not take the new mtime: every focus hashes the part again"
+        );
+        for (secs, now) in [
+            (2000, &b"line 1\nLINE 2\nline 3\n"[..]),
+            (3000, &b"line 1\nline 2\n"[..]),
+        ] {
+            o.rewrite(now);
+            set_mtime(&o.path, secs);
+            assert_eq!(
+                reported(&mut o.tabs),
+                vec![id],
+                "{}: not reported",
+                String::from_utf8_lossy(now)
+            );
+            o.keep_mine();
+        }
+    }
+
+    /// T0209, red first: Reload (the File Changed on Disk prompt's, and the
+    /// silent reload of an unedited tab) reopens the same part of the file
+    /// as it is now: the last lines of a tail, the same line numbers of a
+    /// chunk. A save after it writes where the part now is. (It did
+    /// nothing: the tab kept the old text.)
+    pub fn partial_save_reload_reopens_the_same_part() {
+        let mut now = b"line 0\n".to_vec();
+        now.extend_from_slice(SIX);
+        now.extend_from_slice(b"line 7\nline 8\n");
+        let tail_start = now.len() - 14;
+        for (part, shown, label, start) in [
+            (
+                Part::Tail(2),
+                "line 7\nline 8\n",
+                "app.log (tail)",
+                tail_start,
+            ),
+            (
+                Part::Lines(3, 4),
+                "line 2\nline 3\n",
+                "app.log (lines 3-4)",
+                14,
+            ),
+        ] {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0209-reload-{start}"), SIX, part);
+            o.rewrite(&now);
+            let id = o.tabs.active_id().expect("the part's tab");
+            o.files.reload_file(id, &mut o.tabs);
+            let doc = o.tabs.active_doc().expect("the document");
+            assert_eq!(
+                (buffer_text_no_leak(&doc.buffer), doc.display_name.as_str()),
+                (shown.to_string(), label),
+                "{what}: the reload did not reopen the part"
+            );
+            assert!(!doc.is_dirty(), "{what}: the reloaded part is dirty");
+            o.type_x_and_save();
+            assert_bytes(
+                &o.on_disk(),
+                &x_at(&now, start),
+                &format!("{what}: the save after the reload"),
+            );
+        }
     }
 }
 

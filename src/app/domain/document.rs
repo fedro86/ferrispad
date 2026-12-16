@@ -9,6 +9,7 @@ use super::messages::Message;
 use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
+use crate::app::services::file_size::{FilePart, PartKind};
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
 use crate::app::services::text_ops::{DiskFormat, NulBytes, extract_filename};
 
@@ -215,10 +216,10 @@ pub enum PartialFileInfo {
     /// Normal file — the buffer contains the entire file.
     #[default]
     Full,
-    /// Tail view — buffer contains content starting at `start_byte` to the end of the file.
-    Tail { start_byte: u64 },
-    /// Chunk view — buffer contains content from `start_byte` to `end_byte` (exclusive).
-    Chunk { start_byte: u64, end_byte: u64 },
+    /// A part of the file (a tail, a line range, a viewer page): the bytes
+    /// it was read from, which its save writes over only while the file
+    /// still holds them (T0209).
+    Part(FilePart),
 }
 
 pub struct Document {
@@ -528,7 +529,10 @@ impl Document {
     /// The name Save As prefills for this document: see
     /// [`suggested_save_name`].
     pub fn suggested_save_name(&self) -> String {
-        suggested_save_name(self.file_path.as_deref(), &self.display_name)
+        match (&self.partial_info, self.file_path.as_deref()) {
+            (PartialFileInfo::Part(part), Some(path)) => part_save_name(path, part.kind),
+            _ => suggested_save_name(self.file_path.as_deref(), &self.display_name),
+        }
     }
 
     pub fn update_display_name(&mut self) {
@@ -596,6 +600,22 @@ pub fn suggested_save_name(file_path: Option<&str>, display_name: &str) -> Strin
     }
 }
 
+/// The name Save As suggests for a part of `path` (T0209): the file's
+/// name with the part in brackets before its extension, `app (tail).log`,
+/// `app (lines 2-10000).log`, never the file's own name, which would
+/// replace the whole file with the part's lines.
+pub fn part_save_name(path: &str, kind: PartKind) -> String {
+    let path = std::path::Path::new(path);
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    match path.extension() {
+        Some(ext) => format!("{stem} ({}).{}", kind.label(), ext.to_string_lossy()),
+        None => format!("{stem} ({})", kind.label()),
+    }
+}
+
 /// Checks that build documents (hence FLTK `TextBuffer`s), so they must run
 /// on the process main thread: on macOS the first `Fl::lock()` opens the
 /// display through AppKit, which aborts off the main thread, where libtest
@@ -631,7 +651,11 @@ pub mod main_thread_checks {
         let mut doc = Document::new_untitled(DocumentId(930_205), 1, sender);
         doc.buffer.set_text("old text\nwith three\nlines\n");
         doc.set_style_text(&"B".repeat(26));
-        doc.partial_info = PartialFileInfo::Tail { start_byte: 5 };
+        doc.partial_info = PartialFileInfo::Part(FilePart::new(
+            5,
+            b"old",
+            crate::app::services::file_size::PartKind::Tail { lines: 1 },
+        ));
         let mut builder = SyntaxSetBuilder::new();
         builder.add_plain_text_syntax();
         let syntaxes = builder.build();
@@ -756,6 +780,24 @@ mod tests {
         let second = Document::untitled_name(2);
         assert_eq!(suggested_save_name(None, &first), "Untitled.txt");
         assert_eq!(suggested_save_name(None, &second), "Untitled 2.txt");
+    }
+
+    /// A part suggests a name of its own, the extension kept (T0209).
+    #[test]
+    fn part_save_name_keeps_the_extension() {
+        let lines = PartKind::Lines {
+            first: 2,
+            last: 10000,
+        };
+        let tail = PartKind::Tail { lines: 10 };
+        assert_eq!(
+            part_save_name("/x/app.log", lines),
+            "app (lines 2-10000).log"
+        );
+        assert_eq!(part_save_name("/x/app.log", tail), "app (tail).log");
+        assert_eq!(part_save_name("/x/Makefile", tail), "Makefile (tail)");
+        assert_eq!(part_save_name("/x/a.tar.gz", tail), "a.tar (tail).gz");
+        assert_eq!(part_save_name("/x/.bashrc", tail), ".bashrc (tail)");
     }
 
     /// A document with a path suggests its own file name, unchanged: no
