@@ -217,8 +217,12 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_chunk_past_the_last_line_appends_what_is_typed,
     ),
     (
-        "a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load",
-        file::a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load,
+        "a_chunk_after_a_byte_that_is_not_utf8_opens",
+        file::a_chunk_after_a_byte_that_is_not_utf8_opens,
+    ),
+    (
+        "a_chunk_with_a_byte_that_is_not_utf8_is_refused",
+        file::a_chunk_with_a_byte_that_is_not_utf8_is_refused,
     ),
     (
         "a_restored_bom_file_saves_its_bom_once",

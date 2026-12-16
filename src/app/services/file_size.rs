@@ -54,12 +54,17 @@ pub fn check_file_size(
     })
 }
 
-/// The text of a range's bytes, decoded once (T0208): a byte that is not
-/// UTF-8 reads as U+FFFD, as in a whole file. The byte order mark and NUL
-/// bytes are the caller's (`FileText::from_range`).
-fn range_text(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes)
-        .unwrap_or_else(|not_utf8| String::from_utf8_lossy(not_utf8.as_bytes()).into_owned())
+/// The text of a range's bytes, decoded once (T0208). A range whose bytes
+/// are not UTF-8 is refused, as a whole open refuses such a file: shown
+/// with U+FFFD, its save would rewrite bytes nobody edited. The byte order
+/// mark and NUL bytes are the caller's (`FileText::from_range`).
+fn range_text(bytes: Vec<u8>) -> io::Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the lines asked for are not valid UTF-8",
+        )
+    })
 }
 
 /// Where the last `lines` lines of `bytes` start: just past the `lines`-th
@@ -88,6 +93,7 @@ fn tail_start(bytes: &[u8], lines: usize) -> usize {
 /// Returns `(content, start_byte)`: `content` is the text of the file's
 /// bytes from `start_byte` to its end, line endings and last newline
 /// included (T0208), so `save_partial` writes back only what was edited.
+/// A tail whose bytes are not UTF-8 is refused (`InvalidData`).
 pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let file_size = file.metadata()?.len();
@@ -118,7 +124,7 @@ pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
     }
 
     let start = tail_start(&collected_bytes, lines);
-    let tail = range_text(collected_bytes.split_off(start));
+    let tail = range_text(collected_bytes.split_off(start))?;
     Ok((tail, position + start as u64))
 }
 
@@ -130,7 +136,8 @@ pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
 /// file's bytes `[start_byte, end_byte)`, line endings and the last line's
 /// newline included (T0208). A range past the file's last line is the
 /// empty range at its end, so saving it adds to the file and changes
-/// nothing before it.
+/// nothing before it. A range whose bytes are not UTF-8 is refused
+/// (`InvalidData`); a byte that is not UTF-8 before it does not matter.
 pub fn read_chunk(
     path: &Path,
     start_line: usize,
@@ -166,7 +173,7 @@ pub fn read_chunk(
     }
 
     let start_byte = start_byte.unwrap_or(byte_pos);
-    Ok((range_text(range), start_byte, byte_pos))
+    Ok((range_text(range)?, start_byte, byte_pos))
 }
 
 /// Save edited content back to the correct position in the original file.
@@ -744,15 +751,15 @@ mod tests {
             let file = write(bytes);
             save_partial(file.path(), text, start, end).unwrap();
             assert_eq!(
-                text_of(&std::fs::read(file.path()).unwrap()),
-                text_of(bytes),
+                std::fs::read(file.path()).unwrap(),
+                bytes,
                 "{what}: an unedited range did not save byte-identical"
             );
             let file = write(bytes);
             save_partial(file.path(), &format!("{text}x"), start, end).unwrap();
             assert_eq!(
-                text_of(&std::fs::read(file.path()).unwrap()),
-                text_of(&with_x_at(bytes, end as usize)),
+                std::fs::read(file.path()).unwrap(),
+                with_x_at(bytes, end as usize),
                 "{what}: more than the edit changed"
             );
         }
@@ -788,16 +795,49 @@ mod tests {
             check_save("lines 5-9 of 2", bytes, &text, start, end);
         }
 
-        /// A byte that is not UTF-8 reads as U+FFFD, as in a whole file;
-        /// it does not refuse the range.
+        /// A byte that is not UTF-8 before the range does not matter: the
+        /// tail and the chunk after it open (they were refused).
         #[test]
-        fn a_range_with_a_byte_that_is_not_utf8_opens() {
-            let bytes = b"caf\xe9\r\ntwo\r\n";
+        fn a_byte_that_is_not_utf8_before_the_range_does_not_refuse_it() {
+            let bytes = b"caf\xe9\r\ntwo\r\nthree\r\n";
             let file = write(bytes);
             let (text, start) = read_tail(file.path(), 2).expect("the tail opens");
-            assert_eq!((text.as_str(), start), ("caf\u{FFFD}\r\ntwo\r\n", 0));
-            let (text, start, end) = read_chunk(file.path(), 1, 1).expect("the chunk opens");
-            assert_eq!((text.as_str(), start, end), ("caf\u{FFFD}\r\n", 0, 6));
+            assert_eq!((text.as_str(), start), ("two\r\nthree\r\n", 6));
+            let (text, start, end) = read_chunk(file.path(), 2, 2).expect("the chunk opens");
+            assert_eq!((text.as_str(), start, end), ("two\r\n", 6, 11));
+        }
+
+        /// A range whose own bytes are not UTF-8 is refused, as a whole open
+        /// refuses such a file: its save would rewrite bytes nobody edited.
+        #[test]
+        fn a_range_with_a_byte_that_is_not_utf8_is_refused() {
+            let bytes = b"one\r\ncaf\xe9\r\nthree\r\n";
+            let file = write(bytes);
+            for (what, read) in [
+                ("tail 2", read_tail(file.path(), 2).map(|(text, _)| text)),
+                ("tail 9", read_tail(file.path(), 9).map(|(text, _)| text)),
+                (
+                    "lines 2-2",
+                    read_chunk(file.path(), 2, 2).map(|(text, ..)| text),
+                ),
+                (
+                    "lines 1-3",
+                    read_chunk(file.path(), 1, 3).map(|(text, ..)| text),
+                ),
+            ] {
+                let err = read.expect_err(&format!("{what}: a range that is not UTF-8 opened"));
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{what}");
+                assert_eq!(
+                    err.to_string(),
+                    "the lines asked for are not valid UTF-8",
+                    "{what}"
+                );
+            }
+            assert_eq!(
+                std::fs::read(file.path()).unwrap(),
+                bytes,
+                "the file changed"
+            );
         }
     }
 }

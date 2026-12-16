@@ -38,9 +38,10 @@ Both are in this ticket (orchestrator's decision, 2026-12-16):
   text over `[0, file_size)`: the whole file was erased.
 - **Refused file.** `read_chunk` read lines with `BufRead::read_line`,
   which fails with `InvalidData` on a line that is not UTF-8. One Latin-1
-  byte anywhere before the end of the range made Open Lines fail ("Failed
-  to read file chunk: stream did not contain valid UTF-8"). `read_tail`'s
-  branch for files under 1 MiB (`read_to_string`) failed the same way.
+  byte anywhere *before* the range made Open Lines fail ("Failed to read
+  file chunk: stream did not contain valid UTF-8"), though the lines asked
+  for were all UTF-8. `read_tail`'s branch for files under 1 MiB
+  (`read_to_string`) failed the same way.
 
 After this ticket, a tail or chunk range is the exact text of the bytes
 it covers, and a save writes back only what the user changed.
@@ -71,8 +72,9 @@ block-safe decode, so this ticket builds on both.
 4. **A chunk past the last line** is the empty range `[size, size)` at the
    end of the file (no new dialog): what is typed there is added at the
    end, and the bytes before it stay as they were.
-5. **A byte that is not UTF-8** no longer refuses the range: it reads as
-   U+FFFD, as the streaming load of a large file reads it (T0207).
+5. **A byte that is not UTF-8** before the range no longer refuses it. A
+   range whose own bytes are not UTF-8 is refused, as a whole open refuses
+   such a file, and the file is not touched.
 6. **Verify**: the red tests are green, and the gates pass.
 
 ## Edge cases the tests must cover
@@ -92,26 +94,26 @@ block-safe decode, so this ticket builds on both.
 - the line numbers shown for a chunk (lines X–Y) stay the same;
 - a chunk past the file's last line: typing in it and saving adds at the
   end, and the bytes before it are unchanged;
-- a byte that is not UTF-8 in the file, before or inside the range.
+- a byte that is not UTF-8 before the range (it opens) and inside it (it is
+  refused, and the file is unchanged on disk).
 
 ## Out of scope
 
 - Converting line endings by choice (a menu); whole-file line-ending
   handling (unchanged); the thresholds that choose tail or chunk mode.
-- Saving a byte that is not UTF-8 unchanged: see *Known limit* below.
-- A whole open of a small file that is not UTF-8 is still refused
-  (`fs::read_to_string`), as before.
-- The two follow-ups under *Notes*.
+- Opening a range whose own bytes are not UTF-8 (refused, as a whole open
+  refuses such a file), and the lossy paths that remain (see *Notes*).
+- The follow-ups under *Notes*.
 
 ## How to test
 
 ```bash
-FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- line_endings past_the_last utf8_in_a_chunk bom_tail_or_chunk nul_tail_or_chunk; nix develop --command cargo test --lib -- file_size' scripts/gates.sh
+FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- line_endings past_the_last not_utf8 bom_tail_or_chunk nul_tail_or_chunk; nix develop --command cargo test --lib -- file_size' scripts/gates.sh
 scripts/gates.sh
 ```
 
 On the code before the fix these fail (see *What was done*). After it,
-5 FLTK checks and 20 `file_size` tests pass.
+6 FLTK checks and 21 `file_size` tests pass.
 
 **Manual repro** (a person at the keyboard, never an agent). It uses a
 throwaway config in which every file over 1 MB is too large to edit
@@ -144,19 +146,21 @@ checkout and choose in the File Too Large dialog:
    - `wc -c crlf.txt` is one byte more than before, and
      `tail -c 3 crlf.txt | od -c` shows `\r \n x`;
    - before the fix: the file was one byte long, `x`.
-4. A file with a Latin-1 byte:
+4. A file with a Latin-1 byte on line 1:
    - make it with `printf 'caf\xe9\r\n' > latin1.txt; cat crlf.txt >> latin1.txt`;
-   - open `latin1.txt`, **Open Lines** 1 to 3: the tab shows `caf�` on
-     line 1;
-   - before the fix: "Failed to read file chunk: stream did not contain
-     valid UTF-8".
+   - open `latin1.txt`, **Open Lines** 2 to 4: the tab shows
+     `line 000001` to `line 000003`; before the fix: "Failed to read file
+     chunk: stream did not contain valid UTF-8";
+   - open it again, **Open Lines** 1 to 3: "Failed to read file chunk:
+     the lines asked for are not valid UTF-8", and no tab opens;
+     `head -c 6 latin1.txt | od -c` still shows `c a f 351 \r \n`.
 
 ## Acceptance criteria
 
 - [x] A tail or chunk range holds exactly the text of its bytes, line endings and last newline included.
 - [x] Saving an edited range changes only what the user changed; an unedited range saves byte-identical.
 - [x] A chunk past the last line is the empty range at the end: typing and saving adds at the end, nothing before it changes.
-- [x] A byte that is not UTF-8 does not refuse a chunk or a tail.
+- [x] A byte that is not UTF-8 before a range does not refuse it; a range whose own bytes are not UTF-8 is refused, and the file is untouched.
 - [x] One way to read a range (or the ticket says why not); the ticket records the red run and what was simplified.
 - [x] `scripts/gates.sh` passes.
 
@@ -188,12 +192,16 @@ because of the bug it checks:
   byte-identical`, `left: ""`, `right: "one\r\ntwo\r\n"`.
 - `…::a_range_with_a_byte_that_is_not_utf8_opens`: `the tail opens: Error
   { kind: InvalidData, message: "stream did not contain valid UTF-8" }`.
+  After the review it was split in two (see *Review*). Its first half,
+  `a_byte_that_is_not_utf8_before_the_range_does_not_refuse_it`, fails on
+  the old readers the same way (`mutant-M0.log`).
 
-Two FLTK checks were added after the design was approved:
+FLTK checks added after the design was approved,
 `a_chunk_past_the_last_line_appends_what_is_typed` and
-`a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load`. Both fail
-in `T0208.saved/mutant-M0.log`, a run with the readers put back as they
-are on `master` and the tests unchanged.
+`a_chunk_after_a_byte_that_is_not_utf8_opens`, fail in
+`T0208.saved/mutant-M0.log`, a run with the readers put back as they are
+on `master` and the tests unchanged. The refusal's own red run is under
+*Review*.
 
 ### Simplified, not patched
 
@@ -202,9 +210,13 @@ and `read_chunk` even read it as UTF-8 lines. Now there is one rule: a
 reader finds the range's bounds on the raw bytes, then decodes those
 bytes `[start_byte, end_byte)` once.
 
-- **`range_text(Vec<u8>)` is the one decode of a range.**
-  - It is `String::from_utf8`, or `from_utf8_lossy` for a byte that is not
-    UTF-8: the decode of the whole-file streaming load (T0207's oracle).
+- **`range_text(Vec<u8>) -> io::Result<String>` is the one decode of a
+  range.**
+  - It is `String::from_utf8`. A range whose bytes are not UTF-8 is
+    refused with `InvalidData`, "the lines asked for are not valid UTF-8",
+    which the open shows as "Failed to read file chunk: …" (or "file
+    tail: …"). A byte before the range is never decoded, so it does not
+    matter.
   - The BOM and NUL handling stays where it was, in
     `FileText::from_range`.
   - T0207's `DiskStream` is not needed here: the range is in memory
@@ -230,23 +242,16 @@ bytes `[start_byte, end_byte)` once.
 - **Chosen behaviour for a chunk past the last line** (orchestrator,
   2026-12-16): the empty range `[size, size)` at the end of the file, with
   no new dialog. What is typed there is added at the end of the file.
-- **Known limit, not a fix: a byte that is not UTF-8 inside the range.**
-  - It reads as U+FFFD and is saved as U+FFFD's bytes, `EF BF BD`. The
-    streaming load of a large file (T0207) reads and saves it the same
-    way. The bytes outside the range stay untouched.
-  - The orchestrator's note asked to match "a whole open". But a file
-    small enough to read at once is opened with `fs::read_to_string`,
-    which refuses such a file, as before.
-  - So the check compares the range with the streaming load, which is
-    what a file too large for a normal open meets. It also pins that the
-    small whole open still refuses the file.
+- **A range whose own bytes are not UTF-8 is refused** (the orchestrator's
+  call, on ferrispad-a0's review of `f632ea0`; the user may still overturn
+  it). See *Review*.
 
 ### Tests added
 
 - `src/app/services/file_size.rs`, module `tests::line_endings`:
   - **`every_range_is_the_text_of_its_bytes`**, an oracle. The expected
     bounds come from an independent line-start computation, and the text
-    must equal `from_utf8_lossy(bytes[start..end])`.
+    must equal the text of `bytes[start..end]`.
     - **Fixtures (12):** CRLF and LF, each with and without a last
       newline; mixed; lone CR; BOM; NUL; a 20 000-byte line; one line;
       empty lines; accents and emoji.
@@ -258,9 +263,14 @@ bytes `[start_byte, end_byte)` once.
   - **`an_edited_range_saves_only_the_edit`**: the same fixtures, with
     tails and chunks including one line and the whole file. An unedited
     save is byte-identical, and an edit adds only its byte at the range's
-    end.
+    end; the saved bytes are compared as bytes (a0's nit).
   - **`a_chunk_past_the_last_line_saves_nothing_over_the_file`**.
-  - **`a_range_with_a_byte_that_is_not_utf8_opens`**.
+  - **`a_byte_that_is_not_utf8_before_the_range_does_not_refuse_it`**: a
+    Latin-1 line 1; the tail and the chunk after it open, with their exact
+    bounds.
+  - **`a_range_with_a_byte_that_is_not_utf8_is_refused`**: tails 2 and 9
+    and chunks 2–2 and 1–3 over a Latin-1 line 2 are refused with
+    `InvalidData` and the message, and the file is unchanged.
 - `src/app/controllers/file.rs`, run by `tests/fltk_main_thread.rs`:
   - **`a_crlf_tail_or_chunk_keeps_its_line_endings`**, for tail and chunk,
     with tabs on and off:
@@ -269,11 +279,12 @@ bytes `[start_byte, end_byte)` once.
     - the label stays `crlf.txt (lines 2-3)`.
   - **`a_chunk_past_the_last_line_appends_what_is_typed`**: the buffer is
     empty, the range is `(size, size)`, and the save is the file plus `x`.
-  - **`a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load`**:
-    - the chunk reads its line as the streaming load does;
-    - its save writes `EF BF BD` inside the range and leaves the other
-      lines' raw `E9` bytes untouched;
-    - a whole open of the small file still refuses it.
+  - **`a_chunk_after_a_byte_that_is_not_utf8_opens`**: line 2 after a
+    Latin-1 line 1 opens as `line 2\r\n`, and typing `x` and saving
+    changes only the `x`; the raw `E9` before the range stays.
+  - **`a_chunk_with_a_byte_that_is_not_utf8_is_refused`**: the chunk and
+    the tail over a Latin-1 line are refused with the message, and the
+    file is unchanged on disk.
 
 ### Existing tests whose expected values changed
 
@@ -298,23 +309,52 @@ bug.
     its old values recorded the LF and the lost last newline. The comment
     now says T0208 keeps them.
 
+### Review (ferrispad-a0, at `f632ea0`)
+
+a0 passed everything but one point, with the gates (1150 tests) and CI
+green and 10 more mutants of its own killed. The point: the first version
+opened a range whose own bytes are not UTF-8 with U+FFFD, called a "known
+limit", so its save rewrote bytes nobody edited (`EF BF BD`). The
+orchestrator took a0's recommendation; the user may still overturn it:
+- **A range whose own bytes are not UTF-8 is refused**, as a whole open
+  refuses such a file. A save must never silently rewrite bytes the user
+  did not edit (the invariant of T0205–T0207); `master` refused these
+  ranges anyway; and the refusal fails closed.
+- The real fix of the refused-file bug stays: a byte that is not UTF-8
+  *before* the range no longer matters.
+- `range_text` returns `io::Result`: the `from_utf8` path, or
+  `InvalidData` with "the lines asked for are not valid UTF-8".
+- The test and the FLTK check were split into a byte before the range
+  (opens) and a byte inside it (refused, the file unchanged).
+- a0's nit: `check_save` compares the bytes, not their lossy text.
+
+**Red run of the refusal** (`T0208.saved/red-run-refusal.log`, at
+`f632ea0` plus the new tests): `a_range_with_a_byte_that_is_not_utf8_is_refused`
+fails with `tail 2: a range that is not UTF-8 opened: "caf�\r\nthree\r\n"`,
+and `a_chunk_with_a_byte_that_is_not_utf8_is_refused` with `the chunk
+opened with a byte that is not UTF-8: "caf� 2\r\n"`. The two "before the
+range" tests pass there, as they should.
+
 ### Verification
 
-- **Green run** (`T0208.saved/green-run.log`): 5 FLTK checks pass
+- **Green run** (`T0208.saved/green-run-refusal.log`): 6 FLTK checks pass
   (`a_nul_tail_or_chunk_saves_its_nul_bytes`,
-  `a_bom_tail_or_chunk_saves_with_the_bom_in_place` and the 3 above), and
-  so do 20 `file_size` tests.
-- **Mutants** (`T0208.saved/run-mutants.py`, `mutants.out`,
-  `mutant-*.log`): 7 of 7 killed.
+  `a_bom_tail_or_chunk_saves_with_the_bom_in_place` and the 4 above), and
+  so do 21 `file_size` tests.
+- **Mutants** (`T0208.saved/run-mutants.py`, `mutants-refusal.out`,
+  `mutant-*.log`; the first round is `mutants.out`): 9 of 9 killed, and M0
+  (the readers before the fix) fails every new test.
   - M1: `tail_start` counts a final newline.
   - M2: `tail_start` starts at the newline.
   - M3: a chunk past the end starts at byte 0.
   - M4: a chunk drops its line endings.
   - M5: a chunk reads one line too many.
-  - M6: a byte that is not UTF-8 is dropped.
+  - M6: the refusal is dropped (the range is decoded lossily).
   - M7: the tail stops reading at exactly N line ends. It survived the
-    first run; the fixture with a line longer than the tail's block was
+    first round; the fixture with a line longer than the tail's block was
     added, and it is now killed.
+  - M8: a byte before the range refuses the chunk.
+  - M9: a byte before the tail refuses it.
 - **`scripts/gates.sh`** passes (the commit's hook).
 
 ## Notes
@@ -324,7 +364,7 @@ bug.
 - The user's standing instructions for bug tickets: think through every
   edge case, red tests first, simplify instead of patching.
 - **Found, out of scope.** The orchestrator asks the user whether to file
-  tickets for these two:
+  tickets for these:
   - **The read-only viewer's Open.** View Read-Only → Open is a third
     source of ranges.
     - It passes the page's raw bytes, so its line endings are kept.
@@ -336,3 +376,12 @@ bug.
     `end_byte` set to the file's size at save time. If the file grew
     after the tail was opened (a log being written), the save truncates
     the lines that were added.
+  - **The lossy paths that remain** (ferrispad-a0). The streaming load of
+    a large file (T0207) and the read-only viewer's Open still show a
+    byte that is not UTF-8 as U+FFFD, and a save writes `EF BF BD` in its
+    place. One ticket for both: warn at the open, and refuse the save or
+    ask for confirmation.
+  - **A chunk past the end says nothing** (ferrispad-a0). Open Lines past
+    the last line opens an empty tab labelled with the lines asked for
+    (`name (lines 900000-900010)`); the label, or a notice, could say that
+    the range is the end of the file.

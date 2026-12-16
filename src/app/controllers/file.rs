@@ -2731,42 +2731,48 @@ pub mod main_thread_checks {
         assert_bytes(&on_disk, &expected, "the typed x is not added at the end");
     }
 
-    /// T0208, red first: a chunk of a file with bytes that are not UTF-8
-    /// opens (it was refused). Inside the range such a byte reads as U+FFFD,
-    /// as the streaming load of a large file reads it (T0207), and is saved
-    /// as U+FFFD's bytes, EF BF BD: a known limit, not a fix. The bytes
-    /// outside the range stay untouched. A whole open of a file this small
-    /// refuses it, as before: that is not this ticket's subject.
-    pub fn a_byte_that_is_not_utf8_in_a_chunk_reads_as_the_streamed_load() {
-        const FILE: &[u8] = b"caf\xe9 1\r\ncaf\xe9 2\r\ncaf\xe9 3\r\n";
-        let (text, (start, end), on_disk) = chunk_typed_and_saved("chunk-not-utf8", FILE, 2, 2);
-        let (dir, _path, streamed, _format) = stream_bytes("stream-not-utf8", FILE);
-        let _ = std::fs::remove_dir_all(&dir);
-        let (dir, _path, tabs, _files, actions) = open_bytes("whole-not-utf8", FILE);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            tabs.active_doc().is_none() && matches!(actions.as_slice(), [FileAction::ShowError(_)]),
-            "a whole open of a small file that is not UTF-8 is no longer refused"
-        );
+    /// T0208, red first: a byte that is not UTF-8 before a chunk does not
+    /// stop the chunk from opening (it was refused), and the save changes
+    /// only what was typed: the byte before the range stays as it was.
+    pub fn a_chunk_after_a_byte_that_is_not_utf8_opens() {
+        const FILE: &[u8] = b"caf\xe9 1\r\nline 2\r\nline 3\r\n";
+        let (text, (start, end), on_disk) = chunk_typed_and_saved("chunk-after-latin1", FILE, 2, 2);
+        assert_eq!(text, "line 2\r\n", "the chunk's text");
         assert_eq!((start, end), (8, 16), "the chunk's byte range");
-        assert_eq!(text, "caf\u{FFFD} 2\r\n", "the chunk's text");
-        assert_eq!(
-            streamed, "caf\u{FFFD} 1\r\ncaf\u{FFFD} 2\r\ncaf\u{FFFD} 3\r\n",
-            "the streamed load's text"
-        );
-        assert_eq!(
-            streamed.split_inclusive('\n').nth(1),
-            Some(text.as_str()),
-            "the chunk does not read as the streamed load reads its line"
-        );
         let mut expected = FILE[..start].to_vec();
-        expected.extend_from_slice("xcaf\u{FFFD} 2\r\n".as_bytes());
-        expected.extend_from_slice(&FILE[end..]);
+        expected.extend_from_slice(&with_x(&FILE[start..]));
         assert_bytes(
             &on_disk,
             &expected,
-            "the chunk's save: U+FFFD inside, the bytes outside untouched",
+            "the save changed more than the typed x",
         );
+    }
+
+    /// T0208, red first: a tail or a chunk whose own bytes are not UTF-8 is
+    /// refused, as a whole open refuses such a file (orchestrator, on
+    /// ferrispad-a0's review): showing U+FFFD would make its save rewrite
+    /// bytes nobody edited. Nothing is written to the file.
+    pub fn a_chunk_with_a_byte_that_is_not_utf8_is_refused() {
+        const FILE: &[u8] = b"line 1\r\ncaf\xe9 2\r\nline 3\r\n";
+        let dir = scratch_dir("chunk-with-latin1");
+        let file = dir.join("latin1.txt");
+        std::fs::write(&file, FILE).expect("fixture");
+        let chunk = read_chunk(&file, 2, 2).map(|(text, ..)| text);
+        let tail = read_tail(&file, 2).map(|(text, _)| text);
+        let on_disk = std::fs::read(&file).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (what, read) in [("the chunk", chunk), ("the tail", tail)] {
+            let err = read.expect_err(&format!("{what} opened with a byte that is not UTF-8"));
+            assert_eq!(
+                (err.kind(), err.to_string()),
+                (
+                    std::io::ErrorKind::InvalidData,
+                    "the lines asked for are not valid UTF-8".to_string()
+                ),
+                "{what}"
+            );
+        }
+        assert_bytes(&on_disk, FILE, "the file changed");
     }
 }
 
