@@ -576,8 +576,11 @@ pub(crate) fn choice_layout<'a>(b0: &'a str, b1: &'a str, b2: &'a str) -> Choice
 const POPUP_WIDTH: i32 = 420;
 /// Outer padding of a themed popup.
 const POPUP_PADDING: i32 = 15;
-/// Approximate characters that fit on one line of the message (13px font).
-const POPUP_CHARS_PER_LINE: usize = 52;
+/// Width a themed popup's message lines may take: the message frame, less
+/// the 3 px FLTK leaves on each side of a left-aligned inside label.
+const POPUP_MESSAGE_WIDTH: i32 = POPUP_WIDTH - 2 * POPUP_PADDING - 2 * 3;
+/// Label size of a themed popup's message.
+const POPUP_MESSAGE_SIZE: i32 = 13;
 /// Height of one message line.
 const POPUP_LINE_HEIGHT: i32 = 18;
 /// Message lines shown before the text is clipped (keeps the popup on screen).
@@ -587,22 +590,42 @@ const POPUP_ROW_HEIGHT: i32 = 30;
 /// Vertical gap between the message, the input and the buttons.
 const POPUP_SPACING: i32 = 10;
 
-/// Number of display lines `message` takes once wrapped at `chars_per_line`
-/// (at least one, so an empty message still gets a line).
-pub(crate) fn wrapped_line_count(message: &str, chars_per_line: usize) -> usize {
-    let per_line = chars_per_line.max(1);
-    message
-        .split('\n')
-        .map(|line| line.chars().count().div_ceil(per_line).max(1))
-        .sum::<usize>()
-        .max(1)
+/// The lines a themed popup shows for `message` (T0212): each of its own
+/// lines wrapped to `width` by `measure` with [`wrap_lines`], after a space
+/// or, for a word wider than `width` alone (a long file name), inside it.
+/// FLTK wraps a label only at a space, so such a word was cut at the edge.
+/// Joined, the lines give `message` back without its '\n's. At most
+/// [`POPUP_MAX_LINES`] lines: the popup shows no more, so text past them is
+/// neither wrapped nor kept.
+pub(crate) fn popup_message_lines(
+    message: &str,
+    width: i32,
+    measure: impl Fn(&str) -> i32,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in message.split('\n') {
+        let left = POPUP_MAX_LINES.saturating_sub(lines.len());
+        if left == 0 {
+            break;
+        }
+        // A visible character is at least 1 px wide, so the lines left hold
+        // fewer characters than this: a huge message is not measured whole.
+        let room = left.saturating_mul(width.max(1) as usize);
+        let shown = match paragraph.char_indices().nth(room) {
+            Some((cut, _)) => &paragraph[..cut],
+            None => paragraph,
+        };
+        lines.extend(wrap_lines(shown, width, &measure));
+    }
+    lines.truncate(POPUP_MAX_LINES);
+    lines
 }
 
-/// Window height of a themed popup showing `message` (plus an input field
-/// when `has_input`), sized so the text is not clipped up to
-/// [`POPUP_MAX_LINES`] lines.
-pub(crate) fn popup_height(message: &str, has_input: bool) -> i32 {
-    let lines = wrapped_line_count(message, POPUP_CHARS_PER_LINE).min(POPUP_MAX_LINES);
+/// Window height of a themed popup showing `lines` message lines (plus an
+/// input field when `has_input`), at least two lines and at most
+/// [`POPUP_MAX_LINES`].
+pub(crate) fn popup_height(lines: usize, has_input: bool) -> i32 {
+    let lines = lines.min(POPUP_MAX_LINES);
     let message_h = (lines as i32 * POPUP_LINE_HEIGHT).max(2 * POPUP_LINE_HEIGHT);
     let input_h = if has_input {
         POPUP_ROW_HEIGHT + POPUP_SPACING
@@ -832,7 +855,15 @@ fn build_themed_popup(
     use std::cell::Cell;
     use std::rc::Rc;
 
-    let height = popup_height(message, input_default.is_some());
+    // FerrisPad wraps the message, measured in the font and size the label
+    // is drawn in: FLTK would wrap only at spaces and cut a longer word
+    // (T0212).
+    let _ = app::screen_size(); // measuring needs the display open
+    let lines = popup_message_lines(message, POPUP_MESSAGE_WIDTH, |line| {
+        fltk::draw::set_font(fltk::enums::Font::Helvetica, POPUP_MESSAGE_SIZE);
+        fltk::draw::measure(line, false).0
+    });
+    let height = popup_height(lines.len(), input_default.is_some());
 
     // Restored when this returns, after `dialog.end()`.
     let _top_level = TopLevelScope::new();
@@ -853,10 +884,10 @@ fn build_themed_popup(
     column.set_spacing(POPUP_SPACING);
 
     let mut msg_frame = Frame::default();
-    msg_frame.set_label(&popup_message_label(message));
-    msg_frame.set_label_size(13);
+    msg_frame.set_label(&popup_message_label(&lines.join("\n")));
+    msg_frame.set_label_size(POPUP_MESSAGE_SIZE);
     msg_frame.set_label_color(theme.text);
-    msg_frame.set_align(Align::Left | Align::Inside | Align::Wrap | Align::Clip);
+    msg_frame.set_align(Align::Left | Align::Inside | Align::Clip);
 
     let input = input_default.map(|text| {
         let mut input = theme.input();
@@ -1082,6 +1113,89 @@ pub(crate) fn as_drawn(label: &str, button: bool) -> String {
 pub mod main_thread_checks {
     use super::*;
     use fltk::group::Group;
+
+    /// T0212: a themed popup never cuts its message. FLTK wraps a label
+    /// only at a space, so a word wider than the message area (a long file
+    /// name, text with no spaces) ran past the right edge and was clipped.
+    /// Measured as FLTK draws the label: no line is wider than the area,
+    /// nothing of the message is lost, and the lines fit the frame's height.
+    /// A message over [`POPUP_MAX_LINES`] lines shows its first lines.
+    pub fn popup_wraps_a_word_longer_than_its_width() {
+        use fltk::draw;
+        let theme = DialogTheme::from_theme_bg((43, 48, 59));
+        let long =
+            "generated-night-shift-export-from-the-warehouse-scanner-2026-12-16-not-utf8.txt";
+        let cases: Vec<(&str, String, bool)> = vec![
+            (
+                "large file warning",
+                super::large_file::large_file_warning_message(long, 200 * 1024 * 1024),
+                false,
+            ),
+            (
+                "'@' in a long word",
+                format!(
+                    "Could not save \"{}@{}.md\".",
+                    "n".repeat(50),
+                    "a@".repeat(30)
+                ),
+                false,
+            ),
+            ("CJK, no spaces", "\u{754c}".repeat(90), false),
+            ("emoji", format!("Emoji {}", "\u{1F980}".repeat(60)), false),
+            ("empty", String::new(), false),
+            ("input prompt", format!("Rename \"{long}\" to:"), true),
+            (
+                "over the line cap",
+                (1..=40).map(|n| format!("line {n}\n")).collect(),
+                false,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, message, has_input) in &cases {
+            let popup = build_themed_popup(
+                &theme,
+                "Popup",
+                message,
+                has_input.then_some("x"),
+                &choice_layout("OK", "", ""),
+            );
+            // A Flex places its children when laid out, as on show.
+            let column = popup
+                .dialog
+                .child(0)
+                .and_then(|c| fltk::group::Flex::from_dyn_widget(&c));
+            if let Some(column) = &column {
+                column.layout();
+            }
+            let Some(frame) = column.and_then(|c| c.child(0)) else {
+                failures.push(format!("{name}: no message frame"));
+                continue;
+            };
+            let label = frame.label();
+            // The box FLTK draws a left-aligned inside label in.
+            let room_w = frame.w() - frame.frame().dw() - 6;
+            draw::set_font(frame.label_font(), frame.label_size());
+            // FLTK wraps at spaces only: a longer word stays one line.
+            let (text_w, text_h) = draw::wrap_measure(&label, room_w, true);
+            if text_w > room_w {
+                failures.push(format!(
+                    "{name}: a line is {text_w}px, the message area {room_w}px: {label:?}"
+                ));
+            }
+            if text_h > frame.h() {
+                failures.push(format!(
+                    "{name}: the lines need {text_h}px, the frame has {}px",
+                    frame.h()
+                ));
+            }
+            let drawn = label.replace("@@", "@").replace('\n', "");
+            let shown: String = message.split('\n').take(POPUP_MAX_LINES).collect();
+            if drawn != shown {
+                failures.push(format!("{name}: drawn {drawn:?}, not the whole message"));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
 
     /// Regression for T0058: a popup built while another window's group is
     /// current (begun, not ended) must still be a top-level window, must not
@@ -1345,32 +1459,65 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_line_count_counts_newlines_and_wraps() {
-        assert_eq!(wrapped_line_count("", 10), 1);
-        assert_eq!(wrapped_line_count("short", 10), 1);
-        assert_eq!(wrapped_line_count("a\n\nb", 10), 3);
-        assert_eq!(wrapped_line_count(&"x".repeat(25), 10), 3);
-        // Counted in chars, not bytes.
-        assert_eq!(wrapped_line_count(&"é".repeat(10), 10), 1);
-        // A zero width cannot divide by zero.
-        assert_eq!(wrapped_line_count("abc", 0), 3);
-    }
-
-    #[test]
-    fn popup_height_grows_with_the_message_and_is_capped() {
-        let one = popup_height("one line", false);
-        let five = popup_height("1\n2\n3\n4\n5", false);
-        assert!(five > one);
+    fn popup_height_grows_with_the_lines_and_is_capped() {
+        let one = popup_height(1, false);
+        let five = popup_height(5, false);
         assert_eq!(five - one, 3 * POPUP_LINE_HEIGHT); // short messages get 2 lines
+        assert_eq!(popup_height(0, false), one);
         assert_eq!(
-            popup_height("x", true) - popup_height("x", false),
+            popup_height(1, true) - popup_height(1, false),
             POPUP_ROW_HEIGHT + POPUP_SPACING
         );
-        let huge = "line\n".repeat(500);
         assert_eq!(
-            popup_height(&huge, false),
-            popup_height(&"line\n".repeat(POPUP_MAX_LINES - 1), false)
+            popup_height(500, false),
+            popup_height(POPUP_MAX_LINES, false)
         );
+    }
+
+    /// T0212: the popup's lines keep the message's own line breaks, wrap a
+    /// word wider than the area inside it, and lose nothing.
+    #[test]
+    fn popup_message_lines_wrap_and_keep_the_text() {
+        let name = "x".repeat(25);
+        let message = format!("Open \"{name}\"?\n\nIt is big.");
+        let lines = popup_message_lines(&message, 70, seven);
+        assert_eq!(lines.concat(), message.replace('\n', ""));
+        assert!(
+            lines.iter().all(|line| seven(line.trim_end()) <= 70),
+            "{lines:?}"
+        );
+        assert_eq!(lines[lines.len() - 2], "", "the blank line is kept");
+        assert_eq!(popup_message_lines("", 70, seven), [""]);
+        assert_eq!(popup_message_lines("a\nb", 70, seven), ["a", "b"]);
+        // Measured, not counted: wide characters take fewer per line.
+        let wide = |s: &str| s.chars().count() as i32 * 14;
+        assert_eq!(popup_message_lines("éééé", 28, wide), ["éé", "éé"]);
+        // A zero width cannot loop or panic: one character a line.
+        assert_eq!(popup_message_lines("abc", 0, seven), ["a", "b", "c"]);
+    }
+
+    /// T0212: no more than [`POPUP_MAX_LINES`] lines, and a huge message is
+    /// cut before it is measured: the measure sees no string longer than
+    /// the lines can show.
+    #[test]
+    fn popup_message_lines_stop_at_the_cap() {
+        let many = "line\n".repeat(500);
+        let lines = popup_message_lines(&many, 70, seven);
+        assert_eq!(lines.len(), POPUP_MAX_LINES);
+        assert!(lines.iter().all(|line| line == "line"));
+        let longest = std::cell::Cell::new(0);
+        let huge = "y".repeat(1_000_000);
+        let lines = popup_message_lines(&huge, 70, |s| {
+            longest.set(longest.get().max(s.chars().count()));
+            seven(s)
+        });
+        assert_eq!(lines.len(), POPUP_MAX_LINES);
+        assert!(
+            longest.get() <= POPUP_MAX_LINES * 70,
+            "measured {}",
+            longest.get()
+        );
+        assert_eq!(lines.concat(), "y".repeat(POPUP_MAX_LINES * 10));
     }
 
     #[test]

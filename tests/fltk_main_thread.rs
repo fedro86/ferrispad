@@ -38,6 +38,10 @@ use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
     (
+        "popup_wraps_a_word_longer_than_its_width",
+        dialogs::popup_wraps_a_word_longer_than_its_width,
+    ),
+    (
         "tree_node_labels_are_literal",
         tree_panel::tree_node_labels_are_literal,
     ),
