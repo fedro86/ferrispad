@@ -1,7 +1,7 @@
 ---
 id: T0208
 title: Tail and chunk modes keep the file's line endings and the range's last newline
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-15
 severity: severe        # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -356,6 +356,12 @@ range" tests pass there, as they should.
   - M8: a byte before the range refuses the chunk.
   - M9: a byte before the tail refuses it.
 - **`scripts/gates.sh`** passes (the commit's hook).
+
+## User verification
+
+- 2026-12-16: ferrispad-a0 approved PR #428 at head 1de43a4; the user
+  verified it and approved it ("ok 428"), the refusal of a range that is
+  not UTF-8 included. The ticket moves to `3-done/`.
 
 ## Notes
 
