@@ -2402,6 +2402,207 @@ pub mod main_thread_checks {
             );
         }
     }
+
+    // ===== T0207: a character split by a block boundary =====
+
+    /// The streaming load's block: the reader thread reads 1 MiB at a time.
+    const BLOCK: usize = 1024 * 1024;
+
+    /// What the editor must hold for a streamed file: the whole file decoded
+    /// at once, as `from_utf8_lossy` does, without its BOM, NUL bytes shown
+    /// as U+00A4 (T0205, T0206).
+    fn streamed_as_whole(bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+        text.replace('\0', "\u{A4}")
+    }
+
+    /// `bytes` written to a fresh file and loaded by the streaming load: the
+    /// buffer's text and the format.
+    fn stream_bytes(name: &str, bytes: &[u8]) -> (std::path::PathBuf, String, String, DiskFormat) {
+        let dir = scratch_dir(name);
+        let file = dir.join("big.txt");
+        std::fs::write(&file, bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let loaded = load_to_buffer_with_progress(
+            std::path::Path::new(&path),
+            bytes.len() as u64,
+            (0, 0, 0),
+        );
+        let StreamLoadResult::Success { buffer, format } = loaded else {
+            panic!("{name}: the streaming load failed");
+        };
+        let text = buffer_text_no_leak(&buffer);
+        (dir, path, text, format)
+    }
+
+    /// A file whose byte `boundary` falls `cut` bytes into `ch`: ASCII up to
+    /// there (after `head`), then `ch`, then a few short lines.
+    fn split_at(head: &[u8], boundary: usize, ch: char, cut: usize) -> Vec<u8> {
+        let mut bytes = head.to_vec();
+        bytes.resize(boundary - cut, b'a');
+        let mut tmp = [0; 4];
+        bytes.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+        bytes.extend_from_slice(b"\nnext line\n");
+        bytes
+    }
+
+    /// The first character that differs, for a readable failure.
+    fn first_difference(got: &str, want: &str) -> String {
+        let at = got
+            .chars()
+            .zip(want.chars())
+            .position(|(a, b)| a != b)
+            .unwrap_or(got.chars().count().min(want.chars().count()));
+        let around = |s: &str| {
+            s.chars()
+                .skip(at.saturating_sub(2))
+                .take(5)
+                .collect::<String>()
+        };
+        format!(
+            "at character {at}: got {:?}, want {:?} (lengths {} and {})",
+            around(got),
+            around(want),
+            got.chars().count(),
+            want.chars().count()
+        )
+    }
+
+    /// T0207, red first: a 2-, 3- or 4-byte character cut in two by the
+    /// streaming load's 1 MiB block boundary loads whole, at every cut,
+    /// after a BOM in the first block, and at the second boundary.
+    pub fn a_character_split_by_a_block_boundary_loads_whole() {
+        let mut failures = Vec::new();
+        for ch in ['è', '€', '😀'] {
+            for cut in 1..ch.len_utf8() {
+                for (what, head, boundary) in [
+                    ("first block", b"".as_slice(), BLOCK),
+                    (
+                        "first block, after a BOM",
+                        b"\xEF\xBB\xBF".as_slice(),
+                        BLOCK,
+                    ),
+                    ("second block", b"".as_slice(), 2 * BLOCK),
+                ] {
+                    let bytes = split_at(head, boundary, ch, cut);
+                    let (dir, _path, text, _format) = stream_bytes("split-char", &bytes);
+                    let _ = std::fs::remove_dir_all(&dir);
+                    let want = streamed_as_whole(&bytes);
+                    if text != want {
+                        failures.push(format!(
+                            "{ch:?} cut after {cut} of its {} bytes, {what}: {}",
+                            ch.len_utf8(),
+                            first_difference(&text, &want)
+                        ));
+                    }
+                }
+            }
+        }
+        // A file cut off inside a character that crosses the boundary: one
+        // U+FFFD at the end, as for the whole file, not one per block.
+        let mut cut = vec![b'a'; BLOCK - 1];
+        cut.extend_from_slice(b"\xE2\x82");
+        let (dir, _path, text, _format) = stream_bytes("split-cut", &cut);
+        let _ = std::fs::remove_dir_all(&dir);
+        let want = streamed_as_whole(&cut);
+        if text != want {
+            failures.push(format!(
+                "a file cut off inside a character across the boundary: {}",
+                first_difference(&text, &want)
+            ));
+        }
+        assert!(
+            failures.is_empty(),
+            "split characters:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    /// T0207, red first: a streamed file with split characters, a BOM and a
+    /// NUL byte, saved with no edit, is byte for byte the file it was.
+    pub fn an_unedited_streamed_file_saves_byte_identical() {
+        let mut bytes = split_at(b"\xEF\xBB\xBFa\0b", BLOCK, '€', 1);
+        let rest = split_at(&bytes, 2 * BLOCK, '😀', 3);
+        bytes = rest;
+        let (dir, path, text, format) = stream_bytes("split-char-save", &bytes);
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let mut files = FileController::default();
+        let streamed = fltk::text::TextBuffer::default();
+        streamed.clone().set_text(&text);
+        files.open_large_file_buffer(
+            path.clone(),
+            streamed,
+            format,
+            &mut tabs,
+            true,
+            &Cleared(()),
+        );
+        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let on_disk = std::fs::read(&path).expect("the file is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            on_disk == bytes,
+            "the unedited file changed on disk: {}",
+            first_difference(
+                &String::from_utf8_lossy(&on_disk),
+                &String::from_utf8_lossy(&bytes)
+            )
+        );
+    }
+
+    /// T0207, a guard (it holds today): bytes that are not UTF-8 still load
+    /// as U+FFFD, as the whole file decoded at once would show them, also
+    /// at a boundary, and in a file cut off inside a character. Save writes
+    /// each U+FFFD as `EF BF BD`, as before.
+    pub fn invalid_bytes_at_a_block_boundary_load_as_today() {
+        let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+        // A lead byte that ends the first block, then no continuation.
+        let mut lead = vec![b'a'; BLOCK - 1];
+        lead.extend_from_slice(b"\xE2b\n");
+        cases.push(("a lead byte without its continuation", lead));
+        // A stray continuation byte that starts the second block.
+        let mut stray = vec![b'a'; BLOCK];
+        stray.extend_from_slice(b"\x80b\n");
+        cases.push(("a stray continuation byte", stray));
+        // An incomplete 4-byte lead at the end of the first block, then
+        // ASCII: one U+FFFD, not merged with the next block's bytes.
+        let mut short = vec![b'a'; BLOCK - 2];
+        short.extend_from_slice(b"\xF0\x9Fb\n");
+        cases.push(("an incomplete character before a boundary", short));
+        // A file cut off inside a character, within the last block.
+        let mut cut = vec![b'a'; BLOCK + 10];
+        cut.extend_from_slice(b"\xF0\x9F\x98");
+        cases.push(("a file cut off inside a character", cut));
+        for (what, bytes) in cases {
+            let (dir, path, text, format) = stream_bytes("split-invalid", &bytes);
+            let want = streamed_as_whole(&bytes);
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let mut files = FileController::default();
+            let streamed = fltk::text::TextBuffer::default();
+            streamed.clone().set_text(&text);
+            files.open_large_file_buffer(
+                path.clone(),
+                streamed,
+                format,
+                &mut tabs,
+                true,
+                &Cleared(()),
+            );
+            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            let on_disk = std::fs::read(&path).expect("the file is still there");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(text == want, "{what}: {}", first_difference(&text, &want));
+            assert!(
+                on_disk == want.as_bytes(),
+                "{what}: Save did not write each U+FFFD as EF BF BD"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
