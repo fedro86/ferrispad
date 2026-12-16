@@ -269,6 +269,30 @@ const CHECKS: &[(&str, fn())] = &[
         file::partial_save_a_changed_part_is_noticed_on_focus,
     ),
     (
+        "partial_save_save_as_of_a_part_suggests_a_name_of_its_own",
+        file::partial_save_save_as_of_a_part_suggests_a_name_of_its_own,
+    ),
+    (
+        "partial_save_save_as_of_a_part_over_its_own_file_writes_nothing",
+        file::partial_save_save_as_of_a_part_over_its_own_file_writes_nothing,
+    ),
+    (
+        "partial_save_a_failed_reload_is_reported_once",
+        file::partial_save_a_failed_reload_is_reported_once,
+    ),
+    (
+        "partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed",
+        file::partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed,
+    ),
+    (
+        "partial_save_a_reloaded_part_keeps_a_bom_only_at_byte_0",
+        file::partial_save_a_reloaded_part_keeps_a_bom_only_at_byte_0,
+    ),
+    (
+        "partial_save_an_unedited_part_of_a_grown_file_is_reported",
+        file::partial_save_an_unedited_part_of_a_grown_file_is_reported,
+    ),
+    (
         "partial_save_reload_reopens_the_same_part",
         file::partial_save_reload_reopens_the_same_part,
     ),

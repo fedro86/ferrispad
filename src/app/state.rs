@@ -672,7 +672,7 @@ impl AppState {
 
     /// Check for externally modified files and reload or prompt as needed.
     pub fn check_and_reload_external_changes(&mut self) {
-        let modified = FileController::check_external_modifications(&self.tab_manager);
+        let modified = FileController::check_external_modifications(&mut self.tab_manager);
         if modified.is_empty() {
             return;
         }

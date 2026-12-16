@@ -188,6 +188,17 @@ pub enum PartKind {
     Lines { first: usize, last: usize },
 }
 
+impl PartKind {
+    /// What the part is, as its tab and its Save As name say it: `tail`,
+    /// `lines 2-10000`.
+    pub fn label(self) -> String {
+        match self {
+            PartKind::Tail { .. } => "tail".to_string(),
+            PartKind::Lines { first, last } => format!("lines {first}-{last}"),
+        }
+    }
+}
+
 /// A part of a file open in a tab (T0209): the bytes `start..end` it was
 /// read from, their SHA-256, and how to open it again. A save writes over
 /// those bytes only while the file still holds them ([`save_partial`]).
@@ -250,6 +261,44 @@ fn range_sha256(file: &mut std::fs::File, start: u64, end: u64) -> io::Result<[u
     Ok(hasher.finalize().into())
 }
 
+/// Whether `file`, `file_size` bytes long, still holds `part`'s bytes
+/// where they were read: the same SHA-256 at `start..end`.
+fn holds_part(file: &mut std::fs::File, file_size: u64, part: &FilePart) -> io::Result<bool> {
+    Ok(part.start <= part.end
+        && part.end <= file_size
+        && range_sha256(file, part.start, part.end)? == part.sha256)
+}
+
+/// Whether the file at `path` still holds `part`'s bytes where they were
+/// read (T0209): then saving the part loses nothing, whatever changed
+/// after it.
+pub fn part_on_disk(path: &Path, part: &FilePart) -> io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let file_size = file.metadata()?.len();
+    holds_part(&mut file, file_size, part)
+}
+
+/// Whether `a` and `b` name the same file (T0209): the same device and
+/// inode on Unix, the same canonical path elsewhere. `false` when either
+/// does not exist.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// Copies the next `len` bytes of `src` to `dst`, a block at a time.
 fn copy_bytes(src: &mut std::fs::File, dst: &mut std::fs::File, len: u64) -> io::Result<()> {
     use std::io::Write;
@@ -299,7 +348,7 @@ pub fn save_partial(
     let suffix = {
         let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         let file_size = file.metadata()?.len();
-        if end < start || end > file_size || range_sha256(&mut file, start, end)? != part.sha256 {
+        if !holds_part(&mut file, file_size, part)? {
             return Err(PartSaveError::Changed);
         }
         let suffix = file_size - end;
@@ -332,7 +381,7 @@ pub fn save_partial(
         path.file_name().and_then(|n| n.to_str()).unwrap_or("tmp")
     ));
 
-    {
+    let rebuilt = (|| -> io::Result<()> {
         let mut src = File::open(path)?;
         let mut dst = File::create(&temp_path)?;
         copy_bytes(&mut src, &mut dst, start)?;
@@ -340,10 +389,16 @@ pub fn save_partial(
         src.seek(SeekFrom::Start(end))?;
         copy_bytes(&mut src, &mut dst, suffix)?;
         dst.flush()?;
+        // Windows renames no open file.
+        drop((src, dst));
+        // Atomic rename (same filesystem).
+        std::fs::rename(&temp_path, path)
+    })();
+    // A failed copy or rename leaves no temp file behind.
+    if let Err(e) = rebuilt {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(e.into());
     }
-
-    // Atomic rename (same filesystem)
-    std::fs::rename(&temp_path, path)?;
 
     Ok(saved)
 }
@@ -1112,6 +1167,44 @@ mod tests {
                 !same_file_after_save(in_place + 1),
                 "a long suffix was moved in place"
             );
+        }
+
+        /// The focus check's question (T0209 review): a file that only grew
+        /// after the part still holds it; one changed inside it does not.
+        #[test]
+        fn part_on_disk_sees_only_the_parts_own_bytes() {
+            let file = write(SIX);
+            let (_, part) = lines_3_4(file.path());
+            let mut grown = SIX.to_vec();
+            grown.extend_from_slice(b"appended\n");
+            std::fs::write(file.path(), &grown).unwrap();
+            assert!(part_on_disk(file.path(), &part).unwrap(), "a grown file");
+            std::fs::write(file.path(), b"line 1\nline 2\nLINE 3\nline 4\n").unwrap();
+            assert!(!part_on_disk(file.path(), &part).unwrap(), "a changed part");
+            std::fs::write(file.path(), b"line 1\n").unwrap();
+            assert!(!part_on_disk(file.path(), &part).unwrap(), "a shorter file");
+        }
+
+        /// Save As's guard (T0209 review): any spelling of a file's path, or
+        /// a hard link to it, is the same file; another file or a missing
+        /// one is not.
+        #[test]
+        fn same_file_follows_the_file_not_the_spelling() {
+            let dir = tempfile::tempdir().unwrap();
+            let a = dir.path().join("a.log");
+            let b = dir.path().join("b.log");
+            std::fs::write(&a, SIX).unwrap();
+            std::fs::write(&b, SIX).unwrap();
+            assert!(same_file(&a, &a));
+            assert!(same_file(&a, &dir.path().join(".").join("a.log")));
+            assert!(!same_file(&a, &b), "another file with the same bytes");
+            assert!(!same_file(&a, &dir.path().join("missing.log")));
+            #[cfg(unix)]
+            {
+                let link = dir.path().join("link.log");
+                std::fs::hard_link(&a, &link).unwrap();
+                assert!(same_file(&a, &link), "a hard link");
+            }
         }
 
         /// A shorter edit cuts the file at the end of what follows the

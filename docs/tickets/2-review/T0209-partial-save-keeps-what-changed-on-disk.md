@@ -291,6 +291,18 @@ The changes:
 - A writer without `O_APPEND` keeps its own offset: after a save that
   changes the part's length, its next write lands where the old bytes
   were.
+- The in-place write that changes the part's length is not atomic: a
+  full disk (ENOSPC) or a crash in the middle can damage up to 8 MiB
+  after the part. Accepted, as for `fs::write` of a whole file
+  (ferrispad-a0's review).
+- The temp-file path (more than 8 MiB after the part) still gives the
+  file the default mode and owner of a new file. That was so before this
+  ticket; a possible follow-up.
+- A viewer page's `Lines { first, last }` is approximate: the page starts
+  inside a line, and `last` is one past when the page ends with a `\n`.
+  So its tab label can be off by one, and Reload reads the whole lines
+  `first..=last`, not the page. How the viewer cuts and decodes its page
+  is T0210's.
 
 ### Tests added
 
@@ -348,9 +360,86 @@ The changes:
   callback itself (an FLTK modal; its request is built by the same
   `FilePart::new` as the checks' `Part::Page`).
 
+### Review (ferrispad-a0, at `f206591`)
+
+Changes requested; the rule itself held up. Red runs in
+`T0209.saved/red-run-review.log`, each failing for the defect's reason:
+
+- **A, blocking: Save As of a part could replace the whole file.** The
+  refusal says "Use Save As", but a part's Save As suggested the file's
+  own name (T0202); confirming it, `fs::write` replaced the multi-GB file
+  with the part's lines.
+  - `partial_save_save_as_of_a_part_suggests_a_name_of_its_own`:
+    `left: "app.log"`, `right: "app (tail).log"`.
+  - `partial_save_save_as_of_a_part_over_its_own_file_writes_nothing`:
+    the file became `"xline 5\nline 6\n"`.
+  - Fixed both ways. `Document::suggested_save_name` gives a part
+    `part_save_name`: the file's stem, the part in brackets, the
+    extension kept (`app (lines 2-10000).log`, `app (tail).log`,
+    `Makefile (tail)`). And Save As of a part fails closed: a target that
+    is the part's own file (`same_file`: the same device and inode on
+    Unix, the same canonical path elsewhere, so any spelling and a hard
+    link) is refused with "'app.log' is the file these lines were read
+    from: saving them as 'app.log' would replace the whole file with
+    them, so nothing was saved. Choose another name to keep your edit in
+    another file." Nothing is written; the part stays a part, unsaved.
+- **B: a failed reload repeated at every focus.** A reload of a part
+  that fails (its newest lines gained a byte that is not UTF-8, which
+  T0208 refuses) left the mtime, so the focus after the error popup
+  reloaded and failed again. `partial_save_a_failed_reload_is_reported_once`:
+  `left: [DocumentId(2)]`, `right: []`. Fixed: a part whose reload fails
+  takes the file's mtime, so the error shows once per change. A whole
+  file's failed reload is unchanged (it was not in this review).
+- **C: an edited part of a live log was asked about at every focus.**
+  `partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed`:
+  `left: [DocumentId(2)]`, `right: []` after lines were appended. Fixed
+  in `check_external_modifications` (now `&mut TabManager`): a dirty part
+  whose own bytes are still on disk (`part_on_disk`, the same check as
+  the save, `holds_part`) takes the new mtime without being reported.
+  When its own bytes changed or the file got shorter than its end, it is
+  still reported. An unedited part is always reported, so it reloads
+  (`partial_save_an_unedited_part_of_a_grown_file_is_reported`).
+- **D: tests for a0's surviving mutants.**
+  `partial_save_a_reloaded_part_keeps_a_bom_only_at_byte_0` (a reload's
+  `from_range(content, part.start == 0)`), and the deleted-file check now
+  compares the whole message.
+- **E:** a failed copy or rename in the temp-file path removes its
+  `.ferrispad_save_` file; `drop`s both files before the rename (Windows
+  renames no open file). The viewer-page check's comment was rewritten.
+- **F:** the three limits above, under *Known limits*.
+
+**Verification of the review.**
+
+- Red: `T0209.saved/red-run-review.log` (A twice, B, C fail as quoted
+  above, before their fixes).
+- Green: `T0209.saved/green-run-review.log`, 24 FLTK checks and 33
+  `file_size` and `document` lib tests; clippy `-D warnings` clean.
+- Mutants: the same runner, now M1–M26, results in
+  `T0209.saved/mutants-review.out`. M1–M16 are killed again after the
+  review's changes, and all ten new ones are killed:
+
+  | Mutant | Killed by |
+  |---|---|
+  | M17 a part's Save As suggests the file's own name | `partial_save_save_as_of_a_part_suggests_a_name_of_its_own` |
+  | M18 Save As over the part's own file allowed | `partial_save_save_as_of_a_part_over_its_own_file_writes_nothing` |
+  | M19 `same_file` compares paths only | the same (hard link, `./` spelling); `same_file_follows_the_file_not_the_spelling` |
+  | M20 a failed reload keeps the old mtime | `partial_save_a_failed_reload_is_reported_once` |
+  | M21 an edited part always asked about | `partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed` |
+  | M22 an unedited part settled too | `partial_save_an_unedited_part_of_a_grown_file_is_reported`, `…a_failed_reload_is_reported_once` |
+  | M23 a settled part keeps the old mtime | `partial_save_an_edited_part_is_asked_about_only_when_its_bytes_changed` |
+  | M24, M25 a reloaded part always / never takes off a BOM | `partial_save_a_reloaded_part_keeps_a_bom_only_at_byte_0` |
+  | M26 a deleted file gets the generic error | `partial_save_after_the_file_was_deleted_writes_nothing` |
+
+  Not covered by a test: E's temp-file removal after a failed copy or
+  rename (a rename failure cannot be caused portably in a test).
+
 ## Notes
 
 - Origin: found by ferrispad-79 while implementing T0208 (listed there as
   out of scope); the user asked for this ticket on 2026-12-16.
 - `is_partial` is detected from the tab's display name (`"(tail)"`,
   `"(lines "`). If the fix needs it, use `PartialFileInfo` instead.
+  (Done: `reload_file` reads `PartialFileInfo`.)
+- A whole file whose reload fails (it became non-UTF-8) still reloads and
+  fails again at every focus: the same loop as B, outside this ticket's
+  parts. A possible follow-up.
