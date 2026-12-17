@@ -1,7 +1,7 @@
 ---
 id: T0212
 title: A themed popup wraps a word longer than its width, so a long file name is never cut
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: ui                # security | robustness | ui | process
@@ -98,6 +98,10 @@ on screen (`xdotool windowmove`) and shoot the window
 
 - `src/ui/dialogs/mod.rs` — `build_themed_popup`, `popup_message_label`,
   `popup_height` (and its tests), `wrap_lines` reused as it is.
+
+## User verification
+
+- 2026-12-17: ferrispad-a0 approved PR #439 at head 5020ab4; the user verified it and approved it ("ok 439"). The ticket moves to `3-done/`.
 
 ## Notes
 
