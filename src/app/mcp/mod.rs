@@ -97,7 +97,7 @@ pub fn start_tcp_server(sender: Sender<Message>) -> Option<(u16, McpResponses)> 
 /// A token for this launch: 32 random bytes from the OS, as 64 hex digits.
 fn new_token() -> Option<String> {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).ok()?;
+    getrandom::fill(&mut bytes).ok()?;
     Some(hex::encode(bytes))
 }
 

@@ -1874,7 +1874,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/serde
 
 License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/serde
 
-## serde_json 1.0.154
+## serde_json 1.0.157
 
 License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/json
 
@@ -1894,7 +1894,7 @@ License: BSD-2-Clause OR Apache-2.0. Source: https://github.com/de-vri-es/serial
 
 License: MIT OR Apache-2.0. Source: https://github.com/RustCrypto/hashes
 
-## sha2 0.11.1
+## sha2 0.11.3
 
 License: MIT OR Apache-2.0. Source: https://github.com/RustCrypto/hashes
 
@@ -1950,7 +1950,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/Stebalien/tempfile
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
-## thiserror 2.0.18
+## thiserror 2.0.21
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
@@ -1958,7 +1958,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
-## thiserror-impl 2.0.18
+## thiserror-impl 2.0.21
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
@@ -3671,7 +3671,7 @@ Used by: scopeguard 1.2.0
 
 ### MIT License (MIT), text 38
 
-Used by: sha2 0.11.1
+Used by: sha2 0.11.3
 
     Copyright (c) 2016-2026 The RustCrypto Project Developers
     Copyright (c) 2016 Artyom Pavlov
@@ -5186,7 +5186,7 @@ Used by: rustc-hash 2.1.1
 
 ### MIT License (MIT), text 91
 
-Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, env_home 0.1.0, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.22, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.18, thiserror 1.0.69, thiserror 2.0.18, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wit-bindgen 0.51.0, zmij 1.0.21
+Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, env_home 0.1.0, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.22, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wit-bindgen 0.51.0, zmij 1.0.21
 
     Permission is hereby granted, free of charge, to any
     person obtaining a copy of this software and associated
