@@ -1,7 +1,7 @@
 ---
 id: T0210
 title: A file whose bytes are not all UTF-8 is never saved over them without the user knowing
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-16
 severity: moderate      # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -360,6 +360,10 @@ N12b equivalent.
   `not-utf8-save-as` (branch only) at `0978061`, `viewer-goto-past-end`
   (the review) at the commit that adds it; the scenarios are in
   `docs/pr/scenarios/`.
+
+## User verification
+
+- 2026-12-17: ferrispad-a0 approved PR #438 at head d41cd66; the user verified it and approved it ("ok 438"). The ticket moves to `3-done/`.
 
 ## Notes
 
