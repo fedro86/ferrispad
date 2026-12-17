@@ -312,9 +312,9 @@ mod tests {
             .load(
                 r#"return {
                     diagnostics = { [1.5] = { line = 5 / 2, column = 3.9, message = "m" } },
-                    highlights = { {
+                    highlights = { [1.5] = {
                         line = 7.5,
-                        inline = { { start_col = 1.5, end_col = 4.2,
+                        inline = { [2.5] = { start_col = 1.5, end_col = 4.2,
                                      color = { r = 127.5, g = 0.9, b = 255 } } },
                     } },
                     goto_line = 9.99,

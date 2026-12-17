@@ -302,4 +302,28 @@ mod tests {
         assert_eq!(highlight.spans.len(), 1);
         assert_eq!((highlight.spans[0].start, highlight.spans[0].end), (1, 3));
     }
+
+    /// T0218: a split view whose `actions` or pane `highlights` have an index
+    /// with a fraction keeps those entries, as with mlua 0.10.
+    #[test]
+    fn a_split_view_keeps_entries_with_a_fractional_index() {
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = lua
+            .load(
+                r#"return {
+                    left = { content = "a", highlights = { [1.5] = { line = 1, color = "added" } } },
+                    right = { content = "b" },
+                    actions = { [1.5] = { label = "Accept", action = "accept" } },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        let request = SplitViewRequest::from_lua_table(&table).unwrap();
+
+        assert_eq!(request.actions.len(), 1, "{:?}", request.actions);
+        assert_eq!(request.actions[0].action, "accept");
+        assert_eq!(request.left.highlights.len(), 1);
+        assert_eq!(request.left.highlights[0].line, 1);
+    }
 }
