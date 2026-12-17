@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0218</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>19</strong> files · +995 / −170</span>
+    <span class="chip"><strong>19</strong> files · +1019 / −170</span>
     <span class="chip warn">no change a plugin can see</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/445">PR #445 on GitHub</a></span>
@@ -116,11 +116,15 @@
       <td>Docs only: this presentation.</td></tr>
     <tr><td><code class="sha">9e600ba</code></td>
       <td>Tests only, from the review: a case with a fraction for each of the five <code>Truncated</code> reads that had none.</td></tr>
-    <tr><td>after it</td>
+    <tr><td><code class="sha">09458d1</code></td>
       <td>Docs only: the ticket and this page updated.</td></tr>
+    <tr><td><code class="sha">a51b844</code></td>
+      <td>Merge of master after T0217 (#444): <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code> regenerated, not resolved by hand.</td></tr>
+    <tr><td>after it</td>
+      <td>Docs only: the ticket and this page record the merge.</td></tr>
   </table>
   </div>
-  <p>No merge of master: the branch starts at <code class="sha">19a07f5</code>, master's head when it was made. T0217 (#444, the other Dependabot updates) also changes <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code>: whichever lands second merges master and regenerates the notices.</p>
+  <p>T0217 (#444, the other Dependabot updates) landed first, so <code class="sha">a51b844</code> merges master. Both changed <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code>, and neither was resolved by hand. The lock was regenerated from master's with this branch's manifest: cargo locked the same six crates at the same versions, with the same checksums, and kept T0217's versions. The notices were regenerated with <code>scripts/gen-notices.sh</code> (219 components). <code>no-license-file.txt</code> merged on its own with both sides' entries, <code>mlua-sys 0.14.0</code> and <code>r-efi 7.2.0</code>.</p>
 </section>
 
 <section class="card ticket">
@@ -235,7 +239,6 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>#435:</strong> closed after this PR merges, with a comment that points here.</li>
-    <li><strong>T0217 (#444):</strong> also changes <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code>; the second to land merges master and runs <code>scripts/gen-notices.sh</code>.</li>
     <li><strong>The YAML panel's depth:</strong> it opens one level whatever <code>expand_depth</code> says, on master too. Not part of this ticket; reported to the orchestrator.</li>
   </ul>
 </section>
@@ -271,12 +274,12 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
-      <span class="expect">all green, zero warnings: 1239 passed, 0 failed, 4 ignored at <code class="sha">9e600ba</code>.</span></li>
+      <span class="expect">all green, zero warnings: 1239 passed, 0 failed, 4 ignored at <code class="sha">a51b844</code>, the merge of master.</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>9e600ba</code> and the page ·
+  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>a51b844</code> and the page ·
   ticket <code>docs/tickets/2-review/T0218-mlua-0-12.md</code> · issue #443.
 </footer>
 </div>
