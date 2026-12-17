@@ -31,6 +31,14 @@ pub enum FileSizeCheck {
 /// crashes.  We cap at 1.9 GiB to leave room for the gap-buffer overhead.
 const FLTK_BUFFER_LIMIT: u64 = 1_900 * 1024 * 1024; // 1.9 GiB
 
+/// The most bytes the editor takes in a tab: the `max_editable_mb` setting,
+/// at most FLTK's buffer limit.
+pub fn max_editable_bytes(max_editable_mb: u64) -> u64 {
+    max_editable_mb
+        .saturating_mul(1024 * 1024)
+        .min(FLTK_BUFFER_LIMIT)
+}
+
 /// Check file size and return appropriate category.
 ///
 /// Both thresholds are in megabytes.
@@ -45,7 +53,7 @@ pub fn check_file_size(
     let metadata = std::fs::metadata(path)?;
     let size = metadata.len();
 
-    let max_editable = (max_editable_mb * 1024 * 1024).min(FLTK_BUFFER_LIMIT);
+    let max_editable = max_editable_bytes(max_editable_mb);
     let warning = warning_mb * 1024 * 1024;
 
     Ok(if size > max_editable {

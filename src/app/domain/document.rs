@@ -202,6 +202,20 @@ impl FileText {
         Self::from_range(raw, true)
     }
 
+    /// The bytes of a file in the large-file band, decoded as the streaming
+    /// load decodes it (T0210): bytes that are not UTF-8 are shown as
+    /// U+FFFD, and the format says so, so a save asks first.
+    pub fn from_bytes_lossy(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(raw) => Self::from_file(raw),
+            Err(e) => {
+                let mut text = Self::from_file(String::from_utf8_lossy(e.as_bytes()).into_owned());
+                text.format.not_utf8 = true;
+                text
+            }
+        }
+    }
+
     /// The text read from a range of a file (a tail or a chunk);
     /// `at_file_start` when the range starts at the file's byte 0.
     pub fn from_range(raw: String, at_file_start: bool) -> Self {
@@ -400,6 +414,13 @@ impl Document {
         self.format.nul
     }
 
+    /// The text was just written whole to the document's file: the file
+    /// is all UTF-8 now, so no byte of it is shown as U+FFFD any more
+    /// (T0210). Only after a successful write.
+    pub fn written_as_utf8(&mut self) {
+        self.format.not_utf8 = false;
+    }
+
     /// How the loaded file sat on disk: its byte order mark and NUL
     /// placeholder (T0206).
     pub fn disk_format(&self) -> DiskFormat {
@@ -443,9 +464,13 @@ impl Document {
             unsafe_mark @ NulBytes::Unsafe(_) => unsafe_mark,
             _ => text.format.nul,
         };
+        // The copy's mark of bytes that are not UTF-8 (T0210) travels with
+        // it, as its byte order mark does: the caller sets it from the file
+        // the copy stands for (the session restore).
         self.format = DiskFormat {
             bom: text.format.bom,
             nul,
+            not_utf8: text.format.not_utf8,
         };
     }
 

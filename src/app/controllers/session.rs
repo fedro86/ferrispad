@@ -231,9 +231,8 @@ impl SessionController {
                 let path_ref = std::path::Path::new(path);
                 let warning_mb = settings.borrow().large_file_warning_mb as u64;
                 let max_editable_mb = settings.borrow().max_editable_size_mb as u64;
-                if let Ok(FileSizeCheck::TooLarge(size)) =
-                    check_file_size(path_ref, warning_mb, max_editable_mb)
-                {
+                let size = check_file_size(path_ref, warning_mb, max_editable_mb);
+                if let Ok(FileSizeCheck::TooLarge(size)) = size {
                     eprintln!(
                         "[session] Skipping '{}' ({}) - exceeds size limit",
                         path,
@@ -241,8 +240,16 @@ impl SessionController {
                     );
                     continue;
                 }
+                // A large file is read as its streamed open reads it: bytes
+                // that are not UTF-8 shown as U+FFFD and marked, not refused
+                // (T0210). Below the warning, as File > Open, UTF-8 only.
+                let read = if matches!(size, Ok(FileSizeCheck::Large(_))) {
+                    fs::read(path).map(FileText::from_bytes_lossy)
+                } else {
+                    fs::read_to_string(path).map(FileText::from_file)
+                };
 
-                if let Ok(content) = fs::read_to_string(path).map(FileText::from_file) {
+                if let Ok(content) = read {
                     let id = tab_manager.add_from_file(path.clone(), &content);
 
                     highlight_docs.push((id, path.clone()));
@@ -262,7 +269,10 @@ impl SessionController {
                         // differs only in its disk format (another program
                         // added or removed the file's byte order mark since)
                         // is restored too: the format travels with the copy.
-                        let temp_content = FileText::from_file(temp_content);
+                        let mut temp_content = FileText::from_file(temp_content);
+                        // Its U+FFFD stand for the file's bytes that are not
+                        // UTF-8, as the file's own text does (T0210).
+                        temp_content.format.not_utf8 = content.format.not_utf8;
                         if temp_content != content {
                             doc.restore_unsaved_text(&temp_content);
                         }
@@ -791,11 +801,10 @@ pub mod main_thread_checks {
         let doc = tabs.active_doc().expect("the restored document");
         let restored = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
         let nul_bytes = doc.nul_bytes();
-        let actions = FileController::default().file_save(
+        let actions = crate::app::controllers::file::main_thread_checks::save_unasked(
+            &mut FileController::default(),
             &mut tabs,
             &crate::app::plugins::PluginManager::new(false),
-            (0, 0, 0),
-            true,
         );
         let on_disk = std::fs::read(&file).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
@@ -895,11 +904,10 @@ pub mod main_thread_checks {
 
     /// Saves the active document; `file`'s bytes after the save.
     fn save_active(tabs: &mut TabManager, file: &std::path::Path) -> Vec<u8> {
-        crate::app::controllers::file::FileController::default().file_save(
+        crate::app::controllers::file::main_thread_checks::save_unasked(
+            &mut crate::app::controllers::file::FileController::default(),
             tabs,
             &crate::app::plugins::PluginManager::new(false),
-            (0, 0, 0),
-            true,
         );
         std::fs::read(file).expect("the file is still there")
     }
@@ -1099,6 +1107,95 @@ pub mod main_thread_checks {
                 "{what}: the restored document's unsaved-changes mark"
             );
             assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0210, red first: a streamed file with a byte that is not UTF-8,
+    /// closed with unsaved edits. The session writes its copy, never the
+    /// file; the next start restores the edits with the file's mark, so a
+    /// save still asks before writing U+FFFD over the byte. An edit undone
+    /// before the quit (a copy whose text is the file's) comes back with
+    /// the mark and without unsaved changes: the copy takes the file's mark
+    /// before the restore compares them (ferrispad-a0's review).
+    pub fn a_streamed_file_not_utf8_comes_back_with_its_mark() {
+        use crate::ui::dialogs::large_file::{StreamLoadResult, load_to_buffer_with_progress};
+        let bytes: &[u8] = b"caf\xE9\nplain\n";
+        for (what, undone, text, dirty) in [
+            ("an edit", false, "xcaf\u{FFFD}\nplain\n", true),
+            ("an edit undone", true, "caf\u{FFFD}\nplain\n", false),
+        ] {
+            let (dir, file) = bom_fixture("not-utf8-restore", bytes);
+            let loaded = load_to_buffer_with_progress(&file, bytes.len() as u64, (0, 0, 0));
+            let StreamLoadResult::Success { buffer, format } = loaded else {
+                panic!("{what}: the streaming load failed");
+            };
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut open = TabManager::new(sender);
+            open.add_from_buffer(file.to_string_lossy().into_owned(), buffer, true, format);
+            type_at(&open, 0, "x");
+            if undone {
+                open.active_doc()
+                    .expect("the document")
+                    .buffer
+                    .clone()
+                    .remove(0, 1);
+            }
+            let data = write_session(&open, &dir);
+            let after_session = std::fs::read(&file).expect("the file");
+
+            // The next start: every file over 0 MB is large, as this one was.
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let settings = Rc::new(RefCell::new(AppSettings {
+                large_file_warning_mb: 0,
+                ..AppSettings::default()
+            }));
+            SessionController::restore_data(
+                &mut tabs,
+                &settings,
+                SessionRestore::Full,
+                &data,
+                |name| std::fs::read_to_string(dir.join(name)).ok(),
+            );
+            let restored = tabs.active_doc().map(|doc| {
+                (
+                    doc.file_path.clone(),
+                    doc.disk_format().not_utf8,
+                    doc.is_dirty(),
+                )
+            });
+            let restored_text = tabs.active_doc().map(|_| active_text(&tabs));
+            let asked = std::cell::Cell::new(0);
+            crate::app::controllers::file::FileController::default().save_with(
+                &mut tabs,
+                &crate::app::plugins::PluginManager::new(false),
+                (0, 0, 0),
+                |_| {
+                    asked.set(asked.get() + 1);
+                    false
+                },
+                crate::app::controllers::file::main_thread_checks::never_picked,
+            );
+            let after_save = std::fs::read(&file).expect("the file");
+            let _ = std::fs::remove_dir_all(&dir);
+
+            assert_eq!(after_session, bytes, "{what}: the session wrote the file");
+            assert_eq!(
+                restored,
+                Some((Some(file.to_string_lossy().into_owned()), true, dirty)),
+                "{what}: restore: (the document's file, its mark, unsaved changes)"
+            );
+            assert_eq!(
+                restored_text.as_deref(),
+                Some(text),
+                "{what}: restore: the text"
+            );
+            assert_eq!(asked.get(), 1, "{what}: restore: the save did not ask");
+            assert_eq!(
+                after_save, bytes,
+                "{what}: restore: the cancelled save wrote"
+            );
         }
     }
 

@@ -209,6 +209,38 @@ const CHECKS: &[(&str, fn())] = &[
         file::invalid_bytes_at_a_block_boundary_load_as_today,
     ),
     (
+        "not_utf8_a_streamed_file_is_not_saved_silently",
+        file::not_utf8_a_streamed_file_is_not_saved_silently,
+    ),
+    (
+        "not_utf8_a_streamed_file_with_nul_bytes_keeps_them",
+        file::not_utf8_a_streamed_file_with_nul_bytes_keeps_them,
+    ),
+    (
+        "not_utf8_a_streamed_file_with_a_bom_keeps_it",
+        file::not_utf8_a_streamed_file_with_a_bom_keeps_it,
+    ),
+    (
+        "not_utf8_a_sequence_cut_by_a_block_counts",
+        file::not_utf8_a_sequence_cut_by_a_block_counts,
+    ),
+    (
+        "not_utf8_a_real_replacement_character_is_not_asked_about",
+        file::not_utf8_a_real_replacement_character_is_not_asked_about,
+    ),
+    (
+        "not_utf8_save_as_asks_first",
+        file::not_utf8_save_as_asks_first,
+    ),
+    (
+        "not_utf8_a_failed_save_keeps_the_mark",
+        file::not_utf8_a_failed_save_keeps_the_mark,
+    ),
+    (
+        "not_utf8_nothing_left_to_replace_is_not_asked_about",
+        file::not_utf8_nothing_left_to_replace_is_not_asked_about,
+    ),
+    (
         "a_crlf_tail_or_chunk_keeps_its_line_endings",
         file::a_crlf_tail_or_chunk_keeps_its_line_endings,
     ),
@@ -315,6 +347,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "an_unsafe_bom_file_keeps_its_bom_across_a_restart",
         session::an_unsafe_bom_file_keeps_its_bom_across_a_restart,
+    ),
+    (
+        "a_streamed_file_not_utf8_comes_back_with_its_mark",
+        session::a_streamed_file_not_utf8_comes_back_with_its_mark,
     ),
     (
         "child_index_invariant_matches_bundled_fltk",

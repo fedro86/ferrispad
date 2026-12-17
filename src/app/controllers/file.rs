@@ -11,7 +11,7 @@ use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
     FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
-    part_on_disk, read_chunk, read_tail, same_file, save_partial,
+    format_size, max_editable_bytes, part_on_disk, read_chunk, read_tail, same_file, save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -132,18 +132,123 @@ fn disk_text(doc: &Document) -> Result<String, FileAction> {
     })
 }
 
-/// The notice for a file with NUL bytes that was just loaded (T0205).
-fn nul_notice(nul_bytes: NulBytes, path: &str) -> Option<FileAction> {
-    let name = crate::app::services::text_ops::extract_filename(path);
-    match nul_bytes {
-        NulBytes::None => None,
-        NulBytes::Shown(c) => Some(FileAction::Notice(format!(
-            "{name} contains NUL bytes, shown as {c}: they are kept when you save"
-        ))),
-        NulBytes::Unsafe(c) => Some(FileAction::Notice(format!(
-            "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
-        ))),
+/// The text and the part that the read-only viewer's Open puts in a tab
+/// (T0210): the whole lines it showed, read again as Open Lines reads them,
+/// so no character and no line is cut, and lines that are not UTF-8 are
+/// refused, with a message of the viewer's own (Open Lines keeps T0208's).
+/// Lines longer than `max_bytes` in all are refused before they are read.
+/// `Err`: the message for the user, which says "Line N" for one line.
+pub(crate) fn viewer_part(
+    path: &std::path::Path,
+    req: crate::ui::dialogs::readonly_viewer::ViewerOpenRequest,
+    max_bytes: u64,
+) -> Result<(String, FilePart), String> {
+    let (first, last) = (req.first, req.last);
+    let name = crate::app::services::text_ops::extract_filename(&path.to_string_lossy());
+    // One line is "Line N … holds … it", several "Lines A-B … hold … they".
+    let (lines, holds, they) = if first == last {
+        (format!("Line {first}"), "holds", "it was")
+    } else {
+        (format!("Lines {first}-{last}"), "hold", "they were")
+    };
+    if req.len > max_bytes {
+        return Err(format!(
+            "{lines} of '{name}' {holds} {}, more than the {} FerrisPad edits at once, so {they} not opened.\n\nUse Open Lines with a smaller range.",
+            format_size(req.len),
+            format_size(max_bytes)
+        ));
     }
+    read_part(path, PartKind::Lines { first, last }).map_err(|e| {
+        // `InvalidData` is read_part's refusal of bytes that are not UTF-8.
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            format!(
+                "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
+            )
+        } else {
+            format!("Failed to read file chunk: {e}")
+        }
+    })
+}
+
+/// The question a save puts before it writes U+FFFD where the file had
+/// bytes that are not UTF-8 (T0210), or `None` when there is nothing to
+/// ask: the file had none, or the text no longer holds a U+FFFD (a real
+/// U+FFFD in such a file cannot be told apart, so it still asks). `name`:
+/// the file's path or the tab's name; `save_as`: the text goes to another
+/// file.
+fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) -> Option<String> {
+    if !format.not_utf8 || !text.contains('\u{FFFD}') {
+        return None;
+    }
+    let name = crate::app::services::text_ops::extract_filename(name);
+    let r = '\u{FFFD}';
+    let what = if save_as {
+        format!("The new file gets the character {r} in their place; '{name}' keeps its bytes.")
+    } else {
+        format!(
+            "Saving writes each of them as the character {r}, on every line, edited or not: the original bytes are lost."
+        )
+    };
+    Some(format!(
+        "'{name}' contained bytes that are not UTF-8, shown as {r}. {what}\n\nSave anyway?"
+    ))
+}
+
+/// Ask the user, in the themed popup, whether to save a text whose bytes
+/// that were not UTF-8 are written as U+FFFD (T0210): `true` to save.
+fn ask_not_utf8(theme_bg: (u8, u8, u8), message: &str) -> bool {
+    let (b0, b1, b2) = NOT_UTF8_BUTTONS;
+    save_anyway(crate::ui::dialogs::show_themed_choice(
+        theme_bg,
+        "Bytes That Are Not UTF-8",
+        message,
+        b0,
+        b1,
+        b2,
+    ))
+}
+
+/// The buttons of the not-UTF-8 question, as `show_themed_choice`'s
+/// `b0`, `b1`, `b2`.
+/// `b1`, Cancel, is the default: Enter does not lose the original bytes,
+/// only the "Save Anyway" button does (the user's review). Delete Theme
+/// and the Large File Warning use the same layout.
+const NOT_UTF8_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
+
+/// Whether the not-UTF-8 question's answer is to save.
+fn save_anyway(choice: Option<usize>) -> bool {
+    choice == Some(0)
+}
+
+/// The most characters of a file name in a notice (T0210).
+const NOTICE_NAME_CHARS: usize = 40;
+
+/// The notice for a file that was just loaded with NUL bytes (T0205) or
+/// bytes that are not UTF-8 (T0210). One toast shows one message, so a file
+/// with both gets one notice that says both.
+///
+/// The toast is one line that does not wrap: the name is shortened in its
+/// middle to [`NOTICE_NAME_CHARS`], and the messages stay short.
+fn format_notice(format: DiskFormat, path: &str) -> Option<FileAction> {
+    use crate::app::services::text_ops::{extract_filename, shorten_middle};
+    let name = shorten_middle(&extract_filename(path), NOTICE_NAME_CHARS);
+    let r = '\u{FFFD}';
+    let message = match (format.nul, format.not_utf8) {
+        (NulBytes::None, false) => return None,
+        (NulBytes::None, true) => format!(
+            "{name} contains bytes that are not UTF-8, shown as {r}: Save asks before writing them as {r}"
+        ),
+        (NulBytes::Shown(c), false) => {
+            format!("{name} contains NUL bytes, shown as {c}: they are kept when you save")
+        }
+        (NulBytes::Shown(c), true) => format!(
+            "{name} contains bytes that are not UTF-8, shown as {r}, and NUL bytes, shown as {c}: Save keeps the NUL bytes and asks before writing {r}"
+        ),
+        (NulBytes::Unsafe(c), _) => format!(
+            "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
+        ),
+    };
+    Some(FileAction::Notice(message))
 }
 
 /// Kind of external change detected for an open document.
@@ -342,15 +447,18 @@ impl FileController {
                         if let Some(req) = crate::ui::dialogs::readonly_viewer::show_readonly_viewer(
                             path_ref, theme_bg, code_font, code_size,
                         ) {
-                            // User clicked "Open" — content already extracted from mmap
-                            return self.open_part_content(
-                                path,
-                                req.content,
-                                req.part,
-                                tab_manager,
-                                tabs_enabled,
-                                cleared,
-                            );
+                            let max_bytes = max_editable_bytes(u64::from(max_mb));
+                            return match viewer_part(path_ref, req, max_bytes) {
+                                Ok((content, part)) => self.open_part_content(
+                                    path,
+                                    content,
+                                    part,
+                                    tab_manager,
+                                    tabs_enabled,
+                                    cleared,
+                                ),
+                                Err(message) => vec![FileAction::ShowError(message)],
+                            };
                         }
                         return vec![];
                     }
@@ -567,7 +675,27 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        tabs_enabled: bool,
+        _tabs_enabled: bool,
+    ) -> Vec<FileAction> {
+        self.save_with(
+            tab_manager,
+            plugins,
+            theme_bg,
+            |message| ask_not_utf8(theme_bg, message),
+            native_save_dialog,
+        )
+    }
+
+    /// Save, with `ask` putting a question to the user and `pick` asking
+    /// Save As for a path (a document without one): the themed popup and
+    /// the native dialog in the app, stand-ins in the checks (T0210).
+    pub(crate) fn save_with(
+        &mut self,
+        tab_manager: &mut TabManager,
+        plugins: &PluginManager,
+        theme_bg: (u8, u8, u8),
+        ask: impl FnOnce(&str) -> bool,
+        pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let (file_path, text, format, doc_id, partial_info) = {
             if let Some(doc) = tab_manager.active_doc() {
@@ -588,6 +716,13 @@ impl FileController {
         };
 
         if let Some(ref path) = file_path {
+            // Bytes shown as U+FFFD are written as U+FFFD only if the user
+            // says so, before the plugins see the text (T0210).
+            if let Some(question) = not_utf8_question(format, &text, path, false)
+                && !ask(&question)
+            {
+                return vec![];
+            }
             // Call plugin hook - plugins can modify content before save
             let hook_result = plugins.call_hook(PluginHook::OnDocumentSave {
                 path: path.clone(),
@@ -610,6 +745,11 @@ impl FileController {
                 Ok(saved_part) => {
                     if let Some(doc) = tab_manager.active_doc_mut() {
                         doc.mark_clean();
+                        // What the tab holds is on disk as UTF-8 now: the
+                        // whole file, or a part's own lines (a part is never
+                        // marked: its lines were refused if they were not
+                        // UTF-8, T0208). Nothing is left to ask about (T0210).
+                        doc.written_as_utf8();
                         doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
                         // The part now ends where the saved text ends (T0209).
                         if let Some(part) = saved_part {
@@ -641,7 +781,7 @@ impl FileController {
                 Err(message) => vec![FileAction::ShowError(message)],
             }
         } else {
-            self.file_save_as(tab_manager, plugins, theme_bg, tabs_enabled)
+            self.save_as_with(tab_manager, plugins, theme_bg, ask, pick)
         }
     }
 
@@ -652,7 +792,13 @@ impl FileController {
         theme_bg: (u8, u8, u8),
         _tabs_enabled: bool,
     ) -> Vec<FileAction> {
-        self.save_as_with(tab_manager, plugins, theme_bg, native_save_dialog)
+        self.save_as_with(
+            tab_manager,
+            plugins,
+            theme_bg,
+            |message| ask_not_utf8(theme_bg, message),
+            native_save_dialog,
+        )
     }
 
     /// Save As, with `pick` asking for the path: the native dialog in the
@@ -663,9 +809,10 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
+        ask: impl FnOnce(&str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (text, format, suggested_name, start_dir, part_of) = {
+        let (text, format, suggested_name, start_dir, part_of, question) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -676,6 +823,12 @@ impl FileController {
                     PartialFileInfo::Part(_) => doc.file_path.clone(),
                     PartialFileInfo::Full => None,
                 };
+                let question = not_utf8_question(
+                    doc.disk_format(),
+                    &text,
+                    doc.file_path.as_deref().unwrap_or(&doc.display_name),
+                    true,
+                );
                 (
                     text,
                     doc.disk_format(),
@@ -685,11 +838,19 @@ impl FileController {
                         self.last_open_directory.as_deref(),
                     ),
                     part_of,
+                    question,
                 )
             } else {
                 return vec![];
             }
         };
+
+        // Asked before the dialog: a cancelled question opens none (T0210).
+        if let Some(question) = question
+            && !ask(&question)
+        {
+            return vec![];
+        }
 
         // The path is written as the dialog returns it: the suggestion's
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
@@ -718,6 +879,8 @@ impl FileController {
                             doc.partial_info = PartialFileInfo::Full;
                             doc.update_display_name();
                             doc.mark_clean();
+                            // The new file is all UTF-8 (T0210).
+                            doc.written_as_utf8();
                             doc.disk_mtime =
                                 fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                             Some(doc.id)
@@ -814,7 +977,7 @@ impl FileController {
             FileAction::RebuildTabBar,
             FileAction::UpdateWindowTitle,
         ];
-        actions.extend(nul_notice(text.format.nul, &path));
+        actions.extend(format_notice(text.format, &path));
 
         let content = text.text;
         if content.len() > DEFERRED_THRESHOLD {
@@ -966,7 +1129,7 @@ impl FileController {
                 FileAction::SwitchToDocument(id),
                 FileAction::RebuildTabBar,
             ];
-            actions.extend(nul_notice(text.format.nul, &path));
+            actions.extend(format_notice(text.format, &path));
 
             let content = text.text;
             if content.len() > DEFERRED_THRESHOLD {
@@ -988,7 +1151,7 @@ impl FileController {
             }
             actions.push(FileAction::UpdateWindowTitle);
             actions.push(FileAction::UpdateMenusForFileType);
-            actions.extend(nul_notice(text.format.nul, &path));
+            actions.extend(format_notice(text.format, &path));
 
             let content = text.text;
 
@@ -1014,7 +1177,7 @@ impl FileController {
     ) -> Vec<FileAction> {
         // The streaming load already left the byte order mark out and showed
         // each NUL as U+00A4 (T0205, T0206).
-        let notice = nul_notice(format.nul, &path);
+        let notice = format_notice(format, &path);
         if tabs_enabled {
             if let Some(existing_id) = tab_manager.find_by_path(&path) {
                 return vec![
@@ -1113,7 +1276,7 @@ impl FileController {
             }
             vec![FileAction::UpdateWindowTitle]
         };
-        actions.extend(nul_notice(text.format.nul, &path));
+        actions.extend(format_notice(text.format, &path));
         actions.push(FileAction::DeferOpenHooks {
             path,
             content: text.text,
@@ -1270,6 +1433,31 @@ pub mod main_thread_checks {
     use super::*;
     use crate::app::domain::messages::Message;
     use std::cell::Cell;
+
+    /// The question a save of a file that was all UTF-8 must never put
+    /// (T0210): it fails the check that reaches it.
+    pub(crate) fn never_asked(message: &str) -> bool {
+        panic!("a save asked when it had no reason to: {message}")
+    }
+
+    /// The Save As dialog a save with a path must never open: it fails the
+    /// check that reaches it.
+    pub(crate) fn never_picked(_: Option<&str>, name: &str, _: (u8, u8, u8)) -> Option<String> {
+        panic!("a save opened the Save As dialog for {name}")
+    }
+
+    /// File > Save, where a question or a dialog fails the check instead
+    /// of opening a modal on the private display, which would wait for a
+    /// click that never comes and hang the checks (T0210, ferrispad-a0's
+    /// review: a regression in when the save asks must fail, not hang).
+    /// The checks never call the real `file_save`.
+    pub(crate) fn save_unasked(
+        files: &mut FileController,
+        tabs: &mut TabManager,
+        plugins: &PluginManager,
+    ) -> Vec<FileAction> {
+        files.save_with(tabs, plugins, (0, 0, 0), never_asked, never_picked)
+    }
 
     /// One untitled document holding "hello", typed and not saved.
     fn dirty_single_document() -> TabManager {
@@ -1518,7 +1706,7 @@ pub mod main_thread_checks {
         type_x(&tabs);
 
         let asked = Cell::new(false);
-        let actions = files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+        let actions = files.save_as_with(&mut tabs, &plugins, (0, 0, 0), never_asked, |_, _, _| {
             asked.set(true);
             Some(target_str.clone())
         });
@@ -1531,7 +1719,7 @@ pub mod main_thread_checks {
             &FileText::from_file("a\u{FFFD}b".into()),
         );
         let plain_asked = Cell::new(false);
-        files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| {
+        files.save_as_with(&mut tabs, &plugins, (0, 0, 0), never_asked, |_, _, _| {
             plain_asked.set(true);
             Some(target_str.clone())
         });
@@ -1624,6 +1812,7 @@ pub mod main_thread_checks {
                 DiskFormat {
                     bom: false,
                     nul: NulBytes::Shown('\u{A4}'),
+                    not_utf8: false,
                 },
                 &mut tabs,
                 tabs_enabled,
@@ -1632,7 +1821,7 @@ pub mod main_thread_checks {
             assert_whole_as(&tabs, &what, '\u{A4}');
             assert_noticed(&actions, &what);
             type_x(&tabs);
-            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
             let on_disk = std::fs::read(&path).expect("the file is still there");
             assert_eq!(
                 on_disk, expected,
@@ -1676,7 +1865,7 @@ pub mod main_thread_checks {
             "a large file without NUL bytes was noticed"
         );
         type_x(&tabs);
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -1745,7 +1934,7 @@ pub mod main_thread_checks {
     pub fn editing_a_nul_file_saves_its_nul_bytes() {
         let (dir, path, mut tabs, mut files, _) = open_bytes("nul-roundtrip", NUL_FILE);
         type_x(&tabs);
-        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let actions = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         let mut expected = b"x".to_vec();
@@ -1775,7 +1964,7 @@ pub mod main_thread_checks {
         let (dir, path, mut tabs, mut files, _) = open_bytes("nul-fffd", bytes);
         let shown = buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer);
         type_x(&tabs);
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -1795,7 +1984,7 @@ pub mod main_thread_checks {
         let bytes = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
         let (dir, path, mut tabs, mut files, opened) = open_bytes("nul-both", bytes);
         type_x(&tabs);
-        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let actions = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(on_disk, bytes, "Save changed the file on disk");
@@ -1837,6 +2026,7 @@ pub mod main_thread_checks {
             &mut tabs,
             &PluginManager::new(false),
             (0, 0, 0),
+            never_asked,
             |_, _, _| Some(target_str.clone()),
         );
         let written = std::fs::read(&target).ok();
@@ -1904,7 +2094,7 @@ pub mod main_thread_checks {
                 .buffer
                 .clone()
                 .insert(0, "x");
-            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
             let on_disk = std::fs::read(&path).expect("the file is still there");
             let _ = std::fs::remove_dir_all(&dir);
             let mut expected = b"x".to_vec();
@@ -1948,7 +2138,7 @@ pub mod main_thread_checks {
     /// file's bytes after the save.
     fn type_x_and_save(tabs: &mut TabManager, files: &mut FileController, path: &str) -> Vec<u8> {
         type_x(tabs);
-        files.file_save(tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(files, tabs, &PluginManager::new(false));
         std::fs::read(path).expect("the file is still there")
     }
 
@@ -2020,6 +2210,7 @@ pub mod main_thread_checks {
             &mut tabs,
             &PluginManager::new(false),
             (0, 0, 0),
+            never_asked,
             |_, _, _| Some(target_str.clone()),
         );
         let written = std::fs::read(&target).unwrap_or_default();
@@ -2085,9 +2276,11 @@ pub mod main_thread_checks {
             let plugins = bom_reporting_lint_plugin(&dir);
             let actions = if save_as {
                 let target = dir.join("saved-as.md").to_string_lossy().into_owned();
-                files.save_as_with(&mut tabs, &plugins, (0, 0, 0), |_, _, _| Some(target))
+                files.save_as_with(&mut tabs, &plugins, (0, 0, 0), never_asked, |_, _, _| {
+                    Some(target)
+                })
             } else {
-                files.file_save(&mut tabs, &plugins, (0, 0, 0), true)
+                save_unasked(&mut files, &mut tabs, &plugins)
             };
             let (preview, lint) = preview_and_lint(&actions);
             let _ = std::fs::remove_dir_all(&dir);
@@ -2135,6 +2328,7 @@ pub mod main_thread_checks {
                 &mut tabs,
                 &PluginManager::new(false),
                 (0, 0, 0),
+                never_asked,
                 |_, _, _| Some(target_str.clone()),
             );
             let written = std::fs::read(&target).unwrap_or_default();
@@ -2529,7 +2723,7 @@ pub mod main_thread_checks {
             true,
             &Cleared(()),
         );
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
@@ -2544,8 +2738,9 @@ pub mod main_thread_checks {
 
     /// T0207, a guard (it holds today): bytes that are not UTF-8 still load
     /// as U+FFFD, as the whole file decoded at once would show them, also
-    /// at a boundary, and in a file cut off inside a character. Save writes
-    /// each U+FFFD as `EF BF BD`, as before.
+    /// at a boundary, and in a file cut off inside a character. Save, once
+    /// the user says so (T0210 asks first), writes each U+FFFD as
+    /// `EF BF BD`, as before.
     pub fn invalid_bytes_at_a_block_boundary_load_as_today() {
         let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
         // A lead byte that ends the first block, then no continuation.
@@ -2582,15 +2777,357 @@ pub mod main_thread_checks {
                 true,
                 &Cleared(()),
             );
-            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            let (asked, _) = save_answering(&mut files, &mut tabs, true);
             let on_disk = std::fs::read(&path).expect("the file is still there");
             let _ = std::fs::remove_dir_all(&dir);
             assert!(text == want, "{what}: {}", first_difference(&text, &want));
+            assert_eq!(asked.len(), 1, "{what}: the save did not ask");
             assert!(
                 on_disk == want.as_bytes(),
                 "{what}: Save did not write each U+FFFD as EF BF BD"
             );
         }
+    }
+
+    // ===== T0210: bytes that are not UTF-8 are never saved silently =====
+
+    /// `bytes` loaded by the streaming load and opened in a new tab as the
+    /// large-file open does: the file, the tabs, the controller, the open's
+    /// actions.
+    fn open_streamed(
+        name: &str,
+        bytes: &[u8],
+        tabs_enabled: bool,
+    ) -> (
+        std::path::PathBuf,
+        String,
+        TabManager,
+        FileController,
+        Vec<FileAction>,
+    ) {
+        let (dir, path, text, format) = stream_bytes(name, bytes);
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let files = FileController::default();
+        let buffer = fltk::text::TextBuffer::default();
+        buffer.clone().set_text(&text);
+        let actions = files.open_large_file_buffer(
+            path.clone(),
+            buffer,
+            format,
+            &mut tabs,
+            tabs_enabled,
+            &Cleared(()),
+        );
+        (dir, path, tabs, files, actions)
+    }
+
+    /// Save, answering `answer` to every question: the questions put, and
+    /// the save's actions. A Save As dialog fails the check.
+    fn save_answering(
+        files: &mut FileController,
+        tabs: &mut TabManager,
+        answer: bool,
+    ) -> (Vec<String>, Vec<FileAction>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let actions = files.save_with(
+            tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |message| {
+                asked.borrow_mut().push(message.to_string());
+                answer
+            },
+            |_, _, _| panic!("Save asked for a path"),
+        );
+        (asked.into_inner(), actions)
+    }
+
+    /// The notices among `actions`.
+    fn notices(actions: &[FileAction]) -> Vec<&str> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                FileAction::Notice(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `bytes` streamed and opened, `x` typed at the start, then Save:
+    /// cancelled, then confirmed. Checks that the open says so, that the
+    /// cancelled save writes nothing, that the confirmed one writes
+    /// `saved`, and that the next save asks nothing.
+    fn check_not_utf8_save(what: &str, bytes: &[u8], saved: &[u8], notice_has: &[&str]) {
+        for tabs_enabled in [true, false] {
+            let what = format!("{what}, tabs {tabs_enabled}");
+            let (dir, path, mut tabs, mut files, actions) =
+                open_streamed("not-utf8-save", bytes, tabs_enabled);
+            let format = tabs.active_doc().expect("the document").disk_format();
+            let notices = notices(&actions);
+            type_x(&tabs);
+            let (asked_cancel, _) = save_answering(&mut files, &mut tabs, false);
+            let after_cancel = std::fs::read(&path).expect("the file");
+            let dirty = tabs.active_doc().expect("the document").is_dirty();
+            let (asked_save, _) = save_answering(&mut files, &mut tabs, true);
+            let after_save = std::fs::read(&path).expect("the file");
+            let cleared = !tabs
+                .active_doc()
+                .expect("the document")
+                .disk_format()
+                .not_utf8;
+            type_x(&tabs);
+            let (asked_again, _) = save_answering(&mut files, &mut tabs, false);
+            let after_again = std::fs::read(&path).expect("the file");
+            let _ = std::fs::remove_dir_all(&dir);
+
+            assert_eq!(
+                after_cancel.escape_ascii().to_string(),
+                bytes.escape_ascii().to_string(),
+                "{what}: the cancelled save wrote"
+            );
+            assert_eq!(asked_cancel.len(), 1, "{what}: the save did not ask");
+            assert!(format.not_utf8, "{what}: the open did not mark the file");
+            assert!(
+                notices.len() == 1 && notice_has.iter().all(|w| notices[0].contains(w)),
+                "{what}: the open's notice: {notices:?}"
+            );
+            assert_eq!(
+                asked_cancel[0],
+                "'big.txt' contained bytes that are not UTF-8, shown as \u{FFFD}. Saving writes each of them as the character \u{FFFD}, on every line, edited or not: the original bytes are lost.\n\nSave anyway?",
+                "{what}: the question"
+            );
+            assert_eq!(after_cancel, bytes, "{what}: the cancelled save wrote");
+            assert!(dirty, "{what}: the cancelled save marked the text saved");
+            assert_eq!(asked_save.len(), 1, "{what}: the second save did not ask");
+            assert_eq!(after_save, saved, "{what}: the confirmed save");
+            assert!(cleared, "{what}: the saved file is still marked");
+            assert!(
+                asked_again.is_empty(),
+                "{what}: the save after it asked again"
+            );
+            // One more `x` at the start of the text, after a BOM.
+            let bom = if saved.starts_with(b"\xEF\xBB\xBF") {
+                3
+            } else {
+                0
+            };
+            let mut twice = saved.to_vec();
+            twice.insert(bom, b'x');
+            assert_eq!(after_again, twice, "{what}: the save after it");
+        }
+    }
+
+    /// T0210, red first: a streamed file with a byte that is not UTF-8 says
+    /// so at the open, and no save writes `EF BF BD` over it without the
+    /// user's decision; with it, exactly what the decision says.
+    pub fn not_utf8_a_streamed_file_is_not_saved_silently() {
+        check_not_utf8_save(
+            "a Latin-1 byte",
+            b"caf\xE9\nplain line\n",
+            b"xcaf\xEF\xBF\xBD\nplain line\n",
+            &["big.txt", "not UTF-8"],
+        );
+    }
+
+    /// T0210, red first: with NUL bytes too, one notice says both, and the
+    /// NUL bytes are still written back as `00` (T0205).
+    pub fn not_utf8_a_streamed_file_with_nul_bytes_keeps_them() {
+        check_not_utf8_save(
+            "a Latin-1 byte and a NUL",
+            b"caf\xE9\0z\n",
+            b"xcaf\xEF\xBF\xBD\0z\n",
+            &["big.txt", "not UTF-8", "NUL bytes"],
+        );
+    }
+
+    /// T0210, red first: with a byte order mark, it stays at the start
+    /// (T0206).
+    pub fn not_utf8_a_streamed_file_with_a_bom_keeps_it() {
+        check_not_utf8_save(
+            "a BOM and a Latin-1 byte",
+            b"\xEF\xBB\xBFcaf\xE9\n",
+            b"\xEF\xBB\xBFxcaf\xEF\xBF\xBD\n",
+            &["big.txt", "not UTF-8"],
+        );
+    }
+
+    /// T0210, red first: a sequence that is not UTF-8, cut by the streaming
+    /// load's 1 MiB block (T0207), is one U+FFFD, and it counts.
+    pub fn not_utf8_a_sequence_cut_by_a_block_counts() {
+        let mut bytes = vec![b'a'; BLOCK - 1];
+        bytes.extend_from_slice(b"\xE2\x82z\n");
+        let mut saved = b"x".to_vec();
+        saved.extend_from_slice(&bytes[..BLOCK - 1]);
+        saved.extend_from_slice("\u{FFFD}z\n".as_bytes());
+        check_not_utf8_save("a cut sequence", &bytes, &saved, &["not UTF-8"]);
+    }
+
+    /// T0210, a guard: a streamed file that is all UTF-8 and holds a real
+    /// U+FFFD is not marked, not noticed, and saved without a question.
+    pub fn not_utf8_a_real_replacement_character_is_not_asked_about() {
+        let bytes = "a real \u{FFFD}\nplain line\n".as_bytes();
+        let (dir, path, mut tabs, mut files, actions) = open_streamed("not-utf8-real", bytes, true);
+        let format = tabs.active_doc().expect("the document").disk_format();
+        type_x(&tabs);
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        let on_disk = std::fs::read(&path).expect("the file");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!format.not_utf8, "a real U+FFFD marked the file");
+        assert!(notices(&actions).is_empty(), "a real U+FFFD was noticed");
+        assert!(asked.is_empty(), "a real U+FFFD was asked about");
+        let mut saved = b"x".to_vec();
+        saved.extend_from_slice(bytes);
+        assert_eq!(on_disk, saved, "a real U+FFFD was not saved as before");
+    }
+
+    /// T0210, red first: Save As of a streamed file with a byte that is not
+    /// UTF-8 asks first: cancelled, no dialog and no file; confirmed, the
+    /// new file holds U+FFFD and the original keeps its byte.
+    pub fn not_utf8_save_as_asks_first() {
+        let bytes = b"caf\xE9\n";
+        let (dir, path, mut tabs, mut files, _) = open_streamed("not-utf8-save-as", bytes, true);
+        let target = dir.join("copy.txt").to_string_lossy().into_owned();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let picked = Cell::new(0);
+        let ask = |answer: bool| {
+            let asked = &asked;
+            move |m: &str| {
+                asked.borrow_mut().push(m.to_string());
+                answer
+            }
+        };
+        let pick = |_: Option<&str>, _: &str, _| {
+            picked.set(picked.get() + 1);
+            Some(target.clone())
+        };
+        files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            ask(false),
+            pick,
+        );
+        let cancelled = (
+            asked.borrow().len(),
+            picked.get(),
+            std::path::Path::new(&target).exists(),
+        );
+        files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            ask(true),
+            pick,
+        );
+        let copy = std::fs::read(&target).ok();
+        let original = std::fs::read(&path).expect("the file");
+        let marked = tabs
+            .active_doc()
+            .expect("the document")
+            .disk_format()
+            .not_utf8;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            cancelled,
+            (1, 0, false),
+            "cancelled: (questions, dialogs, a file)"
+        );
+        assert_eq!(asked.borrow().len(), 2, "the confirmed Save As did not ask");
+        // Save As says the original keeps its bytes (ferrispad-a0's review:
+        // Save's wording here survived a mutant).
+        assert_eq!(
+            asked.borrow()[0],
+            "'big.txt' contained bytes that are not UTF-8, shown as \u{FFFD}. The new file gets the character \u{FFFD} in their place; 'big.txt' keeps its bytes.\n\nSave anyway?",
+            "the Save As question"
+        );
+        assert_eq!(
+            copy.as_deref(),
+            Some(b"caf\xEF\xBF\xBD\n".as_slice()),
+            "the copy"
+        );
+        assert_eq!(original, bytes, "Save As changed the original");
+        assert!(!marked, "the copy is all UTF-8, still marked");
+    }
+
+    /// T0210, the orchestrator's refinement: a save the user confirms but
+    /// that then fails (the file's folder is gone; Save As into a missing
+    /// folder) keeps the mark, so the next save asks again.
+    pub fn not_utf8_a_failed_save_keeps_the_mark() {
+        let (dir, _path, mut tabs, mut files, _) =
+            open_streamed("not-utf8-failed", b"caf\xE9\n", true);
+        type_x(&tabs);
+        let target = dir
+            .join("missing")
+            .join("copy.txt")
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (asked, actions) = save_answering(&mut files, &mut tabs, true);
+        let failed = actions
+            .iter()
+            .any(|a| matches!(a, FileAction::ShowError(_)));
+        let marked = tabs
+            .active_doc()
+            .expect("the document")
+            .disk_format()
+            .not_utf8;
+        let save_as = files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |_| true,
+            |_, _, _| Some(target.clone()),
+        );
+        let failed_as = save_as
+            .iter()
+            .any(|a| matches!(a, FileAction::ShowError(_)));
+        let marked_as = tabs
+            .active_doc()
+            .expect("the document")
+            .disk_format()
+            .not_utf8;
+        let (asked_again, _) = save_answering(&mut files, &mut tabs, false);
+        assert_eq!(asked.len(), 1, "the save did not ask");
+        assert!(failed, "the save did not fail");
+        assert!(marked, "a failed save cleared the mark");
+        assert!(failed_as, "Save As did not fail");
+        assert!(marked_as, "a failed Save As cleared the mark");
+        assert_eq!(
+            asked_again.len(),
+            1,
+            "the save after the failures did not ask"
+        );
+    }
+
+    /// T0210, the orchestrator's refinement: with every U+FFFD deleted,
+    /// nothing is written as a replacement, so the save asks nothing; the
+    /// file is all UTF-8 after it.
+    pub fn not_utf8_nothing_left_to_replace_is_not_asked_about() {
+        let (dir, path, mut tabs, mut files, _) =
+            open_streamed("not-utf8-deleted", b"caf\xE9\nplain\n", true);
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .set_text("plain\n");
+        files.save_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            |_, _, _| panic!("Save asked for a path"),
+        );
+        let on_disk = std::fs::read(&path).expect("the file");
+        let marked = tabs
+            .active_doc()
+            .expect("the document")
+            .disk_format()
+            .not_utf8;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(on_disk, b"plain\n", "the save");
+        assert!(!marked, "the saved file is still marked");
     }
 
     // ===== T0208: a tail or a chunk keeps its line endings =====
@@ -2799,8 +3336,7 @@ pub mod main_thread_checks {
 
         /// Ctrl+S; the save's actions.
         fn save(&mut self) -> Vec<FileAction> {
-            self.files
-                .file_save(&mut self.tabs, &PluginManager::new(false), (0, 0, 0), true)
+            save_unasked(&mut self.files, &mut self.tabs, &PluginManager::new(false))
         }
 
         /// Types `x` at the start of the part and saves it.
@@ -3026,6 +3562,7 @@ pub mod main_thread_checks {
             &mut o.tabs,
             &PluginManager::new(false),
             (0, 0, 0),
+            never_asked,
             move |_, _, _| Some(to),
         );
         o.type_x_and_save();
@@ -3188,6 +3725,7 @@ pub mod main_thread_checks {
                 &mut o.tabs,
                 &PluginManager::new(false),
                 (0, 0, 0),
+                never_asked,
                 |_, name, _| {
                     suggested = name.to_string();
                     None
@@ -3227,6 +3765,7 @@ pub mod main_thread_checks {
                 &mut o.tabs,
                 &PluginManager::new(false),
                 (0, 0, 0),
+                never_asked,
                 move |_, _, _| Some(to),
             );
             assert_refused(
@@ -3360,6 +3899,68 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0210, the user's review: the not-UTF-8 question loses the original
+    /// bytes when it saves, so Enter (the layout's default) answers Cancel,
+    /// as Escape and the close button do; only the "Save Anyway" button
+    /// saves.
+    #[test]
+    fn enter_on_the_not_utf8_question_does_not_save() {
+        let (b0, b1, b2) = NOT_UTF8_BUTTONS;
+        let layout = crate::ui::dialogs::choice_layout(b0, b1, b2);
+        let label = |index| {
+            layout
+                .buttons
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map(|(_, label)| *label)
+        };
+        assert_eq!(label(layout.default), Some("Cancel"), "Enter's button");
+        assert!(!save_anyway(Some(layout.default)), "Enter saved");
+        assert!(!save_anyway(None), "Escape or the close button saved");
+        let save = layout
+            .buttons
+            .iter()
+            .find(|(_, label)| *label == "Save Anyway")
+            .map(|(i, _)| *i);
+        assert_eq!(
+            save.map(|i| save_anyway(Some(i))),
+            Some(true),
+            "Save Anyway"
+        );
+    }
+
+    /// T0210: the open's notice is one line that does not wrap, so a long
+    /// file name is shortened in its middle, and the notice that says both
+    /// NUL bytes and bytes that are not UTF-8 stays short (montage review:
+    /// it was cut at the window's edge).
+    #[test]
+    fn a_notice_shortens_a_long_file_name() {
+        let long = format!("/tmp/{}-not-utf8.txt", "night-shift-export".repeat(5));
+        let both = DiskFormat {
+            bom: false,
+            nul: NulBytes::Shown('\u{A4}'),
+            not_utf8: true,
+        };
+        let Some(FileAction::Notice(message)) = format_notice(both, &long) else {
+            panic!("no notice");
+        };
+        let name = message.split(" contains ").next().expect("the name");
+        assert_eq!(name.chars().count(), NOTICE_NAME_CHARS, "{message}");
+        assert!(
+            name.contains('…') && name.ends_with("-not-utf8.txt"),
+            "{message}"
+        );
+        assert!(
+            message.chars().count() <= 170,
+            "{} chars: {message}",
+            message.chars().count()
+        );
+        let Some(FileAction::Notice(short)) = format_notice(both, "/tmp/big.txt") else {
+            panic!("no notice");
+        };
+        assert!(short.starts_with("big.txt contains "), "{short}");
+    }
 
     /// Save As starts in the document's own folder, else the last folder
     /// (review of #415): a saved document is not saved next to another one.
