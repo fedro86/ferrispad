@@ -235,7 +235,9 @@ One rule: **only the streamed load decodes lossily, and it marks it.**
 - **Session restore** reads a file in the large-file band with
   `FileText::from_bytes_lossy`: the bytes that are not UTF-8 become
   U+FFFD, with the mark, as its streamed open does. Other files are read
-  as before.
+  as before. The session's copy of the edits takes the file's mark before
+  the restore compares them, and the mark travels with the copy, as its
+  byte order mark does (`Document::restore_unsaved_text`).
 
 Auto-save and the session copy write the session copy, never the file
 (checked by the session check, which compares the file's bytes).
@@ -261,6 +263,10 @@ Auto-save and the session copy write the session copy, never the file
 - A toast is one line: a very narrow window can still cut it.
 - The Large File Warning cuts a long file name (an earlier defect, the
   themed popup wraps only at spaces): T0212.
+- Follow-up (ferrispad-a0's review): `page_lines` counts the lines before
+  a page from the file's start, byte by byte, at every page, as the label
+  did before this ticket. `memchr`, or a line count kept per page, would
+  make paging through a file of gigabytes faster. Left as it is here.
 
 ### Tests added
 
@@ -273,6 +279,7 @@ Auto-save and the session copy write the session copy, never the file
   and byte by byte), the four viewer tests above plus
   `the_viewers_open_refuses_lines_longer_than_the_editor_takes` and
   `the_viewers_label_ends_at_the_pages_last_line`,
+  `the_viewers_lines_past_the_end_end_at_the_last_line` (the review),
   `a_notice_shortens_a_long_file_name`, and
   `enter_on_the_not_utf8_question_does_not_save`.
 
@@ -289,16 +296,69 @@ scenarios `not-utf8-open.sh` and `not-utf8-save-as.sh` answer the
 question with a real Enter on the private Xvfb, and the shot after shows
 the tab still modified and no file dialog.
 
+### Review (ferrispad-a0, at `75cb30e`)
+
+Changes requested, one point required; all made in `c98184d`
+(gates green at that commit, `T0210.saved/gates-c98184d.log`).
+
+- **Required: a regression in when the save asks must fail the checks,
+  not hang them.** a0's mutant N6 (ask whenever the text holds a U+FFFD)
+  hung `fltk_main_thread` for 1500 s at
+  `a_nul_file_with_a_real_replacement_character_round_trips`: the real
+  `file_save` opened the themed popup on the private display and waited
+  for a click. Every check that saves now goes through
+  `main_thread_checks::save_unasked` (`save_with` with `never_asked` and
+  `never_picked`, which panic): the ten calls in `file.rs` and the two in
+  `session.rs` that a0 listed. No check calls the real `file_save` any
+  more. N6 again (`T0210.saved/m2-N6.log`): it fails in 24 s, "a save
+  asked when it had no reason to: 'test_file.txt' contained bytes that
+  are not UTF-8 …", at that check.
+- **N11 and N12 covered each other.** `restore_unsaved_text` took
+  `self || text` for the mark; it now takes the copy's mark, as it takes
+  the copy's byte order mark, and the restore sets the copy's mark from
+  the file (`session.rs`). The restore check gains an edit undone before
+  the quit: the copy's text is the file's, so it comes back marked and
+  without unsaved changes. N11 (the copy does not take the file's mark)
+  and N12a (`restore_unsaved_text` drops the mark) are now caught each on
+  its own. N12b (`restore_unsaved_text` keeps the document's own mark)
+  survives, and is equivalent: at both callers the document's mark and
+  the copy's are the same (both from the file, or both unset for a copy
+  without its file).
+- **N20: the Save As wording.** Both questions are now checked word for
+  word (`check_not_utf8_save`, `not_utf8_save_as_asks_first`); N20 (Save
+  As with Save's wording) is caught.
+- **The viewer's Go to Line past the end.** Lines 100-999999 of a
+  shorter file gave a part ending at line 999999, so the tab and the Save
+  As name said "(lines 100-999999)". `select_lines` (the pure part of
+  `load_line_range`) now stops the range at the line holding its last
+  byte. Red first, `the_viewers_lines_past_the_end_end_at_the_last_line`
+  (`T0210.saved/review2-red-run.log`: `left: Some(999999)`,
+  `right: Some(5)`); mutant V1 (the clamp removed) is caught.
+- **The comment on clearing the mark after a save** now fits a part
+  too.
+- **`page_lines`' forward scan:** left as it is, under Known limits.
+- **The label test's red run.** `the_viewers_label_ends_at_the_pages_last_line`
+  was called red first without a saved run. It is now in
+  `T0210.saved/review2-red-run.log`, with master's formula put back for
+  that run only (`let inner = end;`): `left: (1, 65537, (0, 1048576))`,
+  `right: (1, 65536, (0, 1048576))`.
+
+Mutants of this round: `T0210.saved/mutants-c98184d.out` (script in the
+session's scratchpad, `mutants2.sh`): N6, N11, N12a, N20 and V1 caught,
+N12b equivalent.
+
 ### Verification
 
-- `scripts/gates.sh`: green at `5ea7a0e`
-  (`T0210.saved/gates-final.log`): fmt, clippy `-D warnings`, lib 940
-  passed (1 ignored, as on master), `fltk_main_thread` 101 passed, the
-  other integration tests green.
+- `scripts/gates.sh`: green at `c98184d`
+  (`T0210.saved/gates-c98184d.log`): fmt, clippy `-D warnings`, 1200
+  tests passed, 0 failed, 4 ignored (as on master); lib 941,
+  `fltk_main_thread` 101. Before the review, at `5ea7a0e`
+  (`T0210.saved/gates-final.log`): lib 940, `fltk_main_thread` 101.
 - Montages (light and dark, `origin/master` vs the branch, read edge by
   edge, nothing clipped): `not-utf8-open` and `viewer-open-*` at
   `0978061`/`5ea7a0e`, `not-utf8-nul-long-name` at `7a27470`,
-  `not-utf8-save-as` (branch only) at `0978061`; the scenarios are in
+  `not-utf8-save-as` (branch only) at `0978061`, `viewer-goto-past-end`
+  (the review) at the commit that adds it; the scenarios are in
   `docs/pr/scenarios/`.
 
 ## Notes
