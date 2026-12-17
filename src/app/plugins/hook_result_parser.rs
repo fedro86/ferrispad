@@ -6,6 +6,7 @@ use super::annotations::{AnnotationColor, GutterMark, InlineHighlight, LineAnnot
 use super::hooks::{Diagnostic, DiagnosticLevel, HookResult, StatusMessage};
 use super::widgets::{SplitViewRequest, TerminalViewRequest, TreeViewRequest};
 
+use super::Truncated;
 use mlua::Table;
 
 /// Parse lint/highlight result from Lua table.
@@ -75,8 +76,8 @@ pub(super) fn parse_lint_result(table: &Table, plugin_name: &str, result: &mut H
             result.clipboard_text = Some(text.to_string());
         }
         // Parse optional goto_line request
-        if let Ok(line) = table.get::<u32>("goto_line") {
-            result.goto_line = Some(line);
+        if let Ok(line) = table.get::<Truncated<u32>>("goto_line") {
+            result.goto_line = Some(line.0);
         }
     } else {
         // Old format: array of diagnostics directly
@@ -90,7 +91,7 @@ pub(super) fn parse_lint_result(table: &Table, plugin_name: &str, result: &mut H
 fn parse_diagnostics(table: &Table, plugin_name: &str) -> Vec<Diagnostic> {
     table
         .clone()
-        .pairs::<i32, mlua::Table>()
+        .pairs::<Truncated<i32>, mlua::Table>()
         .flatten()
         .filter_map(|(_, diag_table)| parse_single_diagnostic(&diag_table, plugin_name))
         .collect()
@@ -99,13 +100,13 @@ fn parse_diagnostics(table: &Table, plugin_name: &str) -> Vec<Diagnostic> {
 /// Parse a single diagnostic from a Lua table
 fn parse_single_diagnostic(table: &Table, plugin_name: &str) -> Option<Diagnostic> {
     // Required: line number
-    let line: u32 = table.get("line").ok()?;
+    let Truncated(line): Truncated<u32> = table.get("line").ok()?;
 
     // Required: message
     let message: String = table.get("message").ok()?;
 
     // Optional: column
-    let column: Option<u32> = table.get("column").ok();
+    let column = table.get::<Truncated<u32>>("column").ok().map(|n| n.0);
 
     // Optional: level (defaults to "info")
     let level_str: String = table.get("level").unwrap_or_else(|_| "info".to_string());
@@ -162,7 +163,7 @@ fn parse_status_message(table: &Table) -> Option<StatusMessage> {
 fn parse_line_annotations(table: &Table, plugin_name: &str) -> Vec<LineAnnotation> {
     table
         .clone()
-        .pairs::<i32, mlua::Table>()
+        .pairs::<Truncated<i32>, mlua::Table>()
         .flatten()
         .filter_map(|(_, ann_table)| parse_single_annotation(&ann_table, plugin_name))
         .collect()
@@ -171,7 +172,7 @@ fn parse_line_annotations(table: &Table, plugin_name: &str) -> Vec<LineAnnotatio
 /// Parse a single line annotation from a Lua table
 fn parse_single_annotation(table: &Table, _plugin_name: &str) -> Option<LineAnnotation> {
     // Required: line number
-    let line: u32 = table.get("line").ok()?;
+    let Truncated(line): Truncated<u32> = table.get("line").ok()?;
 
     // Optional: gutter mark
     let gutter = if let Ok(mlua::Value::Table(gutter_table)) = table.get::<mlua::Value>("gutter") {
@@ -209,7 +210,7 @@ fn parse_gutter_mark(table: &Table) -> Option<GutterMark> {
 fn parse_inline_highlights(table: &Table) -> Vec<InlineHighlight> {
     table
         .clone()
-        .pairs::<i32, mlua::Table>()
+        .pairs::<Truncated<i32>, mlua::Table>()
         .flatten()
         .filter_map(|(_, hl_table)| parse_single_inline_highlight(&hl_table))
         .collect()
@@ -218,10 +219,10 @@ fn parse_inline_highlights(table: &Table) -> Vec<InlineHighlight> {
 /// Parse a single inline highlight from a Lua table
 fn parse_single_inline_highlight(table: &Table) -> Option<InlineHighlight> {
     // Required: start_col
-    let start_col: u32 = table.get("start_col").ok()?;
+    let Truncated(start_col): Truncated<u32> = table.get("start_col").ok()?;
 
     // Optional: end_col (None means end of line)
-    let end_col: Option<u32> = table.get("end_col").ok();
+    let end_col = table.get::<Truncated<u32>>("end_col").ok().map(|n| n.0);
 
     // Required: color
     let color = parse_annotation_color(table)?;
@@ -244,9 +245,9 @@ fn parse_annotation_color(table: &Table) -> Option<AnnotationColor> {
 
     // Try RGB table: color = { r = 255, g = 0, b = 0 }
     if let Ok(mlua::Value::Table(color_table)) = table.get::<mlua::Value>("color") {
-        let r: u8 = color_table.get("r").unwrap_or(0);
-        let g: u8 = color_table.get("g").unwrap_or(0);
-        let b: u8 = color_table.get("b").unwrap_or(0);
+        let Truncated(r): Truncated<u8> = color_table.get("r").unwrap_or(Truncated(0));
+        let Truncated(g): Truncated<u8> = color_table.get("g").unwrap_or(Truncated(0));
+        let Truncated(b): Truncated<u8> = color_table.get("b").unwrap_or(Truncated(0));
         return Some(AnnotationColor::Rgb(r, g, b));
     }
 
@@ -298,5 +299,46 @@ mod tests {
         ] {
             assert_eq!(diag_with_url(good).unwrap().url.as_deref(), Some(good));
         }
+    }
+
+    /// T0218: mlua 0.12.2 refuses a number with a fraction where Rust takes an
+    /// integer. Plugins keep mlua 0.10's rule: it is truncated toward zero, so
+    /// a diagnostic computed as `5 / 2` is still shown on line 2 instead of
+    /// being dropped.
+    #[test]
+    fn numbers_with_a_fraction_in_a_hook_result_are_truncated() {
+        let lua = mlua::Lua::new();
+        let table: Table = lua
+            .load(
+                r#"return {
+                    diagnostics = { [1.5] = { line = 5 / 2, column = 3.9, message = "m" } },
+                    highlights = { {
+                        line = 7.5,
+                        inline = { { start_col = 1.5, end_col = 4.2,
+                                     color = { r = 127.5, g = 0.9, b = 255 } } },
+                    } },
+                    goto_line = 9.99,
+                }"#,
+            )
+            .eval()
+            .unwrap();
+        let mut result = HookResult::default();
+
+        parse_lint_result(&table, "test-plugin", &mut result);
+
+        assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(result.diagnostics[0].line, 2);
+        assert_eq!(result.diagnostics[0].column, Some(3));
+        assert_eq!(result.line_annotations.len(), 1);
+        let annotation = &result.line_annotations[0];
+        assert_eq!(annotation.line, 7);
+        assert_eq!(annotation.inline.len(), 1);
+        assert_eq!(annotation.inline[0].start_col, 1);
+        assert_eq!(annotation.inline[0].end_col, Some(4));
+        assert_eq!(
+            annotation.inline[0].color,
+            AnnotationColor::Rgb(127, 0, 255)
+        );
+        assert_eq!(result.goto_line, Some(9));
     }
 }

@@ -5,6 +5,8 @@
 //! - YAML/JSON viewers
 //! - Outline views
 
+use crate::app::plugins::Truncated;
+
 /// Hard cap on tree nesting depth when parsing plugin-supplied tables or YAML.
 ///
 /// Plugin hook return values are untrusted: a cyclic table (`t.children = {t}`)
@@ -149,7 +151,8 @@ impl TreeViewRequest {
         let on_click_action: Option<String> = table.get("on_click").ok();
 
         // Expand depth
-        let expand_depth: i32 = table.get("expand_depth").unwrap_or(1);
+        let Truncated(expand_depth): Truncated<i32> =
+            table.get("expand_depth").unwrap_or(Truncated(1));
 
         // Click mode: "single" or "double" (default)
         let click_mode = match table.get::<String>("click_mode") {
@@ -164,7 +167,7 @@ impl TreeViewRequest {
         let context_menu =
             if let Ok(mlua::Value::Table(menu_table)) = table.get::<mlua::Value>("context_menu") {
                 menu_table
-                    .pairs::<i32, mlua::Table>()
+                    .pairs::<Truncated<i32>, mlua::Table>()
                     .flatten()
                     .filter_map(|(_, item_table)| ContextMenuItem::from_lua_table(&item_table))
                     .collect()
@@ -239,7 +242,7 @@ impl TreeNode {
         } else if let Ok(mlua::Value::Table(children_table)) = table.get::<mlua::Value>("children")
         {
             children_table
-                .pairs::<i32, mlua::Table>()
+                .pairs::<Truncated<i32>, mlua::Table>()
                 .flatten()
                 .map(|(_, child_table)| TreeNode::from_lua_table_depth(&child_table, depth + 1))
                 .collect()
@@ -379,5 +382,28 @@ mod tests {
             MAX_TREE_DEPTH,
             "a self-cycle must be truncated to exactly the cap"
         );
+    }
+
+    /// T0218: numbers with a fraction are truncated toward zero, as with mlua
+    /// 0.10, not refused as mlua 0.12.2 would.
+    #[test]
+    fn a_tree_view_truncates_numbers_with_a_fraction() {
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = lua
+            .load(
+                r#"return {
+                    expand_depth = 2.5,
+                    root = { label = "r", children = { [1.5] = { label = "c" } } },
+                    context_menu = { [1.5] = { label = "Open", action = "open" } },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        let request = TreeViewRequest::from_lua_table(&table).unwrap();
+
+        assert_eq!(request.expand_depth, 2);
+        assert_eq!(request.root.unwrap().children.len(), 1);
+        assert_eq!(request.context_menu.len(), 1);
     }
 }

@@ -19,7 +19,10 @@ pub mod hooks;
 pub mod loader;
 pub mod runtime;
 pub mod security;
+mod truncated;
 pub mod widgets;
+
+pub(crate) use truncated::Truncated;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

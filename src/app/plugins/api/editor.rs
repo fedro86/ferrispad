@@ -1,6 +1,7 @@
 //! Editor query methods exposed to Lua plugins.
 
 use super::EditorApi;
+use crate::app::plugins::Truncated;
 
 /// Get full document text.
 pub fn get_text(_: &mlua::Lua, this: &EditorApi, _: ()) -> mlua::Result<Option<String>> {
@@ -34,7 +35,12 @@ pub fn get_selection(_: &mlua::Lua, this: &EditorApi, _: ()) -> mlua::Result<Opt
 
 /// Get a specific line by number (1-indexed).
 /// Returns nil if line doesn't exist.
-pub fn get_line(_: &mlua::Lua, this: &EditorApi, line_num: i32) -> mlua::Result<Option<String>> {
+/// A number with a fraction is truncated toward zero ([`Truncated`]).
+pub fn get_line(
+    _: &mlua::Lua,
+    this: &EditorApi,
+    Truncated(line_num): Truncated<i32>,
+) -> mlua::Result<Option<String>> {
     if line_num < 1 {
         return Ok(None);
     }

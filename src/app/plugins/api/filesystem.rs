@@ -7,6 +7,7 @@ use std::process::Command;
 use super::super::security::{PathValidation, validate_path};
 use super::EditorApi;
 use super::sandbox::{WriteKind, resolve_and_validate, resolve_for_write, scan_dir_recursive};
+use crate::app::plugins::Truncated;
 
 /// Check if a file exists at the given path.
 /// Returns true if the file exists AND is within project root, false otherwise.
@@ -108,7 +109,7 @@ pub fn list_dir(lua: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result
 pub fn scan_dir(
     lua: &mlua::Lua,
     this: &EditorApi,
-    (path, max_depth, skip_dirs_table): (String, Option<u32>, Option<mlua::Table>),
+    (path, max_depth, skip_dirs_table): (String, Option<Truncated<u32>>, Option<mlua::Table>),
 ) -> mlua::Result<mlua::Value> {
     let Some(ref project_root) = this.project_root else {
         return Ok(mlua::Value::Nil);
@@ -130,7 +131,7 @@ pub fn scan_dir(
         std::collections::HashSet::new()
     };
 
-    let depth = max_depth.unwrap_or(5).min(10);
+    let depth = max_depth.map_or(5, |Truncated(d)| d).min(10);
     let mut raw = Vec::new();
     scan_dir_recursive(&resolved, &resolved, depth, 1, &mut raw, &skip_dirs);
 

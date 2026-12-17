@@ -997,14 +997,14 @@ text-input (unstable v3):
     ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
     THIS SOFTWARE.
 
-## Lua 5.4.7
+## Lua 5.4.9
 
 The interpreter that runs FerrisPad's plugins, statically linked.
 
-Compiled in by: lua-src 547.0.0
+Compiled in by: lua-src 551.1.1
 License: MIT. Source: https://www.lua.org/
 
-    Copyright (C) 1994-2024 Lua.org, PUC-Rio.
+    Copyright (C) 1994-2026 Lua.org, PUC-Rio.
 
     Permission is hereby granted, free of charge, to any person obtaining
     a copy of this software and associated documentation files (the

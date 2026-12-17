@@ -1330,4 +1330,29 @@ mod tests {
         })
         .unwrap();
     }
+
+    /// T0218: a plugin that asks for line `5 / 2` gets line 2, as with mlua
+    /// 0.10, instead of an error from mlua 0.12.2's stricter conversion.
+    #[test]
+    fn get_line_truncates_a_line_number_with_a_fraction() {
+        let lua = mlua::Lua::new();
+        let api = EditorApi {
+            text: Some("one\ntwo\nthree".to_string()),
+            ..Default::default()
+        };
+        lua.scope(|scope| {
+            let ud = scope.create_userdata(api).unwrap();
+            lua.globals().set("api", &ud).unwrap();
+            let lines: (Option<String>, Option<String>, Option<String>) = lua
+                .load("return api:get_line(5 / 2), api:get_line(3.99), api:get_line(0.5)")
+                .eval()
+                .unwrap();
+            assert_eq!(
+                lines,
+                (Some("two".to_string()), Some("three".to_string()), None)
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 }
