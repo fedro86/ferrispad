@@ -168,6 +168,10 @@ Coordinates are relative to the main window.
 | `session-restored-part.sh` | a saved session whose entry is the tail of the generated 4.4 MB log with an `x` typed, restored under a 10 MB limit, then File → Save: before T0211 the whole file's tab with only the tail's lines, and a Save that cut the file to them; after it the tail, and the `x` saved in place (T0211) | a session with a part record and a temp file written at source time (`sha256sum`), a result read from the log; shared steps in `_session-restored-part-steps.sh` |
 | `session-restored-part-over-limit.sh` | the same session under a 1 MB limit: before T0211 skipped, the edits lost; after it the tail with its edit (T0211) | as `session-restored-part.sh` |
 | `session-restored-part-old.sh` | the same session without the part record, as a session file from before T0211: after it the text in an Untitled tab, bound to no file (T0211) | as `session-restored-part.sh` |
+| `session-unbound-edits.sh` | a saved session whose whole file `notes.txt` had unsaved edits and was deleted since: before T0211 the start page, the edits lost; after it an Untitled tab with them and the toast that says where they went (T0211) | a session that names a file never created, and a toast shot right after the restore |
+| `open-tail-over-limit.sh` | Open Tail on the generated 2.7 MB log of long lines under a 1 MB limit: before T0211 1.8 MB opened; after it the refusal that names the lines (T0211) | a refusal dialog shot by title; shared steps in `_part-over-limit-steps.sh` |
+| `open-lines-over-limit.sh` | Open Lines with the dialog's default range on the same log: before T0211 opened; after it the refusal (T0211) | as `open-tail-over-limit.sh` |
+| `reload-over-limit.sh` | an unedited tail whose file gained one 2 MB line, reloaded when the window gets the focus back: before T0211 the 2 MB line in the tab; after it the refusal, and the tab keeps its lines (T0211) | a file changed behind the app, and the focus handed back through Find; the Error dialog shot only when it shows |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

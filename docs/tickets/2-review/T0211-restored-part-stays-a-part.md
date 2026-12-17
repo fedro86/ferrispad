@@ -368,8 +368,12 @@ are in `after/refused-*.png`.
 
 ### Verification
 
-The pre-commit gates passed on `d22adca` and on `006cbdf`. The full gates
-on the branch head are in `gates-final.log`.
+The pre-commit gates passed on `d22adca`, `006cbdf` and `27c6061`. The full
+gates on `27c6061` (`T0211.saved/gates-final.log`): fmt and clippy
+`-D warnings` clean, 1217 tests passed, 0 failed, 4 ignored as on master
+(lib 945, `fltk_main_thread` 114).
+
+The presentation: `docs/pr/1.0.0/PR-441-restored-part-stays-a-part.html`.
 
 ## Notes
 
