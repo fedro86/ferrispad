@@ -1,7 +1,7 @@
 ---
 id: T0211
 title: A tail or a line range restored from the session stays a part, and its edits are never lost or saved over the whole file
-status: review          # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-16
 severity: severe        # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -410,6 +410,10 @@ gates on `27c6061` (`T0211.saved/gates-final.log`): fmt and clippy
 (lib 945, `fltk_main_thread` 114).
 
 The presentation: `docs/pr/1.0.0/PR-441-restored-part-stays-a-part.html`.
+
+## User verification
+
+- 2026-12-17: ferrispad-a0 approved PR #441 at head b7a4e6a; the user verified it and approved it ("ok 441"). The ticket moves to `3-done/`.
 
 ## Notes
 

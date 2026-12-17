@@ -92,7 +92,7 @@
     <li><strong>The cap.</strong> Every part is read through <code>read_part</code>, which refuses a range over the editable limit before reading more than a block past it (the orchestrator, 2026-12-17). The session file is untrusted input: it cannot make FerrisPad read more than it edits.</li>
   </ul>
   <div class="meta">
-    <span class="chip warn"><strong>T0211</strong> in <code>2-review/</code>: waiting for the user</span>
+    <span class="chip green"><strong>T0211</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>25</strong> files · +2256 / −201</span>
     <span class="chip warn">new messages and a toast</span>
     <span class="chip green">gates green at every commit</span>
@@ -116,8 +116,10 @@
       <td>Docs only: the CHANGELOG line and this page.</td></tr>
     <tr><td><code class="sha">14a33d7</code></td>
       <td>a0's review, red first: a tail never reads the line before it; edits bound to a recorded range over the limit come back untitled; the restore's toast checked on the real <code>AppState</code>.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">b7a4e6a</code></td>
       <td>Docs only: the montages shot again at <code>14a33d7</code>, one more scenario (the toast for several tabs), the ticket and this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at master f8331ab, with T0210 landed.</p>
@@ -326,8 +328,8 @@
 </section>
 
 <footer>
-  Presentation of PR #441 · branch <code>ticket/T0211</code> · commits <code>d22adca</code> → <code>006cbdf</code> → <code>27c6061</code> → <code>3af9b48</code> → <code>14a33d7</code> → this commit ·
-  ticket <code>docs/tickets/2-review/T0211-restored-part-stays-a-part.md</code> · issue #440.
+  Presentation of PR #441 · branch <code>ticket/T0211</code> · commits <code>d22adca</code> → <code>006cbdf</code> → <code>27c6061</code> → <code>3af9b48</code> → <code>14a33d7</code> → <code>b7a4e6a</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0211-restored-part-stays-a-part.md</code> · issue #440.
 </footer>
 </div>
 </body>
