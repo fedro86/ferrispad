@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0218</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>19</strong> files · +920 / −170</span>
+    <span class="chip"><strong>19</strong> files · +995 / −170</span>
     <span class="chip warn">no change a plugin can see</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/445">PR #445 on GitHub</a></span>
@@ -114,6 +114,10 @@
       <td>Docs only: the ticket's changelog review, red runs, mutants and official plugins; the screenshot scenario <code>official-plugins.sh</code> and its fixture.</td></tr>
     <tr><td>this page</td>
       <td>Docs only: this presentation.</td></tr>
+    <tr><td><code class="sha">9e600ba</code></td>
+      <td>Tests only, from the review: a case with a fraction for each of the five <code>Truncated</code> reads that had none.</td></tr>
+    <tr><td>after it</td>
+      <td>Docs only: the ticket and this page updated.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at <code class="sha">19a07f5</code>, master's head when it was made. T0217 (#444, the other Dependabot updates) also changes <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code>: whichever lands second merges master and regenerates the notices.</p>
@@ -135,6 +139,7 @@
     on <strong>master</strong> (mlua 0.10.5, plain integer types) 5 passed; on <strong>mlua 0.12.3 with plain types</strong> 5 failed; on the <strong>branch</strong> 5 passed. With plain types, <code>api:get_line(5 / 2)</code> raised <code>BadArgument … FromLuaConversionError { from: "number", to: "i32", message: Some("out of range") }</code>, a diagnostic at <code>line = 5 / 2</code> was dropped (<code>left: 0, right: 1</code>), a split-view highlight was dropped, a tree's <code>expand_depth = 2.5</code> fell back to 1, and a terminal argument under the index <code>1.5</code> was lost.</div>
   <div class="followup"><strong class="tag">Decision: truncation, not an error (the implementer's; the reviewer may overturn it).</strong> Truncation keeps the plugin API as it was, which the ticket asks for. An error would not be clear to a plugin either: most integers are fields of a hook result, parsed with <code>.ok()</code>, so a refused number silently drops the whole diagnostic, highlight or span; and <code>get_line(2.5)</code> would say "out of range", which names no line.</div>
   <p>One rule in one place: <code>src/app/plugins/truncated.rs</code>, <code>Truncated&lt;T&gt;</code>, a <code>FromLua</code> wrapper that converts as mlua 0.10 did. An integer is taken as it is; a float loses its fraction (<code>2.9</code> is 2, <code>-0.5</code> is 0); a string is coerced (<code>"7"</code> is 7, <code>"2.5"</code> is 2); anything out of <code>T</code>'s range, NaN, an infinity, a boolean or <code>nil</code> is refused, as before. Every integer FerrisPad reads from a plugin goes through it:</p>
+  <p>Every read in the table below has a test case with a fraction, and each case fails when its read is reverted to the bare integer type. The reviewer found five reads without one at <code class="sha">7d49634</code> (<code>scan_dir</code>'s <code>max_depth</code>, and the array indexes of a hook's highlights, their inline highlights, split view actions and a pane's highlights); <code class="sha">9e600ba</code> adds them, and the five reverted reads each fail their case.</p>
   <div class="scroll">
   <table>
     <tr><th>Where</th><th>What</th></tr>
@@ -209,11 +214,11 @@
   <h3>How to test T0218</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --lib -- set_hook_failure plugins_run_on_lua_5_4 plugins::truncated fraction</code> (macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test …</code>)
-      <span class="expect">12 passed. On mlua 0.12.3 without <code>Truncated</code>, the five <code>fraction</code> tests fail as quoted above; on master they pass.</span></li>
+      <span class="expect">14 passed. On mlua 0.12.3 without <code>Truncated</code>, the five <code>fraction</code> tests fail as quoted above; on master they pass.</span></li>
     <li><code>nix develop -c cargo test --test third_party_notices</code>
       <span class="expect">5 passed. On #435 as it was: <code>notices_cover_every_crate_in_cargo_lock</code> and <code>notices_name_the_crates_that_bundle_native_code</code> failed.</span></li>
     <li><code>nix develop -c cargo test --lib plugins</code> and <code>nix develop -c cargo test --test lua_sandbox_integration</code>
-      <span class="expect">170 and 6 passed; the sandbox and runtime tests are the ones on master, unchanged.</span></li>
+      <span class="expect">172 and 6 passed; the sandbox and runtime tests are the ones on master, unchanged.</span></li>
   </ol>
 </section>
 
@@ -266,12 +271,12 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
-      <span class="expect">all green, zero warnings: 1237 passed, 0 failed, 4 ignored at <code class="sha">6ff2b4a</code>.</span></li>
+      <span class="expect">all green, zero warnings: 1239 passed, 0 failed, 4 ignored at <code class="sha">9e600ba</code>.</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>6ff2b4a</code> ·
+  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>9e600ba</code> and the page ·
   ticket <code>docs/tickets/2-review/T0218-mlua-0-12.md</code> · issue #443.
 </footer>
 </div>
