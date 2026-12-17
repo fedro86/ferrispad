@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Popup long words</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #439 · ticket/T0212 → master · ui</div>
+  <h1>A themed popup wraps a word longer than its width, so a long file name is never cut</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · opening <code>generated-night-shift-export-from-the-warehouse-scanner-2026-12-16-not-utf8.txt</code> over the size limit, the Large File Warning showed <code>"generated-night-shift-export-from-the-warehouse-scanner-2026</code> and cut the rest at its right edge. Any popup message with a word wider than the popup lost its end the same way.</div>
+    <div><strong>After</strong> · the popup wraps the word inside it: the name runs on to the next line, whole, and no line crosses the edge. The popup's height comes from the lines it really draws.</div>
+  </div>
+  <p>ferrispad-79 found the cut name on 2026-12-16 while shooting T0210, and the orchestrator confirmed it on master 6930223. The themed popup behind <code>show_themed_message</code>, <code>show_themed_choice</code> and <code>show_themed_input</code> (about 65 call sites) left the wrapping to FLTK, which breaks a line only at a space. Its height was an estimate of 52 characters a line.</p>
+  <ul>
+    <li>the popup wraps its message with the existing measured <code>wrap_lines</code>, in the font and size it draws, at the width of its message area;</li>
+    <li>the height counts those lines, still capped at 24;</li>
+    <li>no call site changes: every themed popup gets the rule.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0212</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>3</strong> files · +387 / −40</span>
+    <span class="chip green">gates green: 1184 passed</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/439">PR #439 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/437">issue #437</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">f728afa</code></td>
+      <td>The measured wrap in <code>build_themed_popup</code>, the height from the lines, the red check and the unit tests, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">37abcc7</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">5020ab4</code></td>
+      <td>Docs only: the montages shot again from <code>f728afa</code>, so their label names the commit. Same pixels.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0212: no popup cuts a long word</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · a word wider than 384 px, such as a long file name, Chinese text or a run of emoji, was drawn on one line and clipped. A message that FLTK wrapped to more lines than the estimate could be taller than its frame.</div>
+    <div><strong>After</strong> · FerrisPad wraps the message: after a space when it can, inside a word only when the word alone is too wide. The frame is as tall as the lines.</div>
+  </div>
+  <p>The fix is one rule in the one popup builder, as the ticket asked. <code>wrap_lines</code> already served the plugin install review, the permission prompt and the browser confirmation the same way.</p>
+  <ul>
+    <li><strong><code>popup_message_lines</code>:</strong> each of the message's own lines wrapped by <code>wrap_lines</code>. Joined, the lines give the message back without its <code>\n</code>s. It stops at <code>POPUP_MAX_LINES</code> (24), and a paragraph is first cut to what the lines left could hold at 1 px a character, so a huge message is never measured whole.</li>
+    <li><strong>The measure:</strong> Helvetica at 13, the label's own font and size, against 384 px: the 390 px frame less the 3 px FLTK leaves each side of a left-aligned label. The text is measured as written, then <code>'@'</code> is doubled (<code>popup_message_label</code>, unchanged).</li>
+    <li><strong>The height:</strong> <code>popup_height(lines, has_input)</code> takes the line count, at least two and at most 24. The estimate (<code>wrapped_line_count</code>, <code>POPUP_CHARS_PER_LINE</code>) is gone, with its test.</li>
+    <li><strong>The label's alignment:</strong> <code>Align::Wrap</code> is dropped, because the lines already fit. <code>Align::Clip</code> stays.</li>
+    <li><strong>Over 24 lines:</strong> the popup shows the first 24, at the capped height.</li>
+  </ul>
+  <figure>
+    <img alt="Before and after, light theme: the Large File Warning for a long file name; master cuts the name at scanner-2026, the branch wraps it onto a second line" src="data:image/png;base64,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">
+    <figcaption>The Large File Warning for the long name, light (before: master 6930223; after: f728afa). Look at the first line's right end. Before, the name stops at <code>…scanner-2026</code>, cut at the edge. After, it runs on with <code>6-12-16-not-utf8.txt"</code> at the start of line 2, and line 1 ends inside the frame.</figcaption>
+  </figure>
+  <figure>
+    <img alt="Before and after, dark theme: the same" src="data:image/png;base64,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">
+    <figcaption>The same, dark. The window keeps its size, 420 × 160, and the buttons do not move.</figcaption>
+  </figure>
+  <p>Shot with <code>compare.sh</code> and the orchestrator's scenario <code>warn-long-name.sh</code>, which builds on T0210's <code>_not-utf8-steps.sh</code>. That helper is not on master yet, so the scenario is not committed with this PR. At font 18 the shots are the same: the popup's message size is fixed. In the shots, the first line ends at x = 397 of the 420 px window, inside the frame's edge at 402. Before, it was cut at 401.</p>
+  <div class="bad"><strong class="tag">The red check.</strong> <code>popup_wraps_a_word_longer_than_its_width</code> builds the real popup and measures its label as FLTK draws it. Its cases are the long-name warning, a long word with <code>'@'</code>, 90 CJK characters, 60 emoji, an empty message, the input popup and 40 lines. On 6930223:
+  <div class="scroll"><pre>large file warning: a line is 501px, the message area 384px: …
+'@' in a long word: a line is 1018px, the message area 384px: …
+CJK, no spaces: a line is 1170px, the message area 384px: …
+emoji: a line is 960px, the message area 384px: …
+input prompt: a line is 501px, the message area 384px: …
+input prompt: the lines need 54px, the frame has 36px
+test popup_wraps_a_word_longer_than_its_width ... FAILED</pre></div>
+  The last line is the height flaw: the estimate gave the input prompt two lines, and FLTK drew three.</div>
+  <div class="why"><strong>Why the exact font, not <code>label_width</code>.</strong> The dialogs' <code>label_width</code> adds 2 pt and 4 px a side, a margin for widgets sized once for a desktop font that may be wider. A first try with it broke every line about 75 px early. The wrap here is measured at run time, in the font the label is drawn in, so the exact measure is right and fills the line.</div>
+  <div class="followup"><strong class="tag">A known limit, left as it is.</strong> <code>wrap_lines</code> breaks a word between characters, not between grapheme clusters. An emoji joined with ZWJ, or a letter with a combining mark, could be drawn in two parts if it falls at a break inside a word wider than the line. Nothing is lost. It is written in the ticket and not handled here (implementer's call).</div>
+  <h3>How to test T0212</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (the check builds a real popup, so it runs only through the gates, on a private display)
+      <span class="expect"><code>test popup_wraps_a_word_longer_than_its_width ... ok</code>; on 6930223 it failed as above.</span></li>
+    <li><code>nix develop -c cargo test --lib ui::dialogs::tests::popup_</code>
+      <span class="expect"><code>popup_message_lines_wrap_and_keep_the_text</code>, <code>popup_message_lines_stop_at_the_cap</code>, <code>popup_height_grows_with_the_lines_and_is_capped</code> and the older popup tests: ok. These use a fake measure and open no window.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> under Fixed, for example "A popup no longer cuts a long file name or any word wider than the popup: the word wraps onto the next line."</li>
+    <li>None: no setting, session file, plugin or theme changes. A plugin's popup text gets the same wrap.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From a throwaway configuration to the Large File Warning for a long name. Nothing is saved, and your own settings are not touched.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In the branch's worktree: <code>export T=$(mktemp -d) XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache</code>, then <code>mkdir -p $XDG_CONFIG_HOME/ferrispad &amp;&amp; echo '{ "large_file_warning_mb": 1, "session_restore": "Off" }' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json</code>
+      <span class="expect">a fresh configuration that warns from 1 MB.</span></li>
+    <li><code>f=$T/generated-night-shift-export-from-the-warehouse-scanner-2026-12-16-not-utf8.txt; yes 'a line of plain text 0123456789' | head -c 1100000 &gt; "$f"</code>
+      <span class="expect">a 1.1 MB file with the long name.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo run -- "$f"</code>
+      <span class="expect">the Large File Warning opens.</span></li>
+    <li>Read its first two lines.
+      <span class="expect">the name breaks after <code>…scanner-202</code> (the break point depends on your font) and goes on with the rest, ending in <code>not-utf8.txt"</code>. No letter is cut at the right edge. On master the first line stops at <code>…scanner-2026</code>.</span></li>
+    <li>Press Cancel, then quit FerrisPad, and <code>rm -r "$T"</code>.
+      <span class="expect">nothing was opened or saved.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
+      <span class="expect">all green, zero warnings: 1184 passed, 0 failed, 4 ignored.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #439 · branch <code>ticket/T0212</code> · commits <code>f728afa</code> → <code>37abcc7</code> → <code>5020ab4</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0212-popup-never-cuts-a-long-word.md</code> · issue #437.
+</footer>
+</div>
+</body>
+</html>
