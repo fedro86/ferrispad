@@ -180,33 +180,48 @@ impl ViewerState {
         buffer: &mut TextBuffer,
         pos_label: &mut Frame,
     ) {
-        if start_line == 0 || end_line < start_line {
+        let Some(end_line) = self.select_lines(start_line, end_line) else {
             return;
+        };
+        let (start_offset, end_offset) = self.current_span;
+        let text = String::from_utf8_lossy(&self.mmap[start_offset..end_offset]);
+
+        // Prepend real line numbers
+        let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
+        buffer.set_text(&prefixed);
+
+        pos_label.set_label(&format!("Lines {}-{}", start_line, end_line,));
+    }
+
+    /// Make lines `start_line..=end_line` the ones shown: their byte span,
+    /// their first and last line (at most the file's last), and the page
+    /// holding their start. Returns the last line shown, or `None` when
+    /// there is nothing to show (no such line, or a reversed range).
+    fn select_lines(&mut self, start_line: usize, end_line: usize) -> Option<usize> {
+        if start_line == 0 || end_line < start_line {
+            return None;
         }
 
         let start_offset = self.find_line_offset(start_line);
         let end_offset = self.find_line_offset(end_line + 1); // Include end line
 
         if start_offset >= self.file_size {
-            return;
+            return None;
         }
 
         let end_offset = end_offset.min(self.file_size);
-        let slice = &self.mmap[start_offset..end_offset];
-        let text = String::from_utf8_lossy(slice);
-
-        // Prepend real line numbers
-        let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
+        // A range past the file's end stops at its last line, the line
+        // holding the span's last byte (ferrispad-a0's review): Open gives
+        // that line last, and the tab's name says so.
+        let inner = &self.mmap[start_offset..end_offset.saturating_sub(1).max(start_offset)];
+        let end_line = end_line.min(start_line + inner.iter().filter(|b| **b == b'\n').count());
         self.current_start_line = start_line;
         self.current_end_line = end_line;
         self.current_span = (start_offset, end_offset);
         self.current_prefix_width = Self::line_number_prefix_width(end_line);
-        buffer.set_text(&prefixed);
-
         // Update current page to match start
         self.current_page = start_offset / PAGE_SIZE;
-
-        pos_label.set_label(&format!("Lines {}-{}", start_line, end_line,));
+        Some(end_line)
     }
 
     fn search(
@@ -1041,6 +1056,31 @@ mod tests {
                 && message.contains("at once, so they were not opened."),
             "two lines: {message:?}"
         );
+    }
+
+    /// T0210, red first (ferrispad-a0's review): Go to Line with a range
+    /// past the file's end shows up to its last line, and Open gives that
+    /// line as the last one, not the line asked for: the tab and the Save
+    /// As name say "(lines 2-5)", not "(lines 2-999999)". With or without
+    /// a newline at the end.
+    #[test]
+    fn the_viewers_lines_past_the_end_end_at_the_last_line() {
+        for (what, bytes) in [
+            (
+                "a newline at the end",
+                &b"one\ntwo\nthree\nfour\nfive\n"[..],
+            ),
+            ("no newline at the end", &b"one\ntwo\nthree\nfour\nfive"[..]),
+        ] {
+            let (_dir, path, mut state) = viewer_at("five.txt", bytes, 0);
+            assert_eq!(state.select_lines(2, 999_999), Some(5), "{what}: shown");
+            let req = state.open_request();
+            assert_eq!((req.first, req.last), (2, 5), "{what}: the request");
+            let (text, _) = viewer_part(&path, req, u64::MAX).expect("the lines");
+            assert_eq!(text.as_bytes(), &bytes[4..], "{what}: the text");
+            assert_eq!(state.select_lines(3, 4), Some(4), "{what}: inside the file");
+            assert_eq!(state.select_lines(6, 9), None, "{what}: past the end");
+        }
     }
 
     /// T0210, red first: the label's last line is the line holding the

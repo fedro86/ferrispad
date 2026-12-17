@@ -464,12 +464,13 @@ impl Document {
             unsafe_mark @ NulBytes::Unsafe(_) => unsafe_mark,
             _ => text.format.nul,
         };
-        // The copy holds U+FFFD as UTF-8: it still stands for the file's
-        // bytes that were not UTF-8 (T0210).
+        // The copy's mark of bytes that are not UTF-8 (T0210) travels with
+        // it, as its byte order mark does: the caller sets it from the file
+        // the copy stands for (the session restore).
         self.format = DiskFormat {
             bom: text.format.bom,
             nul,
-            not_utf8: self.format.not_utf8 || text.format.not_utf8,
+            not_utf8: text.format.not_utf8,
         };
     }
 

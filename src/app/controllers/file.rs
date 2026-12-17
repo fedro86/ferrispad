@@ -745,7 +745,10 @@ impl FileController {
                 Ok(saved_part) => {
                     if let Some(doc) = tab_manager.active_doc_mut() {
                         doc.mark_clean();
-                        // The file is all UTF-8 now (T0210).
+                        // What the tab holds is on disk as UTF-8 now: the
+                        // whole file, or a part's own lines (a part is never
+                        // marked: its lines were refused if they were not
+                        // UTF-8, T0208). Nothing is left to ask about (T0210).
                         doc.written_as_utf8();
                         doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
                         // The part now ends where the saved text ends (T0209).
@@ -1433,8 +1436,27 @@ pub mod main_thread_checks {
 
     /// The question a save of a file that was all UTF-8 must never put
     /// (T0210): it fails the check that reaches it.
-    fn never_asked(message: &str) -> bool {
+    pub(crate) fn never_asked(message: &str) -> bool {
         panic!("a save asked when it had no reason to: {message}")
+    }
+
+    /// The Save As dialog a save with a path must never open: it fails the
+    /// check that reaches it.
+    pub(crate) fn never_picked(_: Option<&str>, name: &str, _: (u8, u8, u8)) -> Option<String> {
+        panic!("a save opened the Save As dialog for {name}")
+    }
+
+    /// File > Save, where a question or a dialog fails the check instead
+    /// of opening a modal on the private display, which would wait for a
+    /// click that never comes and hang the checks (T0210, ferrispad-a0's
+    /// review: a regression in when the save asks must fail, not hang).
+    /// The checks never call the real `file_save`.
+    pub(crate) fn save_unasked(
+        files: &mut FileController,
+        tabs: &mut TabManager,
+        plugins: &PluginManager,
+    ) -> Vec<FileAction> {
+        files.save_with(tabs, plugins, (0, 0, 0), never_asked, never_picked)
     }
 
     /// One untitled document holding "hello", typed and not saved.
@@ -1799,7 +1821,7 @@ pub mod main_thread_checks {
             assert_whole_as(&tabs, &what, '\u{A4}');
             assert_noticed(&actions, &what);
             type_x(&tabs);
-            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
             let on_disk = std::fs::read(&path).expect("the file is still there");
             assert_eq!(
                 on_disk, expected,
@@ -1843,7 +1865,7 @@ pub mod main_thread_checks {
             "a large file without NUL bytes was noticed"
         );
         type_x(&tabs);
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -1912,7 +1934,7 @@ pub mod main_thread_checks {
     pub fn editing_a_nul_file_saves_its_nul_bytes() {
         let (dir, path, mut tabs, mut files, _) = open_bytes("nul-roundtrip", NUL_FILE);
         type_x(&tabs);
-        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let actions = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         let mut expected = b"x".to_vec();
@@ -1942,7 +1964,7 @@ pub mod main_thread_checks {
         let (dir, path, mut tabs, mut files, _) = open_bytes("nul-fffd", bytes);
         let shown = buffer_text_no_leak(&tabs.active_doc().expect("the document").buffer);
         type_x(&tabs);
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -1962,7 +1984,7 @@ pub mod main_thread_checks {
         let bytes = "a\0b\u{FFFD}c\u{A4}d\n".as_bytes();
         let (dir, path, mut tabs, mut files, opened) = open_bytes("nul-both", bytes);
         type_x(&tabs);
-        let actions = files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        let actions = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(on_disk, bytes, "Save changed the file on disk");
@@ -2072,7 +2094,7 @@ pub mod main_thread_checks {
                 .buffer
                 .clone()
                 .insert(0, "x");
-            files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
             let on_disk = std::fs::read(&path).expect("the file is still there");
             let _ = std::fs::remove_dir_all(&dir);
             let mut expected = b"x".to_vec();
@@ -2116,7 +2138,7 @@ pub mod main_thread_checks {
     /// file's bytes after the save.
     fn type_x_and_save(tabs: &mut TabManager, files: &mut FileController, path: &str) -> Vec<u8> {
         type_x(tabs);
-        files.file_save(tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(files, tabs, &PluginManager::new(false));
         std::fs::read(path).expect("the file is still there")
     }
 
@@ -2258,7 +2280,7 @@ pub mod main_thread_checks {
                     Some(target)
                 })
             } else {
-                files.file_save(&mut tabs, &plugins, (0, 0, 0), true)
+                save_unasked(&mut files, &mut tabs, &plugins)
             };
             let (preview, lint) = preview_and_lint(&actions);
             let _ = std::fs::remove_dir_all(&dir);
@@ -2701,7 +2723,7 @@ pub mod main_thread_checks {
             true,
             &Cleared(()),
         );
-        files.file_save(&mut tabs, &PluginManager::new(false), (0, 0, 0), true);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let on_disk = std::fs::read(&path).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
@@ -2871,10 +2893,10 @@ pub mod main_thread_checks {
                 notices.len() == 1 && notice_has.iter().all(|w| notices[0].contains(w)),
                 "{what}: the open's notice: {notices:?}"
             );
-            assert!(
-                asked_cancel[0].contains("big.txt") && asked_cancel[0].contains("not UTF-8"),
-                "{what}: the question: {:?}",
-                asked_cancel[0]
+            assert_eq!(
+                asked_cancel[0],
+                "'big.txt' contained bytes that are not UTF-8, shown as \u{FFFD}. Saving writes each of them as the character \u{FFFD}, on every line, edited or not: the original bytes are lost.\n\nSave anyway?",
+                "{what}: the question"
             );
             assert_eq!(after_cancel, bytes, "{what}: the cancelled save wrote");
             assert!(dirty, "{what}: the cancelled save marked the text saved");
@@ -3013,6 +3035,13 @@ pub mod main_thread_checks {
             "cancelled: (questions, dialogs, a file)"
         );
         assert_eq!(asked.borrow().len(), 2, "the confirmed Save As did not ask");
+        // Save As says the original keeps its bytes (ferrispad-a0's review:
+        // Save's wording here survived a mutant).
+        assert_eq!(
+            asked.borrow()[0],
+            "'big.txt' contained bytes that are not UTF-8, shown as \u{FFFD}. The new file gets the character \u{FFFD} in their place; 'big.txt' keeps its bytes.\n\nSave anyway?",
+            "the Save As question"
+        );
         assert_eq!(
             copy.as_deref(),
             Some(b"caf\xEF\xBF\xBD\n".as_slice()),
@@ -3307,8 +3336,7 @@ pub mod main_thread_checks {
 
         /// Ctrl+S; the save's actions.
         fn save(&mut self) -> Vec<FileAction> {
-            self.files
-                .file_save(&mut self.tabs, &PluginManager::new(false), (0, 0, 0), true)
+            save_unasked(&mut self.files, &mut self.tabs, &PluginManager::new(false))
         }
 
         /// Types `x` at the start of the part and saves it.
