@@ -98,8 +98,9 @@ fn tail_start(bytes: &[u8], lines: usize) -> usize {
 
 /// Read the last N lines of a file efficiently.
 ///
-/// Reads from the end of the file backwards in blocks until it holds more
-/// than `lines` line ends, so it never loads the whole file.
+/// Reads from the end of the file backwards in blocks until it holds the
+/// line end before the tail's first line, so it never loads the whole file,
+/// nor the line before the tail.
 ///
 /// Returns `(content, start_byte)`: `content` is the text of the file's
 /// bytes from `start_byte` to its end, line endings and last newline
@@ -110,31 +111,50 @@ fn tail_start(bytes: &[u8], lines: usize) -> usize {
 pub fn read_tail(path: &Path, lines: usize, max_bytes: u64) -> io::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let file_size = file.metadata()?.len();
+    read_tail_from(&mut file, file_size, lines, max_bytes)
+}
 
+/// [`read_tail`] on `file`, `file_size` bytes long: tests count the bytes
+/// it reads.
+fn read_tail_from(
+    file: &mut (impl Read + Seek),
+    file_size: u64,
+    lines: usize,
+    max_bytes: u64,
+) -> io::Result<(String, u64)> {
     if file_size == 0 || lines == 0 {
         return Ok((String::new(), file_size));
     }
 
     let mut chunk_size: u64 = 1024 * 1024; // 1MB
     let mut collected_bytes: Vec<u8> = Vec::new();
-    let mut newline_count = 0;
+    // The line ends read that start a line of the file, as `tail_start`
+    // counts them: not the one that ends the file. The tail starts after
+    // the `lines`-th one from the end, so once they are read, its start is
+    // known and nothing before it is read (T0211).
+    let mut line_starts = 0usize;
     let mut position = file_size;
 
-    while newline_count <= lines && position > 0 {
+    while line_starts < lines && position > 0 {
         let read_size = chunk_size.min(position);
+        let at_end = position == file_size;
         position = position.saturating_sub(read_size);
 
         file.seek(SeekFrom::Start(position))?;
         let mut buffer = vec![0u8; read_size as usize];
         file.read_exact(&mut buffer)?;
 
-        newline_count += buffer.iter().filter(|&&b| b == b'\n').count();
+        let mut found = buffer.iter().filter(|&&b| b == b'\n').count();
+        if at_end && buffer.last() == Some(&b'\n') {
+            found = found.saturating_sub(1);
+        }
+        line_starts += found;
 
         buffer.append(&mut collected_bytes);
         collected_bytes = buffer;
-        // Fewer line ends than lines: the tail starts before what is read,
-        // so it holds all of it.
-        if newline_count < lines && collected_bytes.len() as u64 > max_bytes {
+        // Its start not read yet: the tail starts before what is read, so
+        // it holds all of it.
+        if line_starts < lines && collected_bytes.len() as u64 > max_bytes {
             return Err(part_too_large(max_bytes));
         }
 
@@ -546,6 +566,97 @@ mod tests {
         std::fs::write(&path, format!("{long}\nab\n")).unwrap();
         let (text, part) = read_part(&path, lines(2, 2), 3).unwrap();
         assert_eq!((text.as_str(), part.start), ("ab\n", long.len() as u64 + 1));
+    }
+
+    /// A file of `giant` bytes `a`, then `suffix`, made as it is read (never
+    /// held), which counts the bytes read from it.
+    struct GiantLine {
+        giant: u64,
+        suffix: &'static [u8],
+        pos: u64,
+        read: u64,
+    }
+
+    impl GiantLine {
+        fn new(giant: u64, suffix: &'static [u8]) -> Self {
+            GiantLine {
+                giant,
+                suffix,
+                pos: 0,
+                read: 0,
+            }
+        }
+
+        fn len(&self) -> u64 {
+            self.giant + self.suffix.len() as u64
+        }
+    }
+
+    impl Read for GiantLine {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf.len().min(self.len().saturating_sub(self.pos) as usize);
+            for (i, b) in buf[..n].iter_mut().enumerate() {
+                let at = self.pos + i as u64;
+                *b = if at < self.giant {
+                    b'a'
+                } else {
+                    self.suffix[(at - self.giant) as usize]
+                };
+            }
+            self.pos += n as u64;
+            self.read += n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Seek for GiantLine {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.pos = match to {
+                SeekFrom::Start(at) => at,
+                SeekFrom::End(by) => self.len().saturating_add_signed(by),
+                SeekFrom::Current(by) => self.pos.saturating_add_signed(by),
+            };
+            Ok(self.pos)
+        }
+    }
+
+    /// T0211, red first (review): a tail is refused, or read, without the
+    /// giant line before it. Once its `lines` line ends are read, its start
+    /// is known: the line before it is not read. (It was read to its start,
+    /// however long: 64 MiB here.)
+    #[test]
+    fn a_tail_never_reads_the_line_before_it() {
+        const GIANT: u64 = 64 * 1024 * 1024;
+        const MAX: u64 = 64 * 1024;
+        // One block, and the next one at most.
+        const READ: u64 = 3 * BLOCK as u64;
+        for (suffix, lines, want) in [
+            // A small tail, with no last line end.
+            (&b"\nab\ncd"[..], 2, Some("ab\ncd")),
+            (&b"\nab\ncd\n"[..], 2, Some("ab\ncd\n")),
+            // The tail is the whole file: too large.
+            (&b"\nab\n"[..], 2, None),
+            (&b"\nab\n"[..], 5, None),
+            (&b"\nab"[..], 2, None),
+        ] {
+            let what = format!("tail({lines}) of {GIANT} a + {suffix:?}");
+            let mut file = GiantLine::new(GIANT, suffix);
+            let size = file.len();
+            let got = read_tail_from(&mut file, size, lines, MAX);
+            match want {
+                Some(text) => assert_eq!(got.unwrap().0, text, "{what}"),
+                None => assert_eq!(
+                    got.err().map(|e| e.kind()),
+                    Some(io::ErrorKind::FileTooLarge),
+                    "{what}"
+                ),
+            }
+            assert!(
+                file.read <= READ,
+                "{what}: {} bytes read, more than {READ}",
+                file.read
+            );
+        }
     }
 
     /// T0211: a part was read as exactly its own bytes: the same length

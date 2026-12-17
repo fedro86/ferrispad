@@ -4268,6 +4268,38 @@ pub mod main_thread_checks {
         }
     }
 
+    /// T0211, red first (review): a session entry whose part, with unsaved
+    /// edits, records a range over the editable limit. The session file is
+    /// untrusted: bound to such a range, the save and the focus check would
+    /// hash whatever lies there. Its text comes back unbound, as Untitled,
+    /// and the notice says why; the file is untouched.
+    pub fn restored_part_recorded_over_the_limit_is_never_bound_to_the_file() {
+        let mut o = open_part("t0211-recorded-over", SIX, Part::Tail(2));
+        type_x(&o.tabs);
+        let (label, edited, ..) = o.shown();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&o.session(FULL)).expect("the session");
+        let part = &mut value["documents"][0]["part"];
+        let start = part["start"].as_u64().expect("the part's start");
+        part["end"] = serde_json::json!(start + 1024 * 1024 + 1);
+        let notice = o.restart(&value.to_string(), FULL, OVER);
+        let (_, text, dirty, path) = o.shown();
+        assert_eq!(
+            (text, dirty, path),
+            (edited, true, None),
+            "the edits are bound to a range over the limit"
+        );
+        assert_eq!(
+            notice,
+            Some(format!(
+                "The unsaved edits of {label} are in Untitled: the lines they were made on are more than the 1.0 MB FerrisPad edits at once"
+            )),
+            "the user is not told where the edits went"
+        );
+        assert_eq!(o.tabs.count(), 1, "another tab came back");
+        assert_bytes(&o.on_disk(), SIX, "the file changed");
+    }
+
     /// T0211 guard (passes before the fix): a clean part in a session file
     /// from before T0211 opens as the whole file when it can, as it did,
     /// unchanged: nothing of it was lost.

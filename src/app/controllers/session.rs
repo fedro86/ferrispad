@@ -261,6 +261,19 @@ impl SessionController {
             // untitled document, which never had a file).
             let mut unbound: Option<(&str, String, Option<String>)> = None;
             let id = match (&doc_session.file_path, &doc_session.part, unsaved) {
+                // The session file is untrusted: edits bound to a range
+                // over the limit would make the save and the focus check
+                // read all of it.
+                (Some(_), Some(part), Some((temp_file, temp_content)))
+                    if part.end.saturating_sub(part.start) > max_bytes =>
+                {
+                    let reason = format!(
+                        "the lines they were made on are more than the {} FerrisPad edits at once",
+                        format_size(max_bytes)
+                    );
+                    unbound = Some((temp_file, temp_content, Some(reason)));
+                    None
+                }
                 // A part of a file (T0211) comes back as that part, whatever
                 // the file's size now: never as the whole file.
                 (Some(path), Some(part), unsaved) => restore_part(

@@ -381,6 +381,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::restored_part_reload_over_the_limit_keeps_the_tab,
     ),
     (
+        "restored_part_recorded_over_the_limit_is_never_bound_to_the_file",
+        file::restored_part_recorded_over_the_limit_is_never_bound_to_the_file,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),
