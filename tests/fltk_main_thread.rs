@@ -329,6 +329,42 @@ const CHECKS: &[(&str, fn())] = &[
         file::partial_save_reload_reopens_the_same_part,
     ),
     (
+        "restored_part_with_edits_saves_in_place",
+        file::restored_part_with_edits_saves_in_place,
+    ),
+    (
+        "restored_part_with_its_edit_undone_is_unedited",
+        file::restored_part_with_its_edit_undone_is_unedited,
+    ),
+    (
+        "restored_part_after_lines_appended_keeps_them",
+        file::restored_part_after_lines_appended_keeps_them,
+    ),
+    (
+        "restored_part_after_a_line_inserted_before_it_writes_nothing",
+        file::restored_part_after_a_line_inserted_before_it_writes_nothing,
+    ),
+    (
+        "restored_part_of_a_deleted_file_keeps_its_edits",
+        file::restored_part_of_a_deleted_file_keeps_its_edits,
+    ),
+    (
+        "restored_part_from_an_old_session_is_never_bound_to_the_file",
+        file::restored_part_from_an_old_session_is_never_bound_to_the_file,
+    ),
+    (
+        "restored_part_from_an_old_session_clean_opens_whole",
+        file::restored_part_from_an_old_session_clean_opens_whole,
+    ),
+    (
+        "restored_part_clean_reopens_as_reload_does",
+        file::restored_part_clean_reopens_as_reload_does,
+    ),
+    (
+        "restored_part_saved_as_another_file_is_that_file",
+        file::restored_part_saved_as_another_file_is_that_file,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),

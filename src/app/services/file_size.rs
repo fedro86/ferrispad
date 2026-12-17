@@ -228,6 +228,28 @@ impl FilePart {
             kind,
         }
     }
+
+    /// Whether `bytes` are the bytes this part was read from: the same
+    /// length and SHA-256.
+    pub fn was_read_as(&self, bytes: &[u8]) -> bool {
+        self.end.checked_sub(self.start) == Some(bytes.len() as u64)
+            && <[u8; 32]>::from(Sha256::digest(bytes)) == self.sha256
+    }
+}
+
+/// Reads `kind`'s part of the file as it is now: the last lines of a tail,
+/// the same line numbers of a range (T0209). Reload and the session restore
+/// of a part without unsaved edits (T0211) open it again this way.
+pub fn read_part(path: &Path, kind: PartKind) -> io::Result<(String, FilePart)> {
+    let (content, start) = match kind {
+        PartKind::Tail { lines } => read_tail(path, lines)?,
+        PartKind::Lines { first, last } => {
+            let (content, start, _) = read_chunk(path, first, last)?;
+            (content, start)
+        }
+    };
+    let part = FilePart::new(start, content.as_bytes(), kind);
+    Ok((content, part))
 }
 
 /// Why a part was not saved.
@@ -430,6 +452,18 @@ pub fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0211: a part was read as exactly its own bytes: the same length
+    /// and digest, not a prefix, not other bytes of the same length.
+    #[test]
+    fn a_part_was_read_as_its_own_bytes_only() {
+        let part = FilePart::new(7, b"line 2\n", PartKind::Tail { lines: 1 });
+        assert!(part.was_read_as(b"line 2\n"));
+        assert!(!part.was_read_as(b"line 3\n"), "other bytes");
+        assert!(!part.was_read_as(b"line 2"), "a prefix");
+        assert!(!part.was_read_as(b"line 2\n\n"), "longer");
+        assert!(!part.was_read_as(b""), "empty");
+    }
 
     #[test]
     fn test_format_size_bytes() {

@@ -165,6 +165,9 @@ Coordinates are relative to the main window.
 | `partial-save-changed.sh` | lines 2–10000 of a generated 2.4 MB log, one character typed, a line inserted at the file's start by the scenario, then File → Save: before T0209 written at the old offsets without a word, after it refused with a message (T0209) | the run's own copy changed between two steps (`$work/files`), shared steps in `_partial-save-steps.sh` |
 | `partial-save-deleted.sh` | the same, with the file deleted before File → Save: the message for a file that no longer exists (T0209) | as `partial-save-changed.sh` |
 | `partial-save-reload.sh` | the tail of the same log, five lines appended, then the focus to the Find dialog and back: an unedited part reloads without asking (T0209) | a focus change without a window manager (`close`, `editor`) |
+| `session-restored-part.sh` | a saved session whose entry is the tail of the generated 2.4 MB log with an `x` typed, restored under a 10 MB limit, then File → Save: before T0211 the whole file's tab with only the tail's lines, and a Save that cut the file to them; after it the tail, and the `x` saved in place (T0211) | a session with a part record and a temp file written at source time (`sha256sum`), a result read from the log; shared steps in `_session-restored-part-steps.sh` |
+| `session-restored-part-over-limit.sh` | the same session under a 1 MB limit: before T0211 skipped, the edits lost; after it the tail with its edit (T0211) | as `session-restored-part.sh` |
+| `session-restored-part-old.sh` | the same session without the part record, as a session file from before T0211: after it the text in an Untitled tab, bound to no file (T0211) | as `session-restored-part.sh` |
 
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:

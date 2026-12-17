@@ -6,8 +6,10 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
+use crate::app::domain::document::PartialFileInfo;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
+use crate::app::services::file_size::FilePart;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SessionRestore {
@@ -50,6 +52,12 @@ pub struct DocumentSession {
     /// files from before T0101: then the file's `instance_id` stands in.
     #[serde(default)]
     pub owner: Option<String>,
+    /// The part of the file the tab held (T0211): a tail, a line range or
+    /// a viewer page, the bytes it was read from and how to read it again.
+    /// A restore keeps it a part, never the whole file. Missing for a whole
+    /// file, and in files from before T0211.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<FilePart>,
 }
 
 /// A session document's identity (T0099/T0101): the file path of a file,
@@ -441,6 +449,10 @@ pub(crate) fn session_documents(
         let group_index = doc
             .group_id
             .and_then(|gid| groups.iter().position(|g| g.id == gid));
+        let part = match &doc.partial_info {
+            PartialFileInfo::Part(part) => Some(part.clone()),
+            PartialFileInfo::Full => None,
+        };
 
         match mode {
             SessionRestore::SavedFiles => {
@@ -453,6 +465,7 @@ pub(crate) fn session_documents(
                         was_dirty: false,
                         group_index,
                         owner: Some(instance_id.clone()),
+                        part,
                     });
                 }
             }
@@ -490,6 +503,7 @@ pub(crate) fn session_documents(
                     was_dirty: is_dirty,
                     group_index,
                     owner: Some(instance_id.clone()),
+                    part,
                 });
             }
             SessionRestore::Off => {} // nothing is saved
@@ -746,6 +760,7 @@ mod tests {
                 was_dirty: false,
                 group_index: None,
                 owner: None,
+                part: None,
             }],
             last_open_directory: Some("/tmp".to_string()),
             groups: vec![],
@@ -787,6 +802,7 @@ mod tests {
             was_dirty: true,
             group_index: Some(0),
             owner: None,
+            part: None,
         };
 
         let json = serde_json::to_string(&doc).unwrap();
@@ -867,6 +883,7 @@ mod tests {
             was_dirty: temp.is_some(),
             group_index: None,
             owner: Some(owner.to_string()),
+            part: None,
         }
     }
 
@@ -1160,6 +1177,7 @@ mod tests {
             was_dirty: true,
             group_index: None,
             owner: None,
+            part: None,
         }
     }
 
@@ -1334,6 +1352,7 @@ mod tests {
                     DocumentSession {
                         display_name: name.to_string(),
                         owner: None,
+                        part: None,
                         ..untitled(&file)
                     }
                 })
@@ -1467,6 +1486,7 @@ mod tests {
                 DocumentSession {
                     display_name: name.to_string(),
                     owner: None,
+                    part: None,
                     ..untitled(&file)
                 }
             })
@@ -1525,6 +1545,7 @@ mod tests {
                 was_dirty: true,
                 group_index: None,
                 owner: None,
+                part: None,
             }],
             last_open_directory: None,
             groups: vec![],
@@ -1590,6 +1611,7 @@ mod tests {
                 was_dirty: false,
                 group_index: None,
                 owner: None,
+                part: None,
             }],
             last_open_directory: None,
             groups: vec![],

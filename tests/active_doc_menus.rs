@@ -65,6 +65,7 @@ fn file_type_menus_follow_the_active_document() {
         was_dirty: false,
         group_index: None,
         owner: None,
+        part: None,
     };
     let session = SessionData {
         version: 1,
