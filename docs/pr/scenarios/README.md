@@ -174,6 +174,7 @@ Coordinates are relative to the main window.
 | `open-lines-over-limit.sh` | Open Lines with the dialog's default range on the same log: before T0211 opened; after it the refusal (T0211) | as `open-tail-over-limit.sh` |
 | `reload-over-limit.sh` | an unedited tail whose file gained one 2 MB line, reloaded when the window gets the focus back: before T0211 the 2 MB line in the tab; after it the refusal, and the tab keeps its lines (T0211) | a file changed behind the app, and the focus handed back through Find; the Error dialog shot only when it shows |
 
+| `official-plugins.sh` | the five official plugins loaded (the Plugins menu), yaml-json-viewer's tree of `fixtures/nested.yaml`, file-explorer, and Rust Lint's Run All Checks on `fixtures/hello.rs` (T0218) | plugins copied from a checkout outside the repository (`target/ferrispad-plugins`, a clone of fedro86/ferrispad-plugins), and a plugin setting in `SETTINGS_EXTRA` (`plugin_configs`) |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
