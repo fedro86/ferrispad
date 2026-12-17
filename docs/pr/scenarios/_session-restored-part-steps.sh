@@ -5,13 +5,13 @@
 # reads them) with an `x` typed at its start, the unsaved text in the
 # session's temp file, and, unless PART_RECORD=no (a session file from
 # before T0211), the part's record (its bytes and their SHA-256). The
-# editable limit is MAX_MB megabytes; the file is about 2.4 MB.
+# editable limit is MAX_MB megabytes; the file is about 4.4 MB.
 
 SETTINGS_EXTRA='"session_restore": "Full", "large_file_warning_mb": 1, "max_editable_size_mb": '"$MAX_MB"
 OPEN_FILES=()
 
 scenario_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The fixture of _partial-save-steps.sh: about 2.4 MB, generated once.
+# The fixture of _partial-save-steps.sh (200,000 lines, about 4.4 MB), generated once.
 log_fixture=$scenario_dir/fixtures/generated-app-log.txt
 [ -f "$log_fixture" ] || seq -f 'line %06g of app.log' 1 200000 > "$log_fixture"
 log_file=$work/files/generated-app-log.txt

@@ -83,16 +83,27 @@ that ticket small (2026-12-16).
 ### Regression tests (red first)
 
 ```bash
-FERRISPAD_GATES_CMD='nix develop --command cargo test --lib -- session' scripts/gates.sh
 FERRISPAD_GATES_CMD='nix develop --command cargo test --test fltk_main_thread -- restored_part' scripts/gates.sh
+FERRISPAD_GATES_CMD='nix develop --command cargo test --lib -- an_old_entry_held_a_part a_part_was_read_as session' scripts/gates.sh
 scripts/gates.sh                     # all of it
 ```
 
-- Before the fix, `a_restored_part_does_not_overwrite_the_file` FAILS:
-  after the restore and a save, the file is the tail's text alone.
-- Before the fix, a test such as
-  `a_restored_part_over_the_limit_keeps_its_edits` FAILS: the entry is
-  skipped and the edits are gone.
+The checks (`src/app/controllers/file.rs`, `main_thread_checks`) save a
+session from real tabs with `session_documents` (what the auto-save, the
+save at quit and a session switch all write), read it back from its JSON,
+and restore it with `SessionController::restore_data` into new tabs, the
+editable limit at 100 MB (the file could open whole) or 0 (it is too
+large).
+
+- Before the fix, `restored_part_with_edits_saves_in_place` FAILS: after
+  the restore and a save, the file is the tail's text alone
+  (`left: "xline 5\nline 6\n"`); over the limit the entry is skipped and
+  the save of the empty tab left opens Save As.
+- Before the fix, `restored_part_after_lines_appended_keeps_them`,
+  `restored_part_after_a_line_inserted_before_it_writes_nothing`,
+  `restored_part_of_a_deleted_file_keeps_its_edits`,
+  `restored_part_from_an_old_session_is_never_bound_to_the_file` and
+  `restored_part_clean_reopens_as_reload_does` FAIL (see *Red run*).
 
 ### Manual repro (a person at the keyboard, never an agent)
 
@@ -100,17 +111,18 @@ scripts/gates.sh                     # all of it
 export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d)
 mkdir -p $XDG_CONFIG_HOME/ferrispad
 echo '{"session_restore":"Full","large_file_warning_mb":1,"max_editable_size_mb":1}' > $XDG_CONFIG_HOME/ferrispad/settings.json
-D=$(mktemp -d); for i in $(seq 1 200000); do printf 'line %06d\n' $i; done > $D/app.log; cp $D/app.log $D/orig.log
+D=$(mktemp -d); seq -f 'line %06g' 1 200000 > $D/app.log; cp $D/app.log $D/orig.log
 nix develop -c cargo run -- $D/app.log      # File Too Large → Open Tail
 ```
 
 1. Type `x` in the tail, don't save, quit FerrisPad.
 2. Raise the limit: edit `settings.json` to `"max_editable_size_mb": 10`.
 3. Start FerrisPad again (no file argument): the session restores.
-4. Expect the tab to be the tail with `x`, and Ctrl+S to change only that
-   line (`cmp $D/app.log $D/orig.log` shows one difference). Before: the
-   tab is the whole file's name with only the tail's lines, and Ctrl+S
-   leaves `app.log` with ~100 lines.
+4. Expect the tab to be `app.log (tail)` with the `x`, and Ctrl+S to
+   change only that line: `diff $D/orig.log $D/app.log` shows one line,
+   `line 190001` → `xline 190001`, and `wc -l < $D/app.log` is 200000.
+   Before: the tab was `app.log`, holding only the tail's lines, and
+   Ctrl+S left `app.log` with the tail's 10,000 lines.
 
 ## Acceptance criteria
 

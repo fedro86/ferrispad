@@ -879,7 +879,12 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 } else {
                     // show_diff: reload file from disk (edit already happened)
                     if let Some(doc_id) = state.tab_manager.find_by_path(&path) {
-                        let actions = state.file.reload_file(doc_id, &mut state.tab_manager);
+                        let actions = {
+                            let max_bytes = state.max_editable_bytes();
+                            state
+                                .file
+                                .reload_file(doc_id, &mut state.tab_manager, max_bytes)
+                        };
                         state.dispatch_file_actions(actions);
                     }
                 }

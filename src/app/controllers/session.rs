@@ -8,8 +8,13 @@ use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
 use crate::app::domain::document::{Document, DocumentId, FileText, part_label};
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::file_size::{
-    FilePart, FileSizeCheck, PartKind, check_file_size, format_size, read_part,
+    FilePart, FileSizeCheck, PartKind, check_file_size, format_size, max_editable_bytes, read_part,
 };
+use crate::app::services::text_ops::shorten_middle;
+
+/// The longest file or tab name a restore notice shows, as the file
+/// notices do (T0210).
+const NOTICE_NAME_CHARS: usize = 40;
 use crate::app::services::session::{self, DEFAULT_SESSION_NAME, SessionData, SessionRestore};
 
 /// Result of restoring a session. AppState uses this to perform
@@ -21,6 +26,9 @@ pub struct RestoreResult {
     pub adopted: Vec<(String, String)>,
     /// Documents that need syntax highlighting: (id, path)
     pub highlight_docs: Vec<(DocumentId, String)>,
+    /// Where the unsaved text of tabs that could not be bound to their
+    /// files went (T0211): one toast line, or `None`.
+    pub notice: Option<String>,
 }
 
 /// Manages session persistence (auto-save, restore, dirty tracking).
@@ -216,6 +224,9 @@ impl SessionController {
 
         let mut highlight_docs = Vec::new();
         let mut adopted = Vec::new();
+        let mut notices = Vec::new();
+        // No part is read longer than the editable limit (T0211).
+        let max_bytes = max_editable_bytes(settings.borrow().max_editable_size_mb as u64);
         // The tab that was active when the session was saved. Every add_*
         // below activates the document it adds, so the choice is applied
         // once, after the last one (T0128). If that document was not
@@ -245,82 +256,125 @@ impl SessionController {
                 }
             };
 
+            // Unsaved text that cannot be bound to its file (T0211): its
+            // temp file, the text, and why, for the notice (`None` for an
+            // untitled document, which never had a file).
+            let mut unbound: Option<(&str, String, Option<String>)> = None;
             let id = match (&doc_session.file_path, &doc_session.part, unsaved) {
                 // A part of a file (T0211) comes back as that part, whatever
                 // the file's size now: never as the whole file.
-                (Some(path), Some(part), unsaved) => {
-                    restore_part(tab_manager, path, part, unsaved, &mut keep_identity)
-                }
+                (Some(path), Some(part), unsaved) => restore_part(
+                    tab_manager,
+                    path,
+                    part,
+                    unsaved,
+                    max_bytes,
+                    &mut keep_identity,
+                ),
                 // A whole file. An entry from before T0211 that held a part
                 // with unsaved edits does not say which bytes they stand
                 // for: below, its text comes back unbound to the file.
                 (Some(path), None, unsaved)
                     if unsaved.is_none() || !was_a_part(&doc_session.display_name, path) =>
                 {
-                    // Skip files that are too large (don't show dialogs at startup)
+                    // A file too large to edit whole is not opened (no
+                    // dialogs at startup). A large file is read as its
+                    // streamed open reads it: bytes that are not UTF-8 shown
+                    // as U+FFFD and marked, not refused (T0210). Below the
+                    // warning, as File > Open, UTF-8 only.
                     let path_ref = std::path::Path::new(path);
                     let warning_mb = settings.borrow().large_file_warning_mb as u64;
                     let max_editable_mb = settings.borrow().max_editable_size_mb as u64;
-                    let size = check_file_size(path_ref, warning_mb, max_editable_mb);
-                    if let Ok(FileSizeCheck::TooLarge(size)) = size {
-                        eprintln!(
-                            "[session] Skipping '{}' ({}) - exceeds size limit",
-                            path,
-                            format_size(size)
-                        );
-                        continue;
-                    }
-                    // A large file is read as its streamed open reads it: bytes
-                    // that are not UTF-8 shown as U+FFFD and marked, not refused
-                    // (T0210). Below the warning, as File > Open, UTF-8 only.
-                    let read = if matches!(size, Ok(FileSizeCheck::Large(_))) {
-                        fs::read(path).map(FileText::from_bytes_lossy)
-                    } else {
-                        fs::read_to_string(path).map(FileText::from_file)
-                    };
-                    let Ok(content) = read else {
-                        continue;
-                    };
-                    let id = tab_manager.add_from_file(path.clone(), &content);
-                    if let Some((temp_file, temp_content)) = unsaved
-                        && let Some(doc) = tab_manager.doc_by_id_mut(id)
-                    {
-                        // Only overwrite the buffer if the temp content actually
-                        // differs from the disk file (i.e., there are real unsaved
-                        // edits). set_text() fires the modify callback which marks
-                        // the document dirty, so skip it when content is identical.
-                        // The temp copy holds the text as it goes to the file,
-                        // NUL bytes and byte order mark included, and is
-                        // decoded like the file (T0205, T0206). A copy that
-                        // differs only in its disk format (another program
-                        // added or removed the file's byte order mark since)
-                        // is restored too: the format travels with the copy.
-                        let mut temp_content = FileText::from_file(temp_content);
-                        // Its U+FFFD stand for the file's bytes that are not
-                        // UTF-8, as the file's own text does (T0210).
-                        temp_content.format.not_utf8 = content.format.not_utf8;
-                        if temp_content != content {
-                            doc.restore_unsaved_text(&temp_content);
+                    let not_read = |e: std::io::Error| {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            "the file no longer exists".to_string()
+                        } else {
+                            format!("the file could not be read ({e})")
                         }
-                        keep_identity(doc, temp_file, path);
+                    };
+                    let read = match check_file_size(path_ref, warning_mb, max_editable_mb) {
+                        Ok(FileSizeCheck::TooLarge(size)) => Err(format!(
+                            "the file is now too large to edit whole ({})",
+                            format_size(size)
+                        )),
+                        Ok(FileSizeCheck::Large(_)) => fs::read(path)
+                            .map(FileText::from_bytes_lossy)
+                            .map_err(not_read),
+                        _ => fs::read_to_string(path)
+                            .map(FileText::from_file)
+                            .map_err(not_read),
+                    };
+                    match (read, unsaved) {
+                        (Ok(content), unsaved) => {
+                            let id = tab_manager.add_from_file(path.clone(), &content);
+                            if let Some((temp_file, temp_content)) = unsaved
+                                && let Some(doc) = tab_manager.doc_by_id_mut(id)
+                            {
+                                // Only overwrite the buffer if the temp content actually
+                                // differs from the disk file (i.e., there are real unsaved
+                                // edits). set_text() fires the modify callback which marks
+                                // the document dirty, so skip it when content is identical.
+                                // The temp copy holds the text as it goes to the file,
+                                // NUL bytes and byte order mark included, and is
+                                // decoded like the file (T0205, T0206). A copy that
+                                // differs only in its disk format (another program
+                                // added or removed the file's byte order mark since)
+                                // is restored too: the format travels with the copy.
+                                let mut temp_content = FileText::from_file(temp_content);
+                                // Its U+FFFD stand for the file's bytes that are not
+                                // UTF-8, as the file's own text does (T0210).
+                                temp_content.format.not_utf8 = content.format.not_utf8;
+                                if temp_content != content {
+                                    doc.restore_unsaved_text(&temp_content);
+                                }
+                                keep_identity(doc, temp_file, path);
+                            }
+                            Some(id)
+                        }
+                        // Its unsaved edits are never dropped (T0211).
+                        (Err(reason), Some((temp_file, temp_content))) => {
+                            unbound = Some((temp_file, temp_content, Some(reason)));
+                            None
+                        }
+                        // Nothing unsaved: nothing is lost.
+                        (Err(reason), None) => {
+                            eprintln!("[session] Skipping '{path}': {reason}");
+                            None
+                        }
                     }
-                    Some(id)
                 }
-                // Unsaved text bound to no file: an untitled document, or a
-                // part's edits in an entry from before T0211, which never
-                // go back over the whole file (T0211).
-                (_, _, Some((temp_file, temp_content))) => {
+                (Some(_), _, Some((temp_file, temp_content))) => {
+                    let reason = "the session did not record which lines of the file they were";
+                    unbound = Some((temp_file, temp_content, Some(reason.to_string())));
+                    None
+                }
+                (None, _, Some((temp_file, temp_content))) => {
+                    unbound = Some((temp_file, temp_content, None));
+                    None
+                }
+                _ => None,
+            };
+            // Unsaved text bound to no file comes back in an untitled tab:
+            // an untitled document, or edits whose file could not take
+            // them back, which never go over the whole file (T0211).
+            let id = match (id, unbound) {
+                (Some(id), _) => id,
+                (None, Some((temp_file, temp_content, reason))) => {
                     let id = tab_manager.add_untitled();
                     if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                         doc.restore_unsaved_text(&FileText::from_file(temp_content));
                         keep_identity(doc, temp_file, temp_file);
+                        if let Some(reason) = reason {
+                            notices.push(format!(
+                                "The unsaved edits of {} are in {}: {reason}",
+                                shorten_middle(&doc_session.display_name, NOTICE_NAME_CHARS),
+                                doc.display_name
+                            ));
+                        }
                     }
-                    Some(id)
+                    id
                 }
-                _ => None,
-            };
-            let Some(id) = id else {
-                continue;
+                (None, None) => continue,
             };
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
@@ -344,10 +398,19 @@ impl SessionController {
             tab_manager.add_untitled();
         }
 
+        // One toast line says where unsaved text went (T0211).
+        let notice = match notices.len() {
+            0 | 1 => notices.pop(),
+            n => Some(format!(
+                "The unsaved edits of {n} tabs are in Untitled tabs: their files could not take them back"
+            )),
+        };
+
         RestoreResult {
             last_open_directory,
             adopted,
             highlight_docs,
+            notice,
         }
     }
 }
@@ -357,12 +420,14 @@ impl SessionController {
 /// the file still holds them (T0209), whatever the file's size now, and
 /// even when the file is gone (the save says so). Without: the part as it
 /// is now, opened again as Reload opens it, or skipped when it cannot be
-/// read (it had nothing unsaved to lose).
+/// read or is now longer than `max_bytes`, the editable limit (it had
+/// nothing unsaved to lose).
 fn restore_part(
     tab_manager: &mut TabManager,
     path: &str,
     part: &FilePart,
     unsaved: Option<(&str, String)>,
+    max_bytes: u64,
     keep_identity: &mut impl FnMut(&mut Document, &str, &str),
 ) -> Option<DocumentId> {
     let (text, part, edited) = match unsaved {
@@ -373,7 +438,7 @@ fn restore_part(
             let text = FileText::from_range(temp_content, part.start == 0);
             (text, part.clone(), Some((temp_file, edited)))
         }
-        None => match read_part(std::path::Path::new(path), part.kind) {
+        None => match read_part(std::path::Path::new(path), part.kind, max_bytes) {
             Ok((content, part)) => (FileText::from_range(content, part.start == 0), part, None),
             Err(e) => {
                 eprintln!("[session] Skipping '{path}' ({}): {e}", part.kind.label());

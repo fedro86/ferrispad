@@ -464,7 +464,12 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
     );
 
     // Auto-reload the buffer from disk so the editor is already up to date
-    let actions = state.file.reload_file(doc_id, &mut state.tab_manager);
+    let actions = {
+        let max_bytes = state.max_editable_bytes();
+        state
+            .file
+            .reload_file(doc_id, &mut state.tab_manager, max_bytes)
+    };
     state.dispatch_file_actions(actions);
 
     Ok(json!({"shown": true, "path": path}).to_string())
@@ -521,7 +526,12 @@ fn tool_reload_file(state: &mut AppState, args: &Value) -> Result<String, String
         .ok_or("Missing 'path' argument")?;
 
     if let Some(doc_id) = state.tab_manager.find_by_path(path) {
-        let actions = state.file.reload_file(doc_id, &mut state.tab_manager);
+        let actions = {
+            let max_bytes = state.max_editable_bytes();
+            state
+                .file
+                .reload_file(doc_id, &mut state.tab_manager, max_bytes)
+        };
         state.dispatch_file_actions(actions);
 
         // Close any pending diff review for this file

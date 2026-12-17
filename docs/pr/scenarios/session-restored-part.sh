@@ -7,7 +7,7 @@
 # quit: the tail of generated-app-log.txt (its last 10,000 lines, as Open
 # Tail reads them) with an `x` typed at its start, the unsaved text in the
 # session's temp file, and the part's record (its bytes and their
-# SHA-256). The editable limit is now 10 MB, so the 2.4 MB file could open
+# SHA-256). The editable limit is now 10 MB, so the 4.4 MB file could open
 # whole: the user raised it since. Before T0211 the record was not there:
 # the tab came back as the whole file holding only the tail's lines, and
 # Save wrote them over the file. After, the tab is the tail, and Save

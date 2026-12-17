@@ -365,6 +365,22 @@ const CHECKS: &[(&str, fn())] = &[
         file::restored_part_saved_as_another_file_is_that_file,
     ),
     (
+        "restored_file_with_edits_it_cannot_be_bound_to_comes_back_untitled",
+        file::restored_file_with_edits_it_cannot_be_bound_to_comes_back_untitled,
+    ),
+    (
+        "restored_file_without_edits_it_cannot_be_bound_to_is_skipped",
+        file::restored_file_without_edits_it_cannot_be_bound_to_is_skipped,
+    ),
+    (
+        "restored_part_clean_over_the_limit_is_skipped",
+        file::restored_part_clean_over_the_limit_is_skipped,
+    ),
+    (
+        "restored_part_reload_over_the_limit_keeps_the_tab",
+        file::restored_part_reload_over_the_limit_keeps_the_tab,
+    ),
+    (
         "a_restored_bom_file_saves_its_bom_once",
         session::a_restored_bom_file_saves_its_bom_once,
     ),
