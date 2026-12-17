@@ -11,7 +11,8 @@ use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::file_size::{
     FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
-    format_size, max_editable_bytes, part_on_disk, read_chunk, read_tail, same_file, save_partial,
+    format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, same_file,
+    save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -136,38 +137,64 @@ fn disk_text(doc: &Document) -> Result<String, FileAction> {
 /// (T0210): the whole lines it showed, read again as Open Lines reads them,
 /// so no character and no line is cut, and lines that are not UTF-8 are
 /// refused, with a message of the viewer's own (Open Lines keeps T0208's).
-/// Lines longer than `max_bytes` in all are refused before they are read.
-/// `Err`: the message for the user, which says "Line N" for one line.
+/// Lines longer than `max_bytes` in all are refused, by `read_part` as
+/// every part is (T0211). `Err`: the message for the user, which says
+/// "Line N" for one line.
 pub(crate) fn viewer_part(
     path: &std::path::Path,
     req: crate::ui::dialogs::readonly_viewer::ViewerOpenRequest,
     max_bytes: u64,
 ) -> Result<(String, FilePart), String> {
     let (first, last) = (req.first, req.last);
+    let kind = PartKind::Lines { first, last };
     let name = crate::app::services::text_ops::extract_filename(&path.to_string_lossy());
-    // One line is "Line N … holds … it", several "Lines A-B … hold … they".
-    let (lines, holds, they) = if first == last {
-        (format!("Line {first}"), "holds", "it was")
-    } else {
-        (format!("Lines {first}-{last}"), "hold", "they were")
-    };
-    if req.len > max_bytes {
-        return Err(format!(
+    let (lines, holds, they) = lines_words(kind);
+    read_part(path, kind, max_bytes).map_err(|e| match e.kind() {
+        // The viewer knows the lines' size: its message says it.
+        std::io::ErrorKind::FileTooLarge => format!(
             "{lines} of '{name}' {holds} {}, more than the {} FerrisPad edits at once, so {they} not opened.\n\nUse Open Lines with a smaller range.",
             format_size(req.len),
             format_size(max_bytes)
-        ));
-    }
-    read_part(path, PartKind::Lines { first, last }).map_err(|e| {
+        ),
         // `InvalidData` is read_part's refusal of bytes that are not UTF-8.
-        if e.kind() == std::io::ErrorKind::InvalidData {
-            format!(
-                "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
-            )
-        } else {
-            format!("Failed to read file chunk: {e}")
-        }
+        std::io::ErrorKind::InvalidData => format!(
+            "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
+        ),
+        _ => format!("Failed to read file chunk: {e}"),
     })
+}
+
+/// How a message names a part's lines, with the verb and pronoun that
+/// agree: "Lines 3-4 … hold … they were", "Line 3 … holds … it was",
+/// "The last 10000 lines … hold … they were".
+fn lines_words(kind: PartKind) -> (String, &'static str, &'static str) {
+    match kind {
+        PartKind::Tail { lines: 1 } => ("The last line".to_string(), "holds", "it was"),
+        PartKind::Tail { lines } => (format!("The last {lines} lines"), "hold", "they were"),
+        PartKind::Lines { first, last } if first == last => {
+            (format!("Line {first}"), "holds", "it was")
+        }
+        PartKind::Lines { first, last } => (format!("Lines {first}-{last}"), "hold", "they were"),
+    }
+}
+
+/// What the user is told when `kind`'s lines of `path` are more than the
+/// `max_bytes` FerrisPad edits at once (T0211): by Open Tail and Open
+/// Lines (`reload` false), or by a part's Reload, which keeps the lines
+/// the tab had.
+fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bool) -> String {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let (lines, holds, they) = lines_words(kind);
+    let max = format_size(max_bytes);
+    if reload {
+        format!(
+            "{lines} of '{name}' now {holds} more than the {max} FerrisPad edits at once, so {they} not reloaded: the tab keeps the lines it had."
+        )
+    } else {
+        format!(
+            "{lines} of '{name}' {holds} more than the {max} FerrisPad edits at once, so {they} not opened.\n\nUse Open Lines with a smaller range."
+        )
+    }
 }
 
 /// The question a save puts before it writes U+FFFD where the file had
@@ -466,7 +493,8 @@ impl FileController {
                         let kind = PartKind::Tail {
                             lines: TAIL_LINE_COUNT,
                         };
-                        return match read_part(path_ref, kind) {
+                        let max_bytes = max_editable_bytes(u64::from(max_mb));
+                        return match read_part(path_ref, kind, max_bytes) {
                             Ok((content, part)) => self.open_part_content(
                                 path,
                                 content,
@@ -475,6 +503,11 @@ impl FileController {
                                 tabs_enabled,
                                 cleared,
                             ),
+                            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                                vec![FileAction::ShowError(part_too_large_message(
+                                    &path, kind, max_bytes, false,
+                                ))]
+                            }
                             Err(e) => vec![FileAction::ShowError(format!(
                                 "Failed to read file tail: {}",
                                 e
@@ -482,7 +515,9 @@ impl FileController {
                         };
                     }
                     TooLargeAction::OpenChunk(first, last) => {
-                        return match read_part(path_ref, PartKind::Lines { first, last }) {
+                        let kind = PartKind::Lines { first, last };
+                        let max_bytes = max_editable_bytes(u64::from(max_mb));
+                        return match read_part(path_ref, kind, max_bytes) {
                             Ok((content, part)) => self.open_part_content(
                                 path,
                                 content,
@@ -491,6 +526,11 @@ impl FileController {
                                 tabs_enabled,
                                 cleared,
                             ),
+                            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                                vec![FileAction::ShowError(part_too_large_message(
+                                    &path, kind, max_bytes, false,
+                                ))]
+                            }
                             Err(e) => vec![FileAction::ShowError(format!(
                                 "Failed to read file chunk: {}",
                                 e
@@ -922,8 +962,14 @@ impl FileController {
     }
 
     /// Reload a single document from disk: a whole file, or a part opened
-    /// again as it is now, its same lines (T0209).
-    pub fn reload_file(&self, doc_id: DocumentId, tab_manager: &mut TabManager) -> Vec<FileAction> {
+    /// again as it is now, its same lines (T0209), unless they are now
+    /// longer than `max_bytes`, the editable limit (T0211).
+    pub fn reload_file(
+        &self,
+        doc_id: DocumentId,
+        tab_manager: &mut TabManager,
+        max_bytes: u64,
+    ) -> Vec<FileAction> {
         let (path, part) = {
             if let Some(doc) = tab_manager.doc_by_id(doc_id) {
                 let path = match doc.file_path.as_ref() {
@@ -940,12 +986,13 @@ impl FileController {
             }
         };
 
-        let read = match part {
-            None => fs::read_to_string(&path).map(|raw| (FileText::from_file(raw), None)),
-            Some(kind) => read_part(std::path::Path::new(&path), kind).map(|(content, part)| {
-                (FileText::from_range(content, part.start == 0), Some(part))
-            }),
-        };
+        let read =
+            match part {
+                None => fs::read_to_string(&path).map(|raw| (FileText::from_file(raw), None)),
+                Some(kind) => read_part(std::path::Path::new(&path), kind, max_bytes).map(
+                    |(content, part)| (FileText::from_range(content, part.start == 0), Some(part)),
+                ),
+            };
         let is_part = part.is_some();
         let (text, part) = match read {
             Ok(read) => read,
@@ -955,6 +1002,15 @@ impl FileController {
                 // per change, not again at every focus (T0209).
                 if is_part && let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
                     doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                }
+                // A part whose lines are now over the editable limit keeps
+                // the lines it had (T0211).
+                if let Some(kind) = part
+                    && e.kind() == std::io::ErrorKind::FileTooLarge
+                {
+                    return vec![FileAction::ShowError(part_too_large_message(
+                        &path, kind, max_bytes, true,
+                    ))];
                 }
                 return vec![FileAction::ShowError(format!(
                     "Error reloading file: {}",
@@ -989,7 +1045,11 @@ impl FileController {
     }
 
     /// Reload all file-backed documents from disk.
-    pub fn reload_all_files(&self, tab_manager: &mut TabManager) -> Vec<FileAction> {
+    pub fn reload_all_files(
+        &self,
+        tab_manager: &mut TabManager,
+        max_bytes: u64,
+    ) -> Vec<FileAction> {
         let ids: Vec<DocumentId> = tab_manager
             .documents()
             .iter()
@@ -999,7 +1059,7 @@ impl FileController {
 
         let mut all_actions = Vec::new();
         for id in ids {
-            all_actions.extend(self.reload_file(id, tab_manager));
+            all_actions.extend(self.reload_file(id, tab_manager, max_bytes));
         }
         all_actions
     }
@@ -1235,7 +1295,6 @@ impl FileController {
         tabs_enabled: bool,
         cleared: &Cleared,
     ) -> Vec<FileAction> {
-        let label = part_label(&path, part.kind);
         // Only a range that starts at byte 0 can hold the byte order mark.
         let text = FileText::from_range(content, part.start == 0);
         // The focus check compares it, so a part changed on disk is reloaded
@@ -1261,8 +1320,7 @@ impl FileController {
             }
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.display_name = label;
-                doc.partial_info = PartialFileInfo::Part(part);
+                doc.set_part(part);
                 doc.disk_mtime = disk_mtime;
             }
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
@@ -1270,8 +1328,7 @@ impl FileController {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&text);
                 doc.file_path = Some(path.clone());
-                doc.display_name = label;
-                doc.partial_info = PartialFileInfo::Part(part);
+                doc.set_part(part);
                 doc.disk_mtime = disk_mtime;
             }
             vec![FileAction::UpdateWindowTitle]
@@ -1317,29 +1374,6 @@ fn part_not_saved_over_its_file(path: &str) -> String {
          '{name}' would replace the whole file with them, so nothing was saved.\n\n\
          Choose another name to keep your edit in another file."
     )
-}
-
-/// A part's tab name: `app.log (tail)`, `app.log (lines 3-4)`.
-fn part_label(path: &str, kind: PartKind) -> String {
-    let filename = std::path::Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
-    format!("{filename} ({})", kind.label())
-}
-
-/// Reads `kind`'s part of the file as it is now: the last lines of a tail,
-/// the same line numbers of a range (T0209).
-fn read_part(path: &std::path::Path, kind: PartKind) -> std::io::Result<(String, FilePart)> {
-    let (content, start) = match kind {
-        PartKind::Tail { lines } => read_tail(path, lines)?,
-        PartKind::Lines { first, last } => {
-            let (content, start, _) = read_chunk(path, first, last)?;
-            (content, start)
-        }
-    };
-    let part = FilePart::new(start, content.as_bytes(), kind);
-    Ok((content, part))
 }
 
 /// What a path given on the command line resolves to.
@@ -1756,13 +1790,13 @@ pub mod main_thread_checks {
         let mut tabs = TabManager::new(sender);
         let files = FileController::default();
         let id = tabs.add_from_file(path.clone(), &FileText::from_file("stale text".into()));
-        let actions = files.reload_file(id, &mut tabs);
+        let actions = files.reload_file(id, &mut tabs, u64::MAX);
         assert_whole(&tabs, "reload");
         assert_noticed(&actions, "reload");
 
         // Reloaded again once the NUL is gone, it is an ordinary file.
         std::fs::write(&path, "no NUL now\n").expect("fixture");
-        let actions = files.reload_file(id, &mut tabs);
+        let actions = files.reload_file(id, &mut tabs, u64::MAX);
         let _ = std::fs::remove_dir_all(&dir);
         let doc = tabs.active_doc().expect("the document");
         assert_eq!(buffer_text_no_leak(&doc.buffer), "no NUL now\n");
@@ -1907,7 +1941,8 @@ pub mod main_thread_checks {
         kind: PartKind,
         tabs_enabled: bool,
     ) -> FilePart {
-        let (content, part) = read_part(std::path::Path::new(path), kind).expect("read the part");
+        let (content, part) =
+            read_part(std::path::Path::new(path), kind, u64::MAX).expect("read the part");
         files.open_part_content(
             path.to_string(),
             content,
@@ -2168,7 +2203,7 @@ pub mod main_thread_checks {
             files.open_file(path, &mut tabs, &settings(), (0, 0, 0), tabs_enabled);
             let opened = active_text(&tabs);
             let id = tabs.active_doc().expect("the document").id;
-            files.reload_file(id, &mut tabs);
+            files.reload_file(id, &mut tabs, u64::MAX);
             let reloaded = active_text(&tabs);
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(
@@ -2379,12 +2414,12 @@ pub mod main_thread_checks {
         let id = tabs.active_doc().expect("the document").id;
 
         std::fs::write(&path, with_bom(b"added\n")).expect("fixture");
-        files.reload_file(id, &mut tabs);
+        files.reload_file(id, &mut tabs, u64::MAX);
         let added = active_text(&tabs);
         let after_added = type_x_and_save(&mut tabs, &mut files, &path);
 
         std::fs::write(&path, b"removed\n").expect("fixture");
-        files.reload_file(id, &mut tabs);
+        files.reload_file(id, &mut tabs, u64::MAX);
         let removed = active_text(&tabs);
         let after_removed = type_x_and_save(&mut tabs, &mut files, &path);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3259,8 +3294,8 @@ pub mod main_thread_checks {
         let dir = scratch_dir("chunk-with-latin1");
         let file = dir.join("latin1.txt");
         std::fs::write(&file, FILE).expect("fixture");
-        let chunk = read_chunk(&file, 2, 2).map(|(text, ..)| text);
-        let tail = read_tail(&file, 2).map(|(text, _)| text);
+        let chunk = read_chunk(&file, 2, 2, u64::MAX).map(|(text, ..)| text);
+        let tail = read_tail(&file, 2, u64::MAX).map(|(text, _)| text);
         let on_disk = std::fs::read(&file).expect("the file is still there");
         let _ = std::fs::remove_dir_all(&dir);
         for (what, read) in [("the chunk", chunk), ("the tail", tail)] {
@@ -3634,7 +3669,7 @@ pub mod main_thread_checks {
                 Part::Tail(lines),
             );
             let id = o.tabs.active_id().expect("the part");
-            o.files.reload_file(id, &mut o.tabs);
+            o.files.reload_file(id, &mut o.tabs, u64::MAX);
             assert_eq!(active_text(&o.tabs), shown, "{what}: the reloaded text");
             o.type_x_and_save();
             assert_bytes(
@@ -3793,7 +3828,7 @@ pub mod main_thread_checks {
         set_mtime(&o.path, 1000);
         let id = o.tabs.active_id().expect("the part");
         assert_eq!(reported(&mut o.tabs), vec![id], "the change was not seen");
-        let actions = o.files.reload_file(id, &mut o.tabs);
+        let actions = o.files.reload_file(id, &mut o.tabs, u64::MAX);
         assert!(shows_error(&actions), "the failed reload was not reported");
         assert_eq!(
             reported(&mut o.tabs),
@@ -3878,7 +3913,7 @@ pub mod main_thread_checks {
             let mut o = open_part(&format!("t0209-reload-{start}"), SIX, part);
             o.rewrite(&now);
             let id = o.tabs.active_id().expect("the part's tab");
-            o.files.reload_file(id, &mut o.tabs);
+            o.files.reload_file(id, &mut o.tabs, u64::MAX);
             let doc = o.tabs.active_doc().expect("the document");
             assert_eq!(
                 (buffer_text_no_leak(&doc.buffer), doc.display_name.as_str()),
@@ -3894,11 +3929,656 @@ pub mod main_thread_checks {
             );
         }
     }
+
+    // ===== T0211: a part restored from the session stays a part =====
+
+    impl OpenPart {
+        /// The session as FerrisPad writes it in `mode` (the auto-save and
+        /// the save at quit both build their entries with
+        /// `session_documents`), read back from its JSON as a restart reads
+        /// it. The unsaved text goes to `<dir>/session/`.
+        fn session(&self, mode: crate::app::services::session::SessionRestore) -> String {
+            use crate::app::services::session::{SessionData, session_documents};
+            let sessions = self.dir.join("session");
+            std::fs::create_dir_all(&sessions).expect("session dir");
+            // This process's own id, as the app writes it: a restore may
+            // take over the temp files of its own entries (T0101).
+            let me = crate::app::services::session::instance_id();
+            let (documents, active_index) =
+                session_documents(&self.tabs, mode, &sessions, me).expect("save the session");
+            serde_json::to_string(&SessionData {
+                version: 1,
+                active_index,
+                documents,
+                last_open_directory: None,
+                groups: Vec::new(),
+                instance_id: Some(me.to_string()),
+            })
+            .expect("the session as JSON")
+        }
+
+        /// A restart: new tabs, restored from the session file `json` in
+        /// `mode`, with files over `max_editable_mb` too large to edit
+        /// whole. The restore's notice, if it has one.
+        fn restart(
+            &mut self,
+            json: &str,
+            mode: crate::app::services::session::SessionRestore,
+            max_editable_mb: u32,
+        ) -> Option<String> {
+            use crate::app::controllers::session::SessionController;
+            use crate::app::services::session::SessionData;
+            let data: SessionData = serde_json::from_str(json).expect("read the session");
+            let sessions = self.dir.join("session");
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let settings = Rc::new(RefCell::new(AppSettings {
+                session_restore: mode,
+                large_file_warning_mb: 0,
+                max_editable_size_mb: max_editable_mb,
+                ..AppSettings::default()
+            }));
+            let result =
+                SessionController::restore_data(&mut tabs, &settings, mode, &data, |temp| {
+                    std::fs::read_to_string(sessions.join(temp)).ok()
+                });
+            self.tabs = tabs;
+            result.notice
+        }
+
+        /// The active tab after a restart: its name, its text, whether it
+        /// has unsaved edits, and the file it is bound to.
+        fn shown(&self) -> (String, String, bool, Option<String>) {
+            let doc = self.tabs.active_doc().expect("a tab");
+            (
+                doc.display_name.clone(),
+                buffer_text_no_leak(&doc.buffer),
+                doc.is_dirty(),
+                doc.file_path.clone(),
+            )
+        }
+    }
+
+    const FULL: crate::app::services::session::SessionRestore =
+        crate::app::services::session::SessionRestore::Full;
+
+    /// No limit a six-line file reaches: it could open whole.
+    const UNDER: u32 = 100;
+    /// A limit the file is over when [`fixture`] pads it: too large to
+    /// edit whole, its parts not.
+    const OVER: u32 = 1;
+
+    /// The line [`fixture`] puts first over the limit: 1 MiB, then `\n`.
+    const PAD: usize = 1024 * 1024 + 1;
+
+    /// `bytes` as the file of a check with `limit`: as they are under it;
+    /// over it, after a line that makes the file larger than 1 MB.
+    fn fixture(bytes: &[u8], limit: u32) -> Vec<u8> {
+        let mut file = Vec::new();
+        if limit == OVER {
+            file.resize(PAD - 1, b'p');
+            file.push(b'\n');
+        }
+        file.extend_from_slice(bytes);
+        file
+    }
+
+    /// Where `part` of `bytes` is in `fixture(bytes, limit)`, and how far
+    /// its bytes moved: one line and [`PAD`] bytes further over the limit.
+    fn shifted(part: Part, limit: u32) -> (Part, usize) {
+        if limit != OVER {
+            return (part, 0);
+        }
+        let part = match part {
+            Part::Tail(n) => Part::Tail(n),
+            Part::Lines(first, last) => Part::Lines(first + 1, last + 1),
+            Part::Page(start, end) => Part::Page(start + PAD, end + PAD),
+        };
+        (part, PAD)
+    }
+
+    /// A session file from before T0211: the same entries, without the
+    /// part each one was.
+    fn without_parts(json: &str) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(json).expect("the session");
+        for doc in value["documents"].as_array_mut().expect("documents") {
+            doc.as_object_mut().expect("an entry").remove("part");
+        }
+        value.to_string()
+    }
+
+    /// T0211, red first (T0209's red 10): a part with unsaved edits, the
+    /// session saved, a restart, the file unchanged. The tab comes back as
+    /// the part with its edits, whether the file could now open whole or
+    /// not, and Ctrl+S writes the edit in place. (Under the limit it came
+    /// back as the whole file holding only the part's lines, and its save
+    /// wrote them over the whole file; over the limit it was skipped and
+    /// the edits were lost.)
+    pub fn restored_part_with_edits_saves_in_place() {
+        for (n, (part, start)) in [
+            (Part::Tail(2), 28),
+            (Part::Lines(3, 4), 14),
+            (Part::Page(14, 28), 14),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for limit in [UNDER, OVER] {
+                let what = format!("{part:?}, limit {limit} MB");
+                let bytes = fixture(SIX, limit);
+                let (part, moved) = shifted(part, limit);
+                let start = start + moved;
+                let mut o = open_part(&format!("t0211-edits-{n}-{limit}"), &bytes, part);
+                type_x(&o.tabs);
+                let before = o.shown();
+                assert_ne!(before.0, "app.log", "{what}: not opened as a part");
+                let json = o.session(FULL);
+                o.restart(&json, FULL, limit);
+                let restored = o.shown();
+                // It keeps its session identity: the next session writes
+                // its edits back to the same temp file (T0101).
+                assert!(
+                    o.tabs
+                        .active_doc()
+                        .expect("the part")
+                        .restored_temp_file
+                        .is_some(),
+                    "{what}: the part did not keep its temp file"
+                );
+                let actions = o.save();
+                assert_bytes(
+                    &o.on_disk(),
+                    &x_at(&bytes, start),
+                    &format!("{what}: the edit was not saved in place"),
+                );
+                assert_eq!(
+                    restored, before,
+                    "{what}: the part did not come back with its edits"
+                );
+                assert!(!shows_error(&actions), "{what}: the save failed");
+                // The restored part writes its record too: after another
+                // edit and another restart it is still the part.
+                type_x(&o.tabs);
+                let edited = o.shown();
+                let json = o.session(FULL);
+                o.restart(&json, FULL, limit);
+                assert_eq!(
+                    o.shown(),
+                    edited,
+                    "{what}: the part did not come back from the second session"
+                );
+                o.save();
+                assert_bytes(
+                    &o.on_disk(),
+                    &x_at(&x_at(&bytes, start), start),
+                    &format!("{what}: the second edit was not saved in place"),
+                );
+            }
+        }
+    }
+
+    /// T0211: an edit undone before the session was saved left the part's
+    /// own text. The part comes back as it was opened, with nothing
+    /// unsaved, as a whole file does (T0210).
+    pub fn restored_part_with_its_edit_undone_is_unedited() {
+        for (n, part) in [Part::Tail(2), Part::Lines(3, 4)].into_iter().enumerate() {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0211-undone-{n}"), SIX, part);
+            let opened = o.shown();
+            let mut buffer = o.tabs.active_doc().expect("the document").buffer.clone();
+            buffer.insert(0, "x");
+            buffer.remove(0, 1);
+            assert!(o.shown().2, "{what}: the undone edit is not unsaved");
+            let json = o.session(FULL);
+            o.restart(&json, FULL, UNDER);
+            assert_eq!(
+                o.shown(),
+                opened,
+                "{what}: the part did not come back as it was opened"
+            );
+        }
+    }
+
+    /// T0211, red first: lines appended after a tail between two sessions
+    /// (T0209 allows it). The restored tail keeps the session's edits, and
+    /// its save keeps the appended lines. (It came back as the whole file,
+    /// and its save left only the tail's two lines.)
+    pub fn restored_part_after_lines_appended_keeps_them() {
+        let mut o = open_part("t0211-appended", SIX, Part::Tail(2));
+        type_x(&o.tabs);
+        let json = o.session(FULL);
+        o.append(b"line 7\n");
+        let grown = o.on_disk();
+        o.restart(&json, FULL, UNDER);
+        let restored = o.shown();
+        let actions = o.save();
+        assert_bytes(
+            &o.on_disk(),
+            &x_at(&grown, 28),
+            "the appended line is not kept",
+        );
+        assert_eq!(
+            restored,
+            (
+                "app.log (tail)".to_string(),
+                "xline 5\nline 6\n".to_string(),
+                true,
+                Some(o.path.clone())
+            ),
+            "the tail did not come back with its edits"
+        );
+        assert!(!shows_error(&actions), "the save failed");
+    }
+
+    /// T0211, red first: a line inserted before a chunk between two
+    /// sessions. The restored chunk keeps its edits, and its save writes
+    /// nothing and says why (T0209). (It came back as the whole file, and
+    /// its save wrote the chunk's two lines over it.)
+    pub fn restored_part_after_a_line_inserted_before_it_writes_nothing() {
+        let mut o = open_part("t0211-inserted", SIX, Part::Lines(3, 4));
+        type_x(&o.tabs);
+        let json = o.session(FULL);
+        let mut now = b"line 0\n".to_vec();
+        now.extend_from_slice(SIX);
+        o.rewrite(&now);
+        o.restart(&json, FULL, UNDER);
+        assert_eq!(
+            o.shown(),
+            (
+                "app.log (lines 3-4)".to_string(),
+                "xline 3\nline 4\n".to_string(),
+                true,
+                Some(o.path.clone())
+            ),
+            "the chunk did not come back with its edits"
+        );
+        let actions = o.save();
+        assert_refused(&o, &actions, &now, "a line inserted before the chunk");
+    }
+
+    /// T0211, red first: the file was deleted between two sessions. The
+    /// part comes back with its edits, and its save creates nothing and
+    /// says the file is gone (T0209). (It was skipped: the edits were
+    /// lost.)
+    pub fn restored_part_of_a_deleted_file_keeps_its_edits() {
+        let mut o = open_part("t0211-deleted", SIX, Part::Tail(2));
+        type_x(&o.tabs);
+        let json = o.session(FULL);
+        std::fs::remove_file(&o.path).expect("delete the file");
+        o.restart(&json, FULL, UNDER);
+        assert_eq!(
+            o.shown(),
+            (
+                "app.log (tail)".to_string(),
+                "xline 5\nline 6\n".to_string(),
+                true,
+                Some(o.path.clone())
+            ),
+            "the part did not come back with its edits"
+        );
+        let actions = o.save();
+        assert!(
+            !std::path::Path::new(&o.path).exists(),
+            "the save created the file"
+        );
+        assert!(shows_error(&actions), "the user was not told");
+        assert!(
+            o.tabs.active_doc().expect("the document").is_dirty(),
+            "the edit is marked as saved"
+        );
+    }
+
+    /// T0211, red first: a session file from before T0211, whose entry for
+    /// a part with unsaved edits does not say it was a part. Its text comes
+    /// back in a tab of its own, never bound to the file, whether the file
+    /// could open whole or not; the file is untouched. (Under the limit the
+    /// whole file's tab held the part's lines, and Ctrl+S wrote them over
+    /// it; over the limit the edits were lost.)
+    pub fn restored_part_from_an_old_session_is_never_bound_to_the_file() {
+        for (part, n) in [(Part::Tail(2), 1), (Part::Lines(3, 4), 2)] {
+            for limit in [UNDER, OVER] {
+                let what = format!("{part:?}, limit {limit} MB");
+                let bytes = fixture(SIX, limit);
+                let mut o = open_part(
+                    &format!("t0211-old-{n}-{limit}"),
+                    &bytes,
+                    shifted(part, limit).0,
+                );
+                type_x(&o.tabs);
+                let (label, edited, ..) = o.shown();
+                let json = without_parts(&o.session(FULL));
+                let notice = o.restart(&json, FULL, limit);
+                let (_, text, dirty, path) = o.shown();
+                assert_eq!(
+                    (text, dirty, path),
+                    (edited, true, None),
+                    "{what}: the part's text is not in an unbound tab"
+                );
+                assert_eq!(
+                    notice,
+                    Some(format!(
+                        "The unsaved edits of {label} are in Untitled: the session did not record which lines of the file they were"
+                    )),
+                    "{what}: the user is not told where the edits went"
+                );
+                assert_eq!(o.tabs.count(), 1, "{what}: another tab came back");
+                assert_bytes(&o.on_disk(), &bytes, &format!("{what}: the file changed"));
+            }
+        }
+    }
+
+    /// T0211, red first (review): a session entry whose part, with unsaved
+    /// edits, records a range over the editable limit. The session file is
+    /// untrusted: bound to such a range, the save and the focus check would
+    /// hash whatever lies there. Its text comes back unbound, as Untitled,
+    /// and the notice says why; the file is untouched.
+    pub fn restored_part_recorded_over_the_limit_is_never_bound_to_the_file() {
+        let mut o = open_part("t0211-recorded-over", SIX, Part::Tail(2));
+        type_x(&o.tabs);
+        let (label, edited, ..) = o.shown();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&o.session(FULL)).expect("the session");
+        let part = &mut value["documents"][0]["part"];
+        let start = part["start"].as_u64().expect("the part's start");
+        part["end"] = serde_json::json!(start + 1024 * 1024 + 1);
+        let notice = o.restart(&value.to_string(), FULL, OVER);
+        let (_, text, dirty, path) = o.shown();
+        assert_eq!(
+            (text, dirty, path),
+            (edited, true, None),
+            "the edits are bound to a range over the limit"
+        );
+        assert_eq!(
+            notice,
+            Some(format!(
+                "The unsaved edits of {label} are in Untitled: the lines they were made on are more than the 1.0 MB FerrisPad edits at once"
+            )),
+            "the user is not told where the edits went"
+        );
+        assert_eq!(o.tabs.count(), 1, "another tab came back");
+        assert_bytes(&o.on_disk(), SIX, "the file changed");
+    }
+
+    /// T0211 guard (passes before the fix): a clean part in a session file
+    /// from before T0211 opens as the whole file when it can, as it did,
+    /// unchanged: nothing of it was lost.
+    pub fn restored_part_from_an_old_session_clean_opens_whole() {
+        let mut o = open_part("t0211-old-clean", SIX, Part::Tail(2));
+        let json = without_parts(&o.session(FULL));
+        o.restart(&json, FULL, UNDER);
+        assert_eq!(
+            o.shown(),
+            (
+                "app.log".to_string(),
+                String::from_utf8(SIX.to_vec()).expect("UTF-8"),
+                false,
+                Some(o.path.clone())
+            ),
+            "the clean entry did not open as the whole file"
+        );
+    }
+
+    /// T0211, red first: a clean part comes back as T0209's Reload opens it
+    /// again, its lines as they are now (a tail's last lines, a chunk's
+    /// line numbers), in either session mode and over the limit too, and
+    /// its save writes where the part now is. (It came back as the whole
+    /// file, or was skipped over the limit.)
+    pub fn restored_part_clean_reopens_as_reload_does() {
+        use crate::app::services::session::SessionRestore;
+        let mut grown = b"line 0\n".to_vec();
+        grown.extend_from_slice(SIX);
+        grown.extend_from_slice(b"line 7\n");
+        for (part, shown, start) in [
+            (Part::Tail(2), "line 6\nline 7\n", 42),
+            (Part::Lines(3, 4), "line 2\nline 3\n", 14),
+        ] {
+            for mode in [SessionRestore::Full, SessionRestore::SavedFiles] {
+                for limit in [UNDER, OVER] {
+                    let what = format!("{part:?}, {mode:?}, limit {limit} MB");
+                    let (part, moved) = shifted(part, limit);
+                    let start = start + moved;
+                    let now = fixture(&grown, limit);
+                    let mut o = open_part(
+                        &format!("t0211-clean-{start}-{mode:?}-{limit}"),
+                        &fixture(SIX, limit),
+                        part,
+                    );
+                    let label = o.shown().0;
+                    let json = o.session(mode);
+                    o.rewrite(&now);
+                    o.restart(&json, mode, limit);
+                    assert_eq!(
+                        o.shown(),
+                        (label, shown.to_string(), false, Some(o.path.clone())),
+                        "{what}: the part was not opened again"
+                    );
+                    let actions = o.type_x_and_save();
+                    assert!(!shows_error(&actions), "{what}: the save failed");
+                    assert_bytes(
+                        &o.on_disk(),
+                        &x_at(&now, start),
+                        &format!("{what}: the save after the restore"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// T0211 guard (passes before the fix): a part saved with Save As is
+    /// the whole new file (T0209), and comes back as that file, its edits
+    /// saved to it.
+    pub fn restored_part_saved_as_another_file_is_that_file() {
+        let mut o = open_part("t0211-save-as", SIX, Part::Tail(2));
+        let copy = o.dir.join("copy.log").to_string_lossy().into_owned();
+        let to = copy.clone();
+        o.files.save_as_with(
+            &mut o.tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            move |_, _, _| Some(to),
+        );
+        type_x(&o.tabs);
+        let json = o.session(FULL);
+        o.restart(&json, FULL, UNDER);
+        assert_eq!(
+            o.shown(),
+            (
+                "copy.log".to_string(),
+                "xline 5\nline 6\n".to_string(),
+                true,
+                Some(copy.clone())
+            ),
+            "the copy did not come back as its own file"
+        );
+        o.save();
+        assert_bytes(
+            &std::fs::read(&copy).unwrap_or_default(),
+            b"xline 5\nline 6\n",
+            "the copy was not saved whole",
+        );
+        assert_bytes(&o.on_disk(), SIX, "the first file changed");
+    }
+
+    /// The whole of `bytes` as `app.log`, open in a tab.
+    fn open_whole(name: &str, bytes: &[u8]) -> OpenPart {
+        let dir = scratch_dir(name);
+        let file = dir.join("app.log");
+        std::fs::write(&file, bytes).expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let text = String::from_utf8(bytes.to_vec()).expect("a UTF-8 fixture");
+        tabs.add_from_file(path.clone(), &FileText::from_file(text));
+        OpenPart {
+            dir,
+            path,
+            tabs,
+            files: FileController::default(),
+        }
+    }
+
+    /// T0211 (the orchestrator, 2026-12-17: one rule for the class), red
+    /// first: a whole file with unsaved edits whose file is gone, or now
+    /// too large to edit whole. Its text comes back in an untitled tab,
+    /// bound to no file. (The entry was skipped: the edits were lost.)
+    pub fn restored_file_with_edits_it_cannot_be_bound_to_comes_back_untitled() {
+        for (what, limit, reason) in [
+            (
+                "deleted",
+                UNDER,
+                "The unsaved edits of app.log are in Untitled: the file no longer exists",
+            ),
+            (
+                "grown past the limit",
+                OVER,
+                "The unsaved edits of app.log are in Untitled: the file is now too large to edit whole (1.0 MB)",
+            ),
+        ] {
+            let mut o = open_whole(&format!("t0211-unbound-{limit}"), SIX);
+            type_x(&o.tabs);
+            let edited = o.shown().1;
+            let json = o.session(FULL);
+            if what == "deleted" {
+                std::fs::remove_file(&o.path).expect("delete the file");
+            } else {
+                o.append(&fixture(b"", OVER));
+            }
+            let notice = o.restart(&json, FULL, limit);
+            assert_eq!(
+                o.shown(),
+                ("Untitled".to_string(), edited, true, None),
+                "{what}: the edits did not come back in an untitled tab"
+            );
+            assert_eq!(
+                notice.as_deref(),
+                Some(reason),
+                "{what}: the user is not told where the edits went"
+            );
+        }
+    }
+
+    /// T0211 guard (passes before the fix): a whole file with nothing
+    /// unsaved, gone or now too large, is skipped as before: nothing of it
+    /// is lost, and no empty tab stands for it.
+    pub fn restored_file_without_edits_it_cannot_be_bound_to_is_skipped() {
+        for (what, limit) in [("deleted", UNDER), ("too large", OVER)] {
+            let mut o = open_whole(
+                &format!("t0211-unbound-clean-{limit}"),
+                &fixture(SIX, limit),
+            );
+            let json = o.session(FULL);
+            if what == "deleted" {
+                std::fs::remove_file(&o.path).expect("delete the file");
+            }
+            let notice = o.restart(&json, FULL, limit);
+            assert_eq!(
+                (o.tabs.count(), o.shown(), notice),
+                (
+                    1,
+                    ("Untitled".to_string(), String::new(), false, None),
+                    None
+                ),
+                "{what}: not skipped"
+            );
+        }
+    }
+
+    /// T0211 (the orchestrator, 2026-12-17: a part's read is capped): a
+    /// part whose lines grew past the editable limit is not reloaded. The
+    /// user is told, and the tab keeps the lines it had. (Reload read them
+    /// whole: a 2 MB line under a 1 MB limit.)
+    pub fn restored_part_reload_over_the_limit_keeps_the_tab() {
+        let long = "y".repeat(2 * 1024 * 1024);
+        let max = 1024 * 1024;
+        for (n, part, told) in [
+            (
+                0,
+                Part::Tail(2),
+                "The last 2 lines of 'app.log' now hold more than the 1.0 MB FerrisPad edits at once, so they were not reloaded: the tab keeps the lines it had.",
+            ),
+            (
+                1,
+                Part::Lines(3, 3),
+                "Line 3 of 'app.log' now holds more than the 1.0 MB FerrisPad edits at once, so it was not reloaded: the tab keeps the lines it had.",
+            ),
+        ] {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0211-reload-cap-{n}"), SIX, part);
+            let opened = o.shown();
+            o.rewrite(format!("line 1\nline 2\n{long}\nline 4\nline 5\n{long}\n").as_bytes());
+            let id = o.tabs.active_id().expect("the part's tab");
+            let actions = o.files.reload_file(id, &mut o.tabs, max);
+            let message = actions.iter().find_map(|a| match a {
+                FileAction::ShowError(m) => Some(m.as_str()),
+                _ => None,
+            });
+            assert_eq!(message, Some(told), "{what}: the user was not told");
+            assert_eq!(o.shown(), opened, "{what}: the tab changed");
+        }
+    }
+
+    /// T0211 (the orchestrator, 2026-12-17: a part's read is capped), red
+    /// first: a part with nothing unsaved whose lines grew past the
+    /// editable limit between two sessions is skipped at restore: the
+    /// session file cannot make FerrisPad read more than it edits. (It was
+    /// read whole, a 2 MB line under a 1 MB limit.)
+    pub fn restored_part_clean_over_the_limit_is_skipped() {
+        let long = "y".repeat(2 * 1024 * 1024);
+        for (n, part) in [Part::Tail(2), Part::Lines(3, 4)].into_iter().enumerate() {
+            let what = format!("{part:?}");
+            let mut o = open_part(&format!("t0211-cap-{n}"), SIX, part);
+            let json = o.session(FULL);
+            o.rewrite(format!("line 1\nline 2\n{long}\nline 4\nline 5\n{long}\n").as_bytes());
+            let notice = o.restart(&json, FULL, 1);
+            let (name, text, dirty, path) = o.shown();
+            assert_eq!(
+                (o.tabs.count(), name, text.len(), dirty, path, notice),
+                (1, "Untitled".to_string(), 0, false, None, None),
+                "{what}: the part over the limit was read"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0211: Open Tail's and Open Lines' refusal of lines over the
+    /// editable limit names them, with a verb that agrees.
+    #[test]
+    fn a_part_over_the_limit_is_refused_by_name() {
+        let max = 10 * 1024 * 1024;
+        for (kind, reload, told) in [
+            (
+                PartKind::Tail { lines: 10000 },
+                false,
+                "The last 10000 lines of 'app.log' hold more than the 10.0 MB FerrisPad edits at once, so they were not opened.\n\nUse Open Lines with a smaller range.",
+            ),
+            (
+                PartKind::Tail { lines: 1 },
+                false,
+                "The last line of 'app.log' holds more than the 10.0 MB FerrisPad edits at once, so it was not opened.\n\nUse Open Lines with a smaller range.",
+            ),
+            (
+                PartKind::Lines { first: 2, last: 9 },
+                false,
+                "Lines 2-9 of 'app.log' hold more than the 10.0 MB FerrisPad edits at once, so they were not opened.\n\nUse Open Lines with a smaller range.",
+            ),
+            (
+                PartKind::Lines { first: 4, last: 4 },
+                true,
+                "Line 4 of 'app.log' now holds more than the 10.0 MB FerrisPad edits at once, so it was not reloaded: the tab keeps the lines it had.",
+            ),
+        ] {
+            assert_eq!(
+                part_too_large_message("/logs/app.log", kind, max, reload),
+                told
+            );
+        }
+    }
 
     /// T0210, the user's review: the not-UTF-8 question loses the original
     /// bytes when it saves, so Enter (the layout's default) answers Cancel,

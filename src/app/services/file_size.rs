@@ -98,43 +98,73 @@ fn tail_start(bytes: &[u8], lines: usize) -> usize {
 
 /// Read the last N lines of a file efficiently.
 ///
-/// Reads from the end of the file backwards in blocks until it holds more
-/// than `lines` line ends, so it never loads the whole file.
+/// Reads from the end of the file backwards in blocks until it holds the
+/// line end before the tail's first line, so it never loads the whole file,
+/// nor the line before the tail.
 ///
 /// Returns `(content, start_byte)`: `content` is the text of the file's
 /// bytes from `start_byte` to its end, line endings and last newline
 /// included (T0208), so `save_partial` writes back only what was edited.
-/// A tail whose bytes are not UTF-8 is refused (`InvalidData`).
-pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
+/// A tail whose bytes are not UTF-8 is refused (`InvalidData`), and one
+/// longer than `max_bytes` too (`FileTooLarge`, T0211), before more than a
+/// block past `max_bytes` is read.
+pub fn read_tail(path: &Path, lines: usize, max_bytes: u64) -> io::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let file_size = file.metadata()?.len();
+    read_tail_from(&mut file, file_size, lines, max_bytes)
+}
 
+/// [`read_tail`] on `file`, `file_size` bytes long: tests count the bytes
+/// it reads.
+fn read_tail_from(
+    file: &mut (impl Read + Seek),
+    file_size: u64,
+    lines: usize,
+    max_bytes: u64,
+) -> io::Result<(String, u64)> {
     if file_size == 0 || lines == 0 {
         return Ok((String::new(), file_size));
     }
 
     let mut chunk_size: u64 = 1024 * 1024; // 1MB
     let mut collected_bytes: Vec<u8> = Vec::new();
-    let mut newline_count = 0;
+    // The line ends read that start a line of the file, as `tail_start`
+    // counts them: not the one that ends the file. The tail starts after
+    // the `lines`-th one from the end, so once they are read, its start is
+    // known and nothing before it is read (T0211).
+    let mut line_starts = 0usize;
     let mut position = file_size;
 
-    while newline_count <= lines && position > 0 {
+    while line_starts < lines && position > 0 {
         let read_size = chunk_size.min(position);
+        let at_end = position == file_size;
         position = position.saturating_sub(read_size);
 
         file.seek(SeekFrom::Start(position))?;
         let mut buffer = vec![0u8; read_size as usize];
         file.read_exact(&mut buffer)?;
 
-        newline_count += buffer.iter().filter(|&&b| b == b'\n').count();
+        let mut found = buffer.iter().filter(|&&b| b == b'\n').count();
+        if at_end && buffer.last() == Some(&b'\n') {
+            found = found.saturating_sub(1);
+        }
+        line_starts += found;
 
         buffer.append(&mut collected_bytes);
         collected_bytes = buffer;
+        // Its start not read yet: the tail starts before what is read, so
+        // it holds all of it.
+        if line_starts < lines && collected_bytes.len() as u64 > max_bytes {
+            return Err(part_too_large(max_bytes));
+        }
 
         chunk_size = (chunk_size * 2).min(16 * 1024 * 1024);
     }
 
     let start = tail_start(&collected_bytes, lines);
+    if (collected_bytes.len() - start) as u64 > max_bytes {
+        return Err(part_too_large(max_bytes));
+    }
     let tail = range_text(collected_bytes.split_off(start))?;
     Ok((tail, position + start as u64))
 }
@@ -148,11 +178,15 @@ pub fn read_tail(path: &Path, lines: usize) -> io::Result<(String, u64)> {
 /// newline included (T0208). A range past the file's last line is the
 /// empty range at its end, so saving it adds to the file and changes
 /// nothing before it. A range whose bytes are not UTF-8 is refused
-/// (`InvalidData`); a byte that is not UTF-8 before it does not matter.
+/// (`InvalidData`); a byte that is not UTF-8 before it does not matter. A
+/// range longer than `max_bytes` is refused (`FileTooLarge`, T0211) once
+/// one byte past it is read, and a line before the range is skipped in
+/// blocks: no line is ever held whole on the way.
 pub fn read_chunk(
     path: &Path,
     start_line: usize,
     end_line: usize,
+    max_bytes: u64,
 ) -> io::Result<(String, u64, u64)> {
     if start_line == 0 || end_line < start_line {
         return Ok((String::new(), 0, 0));
@@ -163,23 +197,42 @@ pub fn read_chunk(
 
     use std::io::BufRead;
     let mut range = Vec::new();
-    let mut line = Vec::new();
+    let mut piece = Vec::new();
     let mut current_line = 0usize;
     let mut byte_pos: u64 = 0;
     let mut start_byte = None;
 
+    // Bytes up to and with each `\n`: no UTF-8 check, no ending dropped.
     while current_line < end_line {
-        line.clear();
-        // Bytes up to and with the `\n`: no UTF-8 check, no ending dropped.
-        let n = reader.read_until(b'\n', &mut line)?;
+        let n = if current_line + 1 >= start_line {
+            start_byte.get_or_insert(byte_pos);
+            // At most one byte past the cap.
+            let room = max_bytes
+                .saturating_sub(range.len() as u64)
+                .saturating_add(1);
+            let n = reader.by_ref().take(room).read_until(b'\n', &mut range)?;
+            if range.len() as u64 > max_bytes {
+                return Err(part_too_large(max_bytes));
+            }
+            n
+        } else {
+            let mut n = 0;
+            loop {
+                piece.clear();
+                let m = reader
+                    .by_ref()
+                    .take(BLOCK as u64)
+                    .read_until(b'\n', &mut piece)?;
+                n += m;
+                if m == 0 || piece.last() == Some(&b'\n') {
+                    break n;
+                }
+            }
+        };
         if n == 0 {
             break; // EOF
         }
         current_line += 1;
-        if current_line >= start_line {
-            start_byte.get_or_insert(byte_pos);
-            range.extend_from_slice(&line);
-        }
         byte_pos += n as u64;
     }
 
@@ -228,6 +281,41 @@ impl FilePart {
             kind,
         }
     }
+
+    /// Whether `bytes` are the bytes this part was read from: the same
+    /// SHA-256.
+    pub fn was_read_as(&self, bytes: &[u8]) -> bool {
+        <[u8; 32]>::from(Sha256::digest(bytes)) == self.sha256
+    }
+}
+
+/// Reads `kind`'s part of the file as it is now: the last lines of a tail,
+/// the same line numbers of a range (T0209). Every part is read this way:
+/// Open Tail, Open Lines, the viewer's Open, Reload, and the session
+/// restore of a part without unsaved edits (T0211). One longer than
+/// `max_bytes`, the editable limit, is refused (`FileTooLarge`): the
+/// session file, which is untrusted, cannot make FerrisPad read more.
+pub fn read_part(path: &Path, kind: PartKind, max_bytes: u64) -> io::Result<(String, FilePart)> {
+    let (content, start) = match kind {
+        PartKind::Tail { lines } => read_tail(path, lines, max_bytes)?,
+        PartKind::Lines { first, last } => {
+            let (content, start, _) = read_chunk(path, first, last, max_bytes)?;
+            (content, start)
+        }
+    };
+    let part = FilePart::new(start, content.as_bytes(), kind);
+    Ok((content, part))
+}
+
+/// The refusal of a part longer than `max_bytes` (T0211).
+fn part_too_large(max_bytes: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!(
+            "the lines asked for are more than the {} FerrisPad edits at once",
+            format_size(max_bytes)
+        ),
+    )
 }
 
 /// Why a part was not saved.
@@ -431,6 +519,158 @@ pub fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
+    /// T0211: a tail or a range up to the cap is read; one byte more is
+    /// refused (`FileTooLarge`), however its lines fall: one long line, a
+    /// tail of a file with no line end, a long line before a range (which
+    /// is skipped, not refused).
+    #[test]
+    fn a_part_over_the_cap_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.log");
+        let long = "y".repeat(3 * BLOCK);
+        std::fs::write(&path, format!("{long}\nab\ncd\n")).unwrap();
+        let refused = |r: io::Result<(String, FilePart)>| {
+            r.err().map(|e| e.kind()) == Some(io::ErrorKind::FileTooLarge)
+        };
+        let lines = |first, last| PartKind::Lines { first, last };
+        let tail = |lines| PartKind::Tail { lines };
+        // "ab\ncd\n" is 6 bytes.
+        assert_eq!(read_part(&path, tail(2), 6).unwrap().0, "ab\ncd\n");
+        assert!(
+            refused(read_part(&path, tail(2), 5)),
+            "a tail one byte over"
+        );
+        assert_eq!(read_part(&path, lines(2, 3), 6).unwrap().0, "ab\ncd\n");
+        assert!(
+            refused(read_part(&path, lines(2, 3), 5)),
+            "a range one byte over"
+        );
+        let long_line = long.len() as u64 + 1;
+        assert!(
+            refused(read_part(&path, lines(1, 1), long_line - 1)),
+            "a long line"
+        );
+        assert_eq!(
+            read_part(&path, lines(1, 1), long_line).unwrap().0.len() as u64,
+            long_line
+        );
+        assert!(
+            refused(read_part(&path, tail(3), BLOCK as u64)),
+            "a tail with a long line"
+        );
+        std::fs::write(&path, &long).unwrap();
+        assert!(
+            refused(read_part(&path, tail(1), BLOCK as u64)),
+            "no line end at all"
+        );
+        std::fs::write(&path, format!("{long}\nab\n")).unwrap();
+        let (text, part) = read_part(&path, lines(2, 2), 3).unwrap();
+        assert_eq!((text.as_str(), part.start), ("ab\n", long.len() as u64 + 1));
+    }
+
+    /// A file of `giant` bytes `a`, then `suffix`, made as it is read (never
+    /// held), which counts the bytes read from it.
+    struct GiantLine {
+        giant: u64,
+        suffix: &'static [u8],
+        pos: u64,
+        read: u64,
+    }
+
+    impl GiantLine {
+        fn new(giant: u64, suffix: &'static [u8]) -> Self {
+            GiantLine {
+                giant,
+                suffix,
+                pos: 0,
+                read: 0,
+            }
+        }
+
+        fn len(&self) -> u64 {
+            self.giant + self.suffix.len() as u64
+        }
+    }
+
+    impl Read for GiantLine {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf.len().min(self.len().saturating_sub(self.pos) as usize);
+            for (i, b) in buf[..n].iter_mut().enumerate() {
+                let at = self.pos + i as u64;
+                *b = if at < self.giant {
+                    b'a'
+                } else {
+                    self.suffix[(at - self.giant) as usize]
+                };
+            }
+            self.pos += n as u64;
+            self.read += n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Seek for GiantLine {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.pos = match to {
+                SeekFrom::Start(at) => at,
+                SeekFrom::End(by) => self.len().saturating_add_signed(by),
+                SeekFrom::Current(by) => self.pos.saturating_add_signed(by),
+            };
+            Ok(self.pos)
+        }
+    }
+
+    /// T0211, red first (review): a tail is refused, or read, without the
+    /// giant line before it. Once its `lines` line ends are read, its start
+    /// is known: the line before it is not read. (It was read to its start,
+    /// however long: 64 MiB here.)
+    #[test]
+    fn a_tail_never_reads_the_line_before_it() {
+        const GIANT: u64 = 64 * 1024 * 1024;
+        const MAX: u64 = 64 * 1024;
+        // One block, and the next one at most.
+        const READ: u64 = 3 * BLOCK as u64;
+        for (suffix, lines, want) in [
+            // A small tail, with no last line end.
+            (&b"\nab\ncd"[..], 2, Some("ab\ncd")),
+            (&b"\nab\ncd\n"[..], 2, Some("ab\ncd\n")),
+            // The tail is the whole file: too large.
+            (&b"\nab\n"[..], 2, None),
+            (&b"\nab\n"[..], 5, None),
+            (&b"\nab"[..], 2, None),
+        ] {
+            let what = format!("tail({lines}) of {GIANT} a + {suffix:?}");
+            let mut file = GiantLine::new(GIANT, suffix);
+            let size = file.len();
+            let got = read_tail_from(&mut file, size, lines, MAX);
+            match want {
+                Some(text) => assert_eq!(got.unwrap().0, text, "{what}"),
+                None => assert_eq!(
+                    got.err().map(|e| e.kind()),
+                    Some(io::ErrorKind::FileTooLarge),
+                    "{what}"
+                ),
+            }
+            assert!(
+                file.read <= READ,
+                "{what}: {} bytes read, more than {READ}",
+                file.read
+            );
+        }
+    }
+
+    /// T0211: a part was read as exactly its own bytes: the same length
+    /// and digest, not a prefix, not other bytes of the same length.
+    #[test]
+    fn a_part_was_read_as_its_own_bytes_only() {
+        let part = FilePart::new(7, b"line 2\n", PartKind::Tail { lines: 1 });
+        assert!(part.was_read_as(b"line 2\n"));
+        assert!(!part.was_read_as(b"line 3\n"), "other bytes");
+        assert!(!part.was_read_as(b"line 2"), "a prefix");
+        assert!(!part.was_read_as(b"line 2\n\n"), "longer");
+        assert!(!part.was_read_as(b""), "empty");
+    }
+
     #[test]
     fn test_format_size_bytes() {
         assert_eq!(format_size(500), "500 bytes");
@@ -535,7 +775,7 @@ mod tests {
         writeln!(file, "line 5").unwrap();
         file.flush().unwrap();
 
-        let (tail, start_byte) = read_tail(file.path(), 3).unwrap();
+        let (tail, start_byte) = read_tail(file.path(), 3, u64::MAX).unwrap();
         assert!(tail.contains("line 3"));
         assert!(tail.contains("line 4"));
         assert!(tail.contains("line 5"));
@@ -554,7 +794,7 @@ mod tests {
         writeln!(file, "only line").unwrap();
         file.flush().unwrap();
 
-        let (tail, start_byte) = read_tail(file.path(), 100).unwrap();
+        let (tail, start_byte) = read_tail(file.path(), 100, u64::MAX).unwrap();
         assert!(tail.contains("only line"));
         assert_eq!(start_byte, 0); // entire file returned
     }
@@ -564,7 +804,7 @@ mod tests {
         use tempfile::NamedTempFile;
 
         let file = NamedTempFile::new().unwrap();
-        let (tail, _) = read_tail(file.path(), 10).unwrap();
+        let (tail, _) = read_tail(file.path(), 10, u64::MAX).unwrap();
         assert!(tail.is_empty());
     }
 
@@ -579,7 +819,7 @@ mod tests {
         }
         file.flush().unwrap();
 
-        let (chunk, start_byte, end_byte) = read_chunk(file.path(), 3, 5).unwrap();
+        let (chunk, start_byte, end_byte) = read_chunk(file.path(), 3, 5, u64::MAX).unwrap();
         assert!(chunk.contains("line 3"));
         assert!(chunk.contains("line 4"));
         assert!(chunk.contains("line 5"));
@@ -601,7 +841,7 @@ mod tests {
         }
         file.flush().unwrap();
 
-        let (chunk, start_byte, _) = read_chunk(file.path(), 1, 2).unwrap();
+        let (chunk, start_byte, _) = read_chunk(file.path(), 1, 2, u64::MAX).unwrap();
         assert!(chunk.contains("line 1"));
         assert!(chunk.contains("line 2"));
         assert!(!chunk.contains("line 3"));
@@ -618,7 +858,7 @@ mod tests {
         writeln!(file, "line 2").unwrap();
         file.flush().unwrap();
 
-        let (chunk, _, _) = read_chunk(file.path(), 1, 100).unwrap();
+        let (chunk, _, _) = read_chunk(file.path(), 1, 100, u64::MAX).unwrap();
         assert!(chunk.contains("line 1"));
         assert!(chunk.contains("line 2"));
     }
@@ -632,10 +872,10 @@ mod tests {
         writeln!(file, "line 1").unwrap();
         file.flush().unwrap();
 
-        let (chunk, _, _) = read_chunk(file.path(), 5, 2).unwrap();
+        let (chunk, _, _) = read_chunk(file.path(), 5, 2, u64::MAX).unwrap();
         assert!(chunk.is_empty());
 
-        let (chunk, _, _) = read_chunk(file.path(), 0, 2).unwrap();
+        let (chunk, _, _) = read_chunk(file.path(), 0, 2, u64::MAX).unwrap();
         assert!(chunk.is_empty());
     }
 
@@ -662,7 +902,7 @@ mod tests {
         file.flush().unwrap();
 
         // Last 3 lines → 17 lines skipped × 9 bytes = 153.
-        let (tail, start_byte) = read_tail(file.path(), 3).unwrap();
+        let (tail, start_byte) = read_tail(file.path(), 3, u64::MAX).unwrap();
         assert_eq!(
             start_byte, 153,
             "CRLF offset must count each '\\r'; got the LF-undercounted value"
@@ -717,7 +957,7 @@ mod tests {
         file.write_all(&original).unwrap();
         file.flush().unwrap();
 
-        let (tail, start_byte) = read_tail(file.path(), 3).unwrap();
+        let (tail, start_byte) = read_tail(file.path(), 3, u64::MAX).unwrap();
 
         // The offset must sit exactly after a real '\n', i.e. at a line start.
         assert!(start_byte > 0);
@@ -854,7 +1094,7 @@ mod tests {
         fn check_ranges(what: &str, bytes: &[u8], tails: &[usize], chunks: &[(usize, usize)]) {
             let file = write(bytes);
             for &n in tails {
-                let (text, start) = read_tail(file.path(), n).unwrap();
+                let (text, start) = read_tail(file.path(), n, u64::MAX).unwrap();
                 let want = tail_start(bytes, n);
                 assert_eq!(start, want as u64, "{what}, tail {n}: start_byte");
                 assert_eq!(
@@ -864,7 +1104,7 @@ mod tests {
                 );
             }
             for &(first, last) in chunks {
-                let (text, start, end) = read_chunk(file.path(), first, last).unwrap();
+                let (text, start, end) = read_chunk(file.path(), first, last, u64::MAX).unwrap();
                 let (s, e) = chunk_bounds(bytes, first, last);
                 assert_eq!(
                     (start, end),
@@ -933,12 +1173,13 @@ mod tests {
                 let lines = line_starts(&bytes).len();
                 let file = write(&bytes);
                 for n in [1, 2, lines] {
-                    let (text, start) = read_tail(file.path(), n).unwrap();
+                    let (text, start) = read_tail(file.path(), n, u64::MAX).unwrap();
                     let end = bytes.len() as u64;
                     check_save(&format!("{what}, tail {n}"), &bytes, &text, start, end);
                 }
                 for (first, last) in [(1, 1), (1, 2), (2, 2), (2, lines), (1, lines)] {
-                    let (text, start, end) = read_chunk(file.path(), first, last).unwrap();
+                    let (text, start, end) =
+                        read_chunk(file.path(), first, last, u64::MAX).unwrap();
                     let what = format!("{what}, lines {first}-{last}");
                     check_save(&what, &bytes, &text, start, end);
                 }
@@ -951,7 +1192,7 @@ mod tests {
         fn a_chunk_past_the_last_line_saves_nothing_over_the_file() {
             let bytes = b"one\r\ntwo\r\n";
             let file = write(bytes);
-            let (text, start, end) = read_chunk(file.path(), 5, 9).unwrap();
+            let (text, start, end) = read_chunk(file.path(), 5, 9, u64::MAX).unwrap();
             assert_eq!(text, "");
             check_save("lines 5-9 of 2", bytes, &text, start, end);
         }
@@ -962,9 +1203,10 @@ mod tests {
         fn a_byte_that_is_not_utf8_before_the_range_does_not_refuse_it() {
             let bytes = b"caf\xe9\r\ntwo\r\nthree\r\n";
             let file = write(bytes);
-            let (text, start) = read_tail(file.path(), 2).expect("the tail opens");
+            let (text, start) = read_tail(file.path(), 2, u64::MAX).expect("the tail opens");
             assert_eq!((text.as_str(), start), ("two\r\nthree\r\n", 6));
-            let (text, start, end) = read_chunk(file.path(), 2, 2).expect("the chunk opens");
+            let (text, start, end) =
+                read_chunk(file.path(), 2, 2, u64::MAX).expect("the chunk opens");
             assert_eq!((text.as_str(), start, end), ("two\r\n", 6, 11));
         }
 
@@ -975,15 +1217,21 @@ mod tests {
             let bytes = b"one\r\ncaf\xe9\r\nthree\r\n";
             let file = write(bytes);
             for (what, read) in [
-                ("tail 2", read_tail(file.path(), 2).map(|(text, _)| text)),
-                ("tail 9", read_tail(file.path(), 9).map(|(text, _)| text)),
+                (
+                    "tail 2",
+                    read_tail(file.path(), 2, u64::MAX).map(|(text, _)| text),
+                ),
+                (
+                    "tail 9",
+                    read_tail(file.path(), 9, u64::MAX).map(|(text, _)| text),
+                ),
                 (
                     "lines 2-2",
-                    read_chunk(file.path(), 2, 2).map(|(text, ..)| text),
+                    read_chunk(file.path(), 2, 2, u64::MAX).map(|(text, ..)| text),
                 ),
                 (
                     "lines 1-3",
-                    read_chunk(file.path(), 1, 3).map(|(text, ..)| text),
+                    read_chunk(file.path(), 1, 3, u64::MAX).map(|(text, ..)| text),
                 ),
             ] {
                 let err = read.expect_err(&format!("{what}: a range that is not UTF-8 opened"));
@@ -1017,7 +1265,7 @@ mod tests {
 
         /// Lines 3-4 of SIX, as Open Lines reads them.
         fn lines_3_4(path: &Path) -> (String, FilePart) {
-            let (text, start, end) = read_chunk(path, 3, 4).unwrap();
+            let (text, start, end) = read_chunk(path, 3, 4, u64::MAX).unwrap();
             let part = FilePart::new(
                 start,
                 text.as_bytes(),

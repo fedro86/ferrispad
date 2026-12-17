@@ -409,6 +409,17 @@ impl Document {
         self.format = text.format;
     }
 
+    /// Make the loaded text `part` of the document's file (T0209, T0211):
+    /// the tab names the part, and a save writes over the part's bytes
+    /// only while the file still holds them. Opening a part and restoring
+    /// one from the session both go through here.
+    pub fn set_part(&mut self, part: FilePart) {
+        if let Some(path) = &self.file_path {
+            self.display_name = part_label(path, part.kind);
+        }
+        self.partial_info = PartialFileInfo::Part(part);
+    }
+
     /// How the loaded file's NUL bytes are shown (T0205).
     pub fn nul_bytes(&self) -> NulBytes {
         self.format.nul
@@ -639,6 +650,15 @@ pub fn part_save_name(path: &str, kind: PartKind) -> String {
         Some(ext) => format!("{stem} ({}).{}", kind.label(), ext.to_string_lossy()),
         None => format!("{stem} ({})", kind.label()),
     }
+}
+
+/// A part's tab name: `app.log (tail)`, `app.log (lines 3-4)`.
+pub fn part_label(path: &str, kind: PartKind) -> String {
+    let filename = std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    format!("{filename} ({})", kind.label())
 }
 
 /// Checks that build documents (hence FLTK `TextBuffer`s), so they must run

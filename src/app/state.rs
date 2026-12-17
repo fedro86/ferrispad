@@ -655,18 +655,27 @@ impl AppState {
         }
     }
 
+    /// The most bytes FerrisPad edits at once: the editable limit of the
+    /// settings, in bytes. A part's Reload reads no more (T0211).
+    pub fn max_editable_bytes(&self) -> u64 {
+        let max_mb = self.settings.borrow().max_editable_size_mb;
+        crate::app::services::file_size::max_editable_bytes(u64::from(max_mb))
+    }
+
     /// Reload the active document from disk.
     pub fn file_reload_active(&mut self) {
+        let max_bytes = self.max_editable_bytes();
         if let Some(doc) = self.tab_manager.active_doc() {
             let id = doc.id;
-            let actions = self.file.reload_file(id, &mut self.tab_manager);
+            let actions = self.file.reload_file(id, &mut self.tab_manager, max_bytes);
             self.dispatch_file_actions(actions);
         }
     }
 
     /// Reload all file-backed documents from disk.
     pub fn file_reload_all(&mut self) {
-        let actions = self.file.reload_all_files(&mut self.tab_manager);
+        let max_bytes = self.max_editable_bytes();
+        let actions = self.file.reload_all_files(&mut self.tab_manager, max_bytes);
         self.dispatch_file_actions(actions);
     }
 
@@ -678,6 +687,7 @@ impl AppState {
         }
 
         use super::controllers::file::ExternalChange;
+        let max_bytes = self.max_editable_bytes();
 
         let mut all_actions = Vec::new();
         for (doc_id, path, has_unsaved, change) in modified {
@@ -692,7 +702,11 @@ impl AppState {
                 }
                 ExternalChange::Modified if !has_unsaved => {
                     // Auto-reload silently
-                    all_actions.extend(self.file.reload_file(doc_id, &mut self.tab_manager));
+                    all_actions.extend(self.file.reload_file(
+                        doc_id,
+                        &mut self.tab_manager,
+                        max_bytes,
+                    ));
                 }
                 ExternalChange::Modified => {
                     // Prompt user
@@ -715,7 +729,11 @@ impl AppState {
                         "",
                     );
                     if choice == Some(0) {
-                        all_actions.extend(self.file.reload_file(doc_id, &mut self.tab_manager));
+                        all_actions.extend(self.file.reload_file(
+                            doc_id,
+                            &mut self.tab_manager,
+                            max_bytes,
+                        ));
                     } else {
                         // User chose to keep their version — update mtime to avoid re-prompting
                         if let Some(doc) = self.tab_manager.doc_by_id_mut(doc_id) {
@@ -781,6 +799,12 @@ impl AppState {
         }
         self.update_window_title();
         self.rebuild_tab_bar();
+        if let Some(notice) = result.notice {
+            self.sender.send(Message::ToastShow(
+                crate::ui::toast::ToastLevel::Warning,
+                notice,
+            ));
+        }
 
         // Call on_document_open hook for the active document so plugins
         // can initialize state (e.g. register shortcuts).
