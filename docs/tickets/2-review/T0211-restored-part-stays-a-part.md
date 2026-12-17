@@ -257,8 +257,12 @@ first case of `restored_part_with_edits_saves_in_place`.
   Lines, the viewer's Open (whose own check before the read moved there),
   Reload, and the restore of a clean part.
   - `read_chunk` reads at most one byte past the cap.
-  - `read_tail` refuses as soon as it holds more than the cap with fewer
-    line ends than lines.
+  - `read_tail` counts the line ends that start a line (not the one
+    that ends the file) and stops as soon as the tail's start is known: the
+    line before the tail is never read. While the start is not read yet,
+    it refuses as soon as it holds more than the cap. (The first version
+    read on to the next line end once it held exactly the tail's line
+    ends, so a giant line there was read whole: a0's review.)
   - A line before a range is skipped in 1 MiB blocks, never held whole.
   - The session file, which is untrusted input, cannot make FerrisPad
     read more than it edits.
@@ -279,6 +283,12 @@ first case of `restored_part_with_edits_saves_in_place`.
   it comes back untitled. Clean, it opens as before: the whole file if it
   fits, skipped if not. This was ferrispad-79's call, approved by the
   orchestrator.
+- A part with unsaved edits whose **recorded** range is over the limit
+  comes back untitled, with its reason in the notice (a0's review, the
+  orchestrator's call, 2026-12-17): the session file is untrusted, and
+  bound to such a range, the save and the focus check would read all of
+  it. A part opened under a larger limit, lowered since, comes back the
+  same way: its text is kept, unbound.
 
 ### Messages
 
@@ -290,7 +300,9 @@ it word for word):
   - "the file no longer exists";
   - "the file is now too large to edit whole (`<size>`)";
   - "the file could not be read (`<error>`)";
-  - "the session did not record which lines of the file they were".
+  - "the session did not record which lines of the file they were";
+  - "the lines they were made on are more than the `<max>` FerrisPad
+    edits at once".
 - **Toast at restore, for several tabs:** "The unsaved edits of `<n>`
   tabs are in Untitled tabs: their files could not take them back".
 - **Open Tail and Open Lines:** "`<The last 10000 lines | Lines A-B | Line
@@ -337,13 +349,22 @@ JSON and restore it with `restore_data`. The limit is either 100 MB, or
 - `restored_file_without_edits_it_cannot_be_bound_to_is_skipped` (guard).
 - `restored_part_clean_over_the_limit_is_skipped`.
 - `restored_part_reload_over_the_limit_keeps_the_tab`, with its message.
+- `restored_part_recorded_over_the_limit_is_never_bound_to_the_file`, with
+  its notice (review).
+
+An integration test, `tests/session_restore_notice.rs` (review): the real
+`AppState` restores a session whose file was deleted, and sends the notice
+as one Warning toast.
 
 Lib tests:
 
 - `a_part_over_the_cap_is_refused`;
 - `a_part_was_read_as_its_own_bytes_only`;
 - `an_old_entry_held_a_part_when_its_tab_had_a_parts_name`;
-- `a_part_over_the_limit_is_refused_by_name`.
+- `a_part_over_the_limit_is_refused_by_name`;
+- `a_tail_never_reads_the_line_before_it` (review): a tail after a 64 MiB
+  line, read or refused, reads at most 3 MiB (`read_tail_from`, a seam
+  over any `Read + Seek`, counts the bytes).
 
 ### Mutants (on `d22adca`)
 
@@ -357,12 +378,27 @@ Saved in `mutants-d22adca.out`, with `m211-*.log`.
 - **Removed:** the length check in `was_read_as`, which the SHA-256
   already covers.
 
+### Review (a0, on `3af9b48`) and its red runs
+
+`T0211.saved/red-run-review.log`, before the fix (`14a33d7`):
+- `a_tail_never_reads_the_line_before_it`: "tail(2) of 67108864 a +
+  [10, 97, 98, 10, 99, 100]: 67108870 bytes read, more than 3145728";
+- `restored_part_recorded_over_the_limit_is_never_bound_to_the_file`:
+  the tab was bound to `…/app.log`, where `None` was expected.
+
+Mutants on `14a33d7`, all caught (`m441-R9/R10/R11.log`):
+- R9, `read_tail`'s early refusal removed: "67108868 bytes read";
+- R10, the notice never sent as a toast (`state.rs`):
+  `session_restore_notice` fails;
+- R11, the guard on a recorded range over the limit removed.
+
 ### Montages
 
 In `~/Code/personal/ferrispad-wt/uitest-T0211/<scenario>/`, `origin/master`
-(`f8331ab`) against the branch (`d22adca` for the three
-`session-restored-part*`, `006cbdf` for the rest), light and dark,
-1280x720. Each was read edge by edge: no clipping, no overlap. The
+(`f8331ab`) against the branch at `14a33d7` (the later commits are docs
+only), light and dark, 1280x720; `session-unbound-edits-many` shows the
+toast for several tabs. The first shots, at `d22adca` and `006cbdf`, are
+in `uitest-T0211/old/`. Each was read edge by edge: no clipping, no overlap. The
 Reload refusal has no "before" (master reloads without a word): its shots
 are in `after/refused-*.png`.
 
