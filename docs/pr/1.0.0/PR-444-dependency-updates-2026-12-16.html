@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dependency updates, 2026-12-16</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #444 · ticket/T0217 → master · process</div>
+  <h1>Four dependency updates land together, with <code>getrandom</code> 0.4.4 for the MCP token</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · Dependabot's PRs of 2026-12-16 for <code>thiserror</code> (#432), <code>serde_json</code> (#433) and <code>sha2</code> (#436) were red on the licence notices test. The one for <code>getrandom</code> (#434) did not build: 0.3 renamed the function FerrisPad calls to make the MCP server's launch token.</div>
+    <div><strong>After</strong> · one reviewed change carries all four. The token comes from <code>getrandom::fill</code>, the notices match the lock again, and the ticket holds the supply-chain review, including where <code>getrandom</code> 0.4 takes its bytes on Linux, macOS and Windows.</div>
+  </div>
+  <p>The orchestrator opened T0217 to land these four PRs as one change, as T0190 did for #320–#324. The fifth PR of that day, <code>mlua</code> (#435), changes the plugin runtime and is a ticket of its own.</p>
+  <ul>
+    <li><code>thiserror</code> 2.0.18 → 2.0.21 (with <code>thiserror-impl</code>): error types;</li>
+    <li><code>serde_json</code> 1.0.154 → 1.0.157: settings, sessions, the plugin registry, MCP messages;</li>
+    <li><code>sha2</code> 0.11.1 → 0.11.3: plugin and update checksums;</li>
+    <li><code>getrandom</code> 0.2.16 → 0.4.4: the MCP connection token, 32 bytes from the OS. #434 proposed 0.4.1; review moved it to 0.4.4, which checks Windows' <code>ProcessPrng</code> result;</li>
+    <li><code>THIRD-PARTY-NOTICES.md</code>, regenerated.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip green"><strong>T0217</strong> in <code>3-done/</code>: verified by the user</span>
+    <span class="chip"><strong>6</strong> files · +291 / −263</span>
+    <span class="chip green">gates green: 1225 passed</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/444">PR #444 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/442">issue #442</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">b9363eb</code></td>
+      <td>The four updates, <code>new_token()</code> on <code>getrandom::fill</code>, the regenerated notices, and the ticket in <code>2-review/</code> with its supply-chain review.</td></tr>
+    <tr><td><code class="sha">8664be3</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">ddb96b6</code></td>
+      <td>After review (ferrispad-a0): <code>getrandom</code> 0.4.1 → 0.4.4, 18 WASI-only crates leave the lock, the notices regenerated again with <code>no-license-file.txt</code> updated, and the ticket's review and this page updated to match.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card ticket">
+  <h2>T0217: the four updates, reviewed and landed as one change</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · three PRs failed one test, <code>notices_cover_every_crate_in_cargo_lock</code>; #434 stopped at the compiler.</div>
+    <div><strong>After</strong> · <code>Cargo.lock</code> resolves the four new versions, the notices list them, and every test passes.</div>
+  </div>
+  <p>On <code>master</code> 19a07f5, <code>Cargo.toml</code> takes <code>getrandom = "0.4"</code>, and <code>cargo update --precise</code> moves the other three. <code>getrandom</code> then goes to 0.4.4, at the reviewer's request (below). <code>new_token()</code> changes one line: <code>getrandom::getrandom(&amp;mut bytes)</code> becomes <code>getrandom::fill(&amp;mut bytes)</code>. An error still gives no token, and then no MCP server starts. <code>scripts/gen-notices.sh</code> regenerated the notices: the new version numbers, <code>r-efi</code> 7.2.0, and three entries gone with their crates (<code>wasip2</code>, <code>wasip3</code>, <code>wit-bindgen</code>). <code>scripts/notices/no-license-file.txt</code> follows: <code>r-efi</code> 7.2.0, like 5.3.0, ships no license file of its own, and <code>wasip2</code> and <code>wasip3</code> leave the list.</p>
+  <div class="bad"><strong class="tag">Why the four PRs were red.</strong> Both failures were reproduced on the branch before the fix (<code>T0217.saved/red-build.txt</code>, <code>red-notices.txt</code>).
+  <div class="scroll"><pre>error[E0425]: cannot find function `getrandom` in crate `getrandom`
+   --> src/app/mcp/mod.rs:100:16
+
+test notices_cover_every_crate_in_cargo_lock ... FAILED
+crates in Cargo.lock with no entry in THIRD-PARTY-NOTICES.md (run scripts/gen-notices.sh):
+["serde_json 1.0.157", "sha2 0.11.3", "thiserror 2.0.21", "thiserror-impl 2.0.21"]</pre></div></div>
+  <h3>The supply-chain review</h3>
+  <div class="scroll">
+  <table>
+    <tr><th>Crate</th><th>From → to</th><th>Pulled by</th><th>Checksum (index.crates.io)</th></tr>
+    <tr><td><strong><code>thiserror</code></strong></td><td>2.0.18 → 2.0.21</td><td>FerrisPad and others (1.0.69 stays)</td><td><code class="sha">09e52cb8</code> match</td></tr>
+    <tr><td><code>thiserror-impl</code></td><td>2.0.18 → 2.0.21</td><td>thiserror</td><td><code class="sha">fe519792</code> match</td></tr>
+    <tr><td><strong><code>serde_json</code></strong></td><td>1.0.154 → 1.0.157</td><td>FerrisPad</td><td><code class="sha">debc07d7</code> match</td></tr>
+    <tr><td><strong><code>sha2</code></strong></td><td>0.11.1 → 0.11.3</td><td>FerrisPad (0.10.9 stays)</td><td><code class="sha">820083d4</code> match</td></tr>
+    <tr><td><strong><code>getrandom</code></strong></td><td>0.2.16 → 0.4.4</td><td>FerrisPad, tempfile (dev; was 0.4.1); 0.2.16 stays for <code>ring</code></td><td><code class="sha">5f75376c</code> match</td></tr>
+    <tr><td><code>r-efi</code></td><td>5.3.0 → 7.2.0</td><td>getrandom, UEFI targets only</td><td><code class="sha">985ede7b</code> match</td></tr>
+  </table>
+  </div>
+  <ul>
+    <li><strong>Sources:</strong> all 213 <code>[[package]]</code> entries with a source come from the crates.io registry. None comes from git, a path or another registry.</li>
+    <li><strong>Checksums:</strong> each one matches its <code>index.crates.io</code> entry, and none is yanked.</li>
+    <li><strong>Added: none. Removed: 18</strong>, so the lock goes from 232 to 214 packages. They were <code>getrandom</code> 0.4.1's WASI dependencies, which 0.4.3 replaced with its own bindings, and theirs. None was built for FerrisPad's targets. The lock change matches the reviewer's own dry run line for line.
+      <ul>
+        <li><code>wasip2</code> and <code>wasip3</code>;</li>
+        <li><code>wit-bindgen</code> and its <code>-core</code>, <code>-rust</code>, <code>-rust-macro</code>, <code>wit-component</code> and <code>wit-parser</code>;</li>
+        <li><code>wasm-encoder</code>, <code>wasm-metadata</code> and <code>wasmparser</code>;</li>
+        <li><code>id-arena</code>, <code>leb128fmt</code>, <code>heck</code>, <code>prettyplease</code>, <code>unicode-xid</code>, <code>foldhash</code> 0.1.5 and <code>hashbrown</code> 0.15.5.</li>
+      </ul></li>
+    <li><strong>Edges that move:</strong>
+      <ul>
+        <li><code>getrandom</code> 0.4 was already there, through the dev-dependency <code>tempfile</code>. Now it is also built into the binary.</li>
+        <li><code>thiserror-impl</code> 2.0.21 moves to <code>syn</code> 3.0.10, which <code>serde_derive</code> already used.</li>
+      </ul></li>
+    <li><strong>Build scripts:</strong>
+      <ul>
+        <li><code>thiserror</code>'s build script changes one line, <code>map_or</code> → <code>is_some_and</code>, and still only probes the rustc version.</li>
+        <li><code>serde_json</code> 1.0.157 now writes two small files into <code>OUT_DIR</code>: a <code>__private&lt;patch&gt;</code> re-export module. It uses no network, writes nothing outside <code>OUT_DIR</code> and starts no process.</li>
+        <li><code>getrandom</code>'s build script, the same in 0.4.1 and 0.4.4, only checks whether the memory sanitizer is on.</li>
+        <li><code>thiserror-impl</code>, <code>sha2</code> and <code>r-efi</code> have none.</li>
+      </ul></li>
+    <li><strong>MSRV:</strong> <code>getrandom</code> 0.4 requires Rust 1.85, which FerrisPad's edition 2024 already needs.</li>
+  </ul>
+  <h3>Where <code>getrandom</code> 0.4 takes its bytes</h3>
+  <p>Read in <code>getrandom</code> 0.4.4's <code>src/backends.rs</code> and <code>src/backends/</code>, for the platforms FerrisPad ships:</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Platform</th><th>0.2.16 (before)</th><th>0.4.4 (now)</th></tr>
+    <tr><td>Linux (x86_64, aarch64)</td><td>the <code>getrandom(2)</code> system call; <code>/dev/urandom</code> if it is missing</td><td>the same. <code>getrandom</code> from libc. On <code>ENOSYS</code>, or <code>EPERM</code> from seccomp, it reads <code>/dev/urandom</code> after polling <code>/dev/random</code>.</td></tr>
+    <tr><td>macOS</td><td><code>getentropy(2)</code></td><td><code>CCRandomGenerateBytes</code> from CommonCrypto (since 0.4.4, #879). Any status other than <code>kCCSuccess</code> is an error.</td></tr>
+    <tr><td>Windows</td><td><code>BCryptGenRandom</code>, then <code>RtlGenRandom</code></td><td><code>ProcessPrng</code> (<code>bcryptprimitives.dll</code>). This is the kernel's per-processor RNG, which the other two APIs call too. It needs Windows 10, which Rust's Windows targets already require. The return value is checked since 0.4.2: anything but <code>TRUE</code> is an error.</td></tr>
+  </table>
+  </div>
+  <div class="why"><strong class="tag">No non-OS fallback.</strong>
+    <ul>
+      <li>The RDRAND, RNDR, custom and "unsupported" backends are used only when the final build passes <code>--cfg getrandom_backend=…</code> in <code>RUSTFLAGS</code>. A dependency cannot set that, and FerrisPad's build, CI and nix shell set none.</li>
+      <li>0.3.0 removed the <code>rdrand</code> and <code>custom</code> crate features, so no crate in the tree can turn them on.</li>
+      <li>Should <code>fill</code> ever fail, <code>new_token()</code> returns <code>None</code>, and the MCP server stays off.</li>
+    </ul></div>
+  <div class="bad"><strong class="tag">Why 0.4.4, not #434's 0.4.1: the reviewer's change.</strong> ferrispad-a0 found that, on Windows, 0.4.1 ignores <code>ProcessPrng</code>'s return value: it has only a <code>debug_assert!</code>, then <code>Ok(())</code>. In a release build, a failing call would leave <code>new_token()</code>'s buffer unfilled and still return a token, so the token would no longer fail closed. The upstream changelog for 0.4.2: "Check the return value of <code>ProcessPrng</code> on Windows [#811]". <code>master</code>'s 0.2.16 is not affected.</div>
+  <ul>
+    <li><strong>Other changes, 0.4.2–0.4.4, for FerrisPad's platforms:</strong> 0.4.2 reads <code>errno</code> only when it is set (#810). 0.4.4 moves macOS to <code>CCRandomGenerateBytes</code> (#879). On Linux, the code changes shape only: a lazy pointer caches the <code>dlsym</code> lookup. The sources and the fallback are unchanged.</li>
+  </ul>
+  <p><strong>No visible change:</strong> this PR changes only dependency versions, one function call and the licence notices. The notices window (Help → About → Third-party licenses) shows the new version numbers.</p>
+  <h3>How to test T0217</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo test --test third_party_notices</code>
+      <span class="expect">5 passed. On #432, #433 and #436, <code>notices_cover_every_crate_in_cargo_lock</code> fails, naming the bumped crates.</span></li>
+    <li><code>nix develop -c cargo test --lib mcp_tokens</code>
+      <span class="expect"><code>mcp_tokens_are_random_and_long</code> passes: two tokens, each 64 hex digits, and different. On #434 it does not compile (E0425).</span></li>
+    <li><code>grep -E '^name = "(thiserror|serde_json|sha2|getrandom)"' -A1 Cargo.lock</code>
+      <span class="expect"><code>getrandom</code> 0.2.16 and 0.4.4, <code>serde_json</code> 1.0.157, <code>sha2</code> 0.10.9 and 0.11.3, <code>thiserror</code> 1.0.69 and 2.0.21.</span></li>
+    <li><code>nix develop -c cargo tree -e normal -i getrandom@0.4.4</code>
+      <span class="expect">FerrisPad is its only normal-build user. <code>tempfile</code> uses it only as a dev-dependency.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> one line in the 1.0.0 entry, for example "Dependencies updated: thiserror, serde_json, sha2, getrandom 0.4". It is not in this PR: the release-prep ticket writes the 1.0.0 entry.</li>
+    <li><strong>Existing files and tools:</strong>
+      <ul>
+        <li>No setting, session file, plugin or theme changes.</li>
+        <li>The MCP port file keeps its format, <code>&lt;port&gt;\n&lt;token&gt;\n</code>.</li>
+        <li>A bridge that is already running reads the new file at its next connection, as before.</li>
+      </ul></li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>CI on all four platforms:</strong> <code>getrandom</code> is OS code, different on each target. The PR's checks run on Linux x64 and arm64, Windows x64 and macOS.</li>
+    <li><strong>Dependabot #432, #433, #434 and #436:</strong> they stay open until this PR merges. The orchestrator then closes them with a pointer here.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>This scenario starts from a throwaway configuration and checks the two places a user meets these crates. The first is the MCP server's launch token (<code>getrandom</code>), which FerrisPad writes at startup. The second is the licence notices. Your own settings are not touched.</p>
+  <h3>Starting state</h3>
+  <ol class="steps">
+    <li>In the branch's worktree: <code>export T=$(mktemp -d) XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache</code>
+      <span class="expect">an empty configuration: FerrisPad starts as on a fresh install.</span></li>
+  </ol>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>nix develop -c cargo run -- --licenses | grep -E '^## (thiserror|serde_json|sha2|getrandom) '</code>
+      <span class="expect"><code>## getrandom 0.2.16</code>, <code>## getrandom 0.4.4</code>, <code>## serde_json 1.0.157</code>, <code>## sha2 0.10.9</code>, <code>## sha2 0.11.3</code>, <code>## thiserror 1.0.69</code>, <code>## thiserror 2.0.21</code>.</span></li>
+    <li><code>nix develop -c cargo run</code>, and leave the window open. In a second terminal with the same <code>XDG_CONFIG_HOME</code>: <code>stat -c %a "$XDG_CONFIG_HOME/ferrispad/mcp-port"; cat "$XDG_CONFIG_HOME/ferrispad/mcp-port"</code>
+      <span class="expect"><code>600</code>, then a port number and a line of 64 hex digits: the token from <code>getrandom::fill</code>. The terminal running FerrisPad does not print "No random source for the connection token".</span></li>
+    <li>Close FerrisPad, start it again the same way, and print the file again.
+      <span class="expect">a new 64-digit token: each launch draws its own.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, tests on a private Xvfb)
+      <span class="expect">all green, zero warnings: 1225 passed, 0 failed, 4 ignored.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #444 · branch <code>ticket/T0217</code> · commits <code>b9363eb</code> → <code>8664be3</code> → <code>ddb96b6</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0217-dependency-updates-2026-12-16.md</code> · issue #442.
+</footer>
+</div>
+</body>
+</html>

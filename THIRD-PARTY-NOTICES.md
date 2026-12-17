@@ -1590,7 +1590,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/getopts
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-random/getrandom
 
-## getrandom 0.4.1
+## getrandom 0.4.4
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-random/getrandom
 
@@ -1791,7 +1791,7 @@ License: MIT. Source: https://github.com/tafia/quick-xml
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/quote
 
-## r-efi 5.3.0
+## r-efi 7.2.0
 
 License: MIT OR Apache-2.0 OR LGPL-2.1-or-later. Source: https://github.com/r-efi/r-efi
 
@@ -1874,7 +1874,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/serde
 
 License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/serde
 
-## serde_json 1.0.154
+## serde_json 1.0.157
 
 License: MIT OR Apache-2.0. Source: https://github.com/serde-rs/json
 
@@ -1894,7 +1894,7 @@ License: BSD-2-Clause OR Apache-2.0. Source: https://github.com/de-vri-es/serial
 
 License: MIT OR Apache-2.0. Source: https://github.com/RustCrypto/hashes
 
-## sha2 0.11.1
+## sha2 0.11.3
 
 License: MIT OR Apache-2.0. Source: https://github.com/RustCrypto/hashes
 
@@ -1950,7 +1950,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/Stebalien/tempfile
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
-## thiserror 2.0.18
+## thiserror 2.0.21
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
@@ -1958,7 +1958,7 @@ License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
-## thiserror-impl 2.0.18
+## thiserror-impl 2.0.21
 
 License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/thiserror
 
@@ -2053,20 +2053,6 @@ License: Unlicense OR MIT. Source: https://github.com/BurntSushi/walkdir
 ## wasi 0.11.1+wasi-snapshot-preview1
 
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://github.com/bytecodealliance/wasi
-
-## wasip2 1.0.2+wasi-0.2.9
-
-License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://github.com/bytecodealliance/wasi-rs
-
-This crate ships no license file of its own: the text quoted for it is
-the standard text of its license, with that text's placeholders.
-
-## wasip3 0.4.0+wasi-0.3.0-rc-2026-01-06
-
-License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://github.com/bytecodealliance/wasi-rs
-
-This crate ships no license file of its own: the text quoted for it is
-the standard text of its license, with that text's placeholders.
 
 ## webpki-roots 1.0.12
 
@@ -2225,10 +2211,6 @@ License: MIT. Source: https://github.com/mxre/winres
 ## winsafe 0.0.19
 
 License: MIT. Source: https://github.com/rodrigocfd/winsafe
-
-## wit-bindgen 0.51.0
-
-License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://github.com/bytecodealliance/wit-bindgen
 
 ## yaml-rust 0.4.5
 
@@ -3671,7 +3653,7 @@ Used by: scopeguard 1.2.0
 
 ### MIT License (MIT), text 38
 
-Used by: sha2 0.11.1
+Used by: sha2 0.11.3
 
     Copyright (c) 2016-2026 The RustCrypto Project Developers
     Copyright (c) 2016 Artyom Pavlov
@@ -4156,7 +4138,7 @@ Used by: block-buffer 0.12.0
 
 ### MIT License (MIT), text 54
 
-Used by: getrandom 0.4.1
+Used by: getrandom 0.4.4
 
     Copyright (c) 2018-2026 The rust-random Project Developers
     Copyright (c) 2014 The Rust Project Developers
@@ -5025,7 +5007,7 @@ Used by: FerrisPad 0.9.11
 
 ### MIT License (MIT), text 85
 
-Used by: mlua-sys 0.6.8, objc2-encode 4.1.0, objc2 0.6.5, r-efi 5.3.0, wasip2 1.0.2+wasi-0.2.9, wasip3 0.4.0+wasi-0.3.0-rc-2026-01-06, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+Used by: mlua-sys 0.6.8, objc2-encode 4.1.0, objc2 0.6.5, r-efi 7.2.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
     MIT License
 
@@ -5186,7 +5168,7 @@ Used by: rustc-hash 2.1.1
 
 ### MIT License (MIT), text 91
 
-Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, env_home 0.1.0, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.22, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.18, thiserror 1.0.69, thiserror 2.0.18, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wit-bindgen 0.51.0, zmij 1.0.21
+Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, env_home 0.1.0, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.22, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, zmij 1.0.21
 
     Permission is hereby granted, free of charge, to any
     person obtaining a copy of this software and associated
@@ -6165,23 +6147,8 @@ compiles them with FerrisPad's features, so no part of them is in the program:
 - base64ct 1.8.3
 - const-oid 0.9.6
 - der 0.7.10
-- foldhash 0.1.5
-- hashbrown 0.15.5
-- heck 0.5.0
-- id-arena 2.3.0
-- leb128fmt 0.1.0
 - pkcs8 0.10.2
-- prettyplease 0.2.37
 - rand_core 0.6.4
 - spki 0.7.3
 - time-macros 0.2.27
-- unicode-xid 0.2.6
-- wasm-encoder 0.244.0
-- wasm-metadata 0.244.0
-- wasmparser 0.244.0
-- wit-bindgen-core 0.51.0
-- wit-bindgen-rust 0.51.0
-- wit-bindgen-rust-macro 0.51.0
-- wit-component 0.244.0
-- wit-parser 0.244.0
 - zlib-rs 0.6.9
