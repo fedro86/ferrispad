@@ -1,7 +1,7 @@
 ---
 id: T0217
 title: Land Dependabot's thiserror, serde_json, sha2 and getrandom updates of 2026-12-16 as one reviewed change
-status: review
+status: done
 created: 2026-12-17
 severity: ~
 area: process
@@ -249,6 +249,10 @@ The outputs are saved in `~/Code/personal/ferrispad-wt/T0217.saved/`.
     - 0.4.4 moved macOS to `CCRandomGenerateBytes` (#879), and `r-efi`
       to v7;
     - nothing else concerns Linux, macOS or Windows.
+
+## User verification
+
+- 2026-12-18: ferrispad-a0 approved PR #444 at head ddb96b6; the user verified it and approved it ("ok 444"). The ticket moves to `3-done/`.
 
 ## Notes
 
