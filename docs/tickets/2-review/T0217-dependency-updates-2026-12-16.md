@@ -21,7 +21,7 @@ T0218.
 | #432 | `thiserror` | 2.0.18 → 2.0.21 | notices test only |
 | #433 | `serde_json` | 1.0.154 → 1.0.157 | notices test only |
 | #436 | `sha2` | 0.11.1 → 0.11.3 | notices test only |
-| #434 | `getrandom` | 0.2.16 → 0.4.1 (`Cargo.toml` too) | does not build |
+| #434 | `getrandom` | 0.2.16 → 0.4.1 (`Cargo.toml` too); lands at 0.4.4, see *What was done* | does not build |
 
 - **#432, #433, #436** fail for one reason only:
   `tests/third_party_notices.rs` (`notices_cover_every_crate_in_cargo_lock`)
@@ -96,6 +96,8 @@ grep -E '^name = "(thiserror|serde_json|sha2|getrandom)"' -A1 Cargo.lock
 ## Affected files
 
 - `Cargo.toml`, `Cargo.lock`, `THIRD-PARTY-NOTICES.md`.
+- `scripts/notices/no-license-file.txt`: `r-efi` 7.2.0 (after the move to
+  `getrandom` 0.4.4).
 - `src/app/mcp/mod.rs`: `new_token()`.
 
 ## What was done
@@ -105,18 +107,34 @@ Branch `ticket/T0217`, from `master` 19a07f5. Issue #442.
 - `Cargo.toml`: `getrandom = "0.4"`. Its comment now says why 0.4:
   `tempfile` (a dev-dependency) already locks it, and `ring` (rustls)
   still brings 0.2.
-- `Cargo.lock`: `cargo update -p thiserror@2.0.18 --precise 2.0.21`, then
-  the same for `serde_json` 1.0.157 and `sha2@0.11.1` 0.11.3. `getrandom`
-  resolves to 0.4.1, the version #434 proposed. That is also the copy
-  `tempfile` already had, so the lock still has one 0.4 copy.
+- `Cargo.lock`:
+  - `cargo update -p thiserror@2.0.18 --precise 2.0.21`, then the same
+    for `serde_json` 1.0.157 and `sha2@0.11.1` 0.11.3;
+  - `getrandom` first resolved to 0.4.1, the version #434 proposed and
+    the one `tempfile` already locked (b9363eb);
+  - after review, `cargo update -p getrandom@0.4.1 --precise 0.4.4`.
+    `tempfile` shares the 0.4.4 copy, so the lock still has one 0.4.
+- **Why 0.4.4, not 0.4.1** (reviewer ferrispad-a0). On Windows, 0.4.1
+  ignores the value `ProcessPrng` returns: only a `debug_assert!`, then
+  `Ok(())`. A failing call in a release build would leave the buffer
+  unfilled, and `new_token()` would still return a token. The upstream
+  changelog for 0.4.2 says: "Check the return value of `ProcessPrng` on
+  Windows [#811]". `master`'s 0.2.16 is not affected.
 - `src/app/mcp/mod.rs`, `new_token()`: `getrandom::getrandom` becomes
   `getrandom::fill`. The rest of the function is unchanged. An error is
   still `None`, and then `start_tcp_server` does not start: no token, no
   server.
 - `THIRD-PARTY-NOTICES.md`: regenerated with `scripts/gen-notices.sh`
-  (224 components). Only versions change. `getrandom` 0.4.1 was already
-  listed, with the license `MIT OR Apache-2.0`, because the lock already
-  had it.
+  (221 components). The changes:
+  - the four new versions, plus `r-efi` 7.2.0;
+  - the entries for `wasip2`, `wasip3` and `wit-bindgen` are gone with
+    their crates.
+- `scripts/notices/no-license-file.txt`: `r-efi` 5.3.0 becomes 7.2.0,
+  and `wasip2` and `wasip3` leave with their crates. `r-efi` 7.2.0 still
+  ships no license file (checked in its crates.io source), so its entry
+  keeps the note. Without this, `notices_quote_the_crates_own_license_files`
+  fails, naming the three stale lines
+  (`T0217.saved/gates-0.4.4.txt`).
 - The token test already existed: `mcp_tokens_are_random_and_long` checks
   64 hex digits and two different tokens. No test was added.
 
@@ -140,7 +158,7 @@ The outputs are saved in `~/Code/personal/ferrispad-wt/T0217.saved/`.
 
 ### Supply-chain review
 
-- **Sources.** All 231 `[[package]]` entries with a `source` are
+- **Sources.** All 213 `[[package]]` entries with a `source` are
   `registry+https://github.com/rust-lang/crates.io-index`. There is no
   git, path or other registry source.
 - **Versions moved.** The direct dependencies are in bold.
@@ -151,28 +169,37 @@ The outputs are saved in `~/Code/personal/ferrispad-wt/T0217.saved/`.
   | `thiserror-impl` | 2.0.18 → 2.0.21 | thiserror |
   | **`serde_json`** | 1.0.154 → 1.0.157 | FerrisPad |
   | **`sha2`** | 0.11.1 → 0.11.3 | FerrisPad; 0.10.9 stays for other crates |
-  | **`getrandom`** | 0.2.16 → 0.4.1 (FerrisPad's own) | FerrisPad, tempfile (dev); 0.2.16 stays for `ring` |
+  | **`getrandom`** | 0.2.16 → 0.4.4 (FerrisPad's own); tempfile's 0.4.1 → 0.4.4 | FerrisPad, tempfile (dev); 0.2.16 stays for `ring` |
+  | `r-efi` | 5.3.0 → 7.2.0 | getrandom, UEFI targets only |
 
-- **Added or removed crates: none.** The lock has the same 232 packages.
-  Only two edges move:
-  - FerrisPad now uses `getrandom` 0.4.1, which until now only the
-    dev-dependency `tempfile` used. So 0.4.1 is now built into the
-    binary.
-  - `thiserror-impl` 2.0.21 moves from `syn` 2 to `syn` 3.0.10.
-    `serde_derive` already used `syn` 3.0.10.
+- **Added: none.** **Removed: 18**, so the lock goes from 232 to 214
+  packages. The removed crates were `getrandom` 0.4.1's WASI dependencies
+  (0.4.3 replaced them with its own bindings), and theirs:
+  - `wasip2` 1.0.2, `wasip3` 0.4.0;
+  - `wit-bindgen` 0.51.0, `wit-bindgen-core`, `wit-bindgen-rust`,
+    `wit-bindgen-rust-macro`, `wit-component`, `wit-parser`;
+  - `wasm-encoder`, `wasm-metadata`, `wasmparser` 0.244.0;
+  - `id-arena`, `leb128fmt`, `heck` 0.5.0, `prettyplease` 0.2.37,
+    `unicode-xid` 0.2.6, `foldhash` 0.1.5, `hashbrown` 0.15.5.
+
+  None of them was built for FerrisPad's targets. Two edges move:
+  - FerrisPad now uses `getrandom` 0.4, which until now only the
+    dev-dependency `tempfile` used. So 0.4.4 is built into the binary.
+  - `thiserror-impl` 2.0.21 moves from `syn` 2 to `syn` 3.0.10, which
+    `serde_derive` already used.
+
+  The lock change matches a0's independent dry run
+  (`review-T0217.saved/lock-0.4.4.diff`) line for line.
 - **Checksums.** Each one was compared with its `https://index.crates.io`
   entry. All match, and none is yanked:
   - `thiserror 2.0.21` `09e52cb8…`
   - `thiserror-impl 2.0.21` `fe519792…`
   - `serde_json 1.0.157` `debc07d7…`
   - `sha2 0.11.3` `820083d4…`
-  - `getrandom 0.4.1` `139ef398…`
+  - `getrandom 0.4.4` `5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f`
+  - `r-efi 7.2.0` `985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4`
 
-  The newest non-yanked versions are thiserror 2.0.21, serde_json
-  1.0.157, sha2 0.11.3 and getrandom 0.4.4. `getrandom` stays at 0.4.1,
-  the version #434 proposed and the one `tempfile` locks. This was the
-  implementer's decision, and the reviewer may overturn it: moving to
-  0.4.4 would be one more `cargo update`.
+  These are the newest non-yanked versions of the four crates.
 - **Build scripts.** I read the old and new versions of each one.
   - `thiserror`: one line changes, `map_or(false, …)` becomes
     `is_some_and(…)`. It still only probes the rustc version.
@@ -180,22 +207,25 @@ The outputs are saved in `~/Code/personal/ferrispad-wt/T0217.saved/`.
     `OUT_DIR`. They hold a `__private<patch>` module, a re-export of
     `crate::private` named after the patch version. It does nothing else:
     no network, no file outside `OUT_DIR`, no process.
-  - `thiserror-impl` and `sha2`: no build script.
-  - `getrandom` 0.4.1: its build script only checks whether the memory
-    sanitizer is on, and sets a cfg if so.
-- **`getrandom` 0.4's OS source**, read in its `src/backends.rs`, for
-  FerrisPad's targets:
+  - `getrandom` 0.4.4: unchanged from 0.4.1. It only checks whether the
+    memory sanitizer is on, and sets a cfg if so.
+  - `thiserror-impl`, `sha2` and `r-efi`: no build script.
+- **`getrandom` 0.4.4's OS source**, read in its `src/backends.rs` and
+  `src/backends/`, for FerrisPad's targets:
 
-  | Platform | 0.2.16 (before) | 0.4.1 (now) |
+  | Platform | 0.2.16 (before) | 0.4.4 (now) |
   |---|---|---|
   | Linux (gnu, x86_64 and aarch64) | `getrandom(2)`; `/dev/urandom` after polling `/dev/random` if the call is missing | the same: `getrandom` from libc via `dlsym`; on `ENOSYS` or `EPERM` (seccomp), `/dev/urandom` after polling `/dev/random` (`linux_android_with_fallback.rs`, `use_file.rs`) |
-  | macOS | `getentropy(2)` | the same: `getentropy(2)` in chunks of 256 bytes (`getentropy.rs`) |
-  | Windows | `BCryptGenRandom`, falling back to `RtlGenRandom` | `ProcessPrng` from `bcryptprimitives.dll`, linked with `raw-dylib` (`windows.rs`; since 0.3.0) |
+  | macOS | `getentropy(2)` | `CCRandomGenerateBytes` from CommonCrypto (`apple.rs`, since 0.4.4, #879). Any status other than `kCCSuccess` is an `Err` |
+  | Windows | `BCryptGenRandom`, falling back to `RtlGenRandom` | `ProcessPrng` from `bcryptprimitives.dll`, linked with `raw-dylib` (`windows.rs`; since 0.3.0). The return value is checked since 0.4.2: anything but `TRUE` is an `Err` |
 
   - On Windows, `ProcessPrng` is the per-processor kernel RNG that
     `BCryptGenRandom` and `RtlGenRandom` themselves use. It needs
     Windows 10 or later, which Rust's `*-windows-msvc` targets already
     require. The `windows-targets` dependency is gone (0.3.2).
+  - On Linux, 0.4.4 changes only the code shape: a `LazyPtr` caches the
+    `dlsym` lookup in place of the inline atomic, and `c_int::MAX`
+    replaces `INT_MAX`. The sources and the fallback are the same.
   - **There is no fallback to an RNG that is not the OS's.** `rdrand`,
     `rndr`, `custom`, `extern_impl`, `linux_raw` and `unsupported` are
     used only when the final build passes `--cfg getrandom_backend=…` in
@@ -205,13 +235,19 @@ The outputs are saved in `~/Code/personal/ferrispad-wt/T0217.saved/`.
   - No `getrandom_backend` is set in `.cargo/`, `.github/`, `scripts/`,
     `flake.nix` or `~/.cargo/config.toml`. Had one been set to
     `unsupported`, `fill` would fail, and the MCP server would stay off.
-  - Changelog from 0.3.0 to 0.4.1, for these platforms:
+  - Changelog from 0.3.0 to 0.4.4, for these platforms:
     - 0.3.0 renamed `getrandom` to `fill`, and moved Windows to
       `ProcessPrng`;
     - 0.3.2 stopped using `dlsym` on musl, which FerrisPad does not build
       for;
     - 0.4.0 moved to edition 2024 with MSRV 1.85, which FerrisPad's
       edition 2024 already requires;
+    - 0.4.2 checks `ProcessPrng`'s return value (#811). It also reads
+      `errno` only when it is set (#810): `getentropy` reads `errno` only
+      on `-1`, and any other non-zero result is `Error::UNEXPECTED`;
+    - 0.4.3 dropped the `wasip2` and `wasip3` dependencies;
+    - 0.4.4 moved macOS to `CCRandomGenerateBytes` (#879), and `r-efi`
+      to v7;
     - nothing else concerns Linux, macOS or Windows.
 
 ## Notes
