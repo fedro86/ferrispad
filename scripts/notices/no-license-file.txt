@@ -3,7 +3,7 @@
 # placeholders included; gen-notices.sh says so in each of their entries, and
 # tests/third_party_notices.rs allows a placeholder only in a text that just
 # these crates use. One "name version" per line.
-mlua-sys 0.6.8
+mlua-sys 0.14.0
 objc2 0.6.5
 objc2-encode 4.1.0
 r-efi 7.2.0

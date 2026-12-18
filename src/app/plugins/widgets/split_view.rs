@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::plugins::Truncated;
+
 /// How the split view is displayed: as a panel below the editor or as a full tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SplitDisplayMode {
@@ -125,7 +127,7 @@ impl SplitViewRequest {
         let actions =
             if let Ok(mlua::Value::Table(actions_table)) = table.get::<mlua::Value>("actions") {
                 actions_table
-                    .pairs::<i32, mlua::Table>()
+                    .pairs::<Truncated<i32>, mlua::Table>()
                     .flatten()
                     .filter_map(|(_, action_table)| SplitViewAction::from_lua_table(&action_table))
                     .collect()
@@ -171,7 +173,7 @@ impl SplitPane {
             table.get::<mlua::Value>("highlights")
         {
             highlights_table
-                .pairs::<i32, mlua::Table>()
+                .pairs::<Truncated<i32>, mlua::Table>()
                 .flatten()
                 .filter_map(|(_, hl_table)| LineHighlight::from_lua_table(&hl_table))
                 .collect()
@@ -192,15 +194,15 @@ impl SplitPane {
 impl LineHighlight {
     /// Parse a line highlight from a Lua table
     pub fn from_lua_table(table: &mlua::Table) -> Option<Self> {
-        let line: u32 = table.get("line").ok()?;
+        let Truncated(line): Truncated<u32> = table.get("line").ok()?;
 
         // Parse color - try string first, then RGB table
         let color = if let Ok(color_str) = table.get::<String>("color") {
             HighlightColor::from_str(&color_str)?
         } else if let Ok(mlua::Value::Table(color_table)) = table.get::<mlua::Value>("color") {
-            let r: u8 = color_table.get("r").unwrap_or(0);
-            let g: u8 = color_table.get("g").unwrap_or(0);
-            let b: u8 = color_table.get("b").unwrap_or(0);
+            let Truncated(r): Truncated<u8> = color_table.get("r").unwrap_or(Truncated(0));
+            let Truncated(g): Truncated<u8> = color_table.get("g").unwrap_or(Truncated(0));
+            let Truncated(b): Truncated<u8> = color_table.get("b").unwrap_or(Truncated(0));
             HighlightColor::Rgb(r, g, b)
         } else {
             return None;
@@ -209,11 +211,11 @@ impl LineHighlight {
         // Parse optional intraline spans array
         let spans = if let Ok(mlua::Value::Table(spans_table)) = table.get::<mlua::Value>("spans") {
             spans_table
-                .pairs::<i32, mlua::Table>()
+                .pairs::<Truncated<i32>, mlua::Table>()
                 .flatten()
                 .filter_map(|(_, span_table)| {
-                    let start: u32 = span_table.get("start").ok()?;
-                    let end: u32 = span_table.get("end").ok()?;
+                    let Truncated(start): Truncated<u32> = span_table.get("start").ok()?;
+                    let Truncated(end): Truncated<u32> = span_table.get("end").ok()?;
                     Some(IntralineSpan { start, end })
                 })
                 .collect()
@@ -275,5 +277,53 @@ mod tests {
 
         request.left.content = "some content".to_string();
         assert!(request.is_valid());
+    }
+
+    /// T0218: numbers with a fraction are truncated toward zero, as with mlua
+    /// 0.10, not refused as mlua 0.12.2 would.
+    #[test]
+    fn a_line_highlight_truncates_numbers_with_a_fraction() {
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = lua
+            .load(
+                r#"return {
+                    line = 5 / 2,
+                    color = { r = 10.5, g = 20.9, b = 30 },
+                    spans = { [1.5] = { start = 1.5, ["end"] = 3.5 } },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        let highlight = LineHighlight::from_lua_table(&table).unwrap();
+
+        assert_eq!(highlight.line, 2);
+        assert_eq!(highlight.color, HighlightColor::Rgb(10, 20, 30));
+        assert_eq!(highlight.spans.len(), 1);
+        assert_eq!((highlight.spans[0].start, highlight.spans[0].end), (1, 3));
+    }
+
+    /// T0218: a split view whose `actions` or pane `highlights` have an index
+    /// with a fraction keeps those entries, as with mlua 0.10.
+    #[test]
+    fn a_split_view_keeps_entries_with_a_fractional_index() {
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = lua
+            .load(
+                r#"return {
+                    left = { content = "a", highlights = { [1.5] = { line = 1, color = "added" } } },
+                    right = { content = "b" },
+                    actions = { [1.5] = { label = "Accept", action = "accept" } },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        let request = SplitViewRequest::from_lua_table(&table).unwrap();
+
+        assert_eq!(request.actions.len(), 1, "{:?}", request.actions);
+        assert_eq!(request.actions[0].action, "accept");
+        assert_eq!(request.left.highlights.len(), 1);
+        assert_eq!(request.left.highlights[0].line, 1);
     }
 }

@@ -3,6 +3,8 @@
 //! Allows plugins to display an embedded terminal emulator.
 //! Used for CLI tools like Claude Code.
 
+use crate::app::plugins::Truncated;
+
 /// A request to show a terminal view, returned from plugin hooks
 #[derive(Debug, Clone, Default)]
 pub struct TerminalViewRequest {
@@ -29,7 +31,7 @@ impl TerminalViewRequest {
         // Parse args array
         let args = if let Ok(mlua::Value::Table(args_table)) = table.get::<mlua::Value>("args") {
             args_table
-                .pairs::<i32, String>()
+                .pairs::<Truncated<i32>, String>()
                 .flatten()
                 .map(|(_, s)| s)
                 .collect()
@@ -75,5 +77,20 @@ mod tests {
         };
         assert!(request.is_valid());
         assert_eq!(request.command.as_deref(), Some("claude"));
+    }
+
+    /// T0218: an array index with a fraction keeps its entry, as with mlua
+    /// 0.10, instead of dropping it.
+    #[test]
+    fn terminal_args_keep_an_entry_with_a_fractional_index() {
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = lua
+            .load(r#"return { command = "claude", args = { [1.5] = "--help" } }"#)
+            .eval()
+            .unwrap();
+
+        let request = TerminalViewRequest::from_lua_table(&table).unwrap();
+
+        assert_eq!(request.args, vec!["--help".to_string()]);
     }
 }

@@ -165,6 +165,10 @@ impl LuaRuntime {
     ///
     /// The hook fires every HOOK_CHECK_INTERVAL instructions and aborts
     /// execution if the limit is exceeded.
+    ///
+    /// Installing the hook can fail (mlua stores its callback in the Lua
+    /// registry, which allocates). The error is returned, so the runtime is
+    /// never built and no plugin runs without its limits (T0218).
     fn setup_instruction_limit(&self) -> LuaResult<()> {
         if self.max_instructions == 0 {
             // Instruction limiting disabled
@@ -208,9 +212,7 @@ impl LuaRuntime {
                     Ok(VmState::Continue)
                 }
             },
-        );
-
-        Ok(())
+        )
     }
 
     /// Wrap `pcall`/`xpcall` so the instruction-limit abort cannot be swallowed.
@@ -799,6 +801,37 @@ mod tests {
         table.set("on_save", f).unwrap();
         let out: Value = runtime.call_hook(&table, "on_save", ()).unwrap();
         assert_eq!(out.as_i64(), Some(500500));
+    }
+
+    /// T0218: since mlua 0.11, installing the hook returns a `Result`. When it
+    /// fails, the error reaches `with_limits_and_deadline`'s `?`, so no runtime
+    /// is built and no plugin runs without its instruction limit and deadline.
+    #[test]
+    fn set_hook_failure_does_not_run_the_plugin() {
+        // A runtime with no hook and no memory limit yet.
+        let mut runtime = LuaRuntime::with_limits_and_deadline(0, 0, Duration::ZERO).unwrap();
+        runtime.max_instructions = 1_000;
+        // No room left: the hook's callback cannot be stored in the registry.
+        runtime.lua.gc_collect().unwrap();
+        runtime
+            .lua
+            .set_memory_limit(runtime.lua.used_memory())
+            .unwrap();
+
+        let result = runtime.setup_instruction_limit();
+
+        assert!(
+            matches!(result, Err(mlua::Error::MemoryError(_))),
+            "installing the hook with no memory left must fail, got {result:?}"
+        );
+    }
+
+    /// T0218: `lua-src` 551 also ships Lua 5.5; the `lua54` feature keeps 5.4.
+    #[test]
+    fn plugins_run_on_lua_5_4() {
+        let runtime = LuaRuntime::new().unwrap();
+        let version: String = runtime.lua().globals().get("_VERSION").unwrap();
+        assert_eq!(version, "Lua 5.4");
     }
 
     #[test]

@@ -1038,14 +1038,14 @@ text-input (unstable v3):
     ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
     THIS SOFTWARE.
 
-## Lua 5.4.7
+## Lua 5.4.9
 
 The interpreter that runs FerrisPad's plugins, statically linked.
 
-Compiled in by: lua-src 547.0.0
+Compiled in by: lua-src 551.1.1
 License: MIT. Source: https://www.lua.org/
 
-    Copyright (C) 1994-2024 Lua.org, PUC-Rio.
+    Copyright (C) 1994-2026 Lua.org, PUC-Rio.
 
     Permission is hereby granted, free of charge, to any person obtaining
     a copy of this software and associated documentation files (the
@@ -1534,10 +1534,6 @@ License: BSD-3-Clause. Source: https://github.com/dalek-cryptography/curve25519-
 
 License: MIT OR Apache-2.0. Source: https://github.com/rayon-rs/either
 
-## env_home 0.1.0
-
-License: MIT OR Apache-2.0. Source: https://github.com/notpeter/env-home
-
 ## equivalent 1.0.2
 
 License: Apache-2.0 OR MIT. Source: https://github.com/indexmap-rs/equivalent
@@ -1658,13 +1654,17 @@ License: MIT OR Apache-2.0. Source: https://github.com/Amanieu/parking_lot
 
 License: MIT OR Apache-2.0. Source: https://github.com/rust-lang/log
 
-## lua-src 547.0.0
+## lua-src 551.1.1
 
-License: MIT. Source: https://github.com/khvzak/lua-src-rs
+License: MIT. Source: https://github.com/mlua-rs/lua-src-rs
 
-## luajit-src 210.5.12+a4f56a4
+## luajit-src 210.7.5+63c8f1a
 
-License: MIT. Source: https://github.com/khvzak/luajit-src-rs
+License: MIT. Source: https://github.com/mlua-rs/luajit-src-rs
+
+## maybe-dangling 0.1.2
+
+License: Zlib OR MIT OR Apache-2.0. Source: https://github.com/danielhenrymantilla/maybe-dangling.rs
 
 ## memchr 2.7.6
 
@@ -1682,11 +1682,11 @@ License: MIT. Source: https://github.com/MoAlyousef/minipaste
 
 License: MIT OR Zlib OR Apache-2.0. Source: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 
-## mlua 0.10.5
+## mlua 0.12.3
 
 License: MIT. Source: https://github.com/mlua-rs/mlua
 
-## mlua-sys 0.6.8
+## mlua-sys 0.14.0
 
 License: MIT. Source: https://github.com/mlua-rs/mlua
 
@@ -1841,10 +1841,6 @@ License: MIT OR Apache-2.0. Source: https://github.com/rustls/pki-types
 ## rustls-webpki 0.103.15
 
 License: ISC. Source: https://github.com/rustls/webpki
-
-## rustversion 1.0.22
-
-License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/rustversion
 
 ## ryu 1.0.20
 
@@ -2058,7 +2054,7 @@ License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Source: https://gi
 
 License: CDLA-Permissive-2.0. Source: https://github.com/rustls/webpki-roots
 
-## which 7.0.3
+## which 8.0.7
 
 License: MIT. Source: https://github.com/harryfei/which-rs.git
 
@@ -2207,10 +2203,6 @@ License: MIT. Source: https://github.com/gentoo90/winreg-rs
 ## winres 0.1.12
 
 License: MIT. Source: https://github.com/mxre/winres
-
-## winsafe 0.0.19
-
-License: MIT. Source: https://github.com/rodrigocfd/winsafe
 
 ## yaml-rust 0.4.5
 
@@ -2885,7 +2877,7 @@ Used by: onig 6.5.1
 
 ### MIT License (MIT), text 12
 
-Used by: mlua 0.10.5
+Used by: mlua 0.12.3
 
     Both mlua and rlua are distributed under the MIT license, which is reproduced
     below:
@@ -3329,7 +3321,7 @@ Used by: linked-hash-map 0.5.6, unicode-width 0.2.2
 
 ### MIT License (MIT), text 27
 
-Used by: which 7.0.3
+Used by: which 8.0.7
 
     Copyright (c) 2015 fangyuanziti
 
@@ -4170,30 +4162,6 @@ Used by: getrandom 0.4.4
 
 ### MIT License (MIT), text 55
 
-Used by: winsafe 0.0.19
-
-    Copyright (c) 2019-present, Rodrigo Cesar de Freitas Dias
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-
-### MIT License (MIT), text 56
-
 Used by: downcast-rs 1.2.1
 
     Copyright (c) 2020 Ashish Myles and contributors
@@ -4223,7 +4191,7 @@ Used by: downcast-rs 1.2.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 57
+### MIT License (MIT), text 56
 
 Used by: memmap2 0.9.12
 
@@ -4255,7 +4223,7 @@ Used by: memmap2 0.9.12
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 58
+### MIT License (MIT), text 57
 
 Used by: cpufeatures 0.2.17, cpufeatures 0.3.0
 
@@ -4286,7 +4254,7 @@ Used by: cpufeatures 0.2.17, cpufeatures 0.3.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 59
+### MIT License (MIT), text 58
 
 Used by: const-oid 0.10.2
 
@@ -4317,7 +4285,7 @@ Used by: const-oid 0.10.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 60
+### MIT License (MIT), text 59
 
 Used by: crypto-common 0.1.7
 
@@ -4348,7 +4316,7 @@ Used by: crypto-common 0.1.7
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 61
+### MIT License (MIT), text 60
 
 Used by: crypto-common 0.2.1
 
@@ -4379,7 +4347,7 @@ Used by: crypto-common 0.2.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 62
+### MIT License (MIT), text 61
 
 Used by: hybrid-array 0.4.10
 
@@ -4410,7 +4378,7 @@ Used by: hybrid-array 0.4.10
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 63
+### MIT License (MIT), text 62
 
 Used by: rustls-pki-types 1.15.1
 
@@ -4441,7 +4409,7 @@ Used by: rustls-pki-types 1.15.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 64
+### MIT License (MIT), text 63
 
 Used by: num-conv 0.2.0
 
@@ -4466,7 +4434,7 @@ Used by: num-conv 0.2.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 65
+### MIT License (MIT), text 64
 
 Used by: powerfmt 0.2.0
 
@@ -4491,7 +4459,7 @@ Used by: powerfmt 0.2.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 66
+### MIT License (MIT), text 65
 
 Used by: deranged 0.5.6
 
@@ -4516,7 +4484,7 @@ Used by: deranged 0.5.6
     SOFTWARE.
 
 
-### MIT License (MIT), text 67
+### MIT License (MIT), text 66
 
 Used by: serde_spanned 1.1.3, toml 1.2.1+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 
@@ -4541,7 +4509,7 @@ Used by: serde_spanned 1.1.3, toml 1.2.1+spec-1.1.0, toml_datetime 1.1.3+spec-1.
     SOFTWARE.
 
 
-### MIT License (MIT), text 68
+### MIT License (MIT), text 67
 
 Used by: time-core 0.1.8, time 0.3.47
 
@@ -4566,7 +4534,7 @@ Used by: time-core 0.1.8, time 0.3.47
     SOFTWARE.
 
 
-### MIT License (MIT), text 69
+### MIT License (MIT), text 68
 
 Used by: libc 0.2.191
 
@@ -4597,7 +4565,7 @@ Used by: libc 0.2.191
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 70
+### MIT License (MIT), text 69
 
 Used by: arrayvec 0.7.6
 
@@ -4628,7 +4596,7 @@ Used by: arrayvec 0.7.6
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 71
+### MIT License (MIT), text 70
 
 Used by: winres 0.1.12
 
@@ -4659,7 +4627,7 @@ Used by: winres 0.1.12
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 72
+### MIT License (MIT), text 71
 
 Used by: ureq-proto 0.7.1
 
@@ -4672,7 +4640,7 @@ Used by: ureq-proto 0.7.1
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 73
+### MIT License (MIT), text 72
 
 Used by: syntect 5.3.0
 
@@ -4699,7 +4667,7 @@ Used by: syntect 5.3.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 74
+### MIT License (MIT), text 73
 
 Used by: crc32fast 1.5.0
 
@@ -4726,7 +4694,7 @@ Used by: crc32fast 1.5.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 75
+### MIT License (MIT), text 74
 
 Used by: filedescriptor 0.8.3, portable-pty 0.9.0
 
@@ -4753,7 +4721,7 @@ Used by: filedescriptor 0.8.3, portable-pty 0.9.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 76
+### MIT License (MIT), text 75
 
 Used by: zeroize 1.8.2
 
@@ -4780,7 +4748,7 @@ Used by: zeroize 1.8.2
     SOFTWARE.
 
 
-### MIT License (MIT), text 77
+### MIT License (MIT), text 76
 
 Used by: ureq 3.5.2
 
@@ -4807,36 +4775,9 @@ Used by: ureq 3.5.2
     SOFTWARE.
 
 
-### MIT License (MIT), text 78
+### MIT License (MIT), text 77
 
-Used by: luajit-src 210.5.12+a4f56a4
-
-    MIT License
-
-    Copyright (c) 2020 Aleksandr Orlenko
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-
-
-### MIT License (MIT), text 79
-
-Used by: lua-src 547.0.0
+Used by: lua-src 551.1.1
 
     MIT License
 
@@ -4883,7 +4824,7 @@ Used by: lua-src 547.0.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 80
+### MIT License (MIT), text 78
 
 Used by: cfg_aliases 0.1.1
 
@@ -4898,13 +4839,67 @@ Used by: cfg_aliases 0.1.1
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 81
+### MIT License (MIT), text 79
+
+Used by: luajit-src 210.7.5+63c8f1a
+
+    MIT License
+
+    Copyright (c) 2020-2025 Aleksandr Orlenko
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+### MIT License (MIT), text 80
 
 Used by: libredox 0.1.10
 
     MIT License
 
     Copyright (c) 2023 4lDO2
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+### MIT License (MIT), text 81
+
+Used by: maybe-dangling 0.1.2
+
+    MIT License
+
+    Copyright (c) 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -5007,7 +5002,7 @@ Used by: FerrisPad 0.9.11
 
 ### MIT License (MIT), text 85
 
-Used by: mlua-sys 0.6.8, objc2-encode 4.1.0, objc2 0.6.5, r-efi 7.2.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+Used by: mlua-sys 0.14.0, objc2-encode 4.1.0, objc2 0.6.5, r-efi 7.2.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
     MIT License
 
@@ -5168,7 +5163,7 @@ Used by: rustc-hash 2.1.1
 
 ### MIT License (MIT), text 91
 
-Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, env_home 0.1.0, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.22, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, zmij 1.0.21
+Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, zmij 1.0.21
 
     Permission is hereby granted, free of charge, to any
     person obtaining a copy of this software and associated

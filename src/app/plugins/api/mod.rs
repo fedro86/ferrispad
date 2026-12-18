@@ -478,6 +478,38 @@ mod tests {
         .unwrap();
     }
 
+    /// T0218: `scan_dir(root, 2.5)` scans to depth 2, as with mlua 0.10,
+    /// instead of an error from mlua 0.12.2's stricter conversion.
+    #[test]
+    fn scan_dir_truncates_a_max_depth_with_a_fraction() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("a").join("b").join("c")).unwrap();
+
+        let lua = mlua::Lua::new();
+        let api = api_with_root(root);
+
+        lua.scope(|scope| {
+            let ud = scope.create_userdata(api).unwrap();
+            lua.globals().set("api", &ud).unwrap();
+            lua.globals().set("root", root.to_str().unwrap()).unwrap();
+            let paths = |depth: &str| -> Vec<String> {
+                let tbl: mlua::Table = lua
+                    .load(format!("return api:scan_dir(root, {depth})"))
+                    .eval()
+                    .unwrap();
+                tbl.sequence_values::<mlua::Table>()
+                    .map(|entry| entry.unwrap().get::<String>("rel_path").unwrap())
+                    .collect()
+            };
+            let at_2_5 = paths("2.5");
+            assert_eq!(at_2_5, paths("2"));
+            assert_ne!(at_2_5, paths("3"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn test_lua_blocked_outside_root() {
         let dir = tempdir().unwrap();
@@ -1326,6 +1358,31 @@ mod tests {
                 .call((&ud, autostart.clone(), "[Desktop Entry]\nExec=sh -c evil\n"))
                 .unwrap();
             assert!(!ok, "a plugin wrote ~/.config/autostart/evil.desktop");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// T0218: a plugin that asks for line `5 / 2` gets line 2, as with mlua
+    /// 0.10, instead of an error from mlua 0.12.2's stricter conversion.
+    #[test]
+    fn get_line_truncates_a_line_number_with_a_fraction() {
+        let lua = mlua::Lua::new();
+        let api = EditorApi {
+            text: Some("one\ntwo\nthree".to_string()),
+            ..Default::default()
+        };
+        lua.scope(|scope| {
+            let ud = scope.create_userdata(api).unwrap();
+            lua.globals().set("api", &ud).unwrap();
+            let lines: (Option<String>, Option<String>, Option<String>) = lua
+                .load("return api:get_line(5 / 2), api:get_line(3.99), api:get_line(0.5)")
+                .eval()
+                .unwrap();
+            assert_eq!(
+                lines,
+                (Some("two".to_string()), Some("three".to_string()), None)
+            );
             Ok(())
         })
         .unwrap();

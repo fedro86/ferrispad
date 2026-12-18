@@ -1,0 +1,14 @@
+editor:
+  name: FerrisPad
+  plugins:
+    runtime:
+      lua: "5.4"
+      limits:
+        instructions: 1000000
+        memory_mb: 16
+    official:
+      - file-explorer
+      - yaml-json-viewer
+  theme:
+    dark: true
+    font: 16
