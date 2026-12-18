@@ -93,7 +93,7 @@
     <li>the third-party notices name Lua 5.4.9 and the new crates.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0218</strong> in <code>2-review/</code></span>
+    <span class="chip green"><strong>T0218</strong> in <code>3-done/</code>: verified by the user</span>
     <span class="chip"><strong>19</strong> files · +1019 / −170</span>
     <span class="chip warn">no change a plugin can see</span>
     <span class="chip green">gates green at every commit</span>
@@ -120,8 +120,10 @@
       <td>Docs only: the ticket and this page updated.</td></tr>
     <tr><td><code class="sha">a51b844</code></td>
       <td>Merge of master after T0217 (#444): <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code> regenerated, not resolved by hand.</td></tr>
-    <tr><td>after it</td>
+    <tr><td><code class="sha">da64464</code></td>
       <td>Docs only: the ticket and this page record the merge.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only. The ticket moves to <code>3-done/</code> after the user's verification, and this page says so; the ticket's count of removed crates is corrected (8, not 7).</td></tr>
   </table>
   </div>
   <p>T0217 (#444, the other Dependabot updates) landed first, so <code class="sha">a51b844</code> merges master. Both changed <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code>, and neither was resolved by hand. The lock was regenerated from master's with this branch's manifest: cargo locked the same six crates at the same versions, with the same checksums, and kept T0217's versions. The notices were regenerated with <code>scripts/gen-notices.sh</code> (219 components). <code>no-license-file.txt</code> merged on its own with both sides' entries, <code>mlua-sys 0.14.0</code> and <code>r-efi 7.2.0</code>.</p>
@@ -279,8 +281,8 @@
 </section>
 
 <footer>
-  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>a51b844</code> and the page ·
-  ticket <code>docs/tickets/2-review/T0218-mlua-0-12.md</code> · issue #443.
+  Presentation of PR #445 · branch <code>ticket/T0218</code> · commits <code>3ceb178</code> → <code>a51b844</code> → <code>da64464</code> → this commit ·
+  ticket <code>docs/tickets/3-done/T0218-mlua-0-12.md</code> · issue #443.
 </footer>
 </div>
 </body>
