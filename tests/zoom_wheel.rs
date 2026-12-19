@@ -7,11 +7,14 @@
 //! button (4 up, 5 down) and a key press. Needs a display: like
 //! `tests/ui_dialogs.rs` it is skipped without one unless
 //! `FERRISPAD_REQUIRE_UI_TESTS=1` (the gates and CI run it under
-//! `xvfb-run`, on a private display). X11 only: on other systems it has
-//! nothing to send and returns.
+//! `xvfb-run`, on a private display). X11 only: the whole file is
+//! compiled on Linux alone (macOS and Windows have no X events to send, and
+//! the other files' imports would be unused there).
 //!
 //! One test function on purpose: fltk-rs pins its "UI thread" to the first
 //! thread that creates a window.
+
+#![cfg(target_os = "linux")]
 
 mod support;
 
@@ -30,7 +33,6 @@ use ferris_pad::ui::status_bar::StatusInfo;
 use fltk::prelude::*;
 use support::ui_layout::display_available;
 
-#[cfg(target_os = "linux")]
 mod x11 {
     use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 
@@ -140,16 +142,14 @@ fn ctrl_wheel_and_keys_zoom_the_editor() {
         std::env::set_var("XDG_CONFIG_HOME", root.path().join("config"));
         std::env::set_var("XDG_DATA_HOME", root.path().join("data"));
     }
-    if !display_available() {
-        return;
+    if display_available() {
+        run();
     }
-    #[cfg(target_os = "linux")]
-    run();
 }
 
-#[cfg(target_os = "linux")]
 fn run() {
-    use ferris_pad::app::domain::zoom::ZOOM_DEFAULT;
+    use ferris_pad::app::domain::zoom::{ZOOM_DEFAULT, zoomed_size};
+    use ferris_pad::app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
 
     let settings = AppSettings {
         tabs_enabled: true,
@@ -251,7 +251,7 @@ fn run() {
     x11::wheel(xid, cx, cy, true, x11::CONTROL_MASK);
     let steps = pump();
     assert_eq!(steps, vec![ZoomStep::In], "Ctrl + wheel up");
-    state.zoom(steps[0]);
+    assert!(state.zoom(steps[0], &mut w.split_panel));
     assert_eq!(state.view.zoom_percent, 110);
     assert_eq!(state.editor.text_size(), 18, "16 at 110 %");
     assert!(
@@ -275,7 +275,7 @@ fn run() {
         "Ctrl + wheel down"
     );
     for step in steps {
-        state.zoom(step);
+        assert!(state.zoom(step, &mut w.split_panel));
     }
     assert_eq!(state.view.zoom_percent, 90);
     assert_eq!(state.editor.text_size(), 14, "16 at 90 %");
@@ -286,19 +286,77 @@ fn run() {
     x11::key(xid, 0x3d, x11::CONTROL_MASK); // XK_equal
     let steps = pump();
     assert_eq!(steps, vec![ZoomStep::In], "Ctrl+=");
-    state.zoom(steps[0]);
+    assert!(state.zoom(steps[0], &mut w.split_panel));
     assert_eq!(state.view.zoom_percent, 100);
 
     // Zoom to the limit; Ctrl+0 comes back to 100 %.
-    for _ in 0..100 {
-        state.zoom(ZoomStep::In);
+    for _ in 0..40 {
+        assert!(state.zoom(ZoomStep::In, &mut w.split_panel));
     }
     assert_eq!(state.view.zoom_percent, 500);
     assert_eq!(state.editor.text_size(), 80);
+    assert!(
+        !state.zoom(ZoomStep::In, &mut w.split_panel),
+        "at the limit nothing changes"
+    );
+    // A temporary zoom never resizes the window: its minimum is measured
+    // at the saved size.
+    assert_eq!(state.min_window_text_size(), 16);
+
+    // A split view opened while zoomed: its line numbers at 500 % too, the
+    // gutter sized for them; then zoomed out to 40 % with it open.
+    let content: String = (1..=200).map(|i| format!("line {i}\n")).collect();
+    let side = |label: &str| SplitPane {
+        content: content.clone(),
+        label: label.to_string(),
+        line_numbers: true,
+        read_only: true,
+        highlights: vec![],
+    };
+    let request = SplitViewRequest {
+        title: "zoom".to_string(),
+        left: side("left"),
+        right: side("right"),
+        actions: vec![],
+        display_mode: SplitDisplayMode::Panel,
+    };
+    let settings_now = state.settings.borrow().clone();
+    state.widget.show_split_view(
+        1,
+        "test",
+        &request,
+        &mut w.split_panel,
+        &mut state.highlight,
+        &mut state.view,
+        &state.tab_manager,
+        &settings_now,
+    );
+    let at_500 = w.split_panel.linenumber_metrics();
+    for (size, width) in at_500 {
+        assert_eq!(size, zoomed_size(linenumbers_at_100, 500), "{at_500:?}");
+        assert!(width > 0, "{at_500:?}");
+    }
+    let steps_out = (40..500).step_by(10).count();
+    for _ in 0..steps_out {
+        assert!(state.zoom(ZoomStep::Out, &mut w.split_panel));
+    }
+    assert_eq!(state.view.zoom_percent, 40);
+    let at_40 = w.split_panel.linenumber_metrics();
+    for (i, (size, width)) in at_40.into_iter().enumerate() {
+        assert_eq!(size, zoomed_size(linenumbers_at_100, 40), "{at_40:?}");
+        assert!(
+            size <= state.editor.text_size(),
+            "not taller than the lines"
+        );
+        assert!(
+            width < at_500[i].1,
+            "the gutter shrinks: {at_500:?} {at_40:?}"
+        );
+    }
     x11::key(xid, 0x30, x11::CONTROL_MASK); // XK_0
     let steps = pump();
     assert_eq!(steps, vec![ZoomStep::Reset], "Ctrl+0");
-    state.zoom(steps[0]);
+    assert!(state.zoom(steps[0], &mut w.split_panel));
     assert_eq!(state.view.zoom_percent, ZOOM_DEFAULT);
     assert_eq!(state.editor.text_size(), 16);
     assert_eq!(state.editor.linenumber_size(), linenumbers_at_100);

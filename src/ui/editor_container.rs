@@ -84,7 +84,7 @@ pub fn install_editor_handler(
 
 /// Whether a Tab key press, with the modifier `state` held, types an indent
 /// in the editor (a tab, or spaces with "use spaces"). The editor's Tab
-/// handler (`main.rs`) takes the key only when this says so.
+/// handler (`install_editor_handler`) takes the key only when this says so.
 ///
 /// With Ctrl, Alt or Meta (Cmd) held it does not: the key is left to the
 /// menu's shortcuts, such as Ctrl+Tab and Ctrl+Shift+Tab for File → Next

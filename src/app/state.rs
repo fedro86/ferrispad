@@ -1397,16 +1397,33 @@ impl AppState {
         crate::app::domain::zoom::zoomed_size(base, self.view.zoom_percent)
     }
 
+    /// The text size the window's minimum height is measured with
+    /// (`main_window::editor_min_size`): the saved font size, not the zoom
+    /// (T0219), so a temporary zoom never resizes the window.
+    pub fn min_window_text_size(&self) -> i32 {
+        self.settings.borrow().font_size_clamped()
+    }
+
     /// View → Zoom (T0219). Changes the view only: the saved font size
-    /// stays as it is.
-    pub fn zoom(&mut self, step: crate::app::domain::zoom::ZoomStep) {
+    /// stays as it is. The editor and the split view's panes follow, text
+    /// and line numbers; the terminal and the diagnostics do not, and
+    /// nothing is redrawn when the zoom does not change (at a limit, a reset
+    /// at 100 %). Returns whether it changed.
+    pub fn zoom(
+        &mut self,
+        step: crate::app::domain::zoom::ZoomStep,
+        split_panel: &mut crate::ui::split_panel::SplitPanel,
+    ) -> bool {
         let base = self.settings.borrow().font_size_clamped();
         let current = self.view.zoom_percent;
         let next = step.apply(base, current);
-        if next != current {
-            self.view.zoom_percent = next;
-            self.apply_editor_text_size();
+        if next == current {
+            return false;
         }
+        self.view.zoom_percent = next;
+        self.apply_editor_text_size();
+        split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
+        true
     }
 
     /// Draw the editor's text and line numbers at the saved font size and

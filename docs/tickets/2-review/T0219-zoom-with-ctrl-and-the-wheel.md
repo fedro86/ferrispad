@@ -196,3 +196,43 @@ THEME=dark WINVM_MEM=4G .agents/skills/winvm/winvm.sh scenario \
    zoom); Control+0 gives 20 at 100 %.
 5. Quit and start again: 100 %, and the font size is the one chosen in
    Format → Font Size.
+
+## Review fixes (2026-12-19, review of head 08ce551)
+
+1. **Non-Linux builds** (blocking): `tests/zoom_wheel.rs` compiled its
+   imports on macOS and Windows where the Linux-only test body was gone:
+   13 clippy errors (unused imports, `needless_return`) failed CI's
+   `build (windows x64)` and the macOS gates. The whole file is now
+   `#![cfg(target_os = "linux")]`. Checked with a native macOS
+   `cargo clippy --all-targets --all-features -- -D warnings` on the host
+   (a build, no window), and by CI.
+2. **Split view line numbers** (blocking): the panes zoomed their text but
+   kept 14 px line numbers and their gutter. Each `Pane` now keeps its
+   line numbers' 100 % size and draws them at the zoom
+   (`Pane::set_zoom`), and resizes its gutter (`Pane::size_gutter`).
+   `SplitPanel::set_zoom(font, size, percent)` does both panes and
+   redraws; it runs when a split view opens (`WidgetController::
+   show_split_view`, before the gutters are sized) and on every zoom
+   change with one open (`AppState::zoom` now takes the split panel, so
+   the test runs the app's own path). UI test: a 200-line split opened at
+   500 % has line numbers at 70 px (14 at 500 %), then zoomed out to 40 %
+   they are 6 px, no taller than the lines, with a narrower gutter.
+   Red: with `Pane::set_zoom` not setting the size, the test fails
+   `[(14, 40), (14, 40)] left: 14 right: 70`.
+3. **The window minimum** (the reviewer's decision): measured at the saved
+   font size, not the zoom (`AppState::min_window_text_size`, used by
+   `sync_min_window_size`). A temporary zoom never resizes the window, so
+   Ctrl+0 needs nothing to shrink back.
+4. **Only what zooms is touched**: `AppState::zoom` returns whether the
+   zoom changed, and updates the editor and the split view only then.
+   `Message::Zoom` no longer calls `propagate_font_to_panels`, so the
+   terminal and the diagnostics are never redrawn by a zoom, and nothing
+   at a limit. UI test: one more Zoom In at 500 % returns false.
+5. **Known limit, macOS** (no change): FLTK's Cocoa backend learns that
+   Control is held from `flagsChanged:` events, which a window gets only
+   while it is the key window. Control + the wheel over a FerrisPad
+   window that is not focused may therefore scroll instead of zooming
+   until it is clicked. For the user's macOS check: try it on the focused
+   window, and on an unfocused one.
+6. Nit: `tab_key_inserts_indent`'s doc names `install_editor_handler`, no
+   longer `main.rs`.

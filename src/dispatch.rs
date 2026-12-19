@@ -297,9 +297,9 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
         }
         Message::ToggleHighlighting => state.toggle_highlighting(),
         Message::TogglePreview => state.preview_in_browser(),
+        // The editor and the split view only (`AppState::zoom`).
         Message::Zoom(step) => {
-            state.zoom(step);
-            propagate_font_to_panels(state, lw);
+            state.zoom(step, &mut lw.split_panel);
         }
         Message::SetFont(name) => {
             state.set_font(&name);
@@ -1408,7 +1408,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         &lw.wind,
         crate::ui::main_window::editor_slot(&state.editor, &lw.split_panel),
         state.tab_bar.as_ref(),
-        state.editor.text_size(),
+        state.min_window_text_size(),
         lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
