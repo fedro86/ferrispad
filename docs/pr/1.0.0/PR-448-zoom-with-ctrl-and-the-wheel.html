@@ -94,7 +94,7 @@
     <li>not saved: the settings keep the font size, and a restart opens at 100 %.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0219</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0219</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>21</strong> files · +1854 / −62</span>
     <span class="chip warn">Ctrl + wheel zooms, no longer scrolls</span>
     <span class="chip warn">new: the zoom level in the status bar</span>
@@ -111,7 +111,7 @@
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">7d09115f</code></td>
-      <td>The zoom, its inputs, the status bar's level, the unit tests and the UI test <code>tests/zoom_wheel.rs</code>; the Linux scenario <code>docs/pr/scenarios/zoom.sh</code>; the ticket in <code>2-review/</code>.</td></tr>
+      <td>The zoom, its inputs, the status bar's level, the unit tests and the UI test <code>tests/zoom_wheel.rs</code>; the Linux scenario <code>docs/pr/scenarios/zoom.sh</code>; the ticket in <code>3-done/</code>.</td></tr>
     <tr><td><code class="sha">f8e66464</code></td>
       <td>Docs and test only: the Windows scenario <code>docs/pr/scenarios/windows/zoom.sh</code> and the ticket's record of the runs.</td></tr>
     <tr><td><code class="sha">08ce551e</code></td>
@@ -201,7 +201,7 @@
   <h3>How to test T0219</h3>
   <ol class="steps">
     <li><code>nix develop -c cargo test --lib zoom</code> (macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test --lib zoom</code>)
-      <span class="expect">14 passed: the steps, the limits (40 %, 500 % at 16), every step from every size changes the drawn size in 6..=96, the skipped steps at 8, reset, the Ctrl + wheel and key rules, the status bar from the minimum width to 160 columns with a long CJK path.</span></li>
+      <span class="expect">19 passed: the steps, the limits (40 %, 500 % at 16), every step from every size changes the drawn size in 6..=96, the skipped steps at 8, reset, the Ctrl + wheel and key rules, the status bar from the minimum width to 160 columns with a long CJK path, and the wheel bursts (Ctrl, a trackpad swipe and its momentum, a MagSpeed notch and a fast spin, spaced notches, a direction change, releasing Ctrl).</span></li>
     <li>The UI test <code>ctrl_wheel_and_keys_zoom_the_editor</code> in <code>tests/zoom_wheel.rs</code>, through <code>scripts/gates.sh</code> (one UI test alone on the Mac: <code>AGENTS.md</code> → <em>Hosts</em>, with <code>--test zoom_wheel</code>)
       <span class="expect">ok. It sends real X events to the real window: wheel buttons with ControlMask, then Ctrl+= and Ctrl+0 key presses; the text goes 16 → 18 → 14 → 16 → 80 → 16, the status bar says 110% and 90%, the wheel alone does not zoom, a step past 500 % changes nothing, the window's minimum stays at the saved 16, a split view opened at 500 % has 70 px line numbers and at 40 % 6 px ones with a narrower gutter, <code>settings.json</code> is unchanged. With the wheel rule disabled it fails: <code>Ctrl + wheel up: left: [] right: [In]</code>.</span></li>
     <li>In the app: hold Control and turn the wheel over the text; then View → Zoom → Reset Zoom
@@ -263,7 +263,7 @@
 
 <footer>
   Presentation of PR #448 · branch <code>ticket/T0219</code> · commits <code>7d09115f</code> → <code>1dda2cc1</code> ·
-  ticket <code>docs/tickets/2-review/T0219-zoom-with-ctrl-and-the-wheel.md</code> · issue #447, part of #446.
+  ticket <code>docs/tickets/3-done/T0219-zoom-with-ctrl-and-the-wheel.md</code> · issue #447, part of #446.
 </footer>
 </div>
 </body>

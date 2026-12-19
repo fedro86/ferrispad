@@ -1,7 +1,7 @@
 ---
 id: T0219
 title: Zoom the text with Ctrl and the mouse wheel, and show the zoom level in the status bar
-status: review
+status: done
 created: 2026-12-19
 severity: ~
 area: ui
@@ -134,7 +134,7 @@ Size, which changes the saved setting.
 ### Tests
 
 - Unit tests, `scripts/linux-container.sh -- nix develop -c cargo test --lib zoom`:
-  14 passed. `zoom.rs`: the steps at 16, the limits (40 % / 500 %), every
+  19 passed (14 before the wheel bursts). `zoom.rs`: the steps at 16, the limits (40 % / 500 %), every
   step from every base 6..=96 changes the size and stays in range, the
   skipped steps at 8, the largest and smallest bases, a base grown while
   zoomed, reset, the label. `zoom_input.rs`: Ctrl + wheel and the key
