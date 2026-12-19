@@ -114,8 +114,8 @@ in buffer (logical) order.
   the first strong letter of the piece it draws, so "גרסה 1.0 של FerrisPad
   יצאה ב-2026" reads in the right order (left-aligned). On Windows, GDI
   draws with a left-to-right base, so the same line shows its Hebrew and
-  Latin runs in left-to-right order: "של 1.0 גרסה FerrisPad 2026-יצאה ב".
-  A reader of Hebrew reads it as scrambled.
+  Latin runs in left-to-right order (the Hebrew that follows
+  "FerrisPad" is drawn to its right, not its left). A reader of Hebrew reads it as scrambled.
 - **The cursor is in the wrong place** inside right-to-left text, on both:
   after the 3rd letter of "مرحبا بالعالم" it is drawn 3 letter widths
   from the *left* edge, inside the last word; at the line's end it is drawn
