@@ -278,6 +278,7 @@ pub fn handle_edit(msg: Message, state: &mut AppState) {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_goto_line_dialog(&state.active_buffer(), &mut state.editor, theme_bg);
         }
+        Message::SetLineEnding(ending) => state.set_line_ending(ending),
         _ => {}
     }
 }

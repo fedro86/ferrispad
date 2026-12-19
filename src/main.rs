@@ -425,9 +425,14 @@ fn main() {
     // Bind the initial document's buffer to the editor
     state.bind_active_buffer();
 
-    // The editor's own keys and wheel: Tab with "use spaces", Ctrl + wheel
-    // zooms (T0219).
-    ui::editor_container::install_editor_handler(&mut state.editor, app_settings.clone(), sender);
+    // The editor's own keys and wheel: Tab with "use spaces", Enter types
+    // the document's line ending (T0220), Ctrl + wheel zooms (T0219).
+    ui::editor_container::install_editor_handler(
+        &mut state.editor,
+        app_settings.clone(),
+        state.new_line_ending.clone(),
+        sender,
+    );
 
     // Apply initial settings (theme, font, line numbers, word wrap)
     state.apply_settings(settings.clone(), initial_dark_mode);
@@ -748,7 +753,8 @@ fn main() {
                 | Message::SelectAll
                 | Message::ShowFind
                 | Message::ShowReplace
-                | Message::ShowGoToLine => {
+                | Message::ShowGoToLine
+                | Message::SetLineEnding(_) => {
                     if state.tab_manager.count() > 0 {
                         dispatch::handle_edit(msg, &mut state);
                     }
@@ -952,6 +958,8 @@ fn main() {
 
         // Update status bar and editor context on every event loop iteration,
         // not just message dispatch — mouse selection doesn't generate messages.
+        // The line ending (T0220) only reads counts its document keeps.
+        let line_ending = state.line_ending_status();
         let file_path = state
             .tab_manager
             .active_doc()
@@ -965,6 +973,7 @@ fn main() {
             project_root.as_ref().and_then(|p| p.to_str()),
             &ui::status_bar::StatusInfo {
                 zoom_percent: state.view.zoom_percent,
+                line_ending,
             },
         );
         editor_context.update(&state.editor, file_path);

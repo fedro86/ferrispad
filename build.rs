@@ -1,6 +1,9 @@
 use std::io::Write;
 
 // CRLF → LF before deflating the notices (T0133); also unit-tested in the lib.
+// The editor's line-ending detection and conversion (T0220) live in the
+// same file and are unused here.
+#[allow(dead_code)]
 #[path = "src/app/services/line_endings.rs"]
 mod line_endings;
 

@@ -75,6 +75,8 @@ pub enum Message {
     Zoom(crate::app::domain::zoom::ZoomStep),
 
     // Format
+    /// Format → Line Endings (T0220): convert the document's line endings.
+    SetLineEnding(crate::app::services::line_endings::LineEnding),
     SetFont(String),
     SetFontSize(i32),
     OpenFontPicker,

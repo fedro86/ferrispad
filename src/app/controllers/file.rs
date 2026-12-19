@@ -3165,6 +3165,46 @@ pub mod main_thread_checks {
         assert!(!marked, "the saved file is still marked");
     }
 
+    // ===== T0220: Format → Line Endings =====
+
+    /// T0220: a CRLF file converted to LF and saved has no CR on disk;
+    /// converted back to CRLF and saved, it is the original file byte for
+    /// byte. A file with a BOM keeps it.
+    pub fn line_ending_conversion_round_trips_on_disk() {
+        use crate::app::domain::document::LineEndingConversion;
+        use crate::app::services::line_endings::LineEnding;
+        const CRLF: &[u8] = "one\r\ntwo é\r\n\r\nthree\r\n".as_bytes();
+        for (name, original) in [("crlf", CRLF.to_vec()), ("crlf-bom", with_bom(CRLF))] {
+            let (dir, path, mut tabs, mut files, _) = open_bytes(name, &original);
+            let mut convert_and_save = |to: LineEnding| {
+                let doc = tabs.active_doc_mut().expect("the document");
+                assert!(
+                    matches!(
+                        doc.convert_line_endings(to, 0),
+                        LineEndingConversion::Converted { .. }
+                    ),
+                    "{name}: converted to {to:?}"
+                );
+                let actions = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+                assert!(
+                    !actions
+                        .iter()
+                        .any(|a| matches!(a, FileAction::ShowError(_))),
+                    "{name}: the save showed an error"
+                );
+                std::fs::read(&path).expect("the file is still there")
+            };
+            let as_lf = convert_and_save(LineEnding::Lf);
+            let as_crlf = convert_and_save(LineEnding::Crlf);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(!as_lf.contains(&b'\r'), "{name}: a CR left after LF");
+            let mut expected_lf = original.clone();
+            expected_lf.retain(|&b| b != b'\r');
+            assert_bytes(&as_lf, &expected_lf, &format!("{name}: as LF"));
+            assert_bytes(&as_crlf, &original, &format!("{name}: back to CRLF"));
+        }
+    }
+
     // ===== T0208: a tail or a chunk keeps its line endings =====
 
     /// T0208, red first: a tail or a chunk of a CRLF file shows its lines

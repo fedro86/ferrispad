@@ -1,6 +1,7 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::app::services::line_endings::LineEnding;
 use crate::app::{AppSettings, Message};
 use crate::ui::color::fltk_rgb;
 use fltk::{
@@ -36,11 +37,15 @@ impl EditorContainer {
 /// The main editor's event handler (one: FLTK's `handle()` replaces):
 /// - Tab types an indent, spaces with "use spaces" (FLTK's own Tab binding
 ///   is replaced with a no-op, so this is the only one);
+/// - Enter types `new_line_ending`, the document's own line ending
+///   (T0220): FLTK's own Enter binding is replaced by a no-op, as Tab's,
+///   since FLTK's handler runs before this one and would type an LF;
 /// - Ctrl + the mouse wheel zooms (T0219, `zoom_input`); the wheel alone
 ///   scrolls as before.
 pub fn install_editor_handler(
     editor: &mut TextEditor,
     settings: Rc<RefCell<AppSettings>>,
+    new_line_ending: Rc<Cell<LineEnding>>,
     sender: Sender<Message>,
 ) {
     editor.add_key_binding(
@@ -48,6 +53,13 @@ pub fn install_editor_handler(
         fltk::enums::Shortcut::None,
         |_key, _editor| 1, // 1 = handled (do nothing, our handle() already inserted text)
     );
+    for key in [fltk::enums::Key::Enter, fltk::enums::Key::KPEnter] {
+        for state in [fltk::enums::Shortcut::None, fltk::enums::Shortcut::Shift] {
+            // As Tab's: our handle() types the line ending. With Ctrl, Alt
+            // or Meta held, FLTK's own any-state binding still runs.
+            editor.add_key_binding(key, state, |_key, _editor| 1);
+        }
+    }
     editor.handle(move |editor, event| {
         if event == Event::MouseWheel {
             return match super::zoom_input::wheel_event() {
@@ -59,6 +71,15 @@ pub fn install_editor_handler(
                     true
                 }
             };
+        }
+        if event == Event::KeyDown
+            && matches!(
+                fltk::app::event_key(),
+                fltk::enums::Key::Enter | fltk::enums::Key::KPEnter
+            )
+            && tab_key_inserts_indent(fltk::app::event_state())
+        {
+            return type_line_ending(editor, new_line_ending.get());
         }
         if event == Event::KeyDown
             && fltk::app::event_key() == fltk::enums::Key::Tab
@@ -82,6 +103,26 @@ pub fn install_editor_handler(
         }
         false
     });
+}
+
+/// Enter in a document whose lines end with `ending` (T0220): what FLTK's
+/// own Enter (`kf_enter`) does, the selection replaced, the cursor after
+/// the new line and in view, but with `ending` for its LF.
+fn type_line_ending(editor: &mut TextEditor, ending: LineEnding) -> bool {
+    let Some(mut buf) = editor.buffer() else {
+        return false;
+    };
+    let mut pos = editor.insert_position();
+    if let Some((start, end)) = buf.selection_position().filter(|(s, e)| s != e) {
+        buf.remove_selection();
+        pos = start.min(end);
+    }
+    let text = ending.as_str();
+    buf.insert(pos, text);
+    editor.set_insert_position(pos + text.len() as i32);
+    editor.show_insert_position();
+    editor.set_changed();
+    true
 }
 
 /// Whether a Tab key press, with the modifier `state` held, types an indent

@@ -86,11 +86,12 @@ impl ViewerState {
         buffer.set_text(&prefixed);
 
         pos_label.set_label(&format!(
-            "Page {}/{} | Lines {}-{}",
+            "Page {}/{} | Lines {}-{}{}",
             self.current_page + 1,
             self.total_pages,
             start_line,
             end_line,
+            page_line_ending_label(&self.mmap, start, end),
         ));
     }
 
@@ -869,10 +870,59 @@ pub fn show_readonly_viewer(
     open_request.borrow_mut().take()
 }
 
+/// " | Windows (CRLF)", the line ending of the page `[start, end)` of
+/// `bytes` (T0220), for the viewer's position label; empty for a page
+/// without one. A CRLF cut by the page's edge counts as the CRLF it is:
+/// the byte across the edge is read too.
+fn page_line_ending_label(bytes: &[u8], start: usize, end: usize) -> String {
+    use crate::app::services::line_endings::{LineEnding, LineEndingCounts, LineEndingStyle};
+    let end = end.min(bytes.len());
+    let start = start.min(end);
+    let from = if start > 0 && bytes[start - 1] == b'\r' && bytes.get(start) == Some(&b'\n') {
+        start - 1
+    } else {
+        start
+    };
+    let to = if end > start && bytes[end - 1] == b'\r' && bytes.get(end) == Some(&b'\n') {
+        end + 1
+    } else {
+        end
+    };
+    match LineEndingCounts::of(&bytes[from..to]).style() {
+        LineEndingStyle::None => String::new(),
+        style => format!(" | {}", style.label(LineEnding::platform())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::controllers::file::viewer_part;
+
+    /// T0220: the viewer names its page's line ending; a CRLF cut by the
+    /// page's edge, on either side, is one CRLF, not a CR and an LF.
+    #[test]
+    fn line_ending_of_a_viewer_page() {
+        let crlf = b"one\r\ntwo\r\nthree\r\n";
+        assert_eq!(
+            page_line_ending_label(crlf, 0, crlf.len()),
+            " | Windows (CRLF)"
+        );
+        for cut in 1..crlf.len() {
+            for (start, end) in [(0, cut), (cut, crlf.len())] {
+                let label = page_line_ending_label(crlf, start, end);
+                assert!(
+                    label.is_empty() || label == " | Windows (CRLF)",
+                    "{start}..{end}: {label:?}"
+                );
+            }
+        }
+        assert_eq!(page_line_ending_label(b"a\nb\n", 0, 4), " | Unix (LF)");
+        assert_eq!(page_line_ending_label(b"a\rb\n", 0, 4), " | Mixed");
+        assert_eq!(page_line_ending_label(b"one long line", 0, 13), "");
+        assert_eq!(page_line_ending_label(b"", 0, 0), "");
+        assert_eq!(page_line_ending_label(b"ab", 5, 9), "");
+    }
     use crate::app::services::file_size::save_partial;
 
     /// A scratch file holding `bytes`, and the viewer on it at `page`, as

@@ -9,6 +9,7 @@ use fltk::{
 
 use crate::app::domain::zoom::ZoomStep;
 use crate::app::plugins::{PluginManager, PluginMenuItem, plugin_display_name};
+use crate::app::services::line_endings::LineEnding;
 use crate::app::services::shortcut_registry::{ShortcutRegistry, normalize_shortcut};
 use crate::app::{AppSettings, Message};
 
@@ -126,6 +127,49 @@ pub fn font_size_label(sz: i32, is_active: bool) -> String {
 
 fn font_size_path(sz: i32, is_active: bool) -> String {
     format!("Format/Font Size/{}", font_size_label(sz, is_active))
+}
+
+/// Format → Line Endings' item for `ending` (T0220).
+pub fn line_ending_path(ending: LineEnding) -> String {
+    format!("Format/Line Endings/{}", ending.label())
+}
+
+/// Keeps Format → Line Endings' check on the active document's line
+/// ending (T0220). Checked on every loop iteration; the menu is touched
+/// only when the line ending shown changes.
+#[derive(Debug, Default)]
+pub struct LineEndingMenu {
+    /// The item checked last: `Some(None)` for none (a mixed text), `None`
+    /// before the first sync or after [`LineEndingMenu::invalidate`].
+    shown: Option<Option<LineEnding>>,
+}
+
+impl LineEndingMenu {
+    /// Check `checked`'s item, and only it; none when `None`.
+    pub fn sync(&mut self, menu: &mut MenuBar, checked: Option<LineEnding>) {
+        if self.shown == Some(checked) {
+            return;
+        }
+        self.shown = Some(checked);
+        for ending in LineEnding::ALL {
+            let idx = menu.find_index(&line_ending_path(ending));
+            if idx >= 0
+                && let Some(mut item) = menu.at(idx)
+            {
+                if Some(ending) == checked {
+                    item.set();
+                } else {
+                    item.clear();
+                }
+            }
+        }
+    }
+
+    /// The menu may no longer show what was synced (a click checks the
+    /// clicked item): the next sync sets it again.
+    pub fn invalidate(&mut self) {
+        self.shown = None;
+    }
 }
 
 /// Move the `← current` marker from `prev` to `new` in the Font Size submenu.
@@ -564,6 +608,17 @@ pub fn builtin_menu_entries(
             &font_size_path(sz, sz == current_size),
             Message::SetFontSize(sz),
         )
+    }));
+    // T0220: the line endings, after the font sizes. Radio items: the
+    // one the text is in is checked (`LineEndingMenu`), a new document's
+    // to start with.
+    entries.extend(LineEnding::ALL.iter().map(|&e| {
+        let flag = if e == LineEnding::platform() {
+            MenuFlag::Radio | MenuFlag::Value
+        } else {
+            MenuFlag::Radio
+        };
+        item(&line_ending_path(e), flag, Message::SetLineEnding(e))
     }));
     entries.extend([
         // Plugins - General submenu with core functionality

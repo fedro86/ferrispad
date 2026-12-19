@@ -10,6 +10,9 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::file_size::{FilePart, PartKind};
+use crate::app::services::line_endings::{
+    LineEnding, LineEndingCounts, LineEndingScan, LineEndingStyle,
+};
 use crate::app::services::syntax::checkpoint::SparseCheckpoints;
 use crate::app::services::text_ops::{DiskFormat, NulBytes, extract_filename};
 
@@ -116,6 +119,73 @@ fn queue_dirty_refresh(sender: &Sender<Message>, doc_id: DocumentId) {
     }
 }
 
+/// How much of a buffer one read takes when its line endings are counted
+/// (T0220): the whole text is never copied at once.
+const LINE_ENDING_SCAN_CHUNK: i32 = 1 << 20;
+
+/// Count the line endings of `[start, end)` of `buf` into `scan`, 1 MiB at a
+/// time.
+fn scan_line_endings(buf: &TextBuffer, start: i32, end: i32, scan: &mut LineEndingScan) {
+    let mut at = start;
+    while at < end {
+        let to = end.min(at.saturating_add(LINE_ENDING_SCAN_CHUNK));
+        scan.feed(&crate::app::infrastructure::buffer::text_range_bytes_no_leak(buf, at, to));
+        at = to;
+    }
+}
+
+/// The line endings of all of `buf`.
+fn count_line_endings(buf: &TextBuffer) -> LineEndingCounts {
+    let mut scan = LineEndingScan::default();
+    scan_line_endings(buf, 0, buf.length(), &mut scan);
+    scan.finish()
+}
+
+/// `counts` after FLTK replaced `deleted` bytes at `pos` of `buf` by
+/// `inserted` ones, with `deleted_text` the bytes removed (T0220): only
+/// the edited bytes and one byte on each side are read, so typing costs
+/// nothing, whatever the size of the file. `None` when the removed bytes
+/// are not given: the caller counts the buffer again.
+fn line_endings_after_edit(
+    counts: LineEndingCounts,
+    buf: &TextBuffer,
+    pos: i32,
+    inserted: i32,
+    deleted: i32,
+    deleted_text: *const std::ffi::c_char,
+) -> Option<LineEndingCounts> {
+    if deleted > 0 && deleted_text.is_null() {
+        return None;
+    }
+    let len = buf.length();
+    let before_byte = |at: i32| {
+        (at > 0)
+            .then(|| crate::app::infrastructure::buffer::text_range_bytes_no_leak(buf, at - 1, at))
+    };
+    let prev = before_byte(pos).unwrap_or_default();
+    let next_at = pos.saturating_add(inserted);
+    let next = if next_at < len {
+        crate::app::infrastructure::buffer::text_range_bytes_no_leak(buf, next_at, next_at + 1)
+    } else {
+        Vec::new()
+    };
+    let mut old = LineEndingScan::default();
+    old.feed(&prev);
+    if deleted > 0 {
+        // SAFETY: FLTK passes the `deleted` bytes it removed, a copy it
+        // frees only after every modify callback has returned.
+        let removed =
+            unsafe { std::slice::from_raw_parts(deleted_text.cast::<u8>(), deleted as usize) };
+        old.feed(removed);
+    }
+    old.feed(&next);
+    let mut new = LineEndingScan::default();
+    new.feed(&prev);
+    scan_line_endings(buf, pos, next_at, &mut new);
+    new.feed(&next);
+    Some(counts.replaced(old.finish(), new.finish()))
+}
+
 /// Box the closure and register it via FFI.  Returns the `cbArg` pointer
 /// that must be stored for later cleanup.
 fn register_modify_callback(
@@ -123,11 +193,14 @@ fn register_modify_callback(
     style_buffer: &TextBuffer,
     has_unsaved_changes: &Rc<Cell<bool>>,
     current_line: &Rc<Cell<CurrentLineTwin>>,
+    line_endings: &Rc<Cell<LineEndingCounts>>,
     doc_id: DocumentId,
     sender: Sender<Message>,
 ) -> *mut c_void {
     let changes = has_unsaved_changes.clone();
     let current_line = current_line.clone();
+    let line_endings = line_endings.clone();
+    let text_buf = buffer.clone();
     let mut style_buf = style_buffer.clone();
 
     let cb: Box<ModifyCb> = Box::new(
@@ -135,8 +208,20 @@ fn register_modify_callback(
               inserted: i32,
               deleted: i32,
               _restyled: i32,
-              _deleted_text: *const std::ffi::c_char| {
+              deleted_text: *const std::ffi::c_char| {
             if inserted > 0 || deleted > 0 {
+                // The status bar's line ending (T0220), kept up to date
+                // here, so it never reads the buffer while idle.
+                let counts = line_endings_after_edit(
+                    line_endings.get(),
+                    &text_buf,
+                    pos,
+                    inserted,
+                    deleted,
+                    deleted_text,
+                )
+                .unwrap_or_else(|| count_line_endings(&text_buf));
+                line_endings.set(counts);
                 // Report the clean -> dirty flip once, so the window title
                 // and the tab bar show it (T0093); later edits don't.
                 let was_clean = !changes.get();
@@ -236,6 +321,37 @@ pub enum PartialFileInfo {
     Part(FilePart),
 }
 
+/// What [`Document::convert_line_endings`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEndingConversion {
+    /// The text was converted; the cursor's new byte offset.
+    Converted { cursor: i32 },
+    /// Nothing to do: every line already ends so, or there is none.
+    Unchanged,
+    /// A part of a file (a tail, a line range, a viewer page).
+    RefusedPart,
+    /// A file the user may not write.
+    RefusedReadOnly,
+}
+
+impl LineEndingConversion {
+    /// The message that says why the conversion was refused.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            LineEndingConversion::RefusedPart => Some(
+                "This tab holds only a part of the file. Its line endings \
+                 cannot be converted: the save writes back only the lines \
+                 it shows.\n\nOpen the whole file to convert them.",
+            ),
+            LineEndingConversion::RefusedReadOnly => Some(
+                "This file is read-only. Its line endings cannot be \
+                 converted.",
+            ),
+            LineEndingConversion::Converted { .. } | LineEndingConversion::Unchanged => None,
+        }
+    }
+}
+
 pub struct Document {
     pub id: DocumentId,
     pub buffer: TextBuffer,
@@ -262,6 +378,9 @@ pub struct Document {
     pub partial_info: PartialFileInfo,
     /// Current-line twin state (T0081), shared with the modify callback.
     pub current_line: Rc<Cell<CurrentLineTwin>>,
+    /// How many of each line ending the text holds (T0220), kept by the
+    /// modify callback: see [`Document::line_ending_style`].
+    line_endings: Rc<Cell<LineEndingCounts>>,
     /// The `n` of "Untitled n" this document was created with (T0091). It
     /// only counts while the document has no path: see
     /// [`Document::untitled_number`].
@@ -340,12 +459,14 @@ impl Document {
         let style_buffer = TextBuffer::default();
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
+        let line_endings = Rc::new(Cell::new(count_line_endings(&buffer)));
 
         let modify_cb_data = register_modify_callback(
             &buffer,
             &style_buffer,
             &has_unsaved_changes,
             &current_line,
+            &line_endings,
             id,
             sender,
         );
@@ -368,6 +489,7 @@ impl Document {
             disk_mtime: None,
             partial_info: PartialFileInfo::Full,
             current_line,
+            line_endings,
             untitled_number: Some(number),
             restored_temp_file: None,
             format: DiskFormat::default(),
@@ -508,12 +630,14 @@ impl Document {
         let mut style_buffer = TextBuffer::default();
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
+        let line_endings = Rc::new(Cell::new(count_line_endings(&buffer)));
 
         let modify_cb_data = register_modify_callback(
             &buffer,
             &style_buffer,
             &has_unsaved_changes,
             &current_line,
+            &line_endings,
             id,
             sender,
         );
@@ -547,10 +671,57 @@ impl Document {
             disk_mtime: None,
             partial_info: PartialFileInfo::Full,
             current_line,
+            line_endings,
             untitled_number: None,
             restored_temp_file: None,
             format,
             modify_cb_data,
+        }
+    }
+
+    /// Which line ending the text uses (T0220), from counts the modify
+    /// callback keeps: reading it costs nothing.
+    pub fn line_ending_style(&self) -> LineEndingStyle {
+        self.line_endings.get().style()
+    }
+
+    /// Make every line ending of the text `to` (T0220, Format → Line
+    /// Endings): one edit, so one Undo brings the text back, and the
+    /// document shows unsaved changes. `cursor`, a byte offset, is where
+    /// the same character is afterwards, returned with `Converted`.
+    ///
+    /// Refused for a part of a file, whose save writes back only its own
+    /// bytes and so cannot change the rest of the file's lines, and for a
+    /// file the user may not write.
+    pub fn convert_line_endings(&mut self, to: LineEnding, cursor: i32) -> LineEndingConversion {
+        if matches!(self.partial_info, PartialFileInfo::Part(_)) {
+            return LineEndingConversion::RefusedPart;
+        }
+        if self
+            .file_path
+            .as_deref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .is_some_and(|m| m.permissions().readonly())
+        {
+            return LineEndingConversion::RefusedReadOnly;
+        }
+        if self.line_ending_style() == LineEndingStyle::One(to)
+            || self.line_ending_style() == LineEndingStyle::None
+        {
+            return LineEndingConversion::Unchanged;
+        }
+        let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&self.buffer);
+        let cursor = usize::try_from(cursor).unwrap_or(0);
+        let (converted, cursor) =
+            crate::app::services::line_endings::convert(text.as_bytes(), to, cursor);
+        drop(text);
+        // Only ASCII line-ending bytes changed: still UTF-8.
+        let converted = String::from_utf8(converted)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        let len = self.buffer.length();
+        self.buffer.replace(0, len, &converted);
+        LineEndingConversion::Converted {
+            cursor: i32::try_from(cursor).unwrap_or(i32::MAX),
         }
     }
 
@@ -682,6 +853,157 @@ pub mod main_thread_checks {
             }
         }
         n
+    }
+
+    /// T0220: the line ending the document reports follows every edit,
+    /// typing, deleting, undo, a load, without reading the buffer again,
+    /// and a CRLF across the 1 MiB edge the buffer is read in counts once.
+    pub fn line_ending_follows_every_edit() {
+        use crate::app::services::line_endings::{LineEnding, LineEndingCounts};
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut doc = Document::new_untitled(DocumentId(930_220), 1, sender);
+        let mut buf = doc.buffer.clone();
+        let counts = |doc: &Document| doc.line_endings.get();
+        let check = |doc: &Document, what: &str| {
+            let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
+            assert_eq!(
+                counts(doc),
+                LineEndingCounts::of(text.as_bytes()),
+                "{what}: {text:?}"
+            );
+        };
+        assert_eq!(doc.line_ending_style(), LineEndingStyle::None);
+        buf.insert(0, "one");
+        check(&doc, "one line");
+        buf.insert(3, "\r\ntwo\r\n");
+        check(&doc, "CRLF typed");
+        assert_eq!(
+            doc.line_ending_style(),
+            LineEndingStyle::One(LineEnding::Crlf)
+        );
+        // An LF typed after a lone CR makes a CRLF of it; deleting the CR
+        // of a CRLF leaves an LF.
+        buf.insert(buf.length(), "three\r");
+        check(&doc, "a lone CR");
+        buf.insert(buf.length(), "\n");
+        check(&doc, "LF after the CR");
+        buf.remove(3, 4);
+        check(&doc, "the CR of a CRLF deleted");
+        assert_eq!(
+            doc.line_ending_style(),
+            LineEndingStyle::Mixed(LineEnding::Crlf)
+        );
+        buf.replace(0, 5, "x\ry");
+        check(&doc, "a replace across a line ending");
+        let _ = buf.undo();
+        check(&doc, "undo");
+        let mut text = "a".repeat((LINE_ENDING_SCAN_CHUNK - 1) as usize);
+        text.push_str("\r\nb\r\n");
+        doc.load_text(&FileText::from_file(text.clone()));
+        check(&doc, "a CRLF across the 1 MiB edge");
+        assert_eq!(
+            counts(&doc),
+            LineEndingCounts {
+                crlf: 2,
+                lf: 0,
+                cr: 0
+            }
+        );
+        // A document made from a filled buffer (the streaming load) counts
+        // it at once.
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut filled = TextBuffer::default();
+        filled.set_text(&text);
+        let streamed = Document::new_from_buffer(
+            DocumentId(930_221),
+            "/tmp/streamed.txt".into(),
+            filled,
+            sender,
+            true,
+            DiskFormat::default(),
+        );
+        check(&streamed, "the streamed buffer");
+    }
+
+    /// T0220: Format → Line Endings converts the whole text in one edit:
+    /// one Undo brings every byte back. The cursor stays on its character.
+    /// A part of a file and a read-only file refuse it.
+    pub fn line_ending_conversion_is_one_undo_step() {
+        use crate::app::infrastructure::buffer::buffer_text_no_leak;
+        use crate::app::services::line_endings::LineEnding;
+        const CRLF: &str = "one\r\ntwo\r\n\r\nthree é\r\n";
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut doc = Document::new_untitled(DocumentId(930_222), 1, sender);
+        doc.load_text(&FileText::from_file(CRLF.to_string()));
+        assert!(!doc.is_dirty());
+        // The cursor on the 't' of "two".
+        assert_eq!(
+            doc.convert_line_endings(LineEnding::Lf, 5),
+            LineEndingConversion::Converted { cursor: 4 }
+        );
+        assert_eq!(buffer_text_no_leak(&doc.buffer), "one\ntwo\n\nthree é\n");
+        assert!(doc.is_dirty(), "the conversion is an unsaved change");
+        assert_eq!(
+            doc.line_ending_style(),
+            LineEndingStyle::One(LineEnding::Lf)
+        );
+        assert_eq!(
+            doc.convert_line_endings(LineEnding::Lf, 0),
+            LineEndingConversion::Unchanged
+        );
+        let mut buf = doc.buffer.clone();
+        let _ = buf.undo();
+        assert_eq!(buffer_text_no_leak(&doc.buffer), CRLF, "one undo");
+        for to in [LineEnding::Cr, LineEnding::Lf, LineEnding::Crlf] {
+            let _ = doc.convert_line_endings(to, 0);
+        }
+        assert_eq!(buffer_text_no_leak(&doc.buffer), CRLF, "round trip");
+
+        doc.partial_info = PartialFileInfo::Part(FilePart::new(
+            0,
+            CRLF.as_bytes(),
+            PartKind::Tail { lines: 4 },
+        ));
+        let refused = doc.convert_line_endings(LineEnding::Lf, 0);
+        assert_eq!(refused, LineEndingConversion::RefusedPart);
+        assert!(refused.refusal().is_some());
+        assert_eq!(
+            buffer_text_no_leak(&doc.buffer),
+            CRLF,
+            "a part is unchanged"
+        );
+
+        let dir = std::env::temp_dir().join(format!("ferrispad-t0220-ro-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("read-only.txt");
+        std::fs::write(&file, CRLF).expect("fixture");
+        let mut perms = std::fs::metadata(&file).expect("fixture").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).expect("read-only");
+        doc.partial_info = PartialFileInfo::Full;
+        doc.file_path = Some(file.to_string_lossy().into_owned());
+        let refused = doc.convert_line_endings(LineEnding::Lf, 0);
+        make_writable(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(refused, LineEndingConversion::RefusedReadOnly);
+        assert!(refused.refusal().is_some());
+        assert_eq!(
+            buffer_text_no_leak(&doc.buffer),
+            CRLF,
+            "read-only is unchanged"
+        );
+    }
+
+    /// Undo a test's read-only mark, so Windows lets its folder go.
+    // The lint warns that this makes the file writable for everyone on
+    // Unix: wanted here, for a scratch file about to be deleted.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn make_writable(file: &std::path::Path) {
+        if let Ok(meta) = std::fs::metadata(file) {
+            let mut perms = meta.permissions();
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(file, perms);
+        }
     }
 
     /// T0205, review of #422: `load_text` keeps nothing of the old text: the
