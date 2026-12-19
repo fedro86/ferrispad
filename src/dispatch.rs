@@ -297,6 +297,10 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
         }
         Message::ToggleHighlighting => state.toggle_highlighting(),
         Message::TogglePreview => state.preview_in_browser(),
+        // The editor and the split view only (`AppState::zoom`).
+        Message::Zoom(step) => {
+            state.zoom(step, &mut lw.split_panel);
+        }
         Message::SetFont(name) => {
             state.set_font(&name);
             propagate_font_to_panels(state, lw);
@@ -363,12 +367,14 @@ pub fn retheme_panels(state: &AppState, lw: &mut LayoutWidgets) {
 
 /// Push the current editor font/size to non-editor code-display surfaces
 /// (terminal panel, diagnostic panel, split panel) so they stay in sync.
+/// The split view's panes are editor panes and follow the zoom (T0219);
+/// the terminal and the diagnostics take the saved size.
 fn propagate_font_to_panels(state: &AppState, lw: &mut LayoutWidgets) {
     let font = state.highlight.font();
-    let size = state.highlight.font_size();
-    lw.terminal_panel.set_code_font(font, size);
-    lw.diagnostic_panel.set_code_font(font, size);
-    lw.split_panel.set_code_font(font, size);
+    let saved = state.settings.borrow().font_size_clamped();
+    lw.terminal_panel.set_code_font(font, saved);
+    lw.diagnostic_panel.set_code_font(font, saved);
+    lw.split_panel.set_code_font(font, state.zoomed_font_size());
 }
 
 // ---------------------------------------------------------------------------
@@ -1402,7 +1408,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         &lw.wind,
         crate::ui::main_window::editor_slot(&state.editor, &lw.split_panel),
         state.tab_bar.as_ref(),
-        state.editor.text_size(),
+        state.min_window_text_size(),
         lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);

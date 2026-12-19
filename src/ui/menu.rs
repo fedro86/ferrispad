@@ -7,6 +7,7 @@ use fltk::{
     prelude::*,
 };
 
+use crate::app::domain::zoom::ZoomStep;
 use crate::app::plugins::{PluginManager, PluginMenuItem, plugin_display_name};
 use crate::app::services::shortcut_registry::{ShortcutRegistry, normalize_shortcut};
 use crate::app::{AppSettings, Message};
@@ -37,6 +38,9 @@ const RESERVED_SHORTCUTS: &[&str] = &[
     "ctrl+shift+n", // New Session Window
     "ctrl+r",
     "ctrl+shift+r",
+    "ctrl+equal", // Zoom In (T0219)
+    "ctrl+minus", // Zoom Out
+    "ctrl+0",     // Reset Zoom
 ];
 
 /// Built-in shortcuts: (menu_path/command_id, default_shortcut_string).
@@ -66,6 +70,9 @@ pub const BUILTIN_SHORTCUTS: &[(&str, &str)] = &[
     ("Edit/Replace...", "Ctrl+H"),
     ("Edit/Go To Line...", "Ctrl+G"),
     ("View/Preview in Browser", "Ctrl+M"),
+    ("View/Zoom/Zoom In", "Ctrl+Equal"),
+    ("View/Zoom/Zoom Out", "Ctrl+Minus"),
+    ("View/Zoom/Reset Zoom", "Ctrl+0"),
     ("Plugins/General/Run All Checks", "Ctrl+Shift+L"),
 ];
 
@@ -399,6 +406,15 @@ fn parse_shortcut(s: &str) -> Option<Shortcut> {
                         result = result | Key::Escape;
                         continue;
                     }
+                    // The key names the shortcut dialog writes (T0219).
+                    "equal" => {
+                        result = result | Key::from_char('=');
+                        continue;
+                    }
+                    "minus" => {
+                        result = result | Key::from_char('-');
+                        continue;
+                    }
                     _ => {}
                 }
 
@@ -523,6 +539,10 @@ pub fn builtin_menu_entries(
         ),
         normal("View/Preview in Browser", Message::TogglePreview),
         normal("View/Diagnostics Panel", Message::ToggleDiagnosticsPanel),
+        // T0219: the view zoom, on top of Format → Font Size.
+        normal("View/Zoom/Zoom In", Message::Zoom(ZoomStep::In)),
+        normal("View/Zoom/Zoom Out", Message::Zoom(ZoomStep::Out)),
+        normal("View/Zoom/Reset Zoom", Message::Zoom(ZoomStep::Reset)),
         // Format
         normal(
             "Format/Font/Screen (Bold)",

@@ -77,8 +77,12 @@ impl WidgetController {
         let style_table = highlight.style_table();
 
         let font = settings.current_font();
-        let font_size = settings.font_size as i32;
+        // The panes are editor panes: at the view zoom (T0219).
+        let font_size =
+            crate::app::domain::zoom::zoomed_size(settings.font_size_clamped(), view.zoom_percent);
 
+        // Its line numbers at the zoom too, before the gutters are sized.
+        split_panel.set_zoom(font, font_size, view.zoom_percent);
         split_panel.show_request_with_syntax(
             session_id,
             request,

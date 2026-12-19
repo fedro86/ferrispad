@@ -1384,13 +1384,57 @@ impl AppState {
     pub fn set_font_size(&mut self, size: i32) {
         let size = size.clamp(6, 96);
         let prev = self.settings.borrow().font_size_clamped();
+        self.settings.borrow_mut().font_size = size as u32;
+        let _ = self.settings.borrow().save();
+        self.apply_editor_text_size();
+        crate::ui::menu::apply_font_size_active(&mut self.menu, prev, size);
+    }
+
+    /// The size the editor's text is drawn at: the saved font size at the
+    /// view zoom (T0219).
+    pub fn zoomed_font_size(&self) -> i32 {
+        let base = self.settings.borrow().font_size_clamped();
+        crate::app::domain::zoom::zoomed_size(base, self.view.zoom_percent)
+    }
+
+    /// The text size the window's minimum height is measured with
+    /// (`main_window::editor_min_size`): the saved font size, not the zoom
+    /// (T0219), so a temporary zoom never resizes the window.
+    pub fn min_window_text_size(&self) -> i32 {
+        self.settings.borrow().font_size_clamped()
+    }
+
+    /// View → Zoom (T0219). Changes the view only: the saved font size
+    /// stays as it is. The editor and the split view's panes follow, text
+    /// and line numbers; the terminal and the diagnostics do not, and
+    /// nothing is redrawn when the zoom does not change (at a limit, a reset
+    /// at 100 %). Returns whether it changed.
+    pub fn zoom(
+        &mut self,
+        step: crate::app::domain::zoom::ZoomStep,
+        split_panel: &mut crate::ui::split_panel::SplitPanel,
+    ) -> bool {
+        let base = self.settings.borrow().font_size_clamped();
+        let current = self.view.zoom_percent;
+        let next = step.apply(base, current);
+        if next == current {
+            return false;
+        }
+        self.view.zoom_percent = next;
+        self.apply_editor_text_size();
+        split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
+        true
+    }
+
+    /// Draw the editor's text and line numbers at the saved font size and
+    /// the zoom.
+    fn apply_editor_text_size(&mut self) {
+        let size = self.zoomed_font_size();
         self.editor.set_text_size(size);
         self.highlight.set_font(self.highlight.font(), size);
         self.bind_active_buffer();
-        self.settings.borrow_mut().font_size = size as u32;
-        let _ = self.settings.borrow().save();
+        self.view.apply_zoom_to_linenumbers(&self.tab_manager);
         self.editor.redraw();
-        crate::ui::menu::apply_font_size_active(&mut self.menu, prev, size);
     }
 
     /// Apply `new_settings`; `is_dark` is the already-resolved theme mode
@@ -1401,19 +1445,20 @@ impl AppState {
         self.view.dark_mode = is_dark;
 
         let font = new_settings.current_font();
+        let zoomed = crate::app::domain::zoom::zoomed_size(new_font_size, self.view.zoom_percent);
         self.editor.set_text_font(font);
-        self.editor.set_text_size(new_font_size);
+        self.editor.set_text_size(zoomed);
         crate::ui::menu::apply_font_size_active(&mut self.menu, prev_font_size, new_font_size);
 
         // Set syntax theme first to get background color
         let syntax_theme = new_settings.current_syntax_theme(is_dark);
         self.highlight.set_theme(&syntax_theme, is_dark);
-        self.highlight.set_font(font, new_font_size);
+        self.highlight.set_font(font, zoomed);
         self.apply_theme_to_owned_widgets();
         self.update_menu_checkbox("View/Toggle Dark Mode", is_dark);
 
         self.view.show_linenumbers = new_settings.line_numbers_enabled;
-        self.update_linenumber_width();
+        self.view.apply_zoom_to_linenumbers(&self.tab_manager);
         self.update_menu_checkbox("View/Toggle Line Numbers", self.view.show_linenumbers);
 
         self.view.word_wrap = new_settings.word_wrap_enabled;

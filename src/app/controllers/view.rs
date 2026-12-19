@@ -17,6 +17,12 @@ pub struct ViewController {
     editor: TextEditor,
     /// Digits of the largest line number the gutter is sized for (T0107).
     gutter_digits: u32,
+    /// The view zoom in percent (T0219), on top of the saved font size. Not
+    /// saved: a restart opens at 100 %.
+    pub zoom_percent: u32,
+    /// The line numbers' size at 100 %, FLTK's default: at another zoom
+    /// they are drawn at this size zoomed, so they follow the text.
+    linenumber_base_size: i32,
 }
 
 impl ViewController {
@@ -30,8 +36,10 @@ impl ViewController {
             dark_mode,
             show_linenumbers,
             word_wrap,
+            linenumber_base_size: editor.linenumber_size(),
             editor,
             gutter_digits: 0,
+            zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
         }
     }
 
@@ -56,6 +64,17 @@ impl ViewController {
         if self.editor.linenumber_width() != width {
             self.editor.set_linenumber_width(width);
         }
+    }
+
+    /// Draw the line numbers at the zoom (T0219) and size the gutter for
+    /// them.
+    pub fn apply_zoom_to_linenumbers(&mut self, tab_manager: &TabManager) {
+        let size =
+            crate::app::domain::zoom::zoomed_size(self.linenumber_base_size, self.zoom_percent);
+        if self.editor.linenumber_size() != size {
+            self.editor.set_linenumber_size(size);
+        }
+        self.update_linenumber_width(tab_manager);
     }
 
     /// The active document's line count changed: resize the gutter only if
