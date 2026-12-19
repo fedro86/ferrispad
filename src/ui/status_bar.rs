@@ -1,7 +1,8 @@
 //! Status bar widget showing file path (left) and cursor position (right).
 //!
 //! Displays the relative file path on the left and `Ln X, Col Y` with
-//! optional selection info on the right, composed into a single label.
+//! optional selection info on the right, then the [`StatusInfo`] segments
+//! (the zoom, T0219), composed into a single label.
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
 
@@ -22,9 +23,41 @@ pub const STATUS_BAR_HEIGHT: i32 = 20;
 /// Approximate character width for Courier at size 12 (pixels).
 const CHAR_WIDTH: i32 = 7;
 
+/// The widest right side the narrowest bar must still show: a long cursor
+/// position and the widest zoom (T0219).
+const MIN_RIGHT_SIDE: &str = "Ln 99999, Col 999    500%";
+
 /// The narrowest the status bar can be and still show a long cursor
-/// position ("Ln 99999, Col 999") with room for a shortened path (T0143).
-pub const STATUS_BAR_MIN_WIDTH: i32 = 24 * CHAR_WIDTH;
+/// position ("Ln 99999, Col 999") and the zoom, with room for a shortened
+/// path (T0143): the label's 6 columns of margin and one to spare.
+pub const STATUS_BAR_MIN_WIDTH: i32 = (MIN_RIGHT_SIDE.len() as i32 + 7) * CHAR_WIDTH;
+
+/// Between two segments of the right side.
+const SEGMENT_GAP: &str = "    ";
+
+/// What the right side shows after "Ln X, Col Y", in order. One field per
+/// segment: the line ending and the encoding come next (T0220, T0221).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusInfo {
+    /// The view zoom in percent (T0219).
+    pub zoom_percent: u32,
+}
+
+impl Default for StatusInfo {
+    fn default() -> Self {
+        Self {
+            zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
+        }
+    }
+}
+
+impl StatusInfo {
+    /// The segments after "Ln X, Col Y", left to right. When the bar is too
+    /// narrow for all of them, the last ones are left out first.
+    fn segments(&self) -> Vec<String> {
+        vec![crate::app::domain::zoom::zoom_label(self.zoom_percent)]
+    }
+}
 
 pub struct StatusBar {
     frame: Frame,
@@ -41,6 +74,8 @@ pub struct StatusBar {
     pos_text: String,
     /// Cached display path (left side, already relative + truncated).
     path_text: String,
+    /// Cached segments after the position.
+    last_info: Option<StatusInfo>,
 }
 
 impl Default for StatusBar {
@@ -68,6 +103,7 @@ impl StatusBar {
             last_width: 0,
             pos_text: String::new(),
             path_text: String::new(),
+            last_info: None,
         }
     }
 
@@ -82,6 +118,7 @@ impl StatusBar {
         editor: &TextEditor,
         file_path: Option<&str>,
         project_root: Option<&str>,
+        info: &StatusInfo,
     ) {
         let buf = editor.buffer().unwrap();
         let pos = editor.insert_position();
@@ -91,9 +128,13 @@ impl StatusBar {
         let path_changed = file_path != self.last_file_path.as_deref();
         let pos_changed = pos != self.last_pos || sel != self.last_selection;
         let width_changed = current_width != self.last_width;
+        let info_changed = self.last_info.as_ref() != Some(info);
 
-        if !path_changed && !pos_changed && !width_changed {
+        if !path_changed && !pos_changed && !width_changed && !info_changed {
             return;
+        }
+        if info_changed {
+            self.last_info = Some(info.clone());
         }
 
         // --- Ln/Col text (right side) ---
@@ -143,12 +184,17 @@ impl StatusBar {
             };
         }
 
-        // --- Compose single label: "  path ...padding... Ln X, Col Y  " ---
-        if path_changed || pos_changed || width_changed {
+        // --- Compose single label: "  path ...padding... Ln X, Col Y    100%  " ---
+        {
             self.last_width = current_width;
 
             let total_chars = (current_width / CHAR_WIDTH).max(0) as usize;
-            let label = frame_label(&self.path_text, &self.pos_text, total_chars);
+            let label = frame_label(
+                &self.path_text,
+                &self.pos_text,
+                &info.segments(),
+                total_chars,
+            );
 
             if label != self.last_label {
                 self.frame.set_label(&label);
@@ -227,13 +273,37 @@ fn columns(text: &str) -> usize {
     text.chars().map(char_columns).sum()
 }
 
-/// The status bar frame's label for `path` and `pos` in `total` columns.
+/// The status bar frame's label for `path`, `pos` and the `segments` after
+/// it in `total` columns.
 /// Composed as plain text, so the columns counted are the columns drawn,
 /// then '@' doubled: the path is the user's own text, and FLTK reads a lone
 /// '@' in a label as a symbol, dropping the rest of the line, "Ln/Col"
 /// included (T0165).
-fn frame_label(path: &str, pos: &str, total: usize) -> String {
-    crate::ui::dialogs::escape_symbols(&compose_label(path, pos, total))
+fn frame_label(path: &str, pos: &str, segments: &[String], total: usize) -> String {
+    crate::ui::dialogs::escape_symbols(&compose_label(
+        path,
+        &right_side(pos, segments, total),
+        total,
+    ))
+}
+
+/// The right side of a bar `total` columns wide: `pos`, then the
+/// `segments` that fit, each after a gap. The last segments are left out
+/// first; `pos` always stays.
+fn right_side(pos: &str, segments: &[String], total: usize) -> String {
+    let margin = 6; // as in compose_label
+    let mut shown = segments.len();
+    loop {
+        let mut right = pos.to_string();
+        for seg in &segments[..shown] {
+            right.push_str(SEGMENT_GAP);
+            right.push_str(seg);
+        }
+        if shown == 0 || columns(&right) + margin <= total {
+            return right;
+        }
+        shown -= 1;
+    }
 }
 
 /// The status bar's label for a bar `total` columns wide: the path on the
@@ -349,11 +419,11 @@ mod tests {
     fn path_with_at_sign_shows_as_written() {
         let path = "/home/u/@work/a@b @menu.txt";
         let pos = "Ln 2, Col 1";
-        let label = frame_label(path, pos, 80);
+        let label = frame_label(path, pos, &["100%".to_string()], 80);
         let drawn = drawn_label_text(&label)
             .unwrap_or_else(|| panic!("the label is not literal: {label:?}"));
         assert!(drawn.contains(path), "{drawn:?}");
-        assert!(drawn.ends_with(&format!("{pos}    ")), "{drawn:?}");
+        assert!(drawn.ends_with(&format!("{pos}    100%    ")), "{drawn:?}");
     }
 
     /// Columns as drawn: a CJK or fullwidth glyph is about two ASCII ones.
@@ -381,5 +451,45 @@ mod tests {
                 drawn_columns(&label)
             );
         }
+    }
+
+    /// T0219: the zoom shows after "Ln X, Col Y" at every width from the
+    /// minimum window's bar (T0143) up, with the longest position and the
+    /// widest zoom, and the path never pushes them off the bar.
+    #[test]
+    fn zoom_shows_in_the_status_bar_from_the_minimum_width() {
+        let pos = "Ln 99999, Col 999";
+        let zoom = [crate::app::domain::zoom::zoom_label(500)];
+        let min = (STATUS_BAR_MIN_WIDTH / CHAR_WIDTH) as usize;
+        for total in min..=160 {
+            let label = compose_label(PATH, &right_side(pos, &zoom, total), total);
+            assert!(
+                label.ends_with(&format!("{pos}    500%    ")),
+                "{total}: {label:?}"
+            );
+            assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
+        }
+    }
+
+    /// Narrower than that (a selection's text is long), the zoom is left out
+    /// before the position is cut.
+    #[test]
+    fn zoom_is_left_out_before_the_position() {
+        let pos = "Ln 2, Col 1    12 lines selected";
+        let zoom = [crate::app::domain::zoom::zoom_label(100)];
+        assert_eq!(right_side(pos, &zoom, 80), format!("{pos}    100%"));
+        assert_eq!(right_side(pos, &zoom, 40), pos);
+        assert_eq!(right_side(pos, &zoom, 10), pos);
+        assert_eq!(right_side(pos, &[], 80), pos);
+        let label = frame_label("/a/b.txt", "Ln 1, Col 1", &zoom, 60);
+        assert!(label.ends_with("Ln 1, Col 1    100%    "), "{label:?}");
+        assert!(label.starts_with("  /a/b.txt"), "{label:?}");
+    }
+
+    #[test]
+    fn zoom_status_info_default_is_100() {
+        assert_eq!(StatusInfo::default().segments(), vec!["100%".to_string()]);
+        let info = StatusInfo { zoom_percent: 130 };
+        assert_eq!(info.segments(), vec!["130%".to_string()]);
     }
 }

@@ -19,3 +19,4 @@ pub mod terminal_panel;
 pub mod theme;
 pub mod toast;
 pub mod tree_panel;
+pub mod zoom_input;

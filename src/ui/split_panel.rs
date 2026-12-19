@@ -41,11 +41,20 @@ fn sync_scroll<A: DisplayExt, B: DisplayExt>(
     other: &mut B,
     syncing: &Cell<bool>,
     event: Event,
+    sender: &Sender<Message>,
 ) -> bool {
     if syncing.get() {
         return false;
     }
     match event {
+        // Ctrl + wheel zooms both panes with the editor (T0219).
+        Event::MouseWheel
+            if let Some(step) =
+                crate::ui::zoom_input::wheel_zoom_step(app::event_state(), app::event_dy()) =>
+        {
+            sender.send(Message::Zoom(step));
+            true
+        }
         Event::MouseWheel => {
             syncing.set(true);
             let delta = match app::event_dy() {
@@ -679,7 +688,7 @@ impl SplitPanel {
             let flag = syncing.clone();
             let mut other = right.display.clone();
             left.display
-                .handle(move |disp, event| sync_scroll(disp, &mut other, &flag, event));
+                .handle(move |disp, event| sync_scroll(disp, &mut other, &flag, event, &sender));
         }
 
         // Right pane handler: combines read-only blocking + scroll sync
@@ -692,7 +701,7 @@ impl SplitPanel {
                 if read_only.get() && matches!(event, Event::KeyDown | Event::Paste) {
                     return true; // consume to block
                 }
-                sync_scroll(ed, &mut other, &flag, event)
+                sync_scroll(ed, &mut other, &flag, event, &sender)
             });
         }
 
