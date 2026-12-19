@@ -71,6 +71,8 @@ pub enum Message {
     ToggleHighlighting,
     TogglePreview,
     ToggleDiagnosticsPanel,
+    /// View → Zoom (T0219): Ctrl + wheel, Ctrl+= / Ctrl+- / Ctrl+0.
+    Zoom(crate::app::domain::zoom::ZoomStep),
 
     // Format
     SetFont(String),

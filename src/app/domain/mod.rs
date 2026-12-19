@@ -4,10 +4,12 @@
 //! - Document and DocumentId
 //! - Application settings
 //! - Message types for the event system
+//! - The view zoom (T0219)
 
 pub mod document;
 pub mod messages;
 pub mod settings;
+pub mod zoom;
 
 pub use document::{Document, DocumentId};
 pub use messages::Message;

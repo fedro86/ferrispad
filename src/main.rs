@@ -425,37 +425,9 @@ fn main() {
     // Bind the initial document's buffer to the editor
     state.bind_active_buffer();
 
-    // Set up Tab key handler for "use spaces" feature.
-    // Replace FLTK's built-in Tab binding with a no-op so our handle() is the sole handler.
-    state.editor.add_key_binding(
-        fltk::enums::Key::Tab,
-        fltk::enums::Shortcut::None,
-        |_key, _editor| 1, // 1 = handled (do nothing, our handle() already inserted text)
-    );
-    {
-        let settings_ref = app_settings.clone();
-        state.editor.handle(move |editor, event| {
-            if event == fltk::enums::Event::KeyDown
-                && fltk::app::event_key() == fltk::enums::Key::Tab
-                && ui::editor_container::tab_key_inserts_indent(fltk::app::event_state())
-            {
-                let s = settings_ref.borrow();
-                if let Some(mut buf) = editor.buffer() {
-                    let pos = editor.insert_position();
-                    if s.use_spaces {
-                        let spaces = " ".repeat(s.tab_size as usize);
-                        buf.insert(pos, &spaces);
-                        editor.set_insert_position(pos + s.tab_size as i32);
-                    } else {
-                        buf.insert(pos, "\t");
-                        editor.set_insert_position(pos + 1);
-                    }
-                }
-                return true;
-            }
-            false
-        });
-    }
+    // The editor's own keys and wheel: Tab with "use spaces", Ctrl + wheel
+    // zooms (T0219).
+    ui::editor_container::install_editor_handler(&mut state.editor, app_settings.clone(), sender);
 
     // Apply initial settings (theme, font, line numbers, word wrap)
     state.apply_settings(settings.clone(), initial_dark_mode);
@@ -556,6 +528,21 @@ fn main() {
                 fltk::enums::Event::Focus => {
                     s.send(Message::WindowFocusGained);
                     false // Let FLTK handle focus too
+                }
+                // A key no widget took: Ctrl and "+" or the keypad zoom
+                // (T0219), beside the menu's Ctrl+= / Ctrl+- / Ctrl+0.
+                fltk::enums::Event::Shortcut => {
+                    match ui::zoom_input::key_zoom_alias(
+                        fltk_app::event_state(),
+                        fltk_app::event_key(),
+                        &fltk_app::event_text(),
+                    ) {
+                        Some(step) => {
+                            s.send(Message::Zoom(step));
+                            true
+                        }
+                        None => false,
+                    }
                 }
                 _ => false,
             }
@@ -775,6 +762,7 @@ fn main() {
                 | Message::ToggleDarkMode
                 | Message::ToggleHighlighting
                 | Message::TogglePreview
+                | Message::Zoom(_)
                 | Message::SetFont(_)
                 | Message::SetFontSize(_)
                 | Message::OpenFontPicker => {
@@ -975,6 +963,9 @@ fn main() {
             &state.editor,
             file_path,
             project_root.as_ref().and_then(|p| p.to_str()),
+            &ui::status_bar::StatusInfo {
+                zoom_percent: state.view.zoom_percent,
+            },
         );
         editor_context.update(&state.editor, file_path);
 

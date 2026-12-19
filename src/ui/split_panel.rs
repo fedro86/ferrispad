@@ -41,12 +41,22 @@ fn sync_scroll<A: DisplayExt, B: DisplayExt>(
     other: &mut B,
     syncing: &Cell<bool>,
     event: Event,
+    sender: &Sender<Message>,
 ) -> bool {
     if syncing.get() {
         return false;
     }
     match event {
         Event::MouseWheel => {
+            // Ctrl + wheel zooms both panes with the editor (T0219).
+            if let crate::ui::zoom_input::WheelOutcome::Zoom(step) =
+                crate::ui::zoom_input::wheel_event()
+            {
+                if let Some(step) = step {
+                    sender.send(Message::Zoom(step));
+                }
+                return true;
+            }
             syncing.set(true);
             let delta = match app::event_dy() {
                 app::MouseWheel::Up => -3,
@@ -437,6 +447,11 @@ struct Pane<D: DisplayExt> {
     default_label: &'static str,
     /// Scrollbar marker data: (line, color) pairs
     markers: Markers,
+    /// The line numbers' size at 100 % (FLTK's default); drawn zoomed
+    /// with the text (T0219).
+    linenumber_base_size: i32,
+    /// Whether the loaded side shows line numbers.
+    show_linenumbers: bool,
 }
 
 impl<D: DisplayExt> Pane<D> {
@@ -453,12 +468,14 @@ impl<D: DisplayExt> Pane<D> {
         display.set_linenumber_width(line_numbers::MIN_WIDTH);
 
         Self {
+            linenumber_base_size: display.linenumber_size(),
             display,
             buffer,
             style_buffer: TextBuffer::default(),
             label,
             default_label,
             markers: Rc::new(RefCell::new(Vec::new())),
+            show_linenumbers: false,
         }
     }
 
@@ -471,9 +488,14 @@ impl<D: DisplayExt> Pane<D> {
             side.label.as_str()
         };
         self.label.set_label(&format!("  {label}"));
-        // Sized for this side's largest line number, like the editor's gutter
-        // (T0107).
-        self.display.set_linenumber_width(if side.line_numbers {
+        self.show_linenumbers = side.line_numbers;
+        self.size_gutter();
+    }
+
+    /// The gutter sized for this side's largest line number in the line
+    /// numbers' current size, like the editor's (T0107), or none.
+    fn size_gutter(&mut self) {
+        let width = if self.show_linenumbers {
             line_numbers::gutter_width(
                 self.buffer.count_lines(0, self.buffer.length()) as usize,
                 self.display.linenumber_font(),
@@ -481,7 +503,20 @@ impl<D: DisplayExt> Pane<D> {
             )
         } else {
             0
-        });
+        };
+        if self.display.linenumber_width() != width {
+            self.display.set_linenumber_width(width);
+        }
+    }
+
+    /// Draw the line numbers at the view zoom `percent` (T0219), as the
+    /// editor's, and size the gutter for them.
+    fn set_zoom(&mut self, percent: u32) {
+        let size = crate::app::domain::zoom::zoomed_size(self.linenumber_base_size, percent);
+        if self.display.linenumber_size() != size {
+            self.display.set_linenumber_size(size);
+        }
+        self.size_gutter();
     }
 
     /// Set the pane's text font and size.
@@ -594,6 +629,9 @@ pub struct SplitPanel {
     editor_font: Font,
     /// Editor font size (from user settings), used in tab mode
     editor_font_size: i32,
+    /// The view zoom in percent (T0219): the line numbers follow it, the
+    /// text follows `editor_font_size`, already zoomed.
+    zoom_percent: u32,
     /// Cached style table for reapplying on mode toggle (font changes)
     cached_style_table: Vec<StyleTableEntryExt>,
     /// DiffBg variant index for each cached style entry (parallel vec).
@@ -613,6 +651,32 @@ impl SplitPanel {
         self.editor_font = font;
         self.editor_font_size = size.clamp(6, 96);
         self.update_display_fonts();
+    }
+
+    /// The view zoom (T0219): `size` is the editor's font size at
+    /// `percent`, for the panes' text; their line numbers are drawn at
+    /// `percent` of their own size and the gutters resized. Redraws.
+    pub fn set_zoom(&mut self, font: Font, size: i32, percent: u32) {
+        self.zoom_percent = percent;
+        self.left.set_zoom(percent);
+        self.right.set_zoom(percent);
+        self.set_code_font(font, size);
+        self.container.redraw();
+    }
+
+    /// The panes' line numbers: (size, gutter width) of the left and the
+    /// right pane. For tests.
+    pub fn linenumber_metrics(&self) -> [(i32, i32); 2] {
+        [
+            (
+                self.left.display.linenumber_size(),
+                self.left.display.linenumber_width(),
+            ),
+            (
+                self.right.display.linenumber_size(),
+                self.right.display.linenumber_width(),
+            ),
+        ]
     }
 
     /// Create a new split panel
@@ -679,7 +743,7 @@ impl SplitPanel {
             let flag = syncing.clone();
             let mut other = right.display.clone();
             left.display
-                .handle(move |disp, event| sync_scroll(disp, &mut other, &flag, event));
+                .handle(move |disp, event| sync_scroll(disp, &mut other, &flag, event, &sender));
         }
 
         // Right pane handler: combines read-only blocking + scroll sync
@@ -692,7 +756,7 @@ impl SplitPanel {
                 if read_only.get() && matches!(event, Event::KeyDown | Event::Paste) {
                     return true; // consume to block
                 }
-                sync_scroll(ed, &mut other, &flag, event)
+                sync_scroll(ed, &mut other, &flag, event, &sender)
             });
         }
 
@@ -718,6 +782,7 @@ impl SplitPanel {
             cached_session_id: 0,
             editor_font: Font::Courier,
             editor_font_size: 13,
+            zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
             cached_style_table: Vec::new(),
             cached_diff_bg_indices: Vec::new(),
             marker_total_lines: Rc::new(Cell::new(0)),
@@ -776,6 +841,9 @@ impl SplitPanel {
             self.header.set_label("  Split View");
         }
 
+        // The line numbers at the zoom before the gutters are sized (T0219).
+        self.left.set_zoom(self.zoom_percent);
+        self.right.set_zoom(self.zoom_percent);
         self.left.load(&request.left);
         self.right.load(&request.right);
 
