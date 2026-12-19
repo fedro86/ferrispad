@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0219</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>21</strong> files · +1536 / −62</span>
+    <span class="chip"><strong>21</strong> files · +1854 / −62</span>
     <span class="chip warn">Ctrl + wheel zooms, no longer scrolls</span>
     <span class="chip warn">new: the zoom level in the status bar</span>
     <span class="chip green">gates green at every commit</span>
@@ -120,6 +120,10 @@
       <td>Review fix: the UI test compiles on Linux only (13 clippy errors on Windows and macOS CI); the split view's line numbers and gutters follow the zoom; the window's minimum uses the saved font size; a zoom touches the editor and the split view only, and only when it changes; a doc comment.</td></tr>
     <tr><td><code class="sha">5c06c399</code></td>
       <td>Review fix, test only: the split view scenario <code>docs/pr/scenarios/zoom-split.sh</code> and its fixture plugin <code>split-lines-demo</code>.</td></tr>
+    <tr><td><code class="sha">a252d1a4</code></td>
+      <td>Docs only: this page, after the review fixes.</td></tr>
+    <tr><td><code class="sha">1dda2cc1</code></td>
+      <td>Fix from the user's macOS test: Ctrl + the wheel zooms by bursts, so one smoothed notch is one step; unit tests for bursts, notches, direction changes.</td></tr>
   </table>
   </div>
   <p>The branch starts at master <code class="sha">9520b4e</code>; no merge of master was needed.</p>
@@ -188,6 +192,8 @@
   <p>Pending user on macOS: Control + the wheel, or Control + a two-finger scroll on a trackpad, over the text (the Cocoa build was not run here; FLTK reports Control as Ctrl and Command as Meta, so Command + scroll must keep scrolling). Pinch-to-zoom is out of scope.</p>
   <div class="followup"><strong class="tag">Known limit on macOS (the reviewer's note, no change).</strong> FLTK's Cocoa backend learns that Control is down from <code>flagsChanged:</code> events, which only the key (focused) window receives. Control + the wheel over a FerrisPad window that is not focused may scroll instead of zoom until the window is clicked. In the macOS check: try it on the focused window, then on an unfocused one.</div>
   <div class="bad"><strong class="tag">Review fixes (head 08ce551).</strong> (1) <code>tests/zoom_wheel.rs</code> compiled its imports on Windows and macOS, where the Linux-only body was gone: 13 clippy errors failed CI's <code>build (windows x64)</code> and the macOS gates. The file is now <code>#![cfg(target_os = "linux")]</code>; a native macOS <code>cargo clippy --all-targets --all-features -- -D warnings</code> is clean. (2) The split view's line numbers stayed 14 px at every zoom. The UI test now opens a 200-line split at 500 % and zooms it to 40 %; with the pane's line-number zoom disabled it fails <code>[(14, 40), (14, 40)] left: 14 right: 70</code>. (3) The window's minimum followed the zoom, so 500 % on a short window made it taller for good. (4) Each zoom redrew the terminal and the diagnostics, which do not zoom, even at a limit.</div>
+  <div class="bad"><strong class="tag">The user's macOS test of a252d1a.</strong> One notch of a Logitech MX Master 3S (MagSpeed wheel, smooth scrolling) zoomed 40 % → 250 %, the next to 460 %. FLTK's Cocoa handler rounds each scroll delta <em>and adds one</em>, so the dozens of small events of one smoothed notch, momentum included, were each a wheel event of at least 1, and the zoom took a step per event. Now Ctrl + wheel events of one direction closer than a gap are one burst: its first event is a step at once, then one more per threshold units. On macOS 80 ms and 200 units (<code>COCOA_BURST_GAP_MS</code>, <code>COCOA_STEP_UNITS</code>, to tune on the user's mouse); on X11 and Windows, where one event is one notch (dy ±1), every notch is still a step. Unit tests: a modelled MagSpeed notch (25 events, 67 units) is 1 step; a fast spin of 12 overlapping notches 4; a 30-event trackpad swipe 1 (was 30); the other direction or Ctrl let go starts afresh. No timer: the state changes only on a wheel event.</div>
+  <div class="followup"><strong class="tag">Pending user on macOS: the tuning.</strong> One notch should be one 10 % step and a long fast spin a few. If one notch still gives two, <code>COCOA_STEP_UNITS</code> goes up; if a spin gives too few, down; the ticket says which constant does what.</div>
   <div class="followup"><strong class="tag">Found, not fixed here.</strong> A plugin's split pane without <code>line_numbers</code> gets none, though the parser means <code>true</code> by default: mlua converts the missing key to <code>false</code>, so <code>unwrap_or(true)</code> never applies. Older than this ticket; worth a ticket of its own.</div>
   <div class="why"><strong>Why the wheel in the editor's own handler.</strong> FLTK sends a wheel turn to the widget under the pointer, so the editor's handler is where Ctrl + wheel can be taken before the editor scrolls. The handler moved from <code>main.rs</code> into the library (<code>install_editor_handler</code>, the Tab key unchanged in it) so the UI test installs the very handler the app uses.</div>
   <div class="why"><strong>Why aliases outside the menu.</strong> FLTK matches a menu shortcut on the key, so <code>Ctrl+=</code> does not fire for Ctrl+Shift+= ("+") on a US keyboard, nor for the keypad. The main window takes those keys when no widget did. The main keys =, - and 0 are left to the menu, so a rebound shortcut never fires twice.</div>
@@ -256,7 +262,7 @@
 </section>
 
 <footer>
-  Presentation of PR #448 · branch <code>ticket/T0219</code> · commits <code>7d09115f</code> → <code>5c06c399</code> ·
+  Presentation of PR #448 · branch <code>ticket/T0219</code> · commits <code>7d09115f</code> → <code>1dda2cc1</code> ·
   ticket <code>docs/tickets/2-review/T0219-zoom-with-ctrl-and-the-wheel.md</code> · issue #447, part of #446.
 </footer>
 </div>
