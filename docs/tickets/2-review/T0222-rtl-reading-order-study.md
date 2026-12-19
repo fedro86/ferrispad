@@ -70,8 +70,8 @@ today's rendering again:
 
 ## Acceptance criteria
 
-- [ ] Shots of today's rendering on Linux, Windows and macOS. Linux and
-      Windows done (PR page); macOS pending the user (Notes → *macOS*).
+- [x] Shots of today's rendering on Linux, Windows and macOS (PR page;
+      macOS shot by the coordinator on the real screen).
 - [x] Each option with a size, its risks and the platforms it covers.
 - [x] A recommendation; the follow-up tickets are drafted in Notes, to be
       opened if the user picks them.
@@ -87,10 +87,11 @@ today's rendering again:
 ## What was done
 
 A study, no change to the app. Tracking issue #449 (Part of #446; #446
-itself is not touched). Shots of today's rendering on Linux and Windows,
+itself is not touched). Shots of today's rendering on Linux, Windows and
+macOS,
 the FLTK code paths read in `fltk-sys` 1.5.24 (bundled FLTK 1.4.5), a
-throwaway Shift-key probe run on Linux and Windows, and the options below.
-macOS is pending: it needs the real screen (recipe in *macOS*).
+throwaway Shift-key probe run on Linux and Windows (macOS pending the
+user's keys, *macOS*), and the options below.
 
 ## Notes
 
@@ -107,20 +108,20 @@ in buffer (logical) order.
 
 - **Each run of text is shaped and reordered correctly by the platform**:
   Arabic letters join, Hebrew and Arabic words read right to left, Persian
-  digits show. That part works on Linux and on Windows.
+  digits show. That part works on Linux, Windows and macOS.
 - **But the line is laid out left to right.** Every line starts at the left
   margin. Nothing switches a document to right-to-left.
 - **The base direction differs by platform.** On Linux, Pango takes it from
-  the first strong letter of the piece it draws, so "גרסה 1.0 של FerrisPad
+  the first strong letter of the piece it draws (Core Text on macOS too), so "גרסה 1.0 של FerrisPad
   יצאה ב-2026" reads in the right order (left-aligned). On Windows, GDI
   draws with a left-to-right base, so the same line shows its Hebrew and
   Latin runs in left-to-right order (the Hebrew that follows
   "FerrisPad" is drawn to its right, not its left). A reader of Hebrew reads it as scrambled.
-- **The cursor is in the wrong place** inside right-to-left text, on both:
+- **The cursor is in the wrong place** inside right-to-left text, on all three platforms:
   after the 3rd letter of "مرحبا بالعالم" it is drawn 3 letter widths
   from the *left* edge, inside the last word; at the line's end it is drawn
   at the right edge, where the line visually *starts*.
-- **A selection garbles the line**, on both: selecting the first Arabic
+- **A selection garbles the line**, on all three: selecting the first Arabic
   word draws that word at the left in the selection colour and repeats it
   next to it ("مرحبا" twice); a selection over "FerrisPad" on line 3 shows
   "هذا" twice and cuts "الإصدار". Hebrew and Persian lines do the same.
@@ -134,7 +135,7 @@ in buffer (logical) order.
   preferred (Fedora's default; `rtl-today-sans-arabic.sh`), the lines are
   readable but still sit a few pixels low, and the dots below the letters
   (ب, ي, the hamza of إ) are cut by the next line. Hebrew (Noto Sans
-  Hebrew) is fine. Windows (Courier New) is not affected.
+  Hebrew) is fine. Windows (Courier New) and macOS are not affected.
 - **Not RTL, found on the way:** the status bar's `Col` and "N chars
   selected" count **bytes**, not characters (`src/ui/status_bar.rs:103-114`:
   `pos - line_start + 1`, `end - start`): selecting 16 characters of line 3
@@ -211,7 +212,7 @@ Throwaway probe on `proto/T0222-shift-keys` (never merged): the editor's
 | Linux X11 | `ShiftR` | true | the X keysym (`Fl_x.cxx`) | probe in the container's Xvfb: `KeyDown key=ShiftR ctrl=true down(ShiftR)=true` |
 | Linux Wayland | `ShiftR` | true | the xkb keysym (`drivers/Wayland/Fl_Wayland_Screen_Driver.cxx:695-697`) | source only (shoot.sh runs X11) |
 | Windows | **`ShiftL`** for both Shifts | true for Right, false for Left | `Fl_win32.cxx:1112` maps `VK_SHIFT` to `FL_Shift_R` only with the extended-key bit (`:1498`, lParam bit 24); Right Shift is not an extended key (it has its own scan code, 0x36), so it is always `FL_Shift_L`. `Fl::event_key(FL_Shift_R)` is `GetKeyState(VK_RSHIFT)` (`Fl_get_key_win32.cxx:92`, `:119-121`), which is right | probe in winvm (ARM64 build), Shift keys sent by `SendInput` with their scan codes: Right Shift gave `KeyDown key=ShiftL ctrl=true down(ShiftL)=false down(ShiftR)=true`, Left Shift `down(ShiftL)=true down(ShiftR)=false` |
-| macOS | `ShiftR` | — | `flagsChanged:` (`Fl_cocoa.mm:2676-2697`) sends `FL_KEYBOARD` with `macKeyLookUp[keyCode]`, `kVK_RightShift` → `FL_Shift_R` (`Fl_get_key_mac.cxx:214`) | source only; probe pending the user (*macOS*) |
+| macOS | `ShiftR` | — | `flagsChanged:` (`Fl_cocoa.mm:2676-2697`) sends `FL_KEYBOARD` with `macKeyLookUp[keyCode]`, `kVK_RightShift` → `FL_Shift_R` (`Fl_get_key_mac.cxx:214`) | source only; probe pending the user's real keys (*macOS*) |
 
 So the shortcut is doable on every platform: test
 `app::event_key_down(Key::ShiftR)` / `(Key::ShiftL)` with Ctrl held, not
@@ -284,25 +285,30 @@ Concretely:
 
 ### macOS
 
-macOS needs the real screen, which agents must not open; the coordinator
-did not answer (the run ended), so it is **pending the user**. Recipe, from
-this worktree (nothing installed; a fresh `HOME` keeps the user's settings
-out):
+Shot on the real screen by the coordinator, with the user's OK (agents
+must not open windows on the Mac): master's code (`ticket/T0222` at
+`0131c5a`, docs only), a debug build, a fresh `HOME`, the steps of
+`rtl-today.sh` with keys sent by System Events (`key down shift` for the
+selections: `key code 124 using {shift down}` twice made FLTK delete the
+selection, an artefact of the synthetic events; the user checked that
+Shift+Right twice with the real keyboard selects two characters). Shots in
+`~/.cache/ferrispad-uitest-T0222/macos/`, four of them on the PR page.
 
-1. Today's rendering:
-   `cargo build && HOME=$(mktemp -d) target/debug/FerrisPad docs/pr/scenarios/fixtures/rtl-mixed.txt`,
-   then the steps of `docs/pr/scenarios/rtl-today.sh` by hand (Cmd+Up for
-   the start of the file) with a window shot (Cmd+Shift+4, Space) after
-   each: as opened; line 2, Home, Right ×3; End; line 2, Home,
-   Shift+Right ×5; line 3, Home, Right ×4, Shift+Right ×16; line 5, Home,
-   Shift+Right ×8; line 6, End, Shift+Left ×4; line 8, Home, Right ×8.
-   Expected from the source: like Linux (Core Text picks the base from the
-   first strong letter), cursor and selection wrong as on Linux and
-   Windows; the clipping depends on the fallback font.
-2. The Shift probe: `git worktree add /tmp/fp-t0222-proto origin/proto/T0222-shift-keys`,
-   build it the same way, press Ctrl + Right Shift, Ctrl + Left Shift,
-   Right Shift alone in the text, then `cat "$TMPDIR/t0222-keys.log"`;
-   expected `key=ShiftR` for the right one. Remove the worktree afterwards.
+- Core Text shapes and reorders each piece like Pango: the base direction
+  comes from the first strong letter (line 5 reads as on Linux).
+- No clipping: the Arabic fallback fits the line.
+- The cursor is at the left-to-right place, and a selection repeats text,
+  as on Linux and Windows: line 3 shows "FerrisPad" twice; selecting the
+  four Persian digits of line 6 shows "سلام" where "۱۲۳۴" should be.
+- The status bar counts bytes here too: `Col 26` at the end of the
+  13-letter line 2, "22 chars selected" for 16 letters of line 3.
+
+**The Shift probe is pending the user's real keys.** Recipe, from this
+worktree: `git worktree add /tmp/fp-t0222-proto origin/proto/T0222-shift-keys`,
+`cd /tmp/fp-t0222-proto && cargo build && HOME=$(mktemp -d) target/debug/FerrisPad docs/pr/scenarios/fixtures/rtl-mixed.txt`;
+click in the text; press Ctrl + Right Shift, Ctrl + Left Shift, Right
+Shift alone; then `cat "$TMPDIR/t0222-keys.log"`. Expected from the
+source: `key=ShiftR` for the right one. Remove the worktree afterwards.
 
 ### Timings (M1 Pro)
 
