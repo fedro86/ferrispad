@@ -90,8 +90,8 @@ A study, no change to the app. Tracking issue #449 (Part of #446; #446
 itself is not touched). Shots of today's rendering on Linux, Windows and
 macOS,
 the FLTK code paths read in `fltk-sys` 1.5.24 (bundled FLTK 1.4.5), a
-throwaway Shift-key probe run on Linux and Windows (macOS pending the
-user's keys, *macOS*), and the options below.
+throwaway Shift-key probe run on Linux, Windows and macOS, and the
+options below.
 
 ## Notes
 
@@ -212,14 +212,20 @@ Throwaway probe on `proto/T0222-shift-keys` (never merged): the editor's
 | Linux X11 | `ShiftR` | true | the X keysym (`Fl_x.cxx`) | probe in the container's Xvfb: `KeyDown key=ShiftR ctrl=true down(ShiftR)=true` |
 | Linux Wayland | `ShiftR` | true | the xkb keysym (`drivers/Wayland/Fl_Wayland_Screen_Driver.cxx:695-697`) | source only (shoot.sh runs X11) |
 | Windows | **`ShiftL`** for both Shifts | true for Right, false for Left | `Fl_win32.cxx:1112` maps `VK_SHIFT` to `FL_Shift_R` only with the extended-key bit (`:1498`, lParam bit 24); Right Shift is not an extended key (it has its own scan code, 0x36), so it is always `FL_Shift_L`. `Fl::event_key(FL_Shift_R)` is `GetKeyState(VK_RSHIFT)` (`Fl_get_key_win32.cxx:92`, `:119-121`), which is right | probe in winvm (ARM64 build), Shift keys sent by `SendInput` with their scan codes: Right Shift gave `KeyDown key=ShiftL ctrl=true down(ShiftL)=false down(ShiftR)=true`, Left Shift `down(ShiftL)=true down(ShiftR)=false` |
-| macOS | `ShiftR` | — | `flagsChanged:` (`Fl_cocoa.mm:2676-2697`) sends `FL_KEYBOARD` with `macKeyLookUp[keyCode]`, `kVK_RightShift` → `FL_Shift_R` (`Fl_get_key_mac.cxx:214`) | source only; probe pending the user's real keys (*macOS*) |
+| macOS | `ShiftR` | **never true**; `event_key_down(ShiftL)` is true while either Shift is down | `flagsChanged:` (`Fl_cocoa.mm:2676-2697`) sends `FL_KEYBOARD` / `FL_KEYUP` with `macKeyLookUp[keyCode]`, `kVK_RightShift` → `FL_Shift_R` (`Fl_get_key_mac.cxx:214`); the key-state query folds both Shifts into one | probe on the real Mac, the user's own keys (log `~/.cache/ferrispad-uitest-T0222/macos/t0222-keys.log`, 119 lines): Ctrl + Right Shift gave `KeyDown key=ShiftR ctrl=true down(ShiftL)=true down(ShiftR)=false` and `KeyUp key=ShiftR ctrl=true` |
 
-So the shortcut is doable on every platform: test
-`app::event_key_down(Key::ShiftR)` / `(Key::ShiftL)` with Ctrl held, not
-`event_key()`. Two details for the implementation:
+So the shortcut is doable on every platform, but no single FLTK call tells
+the side everywhere: `event_key()` is wrong on Windows, `event_key_down()`
+is wrong on macOS, both are right on X11. The rule that works on all
+three: the Shift is the right one when
+`event_key() == Key::ShiftR || event_key_down(Key::ShiftR)`, read at the
+Shift's `KeyDown` (on Windows `down(ShiftR)` is already false at `KeyUp`).
+Every `KeyUp` reaches the editor's `handle` six times on every platform
+(FLTK sends an unused key event on to other widgets), so a handler must
+not count events. Two details for the implementation:
 
-- act on the **release** of the Shift, and only if no other key went down
-  in between, or Ctrl+Shift+S, Ctrl+Shift+Z … would also flip the
+- remember the side at the Shift's `KeyDown`, act on its **release**, and
+  only if no other key went down in between, or Ctrl+Shift+S, Ctrl+Shift+Z … would also flip the
   direction;
 - on Windows, Ctrl+Shift is also the default "switch keyboard layout"
   hotkey when several layouts are installed (as for most Arabic, Hebrew and
@@ -280,7 +286,7 @@ Concretely:
 - **Right-to-left paragraphs in the editor (spike)** (enhancement):
   Goal: measure option C on Linux with a patched FLTK: one paragraph
   direction per document toggled by Ctrl+Right/Left Shift
-  (`event_key_down`, on release), lines right-aligned, the cursor and a
+  (the side from `event_key()` or `event_key_down()`, §3, on release), lines right-aligned, the cursor and a
   selection drawn in the right place. Out of scope: shipping it.
 
 ### macOS
@@ -303,8 +309,8 @@ Shift+Right twice with the real keyboard selects two characters). Shots in
 - The status bar counts bytes here too: `Col 26` at the end of the
   13-letter line 2, "22 chars selected" for 16 letters of line 3.
 
-**The Shift probe is pending the user's real keys.** Recipe, from this
-worktree: `git worktree add /tmp/fp-t0222-proto origin/proto/T0222-shift-keys`,
+**The Shift probe**, run by the user with the real keys. Recipe, from
+this worktree: `git worktree add /tmp/fp-t0222-proto origin/proto/T0222-shift-keys`,
 `cd /tmp/fp-t0222-proto && cargo build && HOME=$(mktemp -d) target/debug/FerrisPad docs/pr/scenarios/fixtures/rtl-mixed.txt`;
 click in the text; press Ctrl + Right Shift, Ctrl + Left Shift, Right
 Shift alone; then `cat "$TMPDIR/t0222-keys.log"`. Expected from the
