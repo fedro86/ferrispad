@@ -49,10 +49,12 @@ fn sync_scroll<A: DisplayExt, B: DisplayExt>(
     match event {
         Event::MouseWheel => {
             // Ctrl + wheel zooms both panes with the editor (T0219).
-            if let Some(step) =
-                crate::ui::zoom_input::wheel_zoom_step(app::event_state(), app::event_dy())
+            if let crate::ui::zoom_input::WheelOutcome::Zoom(step) =
+                crate::ui::zoom_input::wheel_event()
             {
-                sender.send(Message::Zoom(step));
+                if let Some(step) = step {
+                    sender.send(Message::Zoom(step));
+                }
                 return true;
             }
             syncing.set(true);

@@ -249,3 +249,61 @@ THEME=dark WINVM_MEM=4G .agents/skills/winvm/winvm.sh scenario \
      converts a missing key (nil) to `false`, so it succeeds. The
      existing `diff-demo` fixture shows no line numbers for this reason;
      the new fixture sets `line_numbers = true`. Worth a ticket of its own.
+
+## The wheel on macOS: bursts, not events (2026-12-19, the user's test of a252d1a)
+
+The user tested a release build of a252d1a on the Mac. Everything else
+was fine, but one notch of a Logitech MX Master 3S (MagSpeed wheel, macOS
+scroll acceleration, Logi Options+ smooth scrolling) zoomed 40 % → 250 %,
+and the next 250 % → 460 %. Cause: FLTK's Cocoa handler
+(`cocoaMouseWheelHandler`, fltk-sys 1.5.24) rounds each `NSEvent` delta
+**and adds one**, so each of the dozens of small pixel-precise events of
+one smoothed notch, its momentum tail included, is an `FL_MOUSEWHEEL` of
+at least 1, and the zoom took one step per event. The same goes for a
+trackpad or Magic Mouse swipe.
+
+What a notch gives as `Fl::event_dy`: X11, ±1 (one button press per
+notch); Windows, ±1 (FLTK adds `WM_MOUSEWHEEL` deltas up to whole notches
+of 120); Cocoa, `round(deltaY) + 1`, so a classic notch (`deltaY` 1.0) is
+2, and a smoothed or precise device sends a stream of 1s, 2s, 3s….
+
+**The rule** (`zoom_input::WheelBurst::feed`, pure, no timer: its state
+changes only on a wheel event, timed by `Instant` at the event):
+
+- Ctrl + wheel events of one direction less than a **gap** apart are one
+  burst. The burst's first event is one step, at once. After it, one more
+  step each time **threshold** units (`|dy|`) have added up, at most one
+  step an event and no backlog.
+- The other direction starts a new burst (a step at once). Ctrl let go
+  ends it, and that event scrolls. A sideways event with Ctrl keeps the
+  burst going and neither zooms nor scrolls.
+- One burst state for the whole UI thread, so the editor and the split
+  view's panes share it.
+
+**The constants** (named, `src/ui/zoom_input.rs`, to tune with the user's
+hardware; neither the coordinator nor the executor can test it):
+
+| System | gap | threshold | constant |
+|--------|-----|-----------|----------|
+| macOS | 80 ms | 200 units | `COCOA_BURST_GAP_MS`, `COCOA_STEP_UNITS` (`COCOA_TUNING`) |
+| X11, Windows | 50 ms | 1 unit | `NOTCH_TUNING`: every notch a step, as before |
+
+With the macOS values, in the unit tests: a modelled MagSpeed notch (25
+events 12 ms apart, dy 8 decaying to 1, 67 units) is **1 step**; two
+notches a second apart, 2 steps; a fast spin of 12 such notches 60 ms
+apart, overlapping, **4 steps** (was one an event, about 300); a trackpad
+swipe of 30 events 16 ms apart, 1 step (was 30), and with a 60-event
+momentum tail still 1; a long swipe of 100 events of dy 3, 2 steps;
+classic notches 120 ms apart (dy 2), one each. To tune: if one notch
+still gives 2 steps, raise `COCOA_STEP_UNITS`; if a fast spin gives too
+few, lower it; if one notch gives 2 steps with a pause inside it, raise
+`COCOA_BURST_GAP_MS`.
+
+Tests (`cargo test --lib zoom_wheel`, 6): `zoom_wheel_needs_ctrl`,
+`zoom_wheel_burst_of_small_events_is_one_step`,
+`zoom_wheel_smooth_mouse_notch_is_one_step`,
+`zoom_wheel_notches_are_one_step_each` (X11/Windows notches 10 ms apart
+still one each), `zoom_wheel_direction_change_resets`,
+`zoom_wheel_ctrl_release_resets`. The X11 UI test is unchanged and green.
+Native macOS `cargo clippy --all-targets --all-features -- -D warnings`
+clean (it compiles the `COCOA_TUNING` branch).

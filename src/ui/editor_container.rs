@@ -50,13 +50,15 @@ pub fn install_editor_handler(
     );
     editor.handle(move |editor, event| {
         if event == Event::MouseWheel {
-            if let Some(step) =
-                super::zoom_input::wheel_zoom_step(fltk::app::event_state(), fltk::app::event_dy())
-            {
-                sender.send(Message::Zoom(step));
-                return true;
-            }
-            return false;
+            return match super::zoom_input::wheel_event() {
+                super::zoom_input::WheelOutcome::Scroll => false,
+                super::zoom_input::WheelOutcome::Zoom(step) => {
+                    if let Some(step) = step {
+                        sender.send(Message::Zoom(step));
+                    }
+                    true
+                }
+            };
         }
         if event == Event::KeyDown
             && fltk::app::event_key() == fltk::enums::Key::Tab
