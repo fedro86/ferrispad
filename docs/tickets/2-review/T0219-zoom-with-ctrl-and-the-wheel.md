@@ -236,3 +236,16 @@ THEME=dark WINVM_MEM=4G .agents/skills/winvm/winvm.sh scenario \
    window, and on an unfocused one.
 6. Nit: `tab_key_inserts_indent`'s doc names `install_editor_handler`, no
    longer `main.rs`.
+7. **Shots of the split view** (compare.sh, scenario
+   `docs/pr/scenarios/zoom-split.sh`, fixture plugin
+   `docs/pr/scenarios/plugins/split-lines-demo`, light and dark): Ctrl +
+   the wheel over a pane (the pane's own handler, `sync_scroll`), five
+   notches up to 150 %, eleven down to 40 %: both panes' text and line
+   numbers follow, in step.
+   - Found on the way, **not fixed here** (outside the ticket, older than
+     it): a plugin's split pane without `line_numbers` gets none, though
+     `SplitPane::from_lua_table` means `true` as the default.
+     `table.get("line_numbers").unwrap_or(true)` never falls back: mlua
+     converts a missing key (nil) to `false`, so it succeeds. The
+     existing `diff-demo` fixture shows no line numbers for this reason;
+     the new fixture sets `line_numbers = true`. Worth a ticket of its own.
