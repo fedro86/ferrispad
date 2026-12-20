@@ -1,0 +1,219 @@
+---
+id: T0221
+title: Show the encoding in the status bar, and reopen or save a file with another encoding
+status: review
+created: 2026-12-19
+severity: ~
+area: ui
+release: 1.0.0
+depends-on: [T0220]
+issue: 454
+---
+
+## Goal
+
+GitHub issue #446: the status bar should show the file's encoding, as
+Windows Notepad does, and the user should be able to change it, as in
+Notepad++. FerrisPad reads every file as UTF-8 today: a UTF-8 BOM is kept
+(T0206), and bytes that are not UTF-8 show as replacement characters and
+are not saved silently (T0210). So a Windows-1252 or UTF-16 file cannot be
+read or written correctly.
+
+## In scope
+
+- The status bar shows the encoding: "UTF-8", "UTF-8 with BOM", and the
+  encodings below; "UTF-8 (invalid bytes)" when T0210's case applies.
+- Detection on open, cheap and without guessing much: a BOM (UTF-8,
+  UTF-16 LE/BE); otherwise UTF-8 when the bytes are valid; otherwise keep
+  today's behaviour and offer Reopen with Encoding. No statistical
+  guessing.
+- File → Reopen with Encoding → UTF-8, UTF-16 LE, UTF-16 BE, Windows-1252
+  (Notepad's "ANSI" on Western systems), ISO-8859-1, and a short list the
+  executor proposes. A modified document asks first.
+- File → Save with Encoding (or a Format → Encoding submenu, the
+  executor proposes, then `ask`): writes the text in the chosen encoding,
+  with or without a BOM; a character the target cannot represent refuses
+  the save with a message that names the first one, never writes `?`.
+- The conversion library is `encoding_rs`, statically linked (single
+  binary, no runtime dependency): add it with its license to
+  THIRD-PARTY-NOTICES.md. Check its size cost on the release binary.
+
+## Out of scope
+
+- Encoding guessing beyond BOM and UTF-8 validity (chardet-style).
+- Converting parts of a file (tail/chunk mode): refused with a message.
+- Remembering a file's encoding in the session (note whether it's needed).
+
+## How to test
+
+1. Unit tests: decode and encode round trips for each encoding with a
+   sample of each script; BOM detection; a character that the target cannot
+   represent is refused; T0210's invalid-UTF-8 case still refuses a silent
+   save: `scripts/linux-container.sh -- nix develop -c cargo test encoding`.
+2. File tests: a Windows-1252 file reopened as Windows-1252 shows "café"
+   and saves back byte for byte; a UTF-16 LE file with a BOM opens as text
+   and saves back byte for byte; UTF-8 saved as UTF-8 with BOM gains only
+   the three bytes.
+3. Screenshots of the status bar and the menus (new-pr, light and dark,
+   wide and narrow) and the Windows VM, with a Windows-1252 file made by
+   Notepad there if possible.
+4. `scripts/gates.sh` green; the release binary's size before and after.
+
+## Acceptance criteria
+
+- [ ] The status bar names the encoding; BOM and UTF-8 detection on open.
+- [ ] Reopen and save with each listed encoding round-trip byte for byte.
+- [ ] No silent loss: unrepresentable characters refuse the save.
+- [ ] Gates green; shots on Linux and Windows; binary size recorded.
+
+## Affected files
+
+- `Cargo.toml`, `Cargo.lock`, `THIRD-PARTY-NOTICES.md`
+- `src/app/domain/document.rs`, `src/app/services/text_ops.rs`,
+  `src/app/controllers/file.rs`, `src/ui/status_bar.rs`, `src/ui/menu.rs`
+
+## Notes
+
+- Tracking: its own issue, "Part of #446", never closing or commenting #446.
+- If this grows past one sitting, split it: show + reopen first, save with
+  encoding second (`ask` the coordinator with the split).
+- T0213 and T0215 also touch file reading and saving in
+  `src/app/services/file_size.rs`: avoid that file, or coordinate.
+
+## The decisions (2026-12-20, the coordinator's, on the executor's proposals)
+
+- **The encodings**, for Reopen and Save alike: UTF-8, UTF-16 LE, UTF-16 BE,
+  Windows-1252, ISO-8859-1, and ISO-8859-15 (Latin-9, with the euro),
+  Windows-1250 (Central European), Windows-1251 (Cyrillic), Shift-JIS and
+  GBK. `encoding_rs` follows the WHATWG Encoding Standard, where the label
+  "ISO-8859-1" means Windows-1252 and UTF-16 is decoded but never encoded:
+  real ISO-8859-1 and the two UTF-16 encoders are written here, a few lines
+  each, with round-trip tests.
+- **The menus**: File → Reopen with Encoding and File → Save with Encoding,
+  as VS Code has them, not a Format → Encoding submenu. Format edits the
+  text (Line Endings is an undoable edit); an encoding is how the file sits
+  on disk. The BOM is a choice only for UTF-8 ("UTF-8", "UTF-8 with BOM");
+  UTF-16 is always written with one, as Notepad does, so the next open
+  tells it from UTF-8. A plain Save writes the document's own encoding.
+- **A file of normal size that is not UTF-8** opens as T0210's streamed
+  open does (each invalid sequence shown as U+FFFD, "UTF-8 (invalid
+  bytes)", the notice points at File → Reopen with Encoding, Save asks
+  first). Until now its open was refused, so there was no tab to reopen.
+- **The session records the encoding** (it is needed: a dirty Windows-1252
+  tab restored as UTF-8 had no U+FFFD left, so its next Save wrote UTF-8
+  without asking). An optional `encoding` field per entry; old sessions
+  read as before; any value that is not a known name reads as none.
+- **One ticket**, not split.
+
+## What was done (2026-12-20)
+
+- `src/app/services/encoding.rs` (new): `TextEncoding` (the ten encodings,
+  their labels, their session names, `sniff` for a byte order mark),
+  `decode` (a BOM stays U+FEFF at the start, where `DiskFormat::decode`
+  takes it off), `encode` (a U+FEFF at the start is written as the BOM; a
+  character the encoding cannot hold returns `Unrepresentable` with its
+  line and column, never a `?` or an `&#NNNN;`), and `SaveEncoding`, the
+  items of File → Save with Encoding.
+- `DiskFormat` (`text_ops.rs`) holds the encoding; `label()` is the status
+  bar's name ("UTF-8", "UTF-8 with BOM", "Windows-1252", "UTF-8 (invalid
+  bytes)"); `to_bytes()` encodes. The T0210 mark `not_utf8` is now
+  `invalid_bytes`: bytes not valid in the file's encoding. `DiskStream`
+  (the streamed open of the large-file band) tells a UTF-16 file by its
+  BOM and decodes it with `encoding_rs`'s streaming decoder, a code unit or
+  a surrogate pair cut by a block included.
+- `FileText::from_bytes(bytes, otherwise)`: the encoding a BOM names, else
+  `otherwise` (UTF-8 for an open, the document's own for Reload, the
+  session's for a restore). `FileText::decoded_as`: Reopen with Encoding's
+  forced read.
+- `FileController` (`file.rs`): the open of a normal file reads bytes and
+  never refuses them; Save and Save As write the bytes of the document's
+  encoding, and a character it cannot hold refuses the save with the
+  message "The character “→” (U+2192) on line 2, column 3 cannot be written
+  in Windows-1252." (Save As refuses before its dialog). New
+  `reopen_with_encoding` (asks before discarding unsaved changes; refuses a
+  part and an untitled tab) and `save_with_encoding` (keeps the encoding it
+  had when the save is cancelled or refused; refuses a part). Reload reads
+  in the document's encoding. The notices and the Save question name the
+  encoding.
+- The status bar: the encoding is the segment after the line ending, as in
+  Notepad, and the first one left out when the window is narrow.
+- The menus: File → Save with Encoding ▸ (after Save As) and File → Reopen
+  with Encoding ▸ (after Reload All). `Message::SaveWithEncoding`,
+  `Message::ReopenWithEncoding`, routed through `dispatch::handle_file`.
+- The session: `DocumentSession.encoding` (only for a file that is not
+  UTF-8), read leniently (`encoding_field`).
+- `Cargo.toml`: `encoding_rs = "0.8.44"`; it brings `simdutf8`,
+  `core_detect`, `multiversion_no_op` and `rustversion`.
+  `THIRD-PARTY-NOTICES.md` regenerated with `scripts/gen-notices.sh`
+  (encoding_rs: `(Apache-2.0 OR MIT) AND BSD-3-Clause`).
+- `src/app/services/file_size.rs` is not touched: parts (tail, line
+  ranges, the viewer's pages) stay UTF-8 only, as before.
+
+## How to test (as run)
+
+1. **The red test** (`encoding_a_small_file_not_utf8_opens_marked`), before
+   the fix, through the gates' private display:
+
+   ```
+   FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread encoding_a_small_file_not_utf8_opens_marked' scripts/gates.sh
+   thread 'main' panicked at src/app/controllers/file.rs:3228:13:
+   the open was refused: ["Error opening file: stream did not contain valid UTF-8"]
+   ```
+
+   Green after it.
+2. **Every encoding test** (unit and file tests, on Linux):
+   `FERRISPAD_GATES_CMD='nix develop -c cargo test encoding' scripts/gates.sh`
+   (on the Mac: `scripts/linux-container.sh -- nix develop -c cargo test encoding`
+   for the unit tests; the file tests are UI tests, run by the gates):
+   - `encoding_each_sample_decodes_and_encodes_back_byte_for_byte`, a
+     sample of each script in each encoding;
+   - `encoding_every_byte_of_a_single_byte_encoding_round_trips`,
+     `encoding_iso_8859_1_is_not_windows_1252`,
+     `encoding_a_bom_is_sniffed_and_kept_as_u_feff`,
+     `encoding_invalid_bytes_are_marked_and_never_panic`,
+     `encoding_a_character_the_target_cannot_hold_is_refused`,
+     `encoding_session_ids_round_trip_and_unknown_ones_are_none`,
+     `encoding_save_items_offer_utf8_with_and_without_a_bom`;
+   - `a_utf16_stream_matches_the_whole_file` (`text_ops.rs`),
+     `encoding_a_malformed_session_encoding_reads_as_none` (`session.rs`),
+     `encoding_shows_after_the_line_ending_and_is_left_out_first`
+     (`status_bar.rs`);
+   - the file tests (`tests/fltk_main_thread.rs`):
+     `encoding_a_windows_1252_file_reopened_saves_back_byte_for_byte`
+     ("café", then the file byte for byte, an edit in Windows-1252),
+     `encoding_a_utf16_file_opens_as_text_and_saves_back` (LE and BE),
+     `encoding_a_streamed_utf16_file_opens_as_text`,
+     `encoding_utf8_saved_with_a_bom_gains_three_bytes`,
+     `encoding_each_save_encoding_round_trips_on_disk`,
+     `encoding_a_character_the_target_cannot_hold_refuses_the_save`,
+     `encoding_reopen_asks_first_and_refuses_a_part`,
+     `encoding_a_restored_windows_1252_tab_saves_in_windows_1252`.
+   - T0206's guard `a_utf16_bom_file_is_not_taken_for_utf8` now expects
+     the UTF-16 file to open as UTF-16 (it expected a refusal).
+3. **By hand** (a throwaway config):
+   `XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) nix develop -c cargo run`
+   - `printf 'caf\xe9 \x80\r\n' > /tmp/w1252.txt`, open it: "caf� �", the
+     status bar ends in "UTF-8 (invalid bytes)", a toast says "try File >
+     Reopen with Encoding".
+   - File → Reopen with Encoding → Windows-1252: "café €", the status bar
+     says "Windows-1252". Save: the file is the same bytes
+     (`od -c /tmp/w1252.txt`).
+   - Type "→", Save: a message names "→" (U+2192), line and column, and
+     Windows-1252; the file is unchanged.
+   - Undo, File → Save with Encoding → UTF-8 with BOM: the file starts
+     with `EF BB BF`, the status bar says "UTF-8 with BOM".
+   - Quit with an edit unsaved in a Windows-1252 tab (session restore
+     on), start again, Save: the file is still Windows-1252.
+4. `scripts/gates.sh`.
+
+## Runs (2026-12-20)
+
+- **The release binary's size** (Linux x86_64, `nix develop -c cargo build
+  --release`, rustc 1.97.1, the repository's release profile):
+  `origin/master` at `e13693f` **15 847 664 bytes**, this branch
+  **16 123 104 bytes**: **+275 440 bytes (+269 KiB, +1.74 %)**. A
+  stripped LTO test program measured `encoding_rs` alone at about
+  +230 KB whatever subset it calls: its encoder dispatch links every
+  table, so the CJK encodings cost nothing extra.
+- `scripts/gates.sh`: green (fmt, clippy `-D warnings`, every test on the
+  private Xvfb).

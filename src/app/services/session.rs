@@ -9,6 +9,7 @@ use crate::app::controllers::tabs::TabManager;
 use crate::app::domain::document::PartialFileInfo;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
+use crate::app::services::encoding::TextEncoding;
 use crate::app::services::file_size::FilePart;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -58,6 +59,43 @@ pub struct DocumentSession {
     /// file, and in files from before T0211.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<FilePart>,
+    /// The file's encoding when it is not UTF-8 (T0221), so a restored
+    /// tab reads and saves its file in it: a Windows-1252 file with
+    /// unsaved edits is never written back as UTF-8. Missing for UTF-8,
+    /// and in files from before T0221. A name it does not know, or a value
+    /// that is not a name, reads as missing (see [`encoding_field`]).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "encoding_field"
+    )]
+    pub encoding: Option<TextEncoding>,
+}
+
+/// The session's `encoding` field (T0221), by its name
+/// ([`TextEncoding::id`]). The session file is not trusted: any value that
+/// is not the name of a known encoding reads as no encoding, never as an
+/// error that would drop the whole session.
+mod encoding_field {
+    use super::TextEncoding;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        encoding: &Option<TextEncoding>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match encoding {
+            Some(encoding) => serializer.serialize_str(encoding.id()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<TextEncoding>, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(value.as_str().and_then(TextEncoding::from_id))
+    }
 }
 
 /// A session document's identity (T0099/T0101): the file path of a file,
@@ -453,6 +491,8 @@ pub(crate) fn session_documents(
             PartialFileInfo::Part(part) => Some(part.clone()),
             PartialFileInfo::Full => None,
         };
+        // Recorded for a file that is not UTF-8 only (T0221).
+        let encoding = Some(doc.disk_format().encoding).filter(|e| *e != TextEncoding::Utf8);
 
         match mode {
             SessionRestore::SavedFiles => {
@@ -466,6 +506,7 @@ pub(crate) fn session_documents(
                         group_index,
                         owner: Some(instance_id.clone()),
                         part,
+                        encoding,
                     });
                 }
             }
@@ -504,6 +545,7 @@ pub(crate) fn session_documents(
                     group_index,
                     owner: Some(instance_id.clone()),
                     part,
+                    encoding,
                 });
             }
             SessionRestore::Off => {} // nothing is saved
@@ -722,6 +764,63 @@ mod tests {
 
     /// T0128: the saved index is the active tab's entry among the saved
     /// ones; an unsaved active tab gives the nearest saved one.
+    /// T0221: the session file is not trusted. An `encoding` that is not
+    /// the name of a known encoding (a number, an object, an unknown or
+    /// overlong name) reads as none, and the rest of the session still
+    /// loads; a known one reads in any case; a file from before T0221 has
+    /// none.
+    #[test]
+    fn encoding_a_malformed_session_encoding_reads_as_none() {
+        let entry = |encoding: &str| {
+            format!(
+                r#"{{"file_path":"/a.txt","display_name":"a.txt","cursor_position":3,"temp_file":null,"was_dirty":false{encoding}}}"#
+            )
+        };
+        let long = format!(r#","encoding":"{}""#, "x".repeat(100_000));
+        let cases = [
+            (String::new(), None),
+            (r#","encoding":null"#.to_string(), None),
+            (r#","encoding":5"#.to_string(), None),
+            (r#","encoding":{"a":[1,2]}"#.to_string(), None),
+            (r#","encoding":"utf-7""#.to_string(), None),
+            (r#","encoding":"""#.to_string(), None),
+            (long, None),
+            (
+                r#","encoding":"WINDOWS-1252""#.to_string(),
+                Some(TextEncoding::Windows1252),
+            ),
+            (
+                r#","encoding":"utf-16le""#.to_string(),
+                Some(TextEncoding::Utf16Le),
+            ),
+        ];
+        for (field, want) in cases {
+            let json = format!(
+                r#"{{"version":1,"active_index":0,"documents":[{}]}}"#,
+                entry(&field)
+            );
+            let data: SessionData = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("{field:.40}: the session did not load: {e}"));
+            assert_eq!(data.documents.len(), 1);
+            assert_eq!(data.documents[0].cursor_position, 3);
+            assert_eq!(data.documents[0].encoding, want, "{field:.40}");
+        }
+        // UTF-8 is not written: the field is for the other encodings.
+        let utf8 = DocumentSession {
+            file_path: Some("/a.txt".into()),
+            display_name: "a.txt".into(),
+            cursor_position: 0,
+            temp_file: None,
+            was_dirty: false,
+            group_index: None,
+            owner: None,
+            part: None,
+            encoding: None,
+        };
+        let json = serde_json::to_string(&utf8).expect("JSON");
+        assert!(!json.contains("encoding"), "{json}");
+    }
+
     #[test]
     fn saved_active_index_counts_only_saved_tabs() {
         // Tabs 0..3, tab 0 not saved: tab 1 is entry 0.
@@ -761,6 +860,7 @@ mod tests {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             }],
             last_open_directory: Some("/tmp".to_string()),
             groups: vec![],
@@ -803,6 +903,7 @@ mod tests {
             group_index: Some(0),
             owner: None,
             part: None,
+            encoding: None,
         };
 
         let json = serde_json::to_string(&doc).unwrap();
@@ -884,6 +985,7 @@ mod tests {
             group_index: None,
             owner: Some(owner.to_string()),
             part: None,
+            encoding: None,
         }
     }
 
@@ -1178,6 +1280,7 @@ mod tests {
             group_index: None,
             owner: None,
             part: None,
+            encoding: None,
         }
     }
 
@@ -1353,6 +1456,7 @@ mod tests {
                         display_name: name.to_string(),
                         owner: None,
                         part: None,
+                        encoding: None,
                         ..untitled(&file)
                     }
                 })
@@ -1487,6 +1591,7 @@ mod tests {
                     display_name: name.to_string(),
                     owner: None,
                     part: None,
+                    encoding: None,
                     ..untitled(&file)
                 }
             })
@@ -1546,6 +1651,7 @@ mod tests {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             }],
             last_open_directory: None,
             groups: vec![],
@@ -1612,6 +1718,7 @@ mod tests {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             }],
             last_open_directory: None,
             groups: vec![],

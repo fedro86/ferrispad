@@ -9,6 +9,7 @@ use super::messages::Message;
 use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
+use crate::app::services::encoding::TextEncoding;
 use crate::app::services::file_size::{FilePart, PartKind};
 use crate::app::services::line_endings::{
     LineEnding, LineEndingCounts, LineEndingScan, LineEndingStyle,
@@ -293,18 +294,26 @@ impl FileText {
         Self::from_range(raw, true)
     }
 
-    /// The bytes of a file in the large-file band, decoded as the streaming
-    /// load decodes it (T0210): bytes that are not UTF-8 are shown as
-    /// U+FFFD, and the format says so, so a save asks first.
-    pub fn from_bytes_lossy(bytes: Vec<u8>) -> Self {
-        match String::from_utf8(bytes) {
-            Ok(raw) => Self::from_file(raw),
-            Err(e) => {
-                let mut text = Self::from_file(String::from_utf8_lossy(e.as_bytes()).into_owned());
-                text.format.not_utf8 = true;
-                text
-            }
-        }
+    /// The bytes of a whole file (T0221), in the encoding its byte order
+    /// mark names, else in `otherwise`: UTF-8 for an open, the document's
+    /// own for a reload, the session's for a restore. Bytes that are not
+    /// valid in it are shown as U+FFFD, and the format says so, so a save
+    /// asks first (T0210).
+    pub fn from_bytes(bytes: Vec<u8>, otherwise: TextEncoding) -> Self {
+        let encoding = TextEncoding::sniff(&bytes).unwrap_or(otherwise);
+        Self::decoded_as(bytes, encoding)
+    }
+
+    /// The bytes of a whole file read in `encoding`, whatever its byte
+    /// order mark says: File > Reopen with Encoding (T0221). Only a
+    /// Unicode encoding has a byte order mark; in another one a leading
+    /// U+FEFF is a character of the text.
+    pub fn decoded_as(bytes: Vec<u8>, encoding: TextEncoding) -> Self {
+        let (raw, invalid) = encoding.decode(bytes);
+        let mut text = Self::from_range(raw, encoding.has_bom());
+        text.format.encoding = encoding;
+        text.format.invalid_bytes = invalid;
+        text
     }
 
     /// The text read from a range of a file (a tail or a chunk);
@@ -573,10 +582,17 @@ impl Document {
     }
 
     /// The text was just written whole to the document's file: the file
-    /// is all UTF-8 now, so no byte of it is shown as U+FFFD any more
-    /// (T0210). Only after a successful write.
-    pub fn written_as_utf8(&mut self) {
-        self.format.not_utf8 = false;
+    /// holds what the text says now, so no byte of it is shown as U+FFFD
+    /// any more (T0210). Only after a successful write.
+    pub fn written_whole(&mut self) {
+        self.format.invalid_bytes = false;
+    }
+
+    /// The encoding and byte order mark the next saves write (File > Save
+    /// with Encoding, T0221). `bom` only counts in a Unicode encoding.
+    pub fn set_encoding(&mut self, encoding: TextEncoding, bom: bool) {
+        self.format.encoding = encoding;
+        self.format.bom = bom && encoding.has_bom();
     }
 
     /// How the loaded file sat on disk: its byte order mark and NUL
@@ -626,9 +642,10 @@ impl Document {
         // it, as its byte order mark does: the caller sets it from the file
         // the copy stands for (the session restore).
         self.format = DiskFormat {
+            encoding: text.format.encoding,
             bom: text.format.bom,
             nul,
-            not_utf8: text.format.not_utf8,
+            invalid_bytes: text.format.invalid_bytes,
         };
     }
 

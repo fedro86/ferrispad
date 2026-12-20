@@ -2,8 +2,8 @@
 //!
 //! Displays the relative file path on the left and `Ln X, Col Y` with
 //! optional selection info on the right, then the [`StatusInfo`] segments
-//! (the zoom, T0219, and the line ending, T0220), composed into a single
-//! label.
+//! (the zoom, T0219, the line ending, T0220, and the encoding, T0221),
+//! composed into a single label.
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
 
@@ -36,8 +36,8 @@ pub const STATUS_BAR_MIN_WIDTH: i32 = (MIN_RIGHT_SIDE.len() as i32 + 7) * CHAR_W
 /// Between two segments of the right side.
 const SEGMENT_GAP: &str = "    ";
 
-/// What the right side shows after "Ln X, Col Y", in order. One field per
-/// segment: the encoding comes next (T0221).
+/// What the right side shows after "Ln X, Col Y", in order, one field per
+/// segment, as Notepad's: zoom, line ending, encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusInfo {
     /// The view zoom in percent (T0219).
@@ -45,6 +45,9 @@ pub struct StatusInfo {
     /// The document's line ending, "Windows (CRLF)" (T0220); none shown
     /// when `None`.
     pub line_ending: Option<&'static str>,
+    /// The document's encoding, "UTF-8 with BOM" (T0221); none shown when
+    /// `None`.
+    pub encoding: Option<&'static str>,
 }
 
 impl Default for StatusInfo {
@@ -52,6 +55,7 @@ impl Default for StatusInfo {
         Self {
             zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
             line_ending: None,
+            encoding: None,
         }
     }
 }
@@ -62,6 +66,7 @@ impl StatusInfo {
     fn segments(&self) -> Vec<String> {
         let mut segments = vec![crate::app::domain::zoom::zoom_label(self.zoom_percent)];
         segments.extend(self.line_ending.map(str::to_string));
+        segments.extend(self.encoding.map(str::to_string));
         segments
     }
 }
@@ -510,6 +515,7 @@ mod tests {
         let info = StatusInfo {
             zoom_percent: 130,
             line_ending: Some("Windows (CRLF)"),
+            ..StatusInfo::default()
         };
         let segments = info.segments();
         assert_eq!(segments, ["130%", "Windows (CRLF)"]);
@@ -543,5 +549,48 @@ mod tests {
             label.ends_with("Ln 1, Col 1    130%    Windows (CRLF)    "),
             "{label:?}"
         );
+    }
+
+    /// T0221: the encoding shows after the line ending, and at a narrow
+    /// width it is left out first, then the line ending; the position and
+    /// the zoom always stay.
+    #[test]
+    fn encoding_shows_after_the_line_ending_and_is_left_out_first() {
+        let info = StatusInfo {
+            zoom_percent: 100,
+            line_ending: Some("Windows (CRLF)"),
+            encoding: Some("UTF-8 (invalid bytes)"),
+        };
+        let segments = info.segments();
+        assert_eq!(
+            segments,
+            ["100%", "Windows (CRLF)", "UTF-8 (invalid bytes)"]
+        );
+        let pos = "Ln 99999, Col 999";
+        let all = format!("{pos}    100%    Windows (CRLF)    UTF-8 (invalid bytes)");
+        let no_encoding = format!("{pos}    100%    Windows (CRLF)");
+        let zoom_only = format!("{pos}    100%");
+        let wide = columns(&all) + 6;
+        let middle = columns(&no_encoding) + 6;
+        assert_eq!(right_side(pos, &segments, wide), all);
+        assert_eq!(right_side(pos, &segments, wide - 1), no_encoding);
+        assert_eq!(right_side(pos, &segments, middle), no_encoding);
+        assert_eq!(right_side(pos, &segments, middle - 1), zoom_only);
+        let min = (STATUS_BAR_MIN_WIDTH / CHAR_WIDTH) as usize;
+        for total in min..=200 {
+            let label = compose_label(PATH, &right_side(pos, &segments, total), total);
+            let want = if total >= wide {
+                &all
+            } else if total >= middle {
+                &no_encoding
+            } else {
+                &zoom_only
+            };
+            assert!(
+                label.ends_with(&format!("{want}    ")),
+                "{total}: {label:?}"
+            );
+            assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
+        }
     }
 }

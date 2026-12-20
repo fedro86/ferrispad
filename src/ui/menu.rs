@@ -9,6 +9,7 @@ use fltk::{
 
 use crate::app::domain::zoom::ZoomStep;
 use crate::app::plugins::{PluginManager, PluginMenuItem, plugin_display_name};
+use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::line_endings::LineEnding;
 use crate::app::services::shortcut_registry::{ShortcutRegistry, normalize_shortcut};
 use crate::app::{AppSettings, Message};
@@ -127,6 +128,16 @@ pub fn font_size_label(sz: i32, is_active: bool) -> String {
 
 fn font_size_path(sz: i32, is_active: bool) -> String {
     format!("Format/Font Size/{}", font_size_label(sz, is_active))
+}
+
+/// File → Save with Encoding's item for `target` (T0221).
+pub fn save_encoding_path(target: SaveEncoding) -> String {
+    format!("File/Save with Encoding/{}", target.label())
+}
+
+/// File → Reopen with Encoding's item for `encoding` (T0221).
+pub fn reopen_encoding_path(encoding: TextEncoding) -> String {
+    format!("File/Reopen with Encoding/{}", encoding.label())
 }
 
 /// Format → Line Endings' item for `ending` (T0220).
@@ -529,11 +540,30 @@ pub fn builtin_menu_entries(
         normal("File/Open...", Message::FileOpen),
         normal("File/Save", Message::FileSave),
         normal("File/Save As...", Message::FileSaveAs),
+    ];
+    // T0221: the encodings, after Save As and after Reload All.
+    entries.extend(SaveEncoding::all().into_iter().map(|target| {
+        item(
+            &save_encoding_path(target),
+            MenuFlag::Normal,
+            Message::SaveWithEncoding(target),
+        )
+    }));
+    entries.extend([
         normal("File/Reload", Message::FileReload),
         normal("File/Reload All", Message::FileReloadAll),
+    ]);
+    entries.extend(TextEncoding::ALL.into_iter().map(|encoding| {
+        item(
+            &reopen_encoding_path(encoding),
+            MenuFlag::Normal,
+            Message::ReopenWithEncoding(encoding),
+        )
+    }));
+    entries.extend([
         normal("File/Sessions...", Message::SessionShowPicker),
         normal("File/New Session Window...", Message::SessionNewWindow),
-    ];
+    ]);
     if tabs_enabled {
         entries.extend([
             normal("File/Close Tab", Message::TabCloseActive),

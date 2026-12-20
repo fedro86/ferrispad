@@ -291,10 +291,11 @@ impl SessionController {
                     if unsaved.is_none() || !was_a_part(&doc_session.display_name, path) =>
                 {
                     // A file too large to edit whole is not opened (no
-                    // dialogs at startup). A large file is read as its
-                    // streamed open reads it: bytes that are not UTF-8 shown
-                    // as U+FFFD and marked, not refused (T0210). Below the
-                    // warning, as File > Open, UTF-8 only.
+                    // dialogs at startup). Any other is read as File > Open
+                    // reads it: bytes that are not valid shown as U+FFFD
+                    // and marked, not refused (T0210, T0221), in the
+                    // encoding its byte order mark names, else the one the
+                    // session recorded, else UTF-8 (T0221).
                     let path_ref = std::path::Path::new(path);
                     let warning_mb = settings.borrow().large_file_warning_mb as u64;
                     let max_editable_mb = settings.borrow().max_editable_size_mb as u64;
@@ -310,11 +311,13 @@ impl SessionController {
                             "the file is now too large to edit whole ({})",
                             format_size(size)
                         )),
-                        Ok(FileSizeCheck::Large(_)) => fs::read(path)
-                            .map(FileText::from_bytes_lossy)
-                            .map_err(not_read),
-                        _ => fs::read_to_string(path)
-                            .map(FileText::from_file)
+                        _ => fs::read(path)
+                            .map(|bytes| {
+                                FileText::from_bytes(
+                                    bytes,
+                                    doc_session.encoding.unwrap_or_default(),
+                                )
+                            })
                             .map_err(not_read),
                     };
                     match (read, unsaved) {
@@ -335,8 +338,11 @@ impl SessionController {
                                 // is restored too: the format travels with the copy.
                                 let mut temp_content = FileText::from_file(temp_content);
                                 // Its U+FFFD stand for the file's bytes that are not
-                                // UTF-8, as the file's own text does (T0210).
-                                temp_content.format.not_utf8 = content.format.not_utf8;
+                                // UTF-8, as the file's own text does (T0210). The
+                                // copy is UTF-8; the file's encoding is the one its
+                                // save writes (T0221).
+                                temp_content.format.invalid_bytes = content.format.invalid_bytes;
+                                temp_content.format.encoding = content.format.encoding;
                                 if temp_content != content {
                                     doc.restore_unsaved_text(&temp_content);
                                 }
@@ -504,6 +510,7 @@ pub mod main_thread_checks {
             group_index: None,
             owner: None,
             part: None,
+            encoding: None,
         }
     }
 
@@ -554,6 +561,7 @@ pub mod main_thread_checks {
             group_index: None,
             owner: None,
             part: None,
+            encoding: None,
         }
     }
 
@@ -1074,6 +1082,51 @@ pub mod main_thread_checks {
         assert_eq!(on_disk, expected, "{what}");
     }
 
+    /// T0221: a Windows-1252 file reopened as Windows-1252, edited and not
+    /// saved: the session records its encoding, and at the next start the
+    /// edits come back in it, so the save writes Windows-1252 byte for
+    /// byte. Without the record the tab came back as UTF-8, and its save
+    /// wrote UTF-8 without asking.
+    pub fn encoding_a_restored_windows_1252_tab_saves_in_windows_1252() {
+        use crate::app::services::encoding::TextEncoding;
+        const LATIN: &[u8] = b"caf\xE9\r\nna\xEFve\r\n";
+        let (dir, file) = bom_fixture("enc-1252-restore", LATIN);
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::decoded_as(LATIN.to_vec(), TextEncoding::Windows1252),
+        );
+        type_at(&open, 0, "x");
+        let data = write_session(&open, &dir);
+        let recorded = data.documents.first().and_then(|d| d.encoding);
+        // Through the session file's JSON, as the next start reads it.
+        let json = serde_json::to_string(&data).expect("the session as JSON");
+        let data: SessionData = serde_json::from_str(&json).expect("the session read back");
+
+        let mut tabs = restore_full(&data, &dir);
+        let text = active_text(&tabs);
+        let dirty = tabs.active_doc().expect("the restored document").is_dirty();
+        let label = tabs
+            .active_doc()
+            .expect("the restored document")
+            .disk_format()
+            .label();
+        let on_disk = save_active(&mut tabs, &file);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(recorded, Some(TextEncoding::Windows1252));
+        assert!(json.contains("\"encoding\":\"windows-1252\""), "{json}");
+        assert_eq!(text, "xcafé\r\nnaïve\r\n", "the edits are not restored");
+        assert!(dirty, "the unsaved edits show as saved");
+        assert_eq!(label, "Windows-1252");
+        assert_bytes(
+            &on_disk,
+            b"xcaf\xE9\r\nna\xEFve\r\n",
+            "the restored tab saved in another encoding",
+        );
+    }
+
     /// T0206, red first: a file with a BOM, closed with unsaved edits (or
     /// after an auto-save, then a crash): the next start restores the
     /// edits, and the save writes the BOM once, at the start. Edits made
@@ -1313,7 +1366,7 @@ pub mod main_thread_checks {
             let restored = tabs.active_doc().map(|doc| {
                 (
                     doc.file_path.clone(),
-                    doc.disk_format().not_utf8,
+                    doc.disk_format().invalid_bytes,
                     doc.is_dirty(),
                 )
             });
