@@ -66,14 +66,28 @@ text with no right-to-left character?
 
 ## How to test
 
+The code lives on branch **`spike/T0224-rtl-code`** (`82eb485b`, see
+*The user's decisions*); this branch keeps the findings only and builds
+on the stock `fltk-sys` from crates.io. Every step below that needs the
+patched FLTK runs in a checkout of the code branch:
+
+```bash
+git worktree add ../t0224-rtl-code origin/spike/T0224-rtl-code   # or any checkout of that branch
+```
+
 ### Build and tests (Linux host)
 
 ```bash
-nix develop -c cargo build                    # the patched fltk-sys builds from source (FLTK through cmake)
-scripts/gates.sh                              # fmt, clippy -D warnings, the tests on a private Xvfb
+scripts/gates.sh            # here: fmt, clippy -D warnings, the tests on a private Xvfb, stock fltk-sys
+                            # tests/draw_timing.rs builds, and is #[ignore] (a measurement)
+# in the code branch's checkout:
+nix develop -c cargo build  # the patched fltk-sys builds from source (FLTK through cmake)
+scripts/gates.sh            # green with the patched FLTK, the spike's own tests included
 ```
 
-- The gates are green with the patched FLTK. The spike's own tests:
+- On the code branch the gates are green with the patched FLTK (CI too,
+  on Linux x64 and arm64, Windows x64 and macOS, at `82eb485b`). The
+  spike's own tests, all on the code branch:
   - `app::services::bidi::tests` (unit): the runs of the fixture's lines
     by default and in a right-to-left paragraph, a Latin line, a tab
     (rule L1), an empty line, a line with no right-to-left character
@@ -91,6 +105,9 @@ scripts/gates.sh                              # fmt, clippy -D warnings, the tes
     Left Shift goes back, the Latin line where it was.
 
 ### Screenshots (never on the user's screen)
+
+From the code branch's checkout (the `rtl-option-c*` scenarios and
+`_rtl-arabic-font.sh` live there):
 
 ```bash
 .agents/skills/new-pr/compare.sh docs/pr/scenarios/ltr-unchanged.sh ~/.cache/ferrispad-uitest-T0224/ltr-unchanged
@@ -116,19 +133,20 @@ cd ~/.cache/ferrispad-uitest-T0224/ltr-unchanged && for f in before/*.png; do \
 
 ```bash
 # the gates' isolation, a 1280x1024 Xvfb, on 2 pinned cores; <checkout> is
-# the branch, or a master worktree with tests/draw_timing.rs and
-# tests/support/{mod.rs,draw_timing.rs} copied in
+# this branch or master once it lands (the "before", stock fltk-sys), or
+# the code branch's checkout (the "after", with draw_timing_rtl too)
 runtime=$(mktemp -d) && chmod 700 "$runtime" && cd <checkout> && \
   taskset -c 6,7 env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
   FLTK_BACKEND=x11 XDG_RUNTIME_DIR="$runtime" FERRISPAD_REQUIRE_UI_TESTS=1 \
   nix shell --flake-registry "" --inputs-from . nixpkgs#xvfb-run --command \
   xvfb-run -a -s "-screen 0 1280x1024x24" nix develop --command \
-  cargo test --release --test draw_timing -- --ignored --nocapture       # and --test draw_timing_rtl on the branch
+  cargo test --release --test draw_timing -- --ignored --nocapture       # and --test draw_timing_rtl on the code branch
 ```
 
 ### Manual check (a person at the keyboard)
 
-1. `XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- docs/pr/scenarios/fixtures/rtl-mixed.txt`
+1. In the code branch's checkout:
+   `XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- docs/pr/scenarios/fixtures/rtl-mixed.txt`
 2. Press Ctrl + Right Shift: lines align right. Click inside an Arabic
    word: the caret lands where clicked. Shift+Left selects letters in
    reading order (Left moves on, Right moves back).
@@ -147,26 +165,65 @@ runtime=$(mktemp -d) && chmod 700 "$runtime" && cd <checkout> && \
 
 ## Affected files
 
+On this branch (what lands on `master`, the findings):
+
+- This ticket.
+- `tests/draw_timing.rs` and `tests/support/draw_timing.rs` (the drawing
+  time of the main editor, `#[ignore]`; they build and run on the stock
+  `fltk-sys`: they were the "before" of the measurements),
+  `tests/support/mod.rs`.
+- `docs/pr/scenarios/`: `ltr-unchanged.sh` and its fixture
+  `ltr-scripts.txt`, the README's row.
+
+On branch `spike/T0224-rtl-code` only (`82eb485b`, removed here because
+they need the patched FLTK or drive its shortcut):
+
 - `Cargo.toml` (`[patch.crates-io]` to the fork, `unicode-bidi`),
   `Cargo.lock`, `THIRD-PARTY-NOTICES.md` (`unicode-bidi`).
-- The fork: `Fl_Text_Display.H`, `Fl_Text_Display.cxx`,
-  `Fl_Text_Editor.cxx`, cfltk's `cfl_text.h` / `cfl_text.cpp`, fltk-sys's
-  `src/text.rs` and `build/source.rs`.
-- `src/app/services/bidi.rs` (new: the hook), `src/ui/rtl_toggle.rs`
-  (new: the shortcut), `src/ui/editor_container.rs` (installs both).
-- Tests: `tests/rtl_layout_ui.rs`, `tests/draw_timing.rs`,
-  `tests/draw_timing_rtl.rs`, `tests/support/draw_timing.rs`,
+- `src/app/services/bidi.rs` (the hook), `src/ui/rtl_toggle.rs` (the
+  shortcut), `src/ui/editor_container.rs` (installs both), the two
+  `mod` lines.
+- Tests: `tests/rtl_layout_ui.rs`, `tests/draw_timing_rtl.rs`,
   `tests/support/x11.rs` (`press` / `release`).
-- `docs/pr/scenarios/`: `ltr-unchanged.sh`, `rtl-option-c*.sh`,
-  `_rtl-arabic-font.sh`, the fixtures `ltr-scripts.txt`, `rtl-code.rs`,
-  `rtl-wrap.txt`, the README's rows.
+- `docs/pr/scenarios/`: `rtl-option-c.sh`, `rtl-option-c-code.sh`,
+  `rtl-option-c-wrap.sh`, `rtl-option-c-nowrap.sh`, `_rtl-arabic-font.sh`,
+  the fixtures `rtl-code.rs` and `rtl-wrap.txt`, their README rows.
+
+In the fork, `fedro86/fltk-sys-ferrispad`: `Fl_Text_Display.H`,
+`Fl_Text_Display.cxx`, `Fl_Text_Editor.cxx`, cfltk's `cfl_text.h` /
+`cfl_text.cpp`, fltk-sys's `src/text.rs` and `build/source.rs`.
+
+## The user's decisions (2026-12-20)
+
+1. **The fork's home** (open question 1): a public repository with just
+   the crate, `fedro86/fltk-sys-ferrispad`, pinned by URL and rev.
+2. **The default mode** (open question 2): each line takes its own
+   direction, from its first strong letter, as the spike does, and the
+   same on all three platforms (on Windows that changes `master`'s order,
+   which is a strict left-to-right paragraph there today: ticket 6).
+   Ctrl + Left Shift returns to that mode; Ctrl + Right Shift forces a
+   right-to-left paragraph.
+3. **Left/Right in a right-to-left paragraph** (open question 3):
+   **visual**. Left always moves the caret left on screen, also across an
+   embedded English word. The spike's logical swap is replaced in
+   implementation ticket 3, resized below.
+5. **What lands on `master`** (open question 5): only the findings. The
+   code stays on branch `spike/T0224-rtl-code` (`82eb485b`, pushed, no
+   PR) for implementation tickets 1 and 2; `ticket/T0224` removes the
+   `[patch.crates-io]` pin, the Rust hook, the toggle and everything that
+   needs the patched FLTK, in new commits.
+
+Open question 4 (upstreaming) stays open.
 
 ## What was done
 
 A spike on Linux, on branch `ticket/T0224`, tracked by issue #453 (part
-of #446; #446 itself is not touched). Nothing of it is meant to land on
-`master` as it is: its result is this ticket, the measurements and the
-shots, and the fork as a branch.
+of #446; #446 itself is not touched). Only its findings land on
+`master` (the user's decision 5 below): this ticket, the LTR timing test
+and the `ltr-unchanged` scenario. The code, as it was measured and shot,
+is branch `spike/T0224-rtl-code` at `82eb485b` (no PR), where
+implementation tickets 1 and 2 start; `ticket/T0224` removed it in new
+commits, so `master` stays on the crates.io `fltk-sys`.
 
 **The fork.** The public repository
 [`fedro86/fltk-sys-ferrispad`](https://github.com/fedro86/fltk-sys-ferrispad)
@@ -247,6 +304,9 @@ hook's two slices, each with its `SAFETY` note.
 
 ## Measurements
 
+"The branch" below is the code as it was measured, now branch
+`spike/T0224-rtl-code` (the fltk-sys code is the same at `82eb485b`).
+
 ### LTR text unchanged
 
 - **Pixel-identical**: `compare.sh` of `ltr-unchanged.sh` (Latin with
@@ -299,7 +359,8 @@ setup, fastest / median ms per page, two runs:
   the line's end at the left, inside an Arabic word of a Latin line);
   Home/End (logical: the start at the right).
 - Left/Right: Left moves on in reading order in a right-to-left
-  paragraph; Shift+Left selects in reading order.
+  paragraph; Shift+Left selects in reading order (logical; the user chose
+  visual movement, ticket 3).
 - Up/Down keep the visual x (`cursor-down`).
 - Clicks land between the letters clicked (`click-ar`, and the UI test).
 - Selections: the selected letters only, no repeated text (STR #2531's
@@ -335,7 +396,8 @@ setup, fastest / median ms per page, two runs:
   leading edge of the next character; no split caret, no affinity.
 - **Left/Right are logical** (swapped in a right-to-left paragraph):
   inside `FerrisPad` in an Arabic line, Left moves the caret right on
-  screen. Notepad's exact behaviour there was not checked.
+  screen. Notepad's exact behaviour there was not checked. The user chose
+  visual movement (decision 3): implementation ticket 3.
 - **The caret inside an Arabic word** is placed by measuring logical
   prefixes; a prefix shapes its last letter in final form, so the caret
   can be a pixel or two off the joined glyph's edge.
@@ -361,21 +423,32 @@ setup, fastest / median ms per page, two runs:
 
 ## Implementation tickets (proposed, sizes: S ≤ 1 day, M 2–4 days, L 1–2 weeks)
 
-1. **Make the fork a release dependency** (S): the repository and the
-   pin exist since this spike (`fedro86/fltk-sys-ferrispad`); what is
-   left is CI building it on the three platforms,
-   `THIRD-PARTY-NOTICES.md`'s FLTK section naming the fork as the source
-   of the modified FLTK (LGPL), and the rebase recipe for each fltk-sys
-   bump in `docs/guides/BUILD_GUIDE.md`.
+Tickets 1 and 2 start from branch `spike/T0224-rtl-code` (`82eb485b`),
+which has the pin, the hook, the toggle and their tests.
+
+1. **Make the fork a release dependency** (S): land the pin to
+   `fedro86/fltk-sys-ferrispad` and `unicode-bidi` from the code branch
+   (CI already builds it there on Linux x64 and arm64, Windows x64 and
+   macOS); `THIRD-PARTY-NOTICES.md`'s FLTK section naming the fork as the
+   source of the modified FLTK (LGPL); the rebase recipe for each
+   fltk-sys bump in `docs/guides/BUILD_GUIDE.md`.
 2. **Production bidi layout in `Fl_Text_Display`** (L): levels resolved
    per logical line and reordered per visual line; the line layout cached
    per visual line between draw and cursor calls (today every
    `position_to_xy` lays the line out again); C++ cleanup and FLTK-style
-   comments; unit tests of the C++ layout through the C API.
-3. **Caret and keys** (M): Left/Right (logical as now, or visual), Ctrl +
-   Left/Right by words, Shift selections at run boundaries, the caret
-   affinity at a run boundary, Home/End, Page Up/Down; double-click word
-   selection in Arabic.
+   comments; unit tests of the C++ layout through the C API. The default
+   mode is each line in its own direction (decision 2).
+3. **Caret and keys** (L, was M: decision 3 makes Left/Right visual):
+   Left/Right move the caret to the visually adjacent position, across
+   run boundaries and through an embedded English word (Left always goes
+   left on screen), by grapheme cluster (Arabic ligatures such as لا, combining marks);
+   Shift+Left/Right extend the one logical selection to the new caret,
+   which can look split on screen at a run boundary; the caret affinity
+   at a run boundary (which of its two visual places); Ctrl + Left/Right
+   by words, visually too; Home/End, Page Up/Down; double-click word
+   selection in Arabic. It needs ticket 2's layout cache to step from
+   one visual position to the next. Unit tests of the stepping on
+   `rtl-mixed.txt`'s lines, and UI tests with real key events.
 4. **Horizontal scrolling in a right-to-left paragraph** (M): a scroll
    offset anchored at the right edge, the scrollbar mirrored, the
    longest-line width with no word wrap.
@@ -386,30 +459,33 @@ setup, fastest / median ms per page, two runs:
    Ctrl+Shift layout switch, T0222 §3).
 6. **Windows** (M–L): right-to-left pieces drawn with right-to-left
    reading (`ETO_RTLREADING` / `fl_rtl_draw`), measured the same way, the
-   shots in winvm, the Shift side from `event_key_down(ShiftR)`.
+   shots in winvm, the Shift side from `event_key_down(ShiftR)`. The
+   default mode, each line in its own direction (decision 2), changes
+   Windows' look: today GDI draws an Arabic-first line in a left-to-right
+   paragraph.
 7. **macOS** (M): Core Text with the marks, kerning, the Shift side from
    `event_key()`, shots on the real Mac by the user.
 8. Already planned for 1.0.0, unchanged: **Arabic-script lines cut on
    Linux** (S–M) and **the status bar's counts** (T0223, S).
 
 Total for full right-to-left support on the three platforms, by these
-sizes: about 5–8 weeks of work, with 2 and 6 the largest risks.
+sizes: about 6–9 weeks of work (5–8 before ticket 3 grew), with 2, 3 and
+6 the largest risks.
 
 ## Open questions for the user
 
-1. **The fork's home**: settled on 2026-12-20, a public repository with
-   just the crate, `fedro86/fltk-sys-ferrispad` (see *What was done*).
-2. **The default mode**: each line in its own direction (the spike,
-   `master`'s look on Linux and macOS) or a strict left-to-right
-   paragraph (Notepad, `master`'s order on Windows), and so what Ctrl +
-   Left Shift does.
-3. **Left/Right in a right-to-left paragraph**: logical (the spike) or
-   visual.
+1. **The fork's home**: answered on 2026-12-20, a public repository with
+   just the crate, `fedro86/fltk-sys-ferrispad` (see *The user's
+   decisions*).
+2. **The default mode**: answered on 2026-12-20, each line in its own
+   direction on all three platforms; Ctrl + Left Shift returns to it
+   (decision 2).
+3. **Left/Right in a right-to-left paragraph**: answered on 2026-12-20,
+   visual (decision 3, ticket 3).
 4. **Upstreaming**: out of scope here; FLTK prefers native widgets for
    right-to-left editing (T0222 §2), so the fork is likely for good.
-5. **What lands on `master`**: the spike's code as the first step of
-   ticket 1 below, or only its findings (this ticket, the scenarios and
-   the timing tests), with the code kept on the branch for ticket 1.
+5. **What lands on `master`**: answered on 2026-12-20, only the findings;
+   the code stays on `spike/T0224-rtl-code` (decision 5).
 
 ## Notes
 

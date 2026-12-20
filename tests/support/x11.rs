@@ -100,22 +100,3 @@ pub fn key(window: u64, keysym: u64, state: u32) {
     send(window, KEY_PRESS, 10, 10, state, u32::from(code));
     send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
 }
-
-/// A press of the key `keysym` with `state` held, without its release
-/// (T0224: Ctrl + Shift held while another key goes down).
-pub fn press(window: u64, keysym: u64, state: u32) {
-    let display = fltk::app::display();
-    // SAFETY: as in `send`.
-    let code = unsafe { XKeysymToKeycode(display, keysym as c_ulong) };
-    assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
-    send(window, KEY_PRESS, 10, 10, state, u32::from(code));
-}
-
-/// The release of the key `keysym` with `state` held.
-pub fn release(window: u64, keysym: u64, state: u32) {
-    let display = fltk::app::display();
-    // SAFETY: as in `send`.
-    let code = unsafe { XKeysymToKeycode(display, keysym as c_ulong) };
-    assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
-    send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
-}

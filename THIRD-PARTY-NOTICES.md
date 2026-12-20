@@ -2006,10 +2006,6 @@ License: MIT OR Apache-2.0. Source: https://github.com/paholg/typenum
 
 License: MIT OR Apache-2.0. Source: https://github.com/seanmonstar/unicase
 
-## unicode-bidi 0.3.18
-
-License: MIT OR Apache-2.0. Source: https://github.com/servo/unicode-bidi
-
 ## unicode-ident 1.0.19
 
 License: (MIT OR Apache-2.0) AND Unicode-3.0. Source: https://github.com/dtolnay/unicode-ident
@@ -3294,7 +3290,7 @@ Used by: tempfile 3.27.0
 
 ### MIT License (MIT), text 26
 
-Used by: linked-hash-map 0.5.6, unicode-bidi 0.3.18, unicode-width 0.2.2
+Used by: linked-hash-map 0.5.6, unicode-width 0.2.2
 
     Copyright (c) 2015 The Rust Project Developers
 

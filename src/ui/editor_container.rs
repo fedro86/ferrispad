@@ -41,10 +41,6 @@ pub struct EditorContainer {
 
 impl EditorContainer {
     pub fn new(_parent_flex: &Flex) -> Self {
-        // Right-to-left text in the text widgets: bidi levels from Rust,
-        // for the patched FLTK (T0224, a spike). A global hook, set again
-        // by each editor: harmless.
-        crate::app::services::bidi::install();
         let mut editor = TextEditor::new(0, 0, 0, 0, "");
         editor.set_buffer(TextBuffer::default());
 
@@ -70,9 +66,7 @@ impl EditorContainer {
 ///   before this one and would type an LF. No command is bound to Enter
 ///   (the menu's shortcuts cannot name it);
 /// - Ctrl + the mouse wheel zooms (T0219, `zoom_input`); the wheel alone
-///   scrolls as before;
-/// - Ctrl + Right Shift lays the paragraphs out right to left, Ctrl + Left
-///   Shift goes back to the default (T0224, a spike: `rtl_toggle`).
+///   scrolls as before.
 pub fn install_editor_handler(
     editor: &mut TextEditor,
     settings: Rc<RefCell<AppSettings>>,
@@ -93,11 +87,7 @@ pub fn install_editor_handler(
             editor.add_key_binding(key, state, enter_binding);
         }
     }
-    let mut rtl_toggle = super::rtl_toggle::ShiftToggle::default();
     editor.handle(move |editor, event| {
-        // Ctrl + Right/Left Shift: the reading order (T0224, spike). The
-        // keys are not consumed.
-        super::rtl_toggle::handle_event(&mut rtl_toggle, editor, event);
         if event == Event::MouseWheel {
             return match super::zoom_input::wheel_event() {
                 super::zoom_input::WheelOutcome::Scroll => false,

@@ -10,7 +10,6 @@ pub mod layout_shortcut;
 pub mod line_numbers;
 pub mod main_window;
 pub mod menu;
-pub mod rtl_toggle;
 pub mod scrollbar;
 pub mod split_panel;
 pub mod start_page;

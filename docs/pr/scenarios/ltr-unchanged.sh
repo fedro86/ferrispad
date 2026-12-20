@@ -1,6 +1,6 @@
 # Scenario: text with no right-to-left character, which the T0224 patch of
 # FLTK's text display must draw exactly as before (pixel-identical shots,
-# master vs the branch). Latin with accents, Greek and Cyrillic take FLTK's
+# master vs a branch with the patch, such as spike/T0224-rtl-code). Latin with accents, Greek and Cyrillic take FLTK's
 # own path at once; CJK and symbols (bytes over 0xD6) ask the bidi hook,
 # which sends them back to it.
 #
