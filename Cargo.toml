@@ -142,8 +142,7 @@ assets = [
 ]
 
 # FLTK's text display with a right-to-left layout fed by Rust's bidi levels
-# (T0224, a spike): a fork of fltk-sys 1.5.24, pinned by commit. While the
-# spike runs it is a local clone, so this checkout builds only on the
-# machine that has it (CI cannot).
+# (T0224, a spike): FerrisPad's patch of fltk-sys 1.5.24, pinned by commit,
+# never by branch. The repository's README says where it starts from.
 [patch.crates-io]
-fltk-sys = { git = "file:///home/fedro/Code/personal/fltk-rs-fork", rev = "340d1e706de3482ca238f0a6941a8bf9beabc31c" }
+fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "40312b76ed4719a05035a5349d77870968dc5e3b" }

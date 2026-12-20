@@ -168,24 +168,32 @@ of #446; #446 itself is not touched). Nothing of it is meant to land on
 `master` as it is: its result is this ticket, the measurements and the
 shots, and the fork as a branch.
 
-**The fork.** A git repository at
-`/home/fedro/Code/personal/fltk-rs-fork` (local only, see *Open
-questions*), branch `spike/T0224-rtl`:
+**The fork.** The public repository
+[`fedro86/fltk-sys-ferrispad`](https://github.com/fedro86/fltk-sys-ferrispad)
+(the user's choice, 2026-12-20: a repository with just the crate),
+branch `main`, with the upstream licenses (fltk-rs and cfltk MIT, FLTK
+LGPL 2 with its static-linking exceptions) and a README saying where it
+starts from:
 
 - `dcb760a`: `fltk-sys` 1.5.24 exactly as published on crates.io
-  (fltk-rs `fbc13b4`, bundled FLTK 1.4.5 and cfltk);
-- `11bb759` and `340d1e7`: the patch. `Cargo.toml` pins it with
-  `[patch.crates-io] fltk-sys = { git = "file:///…/fltk-rs-fork", rev =
-  "340d1e7…" }` (a path patch has no `source` in `Cargo.lock`, which
-  `tests/third_party_notices.rs` refuses).
+  (fltk-rs `fbc13b491ac5a4d2030cefde61d6659f714cedc4`, bundled FLTK
+  1.4.5 and cfltk);
+- `11bb759` and `340d1e7`: the patch;
+- `40312b7`: the README only.
 
-**The patch's size**: 7 files, +410 / −5 lines, of which
-`Fl_Text_Display.cxx` +332 (256 of code, the rest comments and blank lines),
-`Fl_Text_Display.H` +36, `Fl_Text_Editor.cxx` +4, cfltk +23, fltk-sys
-+20. On the FerrisPad side: `bidi.rs` 278 lines (half of them tests),
-`rtl_toggle.rs` 174 (a third tests), 12 lines in `editor_container.rs`.
-Unsafe: two FFI calls and the hook's two slices, each with its
-`SAFETY` note.
+`Cargo.toml` pins it by commit, never by branch:
+`[patch.crates-io] fltk-sys = { git =
+"https://github.com/fedro86/fltk-sys-ferrispad", rev =
+"40312b76ed4719a05035a5349d77870968dc5e3b" }` (a path patch has no
+`source` in `Cargo.lock`, which `tests/third_party_notices.rs` refuses).
+
+**The patch's size** (`git diff dcb760a 40312b7 -- fltk-sys`): 7 files,
++410 / −5 lines, of which `Fl_Text_Display.cxx` +327 / −5 (256 lines of
+code, the rest comments and blank lines), `Fl_Text_Display.H` +36,
+`Fl_Text_Editor.cxx` +4, cfltk +23, fltk-sys +20. On the FerrisPad side:
+`bidi.rs` 278 lines (half of them tests), `rtl_toggle.rs` 174 (a third
+tests), 12 lines in `editor_container.rs`. Unsafe: two FFI calls and the
+hook's two slices, each with its `SAFETY` note.
 
 **How it works.**
 
@@ -351,11 +359,12 @@ setup, fastest / median ms per page, two runs:
 
 ## Implementation tickets (proposed, sizes: S ≤ 1 day, M 2–4 days, L 1–2 weeks)
 
-1. **Publish and pin the fork** (S): the repository the user picks (see
-   *Open questions*), `Cargo.toml` pinned by URL and commit, CI building
-   it on the three platforms, `THIRD-PARTY-NOTICES.md` naming the fork,
-   and the rebase recipe for each fltk-sys bump in
-   `docs/guides/BUILD_GUIDE.md`.
+1. **Make the fork a release dependency** (S): the repository and the
+   pin exist since this spike (`fedro86/fltk-sys-ferrispad`); what is
+   left is CI building it on the three platforms,
+   `THIRD-PARTY-NOTICES.md`'s FLTK section naming the fork as the source
+   of the modified FLTK (LGPL), and the rebase recipe for each fltk-sys
+   bump in `docs/guides/BUILD_GUIDE.md`.
 2. **Production bidi layout in `Fl_Text_Display`** (L): levels resolved
    per logical line and reordered per visual line; the line layout cached
    per visual line between draw and cursor calls (today every
@@ -386,10 +395,8 @@ sizes: about 5–8 weeks of work, with 2 and 6 the largest risks.
 
 ## Open questions for the user
 
-1. **The fork's home** (asked on 2026-12-20, waiting): a new repository
-   with just the crate, a GitHub fork of fltk-rs (and of cfltk and its
-   FLTK: three repositories), or nothing published yet. Until then
-   `Cargo.toml` points at a local clone and CI cannot build this branch.
+1. **The fork's home**: settled on 2026-12-20, a public repository with
+   just the crate, `fedro86/fltk-sys-ferrispad` (see *What was done*).
 2. **The default mode**: each line in its own direction (the spike,
    `master`'s look on Linux and macOS) or a strict left-to-right
    paragraph (Notepad, `master`'s order on Windows), and so what Ctrl +
@@ -398,6 +405,9 @@ sizes: about 5–8 weeks of work, with 2 and 6 the largest risks.
    visual.
 4. **Upstreaming**: out of scope here; FLTK prefers native widgets for
    right-to-left editing (T0222 §2), so the fork is likely for good.
+5. **What lands on `master`**: the spike's code as the first step of
+   ticket 1 below, or only its findings (this ticket, the scenarios and
+   the timing tests), with the code kept on the branch for ticket 1.
 
 ## Notes
 
