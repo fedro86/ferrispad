@@ -249,6 +249,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_crlf_tail_or_chunk_keeps_its_line_endings,
     ),
     (
+        "line_ending_conversion_round_trips_on_disk",
+        file::line_ending_conversion_round_trips_on_disk,
+    ),
+    (
         "a_chunk_past_the_last_line_appends_what_is_typed",
         file::a_chunk_past_the_last_line_appends_what_is_typed,
     ),
@@ -427,6 +431,14 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "load_text_keeps_nothing_of_the_old_text",
         document::load_text_keeps_nothing_of_the_old_text,
+    ),
+    (
+        "line_ending_follows_every_edit",
+        document::line_ending_follows_every_edit,
+    ),
+    (
+        "line_ending_conversion_is_one_undo_step",
+        document::line_ending_conversion_is_one_undo_step,
     ),
     (
         "untitled_first_new_after_startup_is_untitled",

@@ -86,11 +86,12 @@ impl ViewerState {
         buffer.set_text(&prefixed);
 
         pos_label.set_label(&format!(
-            "Page {}/{} | Lines {}-{}",
+            "Page {}/{} | Lines {}-{}{}",
             self.current_page + 1,
             self.total_pages,
             start_line,
             end_line,
+            page_line_ending_label(&self.mmap, start, end),
         ));
     }
 
@@ -190,7 +191,19 @@ impl ViewerState {
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         buffer.set_text(&prefixed);
 
-        pos_label.set_label(&format!("Lines {}-{}", start_line, end_line,));
+        pos_label.set_label(&self.range_label(start_line, end_line));
+    }
+
+    /// The position label for lines `start_line..=end_line` shown by Go to
+    /// Line: the lines, then the line ending of their bytes (T0220).
+    fn range_label(&self, start_line: usize, end_line: usize) -> String {
+        let (start, end) = self.current_span;
+        format!(
+            "Lines {}-{}{}",
+            start_line,
+            end_line,
+            page_line_ending_label(&self.mmap, start, end),
+        )
     }
 
     /// Make lines `start_line..=end_line` the ones shown: their byte span,
@@ -869,10 +882,59 @@ pub fn show_readonly_viewer(
     open_request.borrow_mut().take()
 }
 
+/// " | Windows (CRLF)", the line ending of the page `[start, end)` of
+/// `bytes` (T0220), for the viewer's position label; empty for a page
+/// without one. A CRLF cut by the page's edge counts as the CRLF it is:
+/// the byte across the edge is read too.
+fn page_line_ending_label(bytes: &[u8], start: usize, end: usize) -> String {
+    use crate::app::services::line_endings::{LineEnding, LineEndingCounts, LineEndingStyle};
+    let end = end.min(bytes.len());
+    let start = start.min(end);
+    let from = if start > 0 && start < end && bytes[start - 1] == b'\r' && bytes[start] == b'\n' {
+        start - 1
+    } else {
+        start
+    };
+    let to = if end > start && bytes[end - 1] == b'\r' && bytes.get(end) == Some(&b'\n') {
+        end + 1
+    } else {
+        end
+    };
+    match LineEndingCounts::of(&bytes[from..to]).style() {
+        LineEndingStyle::None => String::new(),
+        style => format!(" | {}", style.label(LineEnding::platform())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::controllers::file::viewer_part;
+
+    /// T0220: the viewer names its page's line ending; a CRLF cut by the
+    /// page's edge, on either side, is one CRLF, not a CR and an LF.
+    #[test]
+    fn line_ending_of_a_viewer_page() {
+        let crlf = b"one\r\ntwo\r\nthree\r\n";
+        assert_eq!(
+            page_line_ending_label(crlf, 0, crlf.len()),
+            " | Windows (CRLF)"
+        );
+        for cut in 1..crlf.len() {
+            for (start, end) in [(0, cut), (cut, crlf.len())] {
+                let label = page_line_ending_label(crlf, start, end);
+                assert!(
+                    label.is_empty() || label == " | Windows (CRLF)",
+                    "{start}..{end}: {label:?}"
+                );
+            }
+        }
+        assert_eq!(page_line_ending_label(b"a\nb\n", 0, 4), " | Unix (LF)");
+        assert_eq!(page_line_ending_label(b"a\rb\n", 0, 4), " | Mixed");
+        assert_eq!(page_line_ending_label(b"one long line", 0, 13), "");
+        assert_eq!(page_line_ending_label(b"", 0, 0), "");
+        assert_eq!(page_line_ending_label(b"ab", 5, 9), "");
+    }
     use crate::app::services::file_size::save_partial;
 
     /// A scratch file holding `bytes`, and the viewer on it at `page`, as
@@ -1081,6 +1143,15 @@ mod tests {
             assert_eq!(state.select_lines(3, 4), Some(4), "{what}: inside the file");
             assert_eq!(state.select_lines(6, 9), None, "{what}: past the end");
         }
+    }
+
+    /// Review of #452: Go to Line keeps the line ending in its label.
+    #[test]
+    fn the_viewers_line_range_label_names_the_line_ending() {
+        let bytes = b"one\r\ntwo\r\nthree\r\nfour\r\n";
+        let (_dir, _path, mut state) = viewer_at("crlf.txt", bytes, 0);
+        let last = state.select_lines(2, 3).expect("lines 2-3");
+        assert_eq!(state.range_label(2, last), "Lines 2-3 | Windows (CRLF)");
     }
 
     /// T0210, red first: the label's last line is the line holding the

@@ -2,7 +2,8 @@
 //!
 //! Displays the relative file path on the left and `Ln X, Col Y` with
 //! optional selection info on the right, then the [`StatusInfo`] segments
-//! (the zoom, T0219), composed into a single label.
+//! (the zoom, T0219, and the line ending, T0220), composed into a single
+//! label.
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
 
@@ -36,17 +37,21 @@ pub const STATUS_BAR_MIN_WIDTH: i32 = (MIN_RIGHT_SIDE.len() as i32 + 7) * CHAR_W
 const SEGMENT_GAP: &str = "    ";
 
 /// What the right side shows after "Ln X, Col Y", in order. One field per
-/// segment: the line ending and the encoding come next (T0220, T0221).
+/// segment: the encoding comes next (T0221).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusInfo {
     /// The view zoom in percent (T0219).
     pub zoom_percent: u32,
+    /// The document's line ending, "Windows (CRLF)" (T0220); none shown
+    /// when `None`.
+    pub line_ending: Option<&'static str>,
 }
 
 impl Default for StatusInfo {
     fn default() -> Self {
         Self {
             zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
+            line_ending: None,
         }
     }
 }
@@ -55,7 +60,9 @@ impl StatusInfo {
     /// The segments after "Ln X, Col Y", left to right. When the bar is too
     /// narrow for all of them, the last ones are left out first.
     fn segments(&self) -> Vec<String> {
-        vec![crate::app::domain::zoom::zoom_label(self.zoom_percent)]
+        let mut segments = vec![crate::app::domain::zoom::zoom_label(self.zoom_percent)];
+        segments.extend(self.line_ending.map(str::to_string));
+        segments
     }
 }
 
@@ -489,7 +496,52 @@ mod tests {
     #[test]
     fn zoom_status_info_default_is_100() {
         assert_eq!(StatusInfo::default().segments(), vec!["100%".to_string()]);
-        let info = StatusInfo { zoom_percent: 130 };
+        let info = StatusInfo {
+            zoom_percent: 130,
+            ..StatusInfo::default()
+        };
         assert_eq!(info.segments(), vec!["130%".to_string()]);
+    }
+
+    /// T0220: the line ending shows after the zoom, and at a narrow width
+    /// it is left out first, before the zoom, and the position stays.
+    #[test]
+    fn line_ending_shows_after_the_zoom_and_is_left_out_first() {
+        let info = StatusInfo {
+            zoom_percent: 130,
+            line_ending: Some("Windows (CRLF)"),
+        };
+        let segments = info.segments();
+        assert_eq!(segments, ["130%", "Windows (CRLF)"]);
+        let pos = "Ln 99999, Col 999";
+        let all = format!("{pos}    130%    Windows (CRLF)");
+        let wide = columns(&all) + 6;
+        assert_eq!(right_side(pos, &segments, wide), all);
+        assert_eq!(
+            right_side(pos, &segments, wide - 1),
+            format!("{pos}    130%")
+        );
+        // From the minimum window's bar (T0143) up, the position and the
+        // zoom always show, the line ending as soon as it fits, and the
+        // label never overflows the bar.
+        let min = (STATUS_BAR_MIN_WIDTH / CHAR_WIDTH) as usize;
+        for total in min..=160 {
+            let label = compose_label(PATH, &right_side(pos, &segments, total), total);
+            let want = if total >= wide {
+                &all
+            } else {
+                &format!("{pos}    130%")
+            };
+            assert!(
+                label.ends_with(&format!("{want}    ")),
+                "{total}: {label:?}"
+            );
+            assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
+        }
+        let label = frame_label("/a/b.txt", "Ln 1, Col 1", &segments, 80);
+        assert!(
+            label.ends_with("Ln 1, Col 1    130%    Windows (CRLF)    "),
+            "{label:?}"
+        );
     }
 }

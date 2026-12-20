@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -36,6 +36,7 @@ use super::plugins::HookResult;
 use super::plugins::{PluginHook, PluginManager, get_plugin_dir};
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
+use super::services::line_endings::LineEnding;
 use super::services::session;
 use super::services::shortcut_registry::ShortcutRegistry;
 use super::services::window_geometry::WindowGeometryTracker;
@@ -116,6 +117,12 @@ pub struct AppState {
     /// saved (T0135). `None` until `main.rs` sets it up.
     #[cfg(any(unix, windows))]
     pub single_instance: Option<crate::app::controllers::single_instance::SingleInstanceController>,
+    /// What Enter types in the editor (T0220): the active document's line
+    /// ending. Shared with the editor's key handler, set by
+    /// [`AppState::line_ending_status`].
+    pub new_line_ending: Rc<Cell<LineEnding>>,
+    /// Format → Line Endings' checked item (T0220).
+    pub line_ending_menu: crate::ui::menu::LineEndingMenu,
 }
 
 impl AppState {
@@ -241,6 +248,50 @@ impl AppState {
             recent_files,
             #[cfg(any(unix, windows))]
             single_instance: None,
+            new_line_ending: Rc::new(Cell::new(LineEnding::platform())),
+            line_ending_menu: crate::ui::menu::LineEndingMenu::default(),
+        }
+    }
+
+    // ===== Line endings (T0220) =====
+
+    /// The status bar's name for the active document's line ending, `None`
+    /// without a document. Also what Enter types and the menu's checked
+    /// item follow, kept up to date here: called on every loop iteration,
+    /// it only reads the counts the document keeps.
+    pub fn line_ending_status(&mut self) -> Option<&'static str> {
+        // A text with no line break yet: the platform's, or the one chosen
+        // for it in Format → Line Endings.
+        let doc = self.tab_manager.active_doc();
+        let new = doc.map_or(LineEnding::platform(), |d| {
+            d.line_ending_for_new_lines(LineEnding::platform())
+        });
+        let style = doc.map(|d| d.line_ending_style());
+        self.new_line_ending
+            .set(style.map_or(new, |s| s.for_new_lines(new)));
+        self.line_ending_menu
+            .sync(&mut self.menu, style.and_then(|s| s.checked(new)));
+        style.map(|s| s.label(new))
+    }
+
+    /// Format → Line Endings (T0220): convert the active document, the
+    /// cursor staying on its character, or say why it cannot be.
+    pub fn set_line_ending(&mut self, to: LineEnding) {
+        // FLTK checked the clicked item: the next sync puts back the one
+        // the text is in.
+        self.line_ending_menu.invalidate();
+        let cursor = self.editor.insert_position();
+        let max_bytes = self.max_editable_bytes();
+        let Some(doc) = self.tab_manager.active_doc_mut() else {
+            return;
+        };
+        let result = doc.convert_line_endings(to, cursor, max_bytes);
+        if let crate::app::domain::document::LineEndingConversion::Converted { cursor } = result {
+            self.editor.set_insert_position(cursor);
+            self.editor.show_insert_position();
+        } else if let Some(why) = result.refusal() {
+            let theme_bg = self.highlight.highlighter().theme_background();
+            show_themed_message(theme_bg, "Line Endings", why);
         }
     }
 
