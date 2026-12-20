@@ -111,9 +111,13 @@
       <td>The spike: <code>app::services::bidi</code> (the hook), <code>ui::rtl_toggle</code> (the shortcut), its unit and UI tests, the timing tests, the scenarios and fixtures, the ticket. <code>fltk-sys</code> is pinned to a local clone of the fork.</td></tr>
     <tr><td><code class="sha">e82c616c</code></td>
       <td><code>fltk-sys</code> is pinned to the published <code>fedro86/fltk-sys-ferrispad</code> by URL and commit, so CI can build the branch. The ticket records the repository and adds open question 5.</td></tr>
+    <tr><td><code class="sha">6015f376</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">662419eb</code></td>
+      <td>CI fix: the hook writes its runs through <code>as_chunks_mut</code>. CI's stable clippy (Rust 1.100) denies <code>chunks_exact_mut(3)</code>, and the Nix shell's 1.97 did not flag it. On that first CI run the patched FLTK already compiled on Windows (MSVC) and macOS.</td></tr>
   </table>
   </div>
-  <p>The page's own commit follows, docs only. No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
+  <p>No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
 </section>
 
 <section class="card">
@@ -293,7 +297,7 @@
 </section>
 
 <footer>
-  Presentation of PR #456 · branch <code>ticket/T0224</code> · commits <code>838600ea</code> → <code>e82c616c</code>, then the page ·
+  Presentation of PR #456 · branch <code>ticket/T0224</code> · commits <code>838600ea</code> → <code>662419eb</code> and the page's update ·
   ticket <code>docs/tickets/2-review/T0224-rtl-option-c-spike.md</code> · issue #453 · fork <code>fedro86/fltk-sys-ferrispad</code> at <code>40312b7</code>.
 </footer>
 </div>
