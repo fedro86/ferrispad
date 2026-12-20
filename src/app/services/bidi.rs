@@ -126,13 +126,11 @@ fn write_runs(found: &[VisualRun], runs: *mut c_int, max_runs: c_int) -> c_int {
     // SAFETY: `runs` holds `3 * max_runs` ints (the hook's contract), and
     // `found.len() <= max_runs`.
     let out = unsafe { std::slice::from_raw_parts_mut(runs, 3 * room) };
-    for (slot, run) in out.chunks_exact_mut(3).zip(found) {
+    for (slot, run) in out.as_chunks_mut::<3>().0.iter_mut().zip(found) {
         let (Ok(start), Ok(end)) = (c_int::try_from(run.start), c_int::try_from(run.end)) else {
             return -1;
         };
-        slot[0] = start;
-        slot[1] = end;
-        slot[2] = c_int::from(run.level);
+        *slot = [start, end, c_int::from(run.level)];
     }
     n
 }
