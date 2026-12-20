@@ -753,11 +753,18 @@ fn main() {
                 | Message::SelectAll
                 | Message::ShowFind
                 | Message::ShowReplace
-                | Message::ShowGoToLine
-                | Message::SetLineEnding(_) => {
+                | Message::ShowGoToLine => {
                     if state.tab_manager.count() > 0 {
                         dispatch::handle_edit(msg, &mut state);
                     }
+                    dispatch::DispatchResult::Continue
+                }
+
+                // Format → Line Endings (T0220): also with no tab open, so
+                // the menu's radio check is put back (no document, no
+                // check).
+                Message::SetLineEnding(ending) => {
+                    state.set_line_ending(ending);
                     dispatch::DispatchResult::Continue
                 }
 

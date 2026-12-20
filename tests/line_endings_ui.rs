@@ -161,6 +161,14 @@ fn run() {
     x11::key(xid, XK_RETURN, x11::SHIFT_MASK);
     pump();
     assert_eq!(text(&state), "a\r\r\rb\r", "Shift+Return");
+    // Review of #452: Ctrl and Alt + Enter type it too (no command is
+    // bound to Enter), where FLTK's own typed an LF.
+    for (mask, what) in [(x11::CONTROL_MASK, "Ctrl"), (x11::ALT_MASK, "Alt")] {
+        load(&mut state, "a\rb\r", 1);
+        x11::key(xid, XK_RETURN, mask);
+        pump();
+        assert_eq!(text(&state), "a\r\rb\r", "{what}+Return");
+    }
     assert_eq!(checked(&state), [LineEnding::Cr]);
     assert_eq!(load(&mut state, "a\rb\rc\nd", 1), Some("Mixed"));
     assert!(checked(&state).is_empty(), "{:?}", checked(&state));
@@ -184,6 +192,17 @@ fn run() {
     enter(&mut state, XK_RETURN);
     assert_eq!(text(&state), LineEnding::platform().as_str());
 
+    // Review of #452: a line ending chosen for a text with no line break
+    // yet is kept: the status bar and the menu show it, Enter types it.
+    assert_eq!(load(&mut state, "one line", 8), Some("Unix (LF)"));
+    state.set_line_ending(LineEnding::Cr);
+    assert_eq!(state.line_ending_status(), Some("Macintosh (CR)"));
+    assert_eq!(checked(&state), [LineEnding::Cr]);
+    let _ = state.editor.take_focus();
+    enter(&mut state, XK_RETURN);
+    assert_eq!(text(&state), "one line\r", "the chosen CR");
+    assert_eq!(state.line_ending_status(), Some("Macintosh (CR)"));
+
     // Format → Line Endings: the whole text in one edit, the menu checks
     // the new one, the document shows unsaved changes, one Undo restores
     // every byte.
@@ -199,4 +218,18 @@ fn run() {
     assert_eq!(text(&state), CRLF, "one undo");
     assert_eq!(state.line_ending_status(), Some("Windows (CRLF)"));
     assert_eq!(checked(&state), [LineEnding::Crlf]);
+
+    // Review of #452: with no tab open, a click on an item (FLTK checks
+    // it) is undone: no document, no check.
+    let ids: Vec<_> = state.tab_manager.documents().iter().map(|d| d.id).collect();
+    for id in ids {
+        state.tab_manager.remove(id);
+    }
+    assert_eq!(state.tab_manager.count(), 0);
+    if let Some(mut item) = state.menu.find_item(&line_ending_path(LineEnding::Cr)) {
+        item.set();
+    }
+    state.set_line_ending(LineEnding::Cr);
+    assert_eq!(state.line_ending_status(), None);
+    assert!(checked(&state).is_empty(), "{:?}", checked(&state));
 }

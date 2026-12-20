@@ -38,8 +38,10 @@ impl EditorContainer {
 /// - Tab types an indent, spaces with "use spaces" (FLTK's own Tab binding
 ///   is replaced with a no-op, so this is the only one);
 /// - Enter types `new_line_ending`, the document's own line ending
-///   (T0220): FLTK's own Enter binding is replaced by a no-op, as Tab's,
-///   since FLTK's handler runs before this one and would type an LF;
+///   (T0220), with any modifier held, as FLTK's own Enter did: its
+///   bindings are replaced by no-ops, as Tab's, since FLTK's handler runs
+///   before this one and would type an LF. No command is bound to Enter
+///   (the menu's shortcuts cannot name it);
 /// - Ctrl + the mouse wheel zooms (T0219, `zoom_input`); the wheel alone
 ///   scrolls as before.
 pub fn install_editor_handler(
@@ -54,9 +56,11 @@ pub fn install_editor_handler(
         |_key, _editor| 1, // 1 = handled (do nothing, our handle() already inserted text)
     );
     for key in [fltk::enums::Key::Enter, fltk::enums::Key::KPEnter] {
-        for state in [fltk::enums::Shortcut::None, fltk::enums::Shortcut::Shift] {
-            // As Tab's: our handle() types the line ending. With Ctrl, Alt
-            // or Meta held, FLTK's own any-state binding still runs.
+        // Every combination of the modifiers FLTK's key bindings tell
+        // apart (Shift, Ctrl, Alt, Meta): FLTK's own Enter is bound to any
+        // state, so each needs its no-op. Our handle() types the line
+        // ending.
+        for state in all_modifier_states() {
             editor.add_key_binding(key, state, |_key, _editor| 1);
         }
     }
@@ -77,7 +81,6 @@ pub fn install_editor_handler(
                 fltk::app::event_key(),
                 fltk::enums::Key::Enter | fltk::enums::Key::KPEnter
             )
-            && tab_key_inserts_indent(fltk::app::event_state())
         {
             return type_line_ending(editor, new_line_ending.get());
         }
@@ -103,6 +106,25 @@ pub fn install_editor_handler(
         }
         false
     });
+}
+
+/// The 16 combinations of Shift, Ctrl, Alt and Meta, none included.
+fn all_modifier_states() -> Vec<fltk::enums::Shortcut> {
+    use fltk::enums::Shortcut;
+    let mods = [
+        Shortcut::Shift,
+        Shortcut::Ctrl,
+        Shortcut::Alt,
+        Shortcut::Meta,
+    ];
+    (0..16u8)
+        .map(|bits| {
+            mods.iter()
+                .enumerate()
+                .filter(|(i, _)| bits & (1 << i) != 0)
+                .fold(Shortcut::None, |acc, (_, &m)| acc | m)
+        })
+        .collect()
 }
 
 /// Enter in a document whose lines end with `ending` (T0220): what FLTK's
@@ -145,6 +167,19 @@ mod tests {
     /// T0156: Ctrl+Tab and Ctrl+Shift+Tab are File → Next Tab and Previous
     /// Tab. With Ctrl, Alt or Meta held the editor types nothing and leaves
     /// the key to the menu's shortcuts; plain Tab and Shift+Tab indent.
+    /// Review of #452: every modifier combination gets its Enter binding.
+    #[test]
+    fn enter_bindings_cover_every_modifier_state() {
+        let states = super::all_modifier_states();
+        assert_eq!(states.len(), 16);
+        let distinct: std::collections::HashSet<i32> = states.iter().map(|s| s.bits()).collect();
+        assert_eq!(distinct.len(), 16);
+        assert!(states.contains(&Shortcut::None));
+        assert!(
+            states.contains(&(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift | Shortcut::Meta))
+        );
+    }
+
     #[test]
     fn tab_key_indents_only_without_ctrl_alt_or_meta() {
         let cases = [

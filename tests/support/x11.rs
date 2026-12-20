@@ -48,6 +48,8 @@ unsafe extern "C" {
 
 pub const SHIFT_MASK: u32 = 1;
 pub const CONTROL_MASK: u32 = 1 << 2;
+/// Mod1, Alt.
+pub const ALT_MASK: u32 = 1 << 3;
 const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;

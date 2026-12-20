@@ -226,11 +226,17 @@ fn register_modify_callback(
                 // and the tab bar show it (T0093); later edits don't.
                 let was_clean = !changes.get();
                 changes.set(true);
-                if inserted > 0 {
+                // A streamed file over the highlight limit has no style
+                // bytes (`new_from_buffer`, `skip_style_init`): it keeps
+                // none, so a whole-text edit (a line-ending conversion,
+                // T0220) never builds a full-size style buffer for it.
+                let len_before = text_buf.length() - inserted + deleted;
+                let unstyled = len_before > 0 && style_buf.length() == 0;
+                if inserted > 0 && !unstyled {
                     let filler = "A".repeat(inserted as usize);
                     style_buf.insert(pos, &filler);
                 }
-                if deleted > 0 {
+                if deleted > 0 && !unstyled {
                     style_buf.remove(pos, pos + deleted);
                 }
                 // The style bytes moved with the text: follow the twinned
@@ -332,6 +338,13 @@ pub enum LineEndingConversion {
     RefusedPart,
     /// A file the user may not write.
     RefusedReadOnly,
+    /// The converted text would be over `max_bytes`, the most the editor
+    /// takes in a tab (an LF file near the limit grows by a byte a line
+    /// as CRLF).
+    RefusedTooLarge { bytes: u64, max_bytes: u64 },
+    /// A text with no line break yet: nothing to convert; `to` is what its
+    /// new lines get from now on.
+    Chosen,
 }
 
 impl LineEndingConversion {
@@ -347,7 +360,13 @@ impl LineEndingConversion {
                 "This file is read-only. Its line endings cannot be \
                  converted.",
             ),
-            LineEndingConversion::Converted { .. } | LineEndingConversion::Unchanged => None,
+            LineEndingConversion::RefusedTooLarge { .. } => Some(
+                "The text would be too large for the editor with these line \
+                 endings: each line would grow by a byte.",
+            ),
+            LineEndingConversion::Converted { .. }
+            | LineEndingConversion::Unchanged
+            | LineEndingConversion::Chosen => None,
         }
     }
 }
@@ -385,6 +404,10 @@ pub struct Document {
     /// only counts while the document has no path: see
     /// [`Document::untitled_number`].
     untitled_number: Option<u32>,
+    /// The line ending chosen in Format → Line Endings for a text with no
+    /// line break yet (T0220): its new lines get it, until the text has
+    /// line endings of its own. Cleared by a load.
+    chosen_line_ending: Option<LineEnding>,
     /// The session temp file this document's unsaved text was restored
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
@@ -491,6 +514,7 @@ impl Document {
             current_line,
             line_endings,
             untitled_number: Some(number),
+            chosen_line_ending: None,
             restored_temp_file: None,
             format: DiskFormat::default(),
             modify_cb_data,
@@ -529,6 +553,7 @@ impl Document {
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
         self.format = text.format;
+        self.chosen_line_ending = None;
     }
 
     /// Make the loaded text `part` of the document's file (T0209, T0211):
@@ -673,6 +698,7 @@ impl Document {
             current_line,
             line_endings,
             untitled_number: None,
+            chosen_line_ending: None,
             restored_temp_file: None,
             format,
             modify_cb_data,
@@ -693,7 +719,16 @@ impl Document {
     /// Refused for a part of a file, whose save writes back only its own
     /// bytes and so cannot change the rest of the file's lines, and for a
     /// file the user may not write.
-    pub fn convert_line_endings(&mut self, to: LineEnding, cursor: i32) -> LineEndingConversion {
+    /// Refused too when the converted text would be over `max_bytes`
+    /// (computed from the counts, before anything is read), and, as a
+    /// message only, never for a text with no line break: that one keeps
+    /// `to` for its new lines ([`Document::line_ending_for_new_lines`]).
+    pub fn convert_line_endings(
+        &mut self,
+        to: LineEnding,
+        cursor: i32,
+        max_bytes: u64,
+    ) -> LineEndingConversion {
         if matches!(self.partial_info, PartialFileInfo::Part(_)) {
             return LineEndingConversion::RefusedPart;
         }
@@ -705,10 +740,17 @@ impl Document {
         {
             return LineEndingConversion::RefusedReadOnly;
         }
-        if self.line_ending_style() == LineEndingStyle::One(to)
-            || self.line_ending_style() == LineEndingStyle::None
-        {
+        if self.line_ending_style() == LineEndingStyle::None {
+            self.chosen_line_ending = Some(to);
+            return LineEndingConversion::Chosen;
+        }
+        if self.line_ending_style() == LineEndingStyle::One(to) {
             return LineEndingConversion::Unchanged;
+        }
+        let len = u64::try_from(self.buffer.length()).unwrap_or(0);
+        let bytes = self.line_endings.get().converted_len(len, to);
+        if bytes > max_bytes {
+            return LineEndingConversion::RefusedTooLarge { bytes, max_bytes };
         }
         let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&self.buffer);
         let cursor = usize::try_from(cursor).unwrap_or(0);
@@ -723,6 +765,12 @@ impl Document {
         LineEndingConversion::Converted {
             cursor: i32::try_from(cursor).unwrap_or(i32::MAX),
         }
+    }
+
+    /// What the new lines of this text end with when it has none yet:
+    /// the one chosen in Format → Line Endings, else `platform`.
+    pub fn line_ending_for_new_lines(&self, platform: LineEnding) -> LineEnding {
+        self.chosen_line_ending.unwrap_or(platform)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -938,7 +986,7 @@ pub mod main_thread_checks {
         assert!(!doc.is_dirty());
         // The cursor on the 't' of "two".
         assert_eq!(
-            doc.convert_line_endings(LineEnding::Lf, 5),
+            doc.convert_line_endings(LineEnding::Lf, 5, u64::MAX),
             LineEndingConversion::Converted { cursor: 4 }
         );
         assert_eq!(buffer_text_no_leak(&doc.buffer), "one\ntwo\n\nthree é\n");
@@ -948,23 +996,84 @@ pub mod main_thread_checks {
             LineEndingStyle::One(LineEnding::Lf)
         );
         assert_eq!(
-            doc.convert_line_endings(LineEnding::Lf, 0),
+            doc.convert_line_endings(LineEnding::Lf, 0, u64::MAX),
             LineEndingConversion::Unchanged
         );
         let mut buf = doc.buffer.clone();
         let _ = buf.undo();
         assert_eq!(buffer_text_no_leak(&doc.buffer), CRLF, "one undo");
         for to in [LineEnding::Cr, LineEnding::Lf, LineEnding::Crlf] {
-            let _ = doc.convert_line_endings(to, 0);
+            let _ = doc.convert_line_endings(to, 0, u64::MAX);
         }
         assert_eq!(buffer_text_no_leak(&doc.buffer), CRLF, "round trip");
+
+        // Review of #452: a conversion that would grow the text past the
+        // editable limit is refused before the text is read.
+        let mut lf_doc = Document::new_untitled(DocumentId(930_223), 2, doc_sender());
+        lf_doc.load_text(&FileText::from_file("a\nb\n".to_string()));
+        let refused = lf_doc.convert_line_endings(LineEnding::Crlf, 0, 5);
+        assert_eq!(
+            refused,
+            LineEndingConversion::RefusedTooLarge {
+                bytes: 6,
+                max_bytes: 5
+            }
+        );
+        assert!(refused.refusal().is_some());
+        assert_eq!(buffer_text_no_leak(&lf_doc.buffer), "a\nb\n", "unchanged");
+        assert!(matches!(
+            lf_doc.convert_line_endings(LineEnding::Crlf, 0, 6),
+            LineEndingConversion::Converted { .. }
+        ));
+
+        // Review of #452: a text with no line break keeps the chosen line
+        // ending for its new lines; a load forgets it.
+        lf_doc.load_text(&FileText::from_file("one line".to_string()));
+        let other = if LineEnding::platform() == LineEnding::Crlf {
+            LineEnding::Cr
+        } else {
+            LineEnding::Crlf
+        };
+        assert_eq!(
+            lf_doc.convert_line_endings(other, 0, u64::MAX),
+            LineEndingConversion::Chosen
+        );
+        assert_eq!(buffer_text_no_leak(&lf_doc.buffer), "one line");
+        assert_eq!(
+            lf_doc.line_ending_for_new_lines(LineEnding::platform()),
+            other
+        );
+        lf_doc.load_text(&FileText::from_file("x".to_string()));
+        assert_eq!(
+            lf_doc.line_ending_for_new_lines(LineEnding::platform()),
+            LineEnding::platform()
+        );
+
+        // Review of #452: a streamed file with no style bytes (over the
+        // highlight limit) gets none from a whole-text conversion.
+        let mut filled = TextBuffer::default();
+        filled.set_text("a\nb\nc\n");
+        let mut streamed = Document::new_from_buffer(
+            DocumentId(930_224),
+            "/tmp/streamed-t0220.txt".into(),
+            filled,
+            doc_sender(),
+            true,
+            DiskFormat::default(),
+        );
+        assert!(matches!(
+            streamed.convert_line_endings(LineEnding::Crlf, 0, u64::MAX),
+            LineEndingConversion::Converted { .. }
+        ));
+        assert_eq!(buffer_text_no_leak(&streamed.buffer), "a\r\nb\r\nc\r\n");
+        assert_eq!(streamed.style_buffer.length(), 0, "no style bytes built");
 
         doc.partial_info = PartialFileInfo::Part(FilePart::new(
             0,
             CRLF.as_bytes(),
             PartKind::Tail { lines: 4 },
         ));
-        let refused = doc.convert_line_endings(LineEnding::Lf, 0);
+        let refused = doc.convert_line_endings(LineEnding::Lf, 0, u64::MAX);
         assert_eq!(refused, LineEndingConversion::RefusedPart);
         assert!(refused.refusal().is_some());
         assert_eq!(
@@ -982,7 +1091,7 @@ pub mod main_thread_checks {
         std::fs::set_permissions(&file, perms).expect("read-only");
         doc.partial_info = PartialFileInfo::Full;
         doc.file_path = Some(file.to_string_lossy().into_owned());
-        let refused = doc.convert_line_endings(LineEnding::Lf, 0);
+        let refused = doc.convert_line_endings(LineEnding::Lf, 0, u64::MAX);
         make_writable(&file);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(refused, LineEndingConversion::RefusedReadOnly);
@@ -992,6 +1101,11 @@ pub mod main_thread_checks {
             CRLF,
             "read-only is unchanged"
         );
+    }
+
+    /// A sender for a test document.
+    fn doc_sender() -> Sender<Message> {
+        fltk::app::channel::<Message>().0
     }
 
     /// Undo a test's read-only mark, so Windows lets its folder go.

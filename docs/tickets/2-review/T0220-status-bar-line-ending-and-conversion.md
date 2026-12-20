@@ -117,12 +117,12 @@ saves as CRLF. Pasted text keeps its own line endings (out of scope).
 - Refused, with a "Line Endings" message: a part of a file (a tail, a line
   range, a viewer page: its save writes back only its own lines) and a file
   whose permissions are read-only. The label still shows for both.
-- Enter (Return and the keypad's, with or without Shift) types the
+- Enter (Return and the keypad's, with any modifier: review fix 7) types the
   document's line ending (`editor_container::type_line_ending`, FLTK's
   `kf_enter` with that line ending: the selection replaced, the cursor after
   it and in view). FLTK's own Enter bindings for those states are replaced
   by no-ops, as Tab's: FLTK's handler runs before ours and would type an
-  LF. With Ctrl, Alt or Meta, FLTK's any-state binding runs as before.
+  LF.
   `AppState::line_ending_status`, run every loop iteration with the status
   bar, sets what Enter types (`AppState::new_line_ending`).
 - The read-only viewer (files over the editable limit) names the line
@@ -183,5 +183,47 @@ CRLFs back.
   wrote `C:\t\notepad.txt` with `0D-0A`; FerrisPad showed Windows (CRLF)
   in a 640x520 window and maximized, kept it after Enter, converted to
   Unix (LF) (after Ctrl+S the file holds `0A` only), and a new tab showed
-  Windows (CRLF). In the light run Ctrl+N gave no new tab after the save;
-  the scenario now clicks the tab bar's "+" (dark run: ok).
+  Windows (CRLF). The light run's scenario pressed Ctrl+N, which is New
+  only with tabs off (with tabs on a new tab is Ctrl+T): no bug; the
+  scenario now clicks the tab bar's "+".
+
+## Review fixes (2026-12-20, review of head 95d12af)
+
+1. **Too large (blocking).** A conversion to CRLF adds a byte per line, so
+   an LF file under the limit could grow past FLTK's 32-bit buffer. Now
+   `LineEndingCounts::converted_len` computes the result's size from the
+   counts in O(1), and `convert_line_endings(to, cursor, max_bytes)`
+   refuses with `RefusedTooLarge` ("The text would be too large for the
+   editor with these line endings…") before reading or allocating
+   anything. `max_bytes` is `AppState::max_editable_bytes()`, the same
+   limit as opening a file (the setting, at most FLTK's 1.9 GiB). Tests:
+   `line_ending_converted_len_matches_the_conversion` (every direction
+   equals the real conversion's length; 1.6 GiB of LF in 600 M lines is
+   +600 M as CRLF; saturates), and the refusal at 5 bytes for a 6-byte
+   result in `line_ending_conversion_is_one_undo_step`.
+2. **No tab open.** `Message::SetLineEnding` is routed without the
+   "a tab is open" gate, so `set_line_ending` invalidates the menu and the
+   next sync clears the item FLTK checked. Tested in the UI test (every
+   tab removed, an item set, then the sync: none checked).
+3. **A text with no line break.** Choosing a line ending there is kept
+   (`Document::chosen_line_ending`, `LineEndingConversion::Chosen`): Enter
+   types it, the status bar and the menu show it; once the text has line
+   breaks the counts rule; a load forgets it. Tested in the main-thread
+   check and the UI test (one line, Macintosh (CR) chosen, Enter types CR).
+4. **The viewer.** Go to Line keeps the line ending in its label
+   (`range_label`, tested by `the_viewers_line_range_label_names_the_line_ending`);
+   `page_line_ending_label` checks `start < end` before `start - 1`.
+5. **Ctrl+N** was not a bug (above); the page says Ctrl+T.
+6. **Style bytes of a streamed file.** A file streamed over the highlight
+   limit has no style buffer (`skip_style_init`), and the modify callback
+   used to give every insert its style bytes: a whole-text conversion of a
+   500 MB file would have built a 500 MB style buffer of 'A's (typing added
+   a byte each, an older, smaller case). The callback now leaves a style
+   buffer that is empty while the text is not as it is. Tested: a streamed
+   buffer converted to CRLF keeps a 0-byte style buffer.
+7. **Every Enter.** Ctrl, Alt and Meta + Enter typed FLTK's LF. No command
+   can be bound to Enter (the menu's shortcut parser has no Enter), so all
+   16 modifier states of Enter and the keypad's Enter get the no-op binding
+   and our handler types the document's line ending
+   (`enter_bindings_cover_every_modifier_state`; the UI test sends
+   Ctrl+Return and Alt+Return in a CR file).

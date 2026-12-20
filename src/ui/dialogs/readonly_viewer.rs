@@ -191,7 +191,19 @@ impl ViewerState {
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         buffer.set_text(&prefixed);
 
-        pos_label.set_label(&format!("Lines {}-{}", start_line, end_line,));
+        pos_label.set_label(&self.range_label(start_line, end_line));
+    }
+
+    /// The position label for lines `start_line..=end_line` shown by Go to
+    /// Line: the lines, then the line ending of their bytes (T0220).
+    fn range_label(&self, start_line: usize, end_line: usize) -> String {
+        let (start, end) = self.current_span;
+        format!(
+            "Lines {}-{}{}",
+            start_line,
+            end_line,
+            page_line_ending_label(&self.mmap, start, end),
+        )
     }
 
     /// Make lines `start_line..=end_line` the ones shown: their byte span,
@@ -878,7 +890,7 @@ fn page_line_ending_label(bytes: &[u8], start: usize, end: usize) -> String {
     use crate::app::services::line_endings::{LineEnding, LineEndingCounts, LineEndingStyle};
     let end = end.min(bytes.len());
     let start = start.min(end);
-    let from = if start > 0 && bytes[start - 1] == b'\r' && bytes.get(start) == Some(&b'\n') {
+    let from = if start > 0 && start < end && bytes[start - 1] == b'\r' && bytes[start] == b'\n' {
         start - 1
     } else {
         start
@@ -1131,6 +1143,15 @@ mod tests {
             assert_eq!(state.select_lines(3, 4), Some(4), "{what}: inside the file");
             assert_eq!(state.select_lines(6, 9), None, "{what}: past the end");
         }
+    }
+
+    /// Review of #452: Go to Line keeps the line ending in its label.
+    #[test]
+    fn the_viewers_line_range_label_names_the_line_ending() {
+        let bytes = b"one\r\ntwo\r\nthree\r\nfour\r\n";
+        let (_dir, _path, mut state) = viewer_at("crlf.txt", bytes, 0);
+        let last = state.select_lines(2, 3).expect("lines 2-3");
+        assert_eq!(state.range_label(2, last), "Lines 2-3 | Windows (CRLF)");
     }
 
     /// T0210, red first: the label's last line is the line holding the

@@ -106,6 +106,20 @@ impl LineEndingCounts {
         }
     }
 
+    /// How many bytes a text of `len` bytes with these counts holds once
+    /// every line ending is `to` (T0220): computed, so a conversion that
+    /// would not fit can be refused before the text is read.
+    pub fn converted_len(&self, len: u64, to: LineEnding) -> u64 {
+        let endings = self.crlf.saturating_add(self.lf).saturating_add(self.cr);
+        let ending_bytes = self
+            .crlf
+            .saturating_mul(2)
+            .saturating_add(self.lf)
+            .saturating_add(self.cr);
+        len.saturating_sub(ending_bytes)
+            .saturating_add(endings.saturating_mul(to.as_str().len() as u64))
+    }
+
     /// What these counts say about the text.
     pub fn style(&self) -> LineEndingStyle {
         let kinds = [
@@ -348,6 +362,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Review of #452: the size after a conversion, from the counts alone,
+    /// is the size of the converted text, and an LF text near FLTK's limit
+    /// grows past it as CRLF.
+    #[test]
+    fn line_ending_converted_len_matches_the_conversion() {
+        let texts: &[&[u8]] = &[b"", b"one line", b"a\r\nb\nc\rd\r\r\n", b"\n\n\n", b"x\r"];
+        for text in texts {
+            let counts = LineEndingCounts::of(text);
+            for to in LineEnding::ALL {
+                assert_eq!(
+                    counts.converted_len(text.len() as u64, to),
+                    convert(text, to, 0).0.len() as u64,
+                    "{text:?} to {to:?}"
+                );
+            }
+        }
+        // 1.6 GiB of LF text in 600 million lines: 600 million more bytes
+        // as CRLF, past the 1.9 GiB an FLTK buffer takes.
+        let gib = 1u64 << 30;
+        let len = gib * 16 / 10;
+        let lf = LineEndingCounts {
+            crlf: 0,
+            lf: 600_000_000,
+            cr: 0,
+        };
+        assert_eq!(lf.converted_len(len, LineEnding::Crlf), len + 600_000_000);
+        assert_eq!(lf.converted_len(len, LineEnding::Cr), len);
+        let crlf = LineEndingCounts {
+            crlf: 600_000_000,
+            lf: 0,
+            cr: 0,
+        };
+        assert_eq!(crlf.converted_len(len, LineEnding::Lf), len - 600_000_000);
+        assert_eq!(
+            LineEndingCounts {
+                crlf: u64::MAX,
+                lf: u64::MAX,
+                cr: 0
+            }
+            .converted_len(u64::MAX, LineEnding::Crlf),
+            u64::MAX,
+            "saturates, never wraps"
+        );
     }
 
     #[test]

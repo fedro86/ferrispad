@@ -260,13 +260,18 @@ impl AppState {
     /// item follow, kept up to date here: called on every loop iteration,
     /// it only reads the counts the document keeps.
     pub fn line_ending_status(&mut self) -> Option<&'static str> {
-        let platform = LineEnding::platform();
-        let style = self.tab_manager.active_doc().map(|d| d.line_ending_style());
+        // A text with no line break yet: the platform's, or the one chosen
+        // for it in Format → Line Endings.
+        let doc = self.tab_manager.active_doc();
+        let new = doc.map_or(LineEnding::platform(), |d| {
+            d.line_ending_for_new_lines(LineEnding::platform())
+        });
+        let style = doc.map(|d| d.line_ending_style());
         self.new_line_ending
-            .set(style.map_or(platform, |s| s.for_new_lines(platform)));
+            .set(style.map_or(new, |s| s.for_new_lines(new)));
         self.line_ending_menu
-            .sync(&mut self.menu, style.and_then(|s| s.checked(platform)));
-        style.map(|s| s.label(platform))
+            .sync(&mut self.menu, style.and_then(|s| s.checked(new)));
+        style.map(|s| s.label(new))
     }
 
     /// Format → Line Endings (T0220): convert the active document, the
@@ -276,10 +281,11 @@ impl AppState {
         // the text is in.
         self.line_ending_menu.invalidate();
         let cursor = self.editor.insert_position();
+        let max_bytes = self.max_editable_bytes();
         let Some(doc) = self.tab_manager.active_doc_mut() else {
             return;
         };
-        let result = doc.convert_line_endings(to, cursor);
+        let result = doc.convert_line_endings(to, cursor, max_bytes);
         if let crate::app::domain::document::LineEndingConversion::Converted { cursor } = result {
             self.editor.set_insert_position(cursor);
             self.editor.show_insert_position();

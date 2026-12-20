@@ -3180,7 +3180,7 @@ pub mod main_thread_checks {
                 let doc = tabs.active_doc_mut().expect("the document");
                 assert!(
                     matches!(
-                        doc.convert_line_endings(to, 0),
+                        doc.convert_line_endings(to, 0, u64::MAX),
                         LineEndingConversion::Converted { .. }
                     ),
                     "{name}: converted to {to:?}"
