@@ -245,7 +245,7 @@
   <h2>Release notes and compatibility</h2>
   <ul>
     <li><strong>CHANGELOG:</strong> none while this is a spike. If its code lands (open question 5), the 1.0.0 entry would be along the lines of "Right-to-left paragraphs in the editor (Ctrl + Right Shift / Ctrl + Left Shift), and cursors and selections in Arabic, Hebrew and Persian text on the right letters".</li>
-    <li><strong>Builds:</strong> <code>fltk-sys</code> now comes from <code>fedro86/fltk-sys-ferrispad</code> by git, so a build needs that repository (or cargo's cache), not only crates.io. Windows and macOS builds of the patch were not tried locally: CI's result on this PR is the first.</li>
+    <li><strong>Builds:</strong> <code>fltk-sys</code> now comes from <code>fedro86/fltk-sys-ferrispad</code> by git, so a build needs that repository (or cargo's cache), not only crates.io. CI builds the patched FLTK on every platform it covers: at <code class="sha">1ef05b86</code> the Windows x64 build, macOS's build, clippy and tests, and Linux x64 and arm64 were all green. That shows it builds and passes the tests there, not how right-to-left text looks (tickets 6 and 7).</li>
     <li><strong>Files:</strong> <code>settings.json</code>, session files, plugins and themes are not touched. The direction is not saved anywhere.</li>
     <li><strong>Shortcuts:</strong> Ctrl + Right Shift and Ctrl + Left Shift, released with no other key in between, were free. A Ctrl + Shift chord such as Ctrl + Shift + Z works as before.</li>
   </ul>

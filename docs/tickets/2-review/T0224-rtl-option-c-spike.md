@@ -347,7 +347,9 @@ setup, fastest / median ms per page, two runs:
 - **A CR-only (old Mac) file** is one FLTK line holding CRs; the bidi
   algorithm sees each CR as a paragraph end, and the spike lays those
   paragraphs out one after the other, left to right.
-- **Not measured on Windows or macOS.** On Windows GDI draws with a
+- **Not measured on Windows or macOS** (CI builds the patched FLTK there:
+  at `1ef05b86` the Windows x64 build and macOS's build, clippy and tests
+  were green; nothing was drawn or shot). On Windows GDI draws with a
   left-to-right base (`TextOutW`, T0222 §2): the direction mark may not be
   enough there, and `ETO_RTLREADING` per right-to-left piece is the likely
   fix. macOS's Core Text takes the base direction from the first strong
