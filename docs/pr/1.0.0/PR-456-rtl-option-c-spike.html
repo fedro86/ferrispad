@@ -79,23 +79,25 @@
 <body>
 <div class="wrap">
 <header class="top">
-  <div class="kicker">Pull request #456 · ticket/T0224 → master · the editor's text display</div>
+  <div class="kicker">Pull request #456 · ticket/T0224 → master · a measured spike, the findings only</div>
   <h1>A spike: right-to-left paragraphs in a patched FLTK text display, with the bidi levels from Rust</h1>
   <div class="flow">
     <div><strong>Before</strong> · Arabic, Hebrew and Persian lines are drawn by Pango in one piece from the left edge. A selection inside them repeats text, the cursor is not where the letters are, and there is no way to make a paragraph read from the right.</div>
-    <div><strong>After</strong> · Ctrl + Right Shift makes the editor's paragraph right to left. Lines are right-aligned and in visual order, and the cursor, clicks, selections, Up/Down, wrap, tabs and highlighting follow. Ctrl + Left Shift goes back. Even without the shortcut, cursors and selections in right-to-left text land on the right letters.</div>
+    <div><strong>After</strong> · on the spike's code, Ctrl + Right Shift makes the editor's paragraph right to left. Lines are right-aligned and in visual order, and the cursor, clicks, selections, Up/Down, wrap, tabs and highlighting follow. Ctrl + Left Shift goes back. Even without the shortcut, cursors and selections in right-to-left text land on the right letters. That code lives on branch <code>spike/T0224-rtl-code</code>; this PR lands its findings on <code>master</code>.</div>
   </div>
   <p>The user picked option C of the T0222 study for 1.0.0: full right-to-left support, even if 1.0.0 comes later. This spike checks the riskiest part of option C, a patched FLTK text display. The visual runs come from Rust (<code>unicode-bidi</code>) through a C hook, with no bidi library added to the C++ side. It measures the patch, its speed and what works, and splits the rest into sized tickets. A line with no right-to-left character takes FLTK's own code path, unchanged. Nothing runs while idle (PHILOSOPHY.md), and the binary stays single.</p>
+  <p>What the spike found, on its code:</p>
   <ul>
     <li>the editor draws right-to-left paragraphs (Linux, X11, Pango), toggled with Ctrl + Right Shift / Ctrl + Left Shift;</li>
     <li>left-to-right text is pixel-identical to <code>master</code>, and draws at the same speed within noise;</li>
-    <li><code>fltk-sys</code> comes from a new public repository, <a href="https://github.com/fedro86/fltk-sys-ferrispad"><code>fedro86/fltk-sys-ferrispad</code></a>, pinned by commit;</li>
+    <li>the patched <code>fltk-sys</code> lives in a new public repository, <a href="https://github.com/fedro86/fltk-sys-ferrispad"><code>fedro86/fltk-sys-ferrispad</code></a>, and builds in CI on Linux, Windows and macOS;</li>
     <li>a sized list of the tickets that would turn the spike into a feature.</li>
   </ul>
+  <p>What this PR lands on <code>master</code>, by the user's decision: the ticket with the findings, the left-to-right drawing-time test and the <code>ltr-unchanged</code> scenario. <code>master</code> keeps the crates.io <code>fltk-sys</code>. The code stays on <a href="https://github.com/fedro86/ferrispad/tree/spike/T0224-rtl-code"><code>spike/T0224-rtl-code</code></a> at <code class="sha">82eb485b</code>, where implementation tickets 1 and 2 start.</p>
   <div class="meta">
     <span class="chip"><strong>T0224</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>25</strong> files · +1589 / −4</span>
-    <span class="chip warn">a spike: an FLTK fork, a shortcut</span>
+    <span class="chip"><strong>7</strong> files · +760 / −0</span>
+    <span class="chip warn">findings only: no app change</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/456">PR #456 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/453">issue #453</a></span>
@@ -115,9 +117,15 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">662419eb</code></td>
       <td>CI fix: the hook writes its runs through <code>as_chunks_mut</code>. CI's stable clippy (Rust 1.100) denies <code>chunks_exact_mut(3)</code>, and the Nix shell's 1.97 did not flag it. On that first CI run the patched FLTK already compiled on Windows (MSVC) and macOS.</td></tr>
+    <tr><td><code class="sha">1ef05b86</code></td>
+      <td>Docs only: the page lists the CI fix.</td></tr>
+    <tr><td><code class="sha">82eb485b</code></td>
+      <td>Docs only: the ticket and the page record that CI builds the patched FLTK on Windows and macOS. <strong>The code as measured</strong>: this head is pushed as <code>spike/T0224-rtl-code</code>.</td></tr>
+    <tr><td><code class="sha">a0e214cf</code></td>
+      <td>The user's decision 5: the code goes. It removes the <code>[patch.crates-io]</code> pin, <code>unicode-bidi</code> and its notice, the hook, the toggle, the tests that need the patched FLTK and the right-to-left scenarios. The ticket records the user's decisions. The code files are now identical to <code>master</code>'s.</td></tr>
   </table>
   </div>
-  <p>No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
+  <p>This page's update for the findings-only PR follows, docs only. No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
 </section>
 
 <section class="card">
@@ -137,7 +145,7 @@
     <div><strong>Before</strong> · T0222 found that FLTK's text display cannot lay out right-to-left text, and that option C (a fork of FLTK's text display) was the way to full support. Its cost was estimated, not measured.</div>
     <div><strong>After</strong> · a working fork, measured: 7 files, +410 / −5 lines in FLTK and cfltk, LTR text unchanged in pixels and speed, and right-to-left paragraphs that work on Linux for everything but horizontal scrolling.</div>
   </div>
-  <p>Ctrl + Right Shift sets a right-to-left paragraph. Ctrl + Left Shift goes back to the default, as in Notepad (T0222 Notes §3). The shortcut acts on the key's release, and only if no other key went down in between, so Ctrl + Shift + Z and the like are not affected. The fixture is <code>docs/pr/scenarios/fixtures/rtl-mixed.txt</code> (English, Arabic, Hebrew, Persian with Persian digits, Latin words inside them). The shots use Noto Sans Arabic at font 18 (<code>_rtl-arabic-font.sh</code>) so that the letters can be read.</p>
+  <p>Everything in this card was measured and shot on the spike's code, now branch <code>spike/T0224-rtl-code</code> (<code class="sha">82eb485b</code>); "the branch" in the captions is that code. Ctrl + Right Shift sets a right-to-left paragraph. Ctrl + Left Shift goes back to the default, as in Notepad (T0222 Notes §3). The shortcut acts on the key's release, and only if no other key went down in between, so Ctrl + Shift + Z and the like are not affected. The fixture is <code>docs/pr/scenarios/fixtures/rtl-mixed.txt</code> (English, Arabic, Hebrew, Persian with Persian digits, Latin words inside them). The shots use Noto Sans Arabic at font 18 (<code>_rtl-arabic-font.sh</code>) so that the letters can be read.</p>
   <ul>
     <li><strong>The fork:</strong> <a href="https://github.com/fedro86/fltk-sys-ferrispad"><code>fedro86/fltk-sys-ferrispad</code></a>, branch <code>main</code>. Commit <code class="sha">dcb760a</code> is <code>fltk-sys</code> 1.5.24 as published on crates.io (fltk-rs <code class="sha">fbc13b49</code>, FLTK 1.4.5). <code class="sha">11bb759</code> and <code class="sha">340d1e7</code> are the patch, and <code class="sha">40312b7</code> is the README. <code>Cargo.toml</code> pins rev <code>40312b76ed4719a05035a5349d77870968dc5e3b</code>.</li>
     <li><strong>The patch:</strong> <code>Fl_Text_Display.cxx</code> +327 / −5 (256 lines of code), <code>Fl_Text_Display.H</code> +36, <code>Fl_Text_Editor.cxx</code> +4 (Left/Right swapped in a right-to-left paragraph), cfltk +23, fltk-sys +20.</li>
@@ -186,15 +194,18 @@
   <div class="why"><strong>Why the bidi comes from Rust.</strong> <code>unicode-bidi</code> is already a pure-Rust crate with the Unicode tables. Its <code>visual_runs</code> covers the algorithm up to rule L2. Doing it in C++ would have meant fribidi (a new C dependency on Linux) or a different native API on each platform. FLTK only gets a function pointer and runs of byte offsets. The cost is +97,240 bytes of release binary (+0.6 %).</div>
   <div class="followup"><strong class="tag">The default mode: each line in its own direction.</strong> At first the default was a strict left-to-right paragraph. The <code>rtl-today</code> comparison then showed it reordering Arabic-first lines compared with <code>master</code>. The spike now takes each line's direction from its first strong letter, as Pango does on <code>master</code>, and keeps lines left-aligned. Notepad uses a strict left-to-right paragraph instead. Which one 1.0.0 should use is open question 2, for the user.</div>
   <div class="followup"><strong class="tag">The fork's home was the user's choice.</strong> On 2026-12-20 the user chose a public repository with just the crate (option A, of three): <code>fedro86/fltk-sys-ferrispad</code>, with the upstream licenses (fltk-rs and cfltk MIT, FLTK LGPL 2 with its static-linking exceptions) and a README naming the upstream commit it starts from. <code>Cargo.toml</code> pins it by URL and rev, never by branch.</div>
+  <div class="followup"><strong class="tag">The user's decisions, 2026-12-20.</strong> <strong>Default mode:</strong> each line takes its own direction, as the spike does, the same on all three platforms; Ctrl + Left Shift returns to it, and Ctrl + Right Shift forces a right-to-left paragraph. <strong>Left/Right in a right-to-left paragraph:</strong> visual, so Left always moves the caret left on screen, also across an embedded English word; that moves into implementation ticket 3, which grows from M to L. <strong>What lands on <code>master</code>:</strong> only the findings. The code is kept on <code>spike/T0224-rtl-code</code> (<code class="sha">82eb485b</code>, no PR) for tickets 1 and 2, and commit <code class="sha">a0e214cf</code> removes it from this branch. Upstreaming (open question 4) stays open.</div>
 
   <h3>How to test T0224</h3>
   <ol class="steps">
-    <li><code>scripts/gates.sh</code> on the Linux host (fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb). On the Mac: the same script, which runs in the Linux container.
-      <span class="expect">green: 1306 passed, 0 failed, 6 ignored (the two timing tests among them). This includes <code>app::services::bidi::tests</code> (9: the fixture's runs by default and in a right-to-left paragraph, a tab, an empty line, a line with no right-to-left letter, the hook's triples), <code>ui::rtl_toggle::tests</code> (6) and <code>tests/rtl_layout_ui.rs</code> (real X key events).</span></li>
-    <li>On the Linux host: <code>XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- docs/pr/scenarios/fixtures/rtl-mixed.txt</code>, then press Ctrl + Right Shift
+    <li>On this branch: <code>scripts/gates.sh</code> (fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb; on the Mac it runs in the Linux container)
+      <span class="expect">green on the stock <code>fltk-sys</code>; <code>tests/draw_timing.rs</code> builds and is ignored (a measurement).</span></li>
+    <li>The rest runs on the code: <code>git worktree add ../t0224-rtl-code origin/spike/T0224-rtl-code</code>, then <code>scripts/gates.sh</code> there
+      <span class="expect">green with the patched FLTK: 1306 passed, 0 failed, 6 ignored (the two timing tests among them). This includes <code>app::services::bidi::tests</code> (9: the fixture's runs by default and in a right-to-left paragraph, a tab, an empty line, a line with no right-to-left letter, the hook's triples), <code>ui::rtl_toggle::tests</code> (6) and <code>tests/rtl_layout_ui.rs</code> (real X key events).</span></li>
+    <li>In that checkout, on the Linux host: <code>XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- docs/pr/scenarios/fixtures/rtl-mixed.txt</code>, then press Ctrl + Right Shift
       <span class="expect">every line moves to the right edge, and line 2 (<code>مرحبا بالعالم</code>) starts at the right.</span></li>
     <li>Click between two letters of an Arabic word, then press Shift+Left three times
-      <span class="expect">the caret lands where clicked. The selection grows by three letters towards the left, in reading order. In a right-to-left paragraph Left moves on and Right moves back.</span></li>
+      <span class="expect">the caret lands where clicked. The selection grows by three letters towards the left, in reading order. In the spike's right-to-left paragraph Left moves on and Right moves back (logical); the user chose visual movement for ticket 3.</span></li>
     <li>Press Ctrl + Left Shift
       <span class="expect">the lines go back to the left edge, as they were on opening.</span></li>
   </ol>
@@ -225,16 +236,16 @@
 
 <section class="card">
   <h2>What it would take: the implementation tickets</h2>
-  <p>Sizes: S is up to a day, M 2 to 4 days, L 1 to 2 weeks. Together, about 5 to 8 weeks for full right-to-left support on the three platforms. Tickets 2 and 6 carry most of the risk.</p>
+  <p>Sizes: S is up to a day, M 2 to 4 days, L 1 to 2 weeks. Together, about 6 to 9 weeks for full right-to-left support on the three platforms (5 to 8 before ticket 3 grew with visual Left/Right). Tickets 2, 3 and 6 carry most of the risk. Tickets 1 and 2 start from <code>spike/T0224-rtl-code</code>.</p>
   <div class="scroll">
   <table>
     <tr><th>#</th><th>Ticket</th><th>Size</th></tr>
-    <tr><td>1</td><td><strong>The fork as a release dependency:</strong> CI building it on the three platforms; <code>THIRD-PARTY-NOTICES.md</code>'s FLTK section naming the fork as the source of the modified FLTK (LGPL); the rebase recipe for each <code>fltk-sys</code> bump.</td><td>S</td></tr>
+    <tr><td>1</td><td><strong>The fork as a release dependency:</strong> the pin and <code>unicode-bidi</code> landed from the code branch (CI already builds it on the three platforms); <code>THIRD-PARTY-NOTICES.md</code>'s FLTK section naming the fork as the source of the modified FLTK (LGPL); the rebase recipe for each <code>fltk-sys</code> bump.</td><td>S</td></tr>
     <tr><td>2</td><td><strong>Production bidi layout:</strong> levels resolved per logical line, reordered per visual line; the layout cached between draw and cursor calls; C++ cleanup and tests through the C API.</td><td>L</td></tr>
-    <tr><td>3</td><td><strong>Caret and keys:</strong> Left/Right (logical or visual), Ctrl + Left/Right by words, selections and caret affinity at run boundaries, Home/End, Page Up/Down, double-click in Arabic.</td><td>M</td></tr>
+    <tr><td>3</td><td><strong>Caret and keys:</strong> visual Left/Right (the user's decision): the caret steps to the visually adjacent position, across run boundaries and through an embedded English word, by grapheme cluster; Shift+Left/Right extend the one logical selection; caret affinity at run boundaries; Ctrl + Left/Right by words; Home/End, Page Up/Down, double-click in Arabic. It needs ticket 2's layout cache.</td><td>L (was M)</td></tr>
     <tr><td>4</td><td><strong>Horizontal scrolling</strong> in a right-to-left paragraph: an offset anchored at the right, the scrollbar mirrored.</td><td>M</td></tr>
     <tr><td>5</td><td><strong>The direction per document:</strong> applied on tab switch, saved in the session, Format → Reading Order, a status bar sign, the shortcut registry, the split view, the docs.</td><td>M</td></tr>
-    <tr><td>6</td><td><strong>Windows:</strong> right-to-left pieces drawn with right-to-left reading (<code>ETO_RTLREADING</code>), shots in the Windows VM.</td><td>M–L</td></tr>
+    <tr><td>6</td><td><strong>Windows:</strong> right-to-left pieces drawn with right-to-left reading (<code>ETO_RTLREADING</code>), shots in the Windows VM; the default mode, each line in its own direction, changes Windows' look, where an Arabic-first line is drawn in a left-to-right paragraph today.</td><td>M–L</td></tr>
     <tr><td>7</td><td><strong>macOS:</strong> Core Text with the direction marks, kerning, shots on the real Mac.</td><td>M</td></tr>
     <tr><td>8</td><td>Already planned for 1.0.0: Arabic-script lines cut at the bottom on Linux (S–M), and the status bar's counts (T0223, S).</td><td>—</td></tr>
   </table>
@@ -244,27 +255,25 @@
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG:</strong> none while this is a spike. If its code lands (open question 5), the 1.0.0 entry would be along the lines of "Right-to-left paragraphs in the editor (Ctrl + Right Shift / Ctrl + Left Shift), and cursors and selections in Arabic, Hebrew and Persian text on the right letters".</li>
-    <li><strong>Builds:</strong> <code>fltk-sys</code> now comes from <code>fedro86/fltk-sys-ferrispad</code> by git, so a build needs that repository (or cargo's cache), not only crates.io. CI builds the patched FLTK on every platform it covers: at <code class="sha">1ef05b86</code> the Windows x64 build, macOS's build, clippy and tests, and Linux x64 and arm64 were all green. That shows it builds and passes the tests there, not how right-to-left text looks (tickets 6 and 7).</li>
-    <li><strong>Files:</strong> <code>settings.json</code>, session files, plugins and themes are not touched. The direction is not saved anywhere.</li>
-    <li><strong>Shortcuts:</strong> Ctrl + Right Shift and Ctrl + Left Shift, released with no other key in between, were free. A Ctrl + Shift chord such as Ctrl + Shift + Z works as before.</li>
+    <li><strong>CHANGELOG:</strong> none: no change to the app. The findings are a ticket, a test that measures and a scenario.</li>
+    <li><strong>Builds:</strong> <code>master</code> stays on the crates.io <code>fltk-sys</code>, and <code>Cargo.toml</code>, <code>Cargo.lock</code> and <code>THIRD-PARTY-NOTICES.md</code> are unchanged. On the code branch, CI builds the patched FLTK on every platform it covers: at <code class="sha">1ef05b86</code> the Windows x64 build, macOS's build, clippy and tests, and Linux x64 and arm64 were all green. That shows it builds and passes the tests there, not how right-to-left text looks (tickets 6 and 7).</li>
+    <li><strong>Files:</strong> <code>settings.json</code>, session files, plugins and themes are not touched.</li>
+    <li><strong>Shortcuts:</strong> none on <code>master</code>. On the code branch, Ctrl + Right Shift and Ctrl + Left Shift, released with no other key in between, were free; a Ctrl + Shift chord such as Ctrl + Shift + Z works as before.</li>
   </ul>
 </section>
 
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The default mode</strong> (open question 2, the user): each line in its own direction (the spike, <code>master</code>'s look on Linux and macOS), or a strict left-to-right paragraph as in Notepad. The answer also decides what Ctrl + Left Shift does.</li>
-    <li><strong>Left/Right in a right-to-left paragraph</strong> (open question 3, the user): logical, as in the spike, or visual.</li>
     <li><strong>Upstreaming</strong> (open question 4): out of scope. FLTK points to native widgets for right-to-left editing, so the fork is likely to stay.</li>
-    <li><strong>What lands on <code>master</code></strong> (open question 5, the user): the spike's code as the first step of ticket 2, or only its findings (the ticket, the scenarios, the timing tests), with the code kept on this branch.</li>
+    <li><strong>The implementation tickets</strong> 1 to 7: to be opened from this ticket's list, 1 and 2 from <code>spike/T0224-rtl-code</code>. Open questions 2, 3 and 5 were answered by the user on 2026-12-20 (the callout above).</li>
     <li><strong>Pending user on Windows and macOS:</strong> the spike was measured and shot on Linux (X11, Pango) only.</li>
   </ul>
 </section>
 
 <section class="card">
   <h2>End-to-end verification</h2>
-  <p>From opening a mixed Arabic, Hebrew and Persian file to reading it right to left, editing it, and going back. It runs from the branch's worktree on the Linux host, with a throwaway config and data directory, so it never reads or writes your real settings and sessions.</p>
+  <p>From opening a mixed Arabic, Hebrew and Persian file to reading it right to left, editing it, and going back. It runs on the spike's code, in a checkout of <code>spike/T0224-rtl-code</code> (<code>git worktree add ../t0224-rtl-code origin/spike/T0224-rtl-code</code>), on the Linux host, with a throwaway config and data directory, so it never reads or writes your real settings and sessions.</p>
   <h3>Starting state</h3>
   <ol class="steps">
     <li><code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>
@@ -291,13 +300,13 @@
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
-    <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
-      <span class="expect">all green, zero warnings.</span></li>
+    <li><code>scripts/gates.sh</code>, on this branch and in the code branch's checkout (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
+      <span class="expect">all green, zero warnings, on both.</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #456 · branch <code>ticket/T0224</code> · commits <code>838600ea</code> → <code>662419eb</code> and the page's update ·
+  Presentation of PR #456 · branch <code>ticket/T0224</code> · commits <code>838600ea</code> → <code>a0e214cf</code> and the page · the code on <code>spike/T0224-rtl-code</code> at <code>82eb485b</code> ·
   ticket <code>docs/tickets/2-review/T0224-rtl-option-c-spike.md</code> · issue #453 · fork <code>fedro86/fltk-sys-ferrispad</code> at <code>40312b7</code>.
 </footer>
 </div>
