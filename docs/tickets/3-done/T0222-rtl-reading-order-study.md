@@ -1,7 +1,7 @@
 ---
 id: T0222
 title: Study right-to-left reading order (Ctrl + Right Shift) in the FLTK text editor
-status: review
+status: done
 created: 2026-12-19
 severity: ~
 area: ui
@@ -92,6 +92,28 @@ macOS,
 the FLTK code paths read in `fltk-sys` 1.5.24 (bundled FLTK 1.4.5), a
 throwaway Shift-key probe run on Linux, Windows and macOS, and the
 options below.
+
+## The user's decision (2026-12-20)
+
+The user read the study and picked **option C, in 1.0.0, with full
+right-to-left support**, even if that delays 1.0.0. So the recommendation
+in Notes §5 ("A now, C only as a deliberate project") is overruled:
+
+- C is done with the two choices that cut its cost: the bidi levels are
+  computed in Rust (`unicode-bidi`) and handed to the patched
+  `Fl_Text_Display` through a hook, so no fribidi, Uniscribe or Core Text
+  bidi in C; and a line with no right-to-left character in a
+  left-to-right paragraph takes today's exact code path.
+- FLTK is patched through a pinned fork of fltk-rs with
+  `[patch.crates-io]`.
+- It starts with a spike on Linux (T0224, the draft in Notes §6), which
+  measures the cost before the implementation tickets are opened.
+- The status bar's counts (T0223) and the Linux clipping of
+  Arabic-script lines ship in 1.0.0 too, as part of the same work.
+- T0221 (encoding) goes on in parallel, after T0220.
+
+The user approved the merge of this study on 2026-12-20 ("puoi procedere
+con la 452 e la 450").
 
 ## Notes
 

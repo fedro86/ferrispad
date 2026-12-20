@@ -91,7 +91,7 @@
     <li>three screenshot scenarios and one fixture, so the next change to right-to-left text can be compared against today.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0222</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0222</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>5</strong> files · +522 / −0</span>
     <span class="chip warn">a study: no change to the app</span>
     <span class="chip green">gates green at every commit</span>
@@ -112,7 +112,8 @@
     <tr><td><code class="sha">6d2cd95</code></td><td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">e813151</code></td><td>Docs only: the macOS shots (by the coordinator, on the real screen) in the ticket and on this page.</td></tr>
     <tr><td><code class="sha">fd1098d</code></td><td>Merge of master: it brought T0219 (#448, zoom with Ctrl and the wheel); no conflict, this side is docs only.</td></tr>
-    <tr><td>next</td><td>Docs only: the macOS Shift-key probe in the ticket and on this page.</td></tr>
+    <tr><td><code class="sha">2f994b6</code></td><td>Docs only: the macOS Shift-key probe in the ticket and on this page.</td></tr>
+    <tr><td>the last commit</td><td>Docs only: the user’s decision (option C, in 1.0.0), the ticket moved to <code>3-done/</code>, this page.</td></tr>
   </table>
   </div>
 </section>
@@ -181,10 +182,11 @@
   </table>
   </div>
   <div class="followup"><strong class="tag">Recommendation, for the user to decide.</strong> A now: fix the Linux clipping of Arabic-script lines and the status bar’s byte counts (two small tickets, drafted in the Notes), and keep #446’s right-to-left point open as a known limitation. Take C only as a deliberate project, starting with a spike on Linux (one paragraph direction per document, toggled by Ctrl + Right/Left Shift, lines right-aligned, cursor and selection mapped) to measure its real cost. B would hide the problem; D and E cost more than the rest of 1.0. No follow-up ticket is opened until the user picks.</div>
+  <div class="followup"><strong class="tag">The user’s decision (2026-12-20).</strong> The user overruled the recommendation: option C ships in 1.0.0, with full right-to-left support, even if that delays 1.0.0. The bidi levels come from Rust (<code>unicode-bidi</code>) through a hook into a patched <code>Fl_Text_Display</code>, and a line with no right-to-left character in a left-to-right paragraph keeps today’s exact code path. A spike on Linux (T0224) comes first, to measure the cost; the status bar’s counts (T0223) and the Linux clipping of Arabic-script lines ship in 1.0.0 with the same work.</div>
   <div class="why"><strong>Why a probe, and not a prototype of the drawing.</strong> Drawing right to left needs <code>handle_vline()</code> changed in C++, which only a patched FLTK can do: that is the spike of option C, not a throwaway. The keyboard question could be answered cheaply, so the probe did that, on Linux and on real Windows.</div>
   <h3>How to test T0222</h3>
   <ol class="steps">
-    <li>Read the ticket, <code>docs/tickets/2-review/T0222-rtl-reading-order-study.md</code>, Notes §1–§6
+    <li>Read the ticket, <code>docs/tickets/3-done/T0222-rtl-reading-order-study.md</code>, Notes §1–§6
       <span class="expect">each finding names its shot, or its file and line; the options table and the recommendation are there to decide on.</span></li>
     <li>Linux shots again: <code>scripts/linux-container.sh -- nix develop -c cargo build</code>, then <code>.agents/skills/new-pr/shoot.sh /ferrispad-target/debug/FerrisPad ~/.cache/ferrispad-uitest-T0222/linux docs/pr/scenarios/rtl-today.sh --theme light --font 18</code> (and <code>rtl-today-sans-arabic.sh</code>)
       <span class="expect">eight shots each, as in the figures above.</span></li>
@@ -218,7 +220,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The user’s pick:</strong> option A, C’s spike, or another; then the drafted tickets are opened with the <code>new-ticket</code> skill.</li>
+    <li><strong>The user’s pick:</strong> option C, in 1.0.0 (above). Next: the spike, T0224, opened with the <code>new-ticket</code> skill; the implementation tickets follow from its measurements.</li>
     <li><strong>The second reply to #446:</strong> after the implementation tickets, as planned for T0219–T0222.</li>
     <li><strong><code>proto/T0222-shift-keys</code>:</strong> a pushed throwaway branch; delete it once the user has read this (<code>git push origin --delete proto/T0222-shift-keys</code>).</li>
   </ul>
@@ -251,8 +253,8 @@
 </section>
 
 <footer>
-  Presentation of PR #450 · branch <code>ticket/T0222</code> · commits <code>3ec778b</code> → <code>6d2cd95</code> → <code>fd1098d</code> (+ the macOS probe) ·
-  ticket <code>docs/tickets/2-review/T0222-rtl-reading-order-study.md</code> · issue #449.
+  Presentation of PR #450 · branch <code>ticket/T0222</code> · commits <code>3ec778b</code> → <code>fd1098d</code> → <code>2f994b6</code>, then the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0222-rtl-reading-order-study.md</code> · issue #449.
 </footer>
 </div>
 </body>
