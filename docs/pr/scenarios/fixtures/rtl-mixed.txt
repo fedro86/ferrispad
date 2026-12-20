@@ -1,0 +1,8 @@
+Arabic, Hebrew and Persian, today (T0222):
+مرحبا بالعالم
+هذا FerrisPad الإصدار 1.0.0 لعام 2026
+שלום עולם
+גרסה 1.0 של FerrisPad יצאה ב-2026
+سلام دنیا ۱۲۳۴
+این فایل notes.txt است و ۴۲ خط دارد
+Hello مرحبا world 42
