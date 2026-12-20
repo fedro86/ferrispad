@@ -90,12 +90,12 @@
     <li>A UTF-16 file opens by its byte order mark; any other file opens as UTF-8. There is no guessing beyond that.</li>
     <li>A file that is not UTF-8 opens instead of being refused: its invalid bytes show as �, a toast points at File → Reopen with Encoding, and Save asks before it writes them (as large files already did, T0210).</li>
     <li>Ten encodings: UTF-8, UTF-16 LE, UTF-16 BE, Windows-1252, ISO-8859-1, ISO-8859-15, Windows-1250, Windows-1251, Shift-JIS, GBK.</li>
-    <li>A character the encoding cannot hold refuses the save, with a message that names it and where it is. Nothing is written as <code>?</code>.</li>
+    <li>A character the encoding cannot hold, or would write as another one, refuses the save, with a message that names it and where it is. Nothing is written as <code>?</code>, and Shift-JIS never turns "¥" into a backslash.</li>
     <li>The session remembers a file's encoding, so a restored Windows-1252 tab is still saved in Windows-1252.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0221</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>24</strong> files · +2416 / −204</span>
+    <span class="chip"><strong>25</strong> files · +2870 / −218</span>
     <span class="chip warn">non-UTF-8 files now open</span>
     <span class="chip">binary +275 440 bytes</span>
     <span class="chip green">gates green at every commit</span>
@@ -113,6 +113,8 @@
       <td>The encoding service, the open, Save, Save As, Reload, the two File submenus, the status bar segment, the session field, <code>encoding_rs</code> and the regenerated third-party notices. With the red test and the encoding tests.</td></tr>
     <tr><td><code class="sha">bce55fa0</code></td>
       <td>Review fix found in the shots: a shortened path in the status bar kept no gap from "Ln X, Col Y". The screenshot scenarios (Linux and Windows).</td></tr>
+    <tr><td><code class="sha">7496be32</code></td>
+      <td>The independent review's fixes: a save that would write a character as another is refused; a file whose text is more than the editable limit is refused before it reaches the buffer; a format character is named by its code point only; two doc comments back on their tests. With the red test and three new tests.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at <code class="sha">e13693fb</code>, master's head.</p>
@@ -133,7 +135,7 @@
   <h2>T0221: the encoding in the status bar, Reopen with Encoding and Save with Encoding</h2>
   <div class="flow">
     <div><strong>Before</strong> · FerrisPad refused every file of normal size that was not UTF-8, UTF-16 included. A large one opened with � and could only be saved as UTF-8.</div>
-    <div><strong>After</strong> · The file opens, the status bar names its encoding, and the File menu reads and writes it in another one, byte for byte.</div>
+    <div><strong>After</strong> · The file opens, the status bar names its encoding, and the File menu reads and writes it in another one. The text always round-trips; the bytes do too, except for a few duplicate mappings of Shift-JIS and GBK (below).</div>
   </div>
   <p>The ticket left four choices to the executor, who proposed them; the coordinator decided them on 2026-12-20: the list of encodings, File submenus rather than Format → Encoding, opening a non-UTF-8 file instead of refusing it, and the encoding in the session. It stays one ticket.</p>
   <ul>
@@ -198,6 +200,7 @@
   </figure>
   <div class="bad"><strong class="tag">The refusal of today, red first.</strong> <code>encoding_a_small_file_not_utf8_opens_marked</code> opens a Windows-1252 "café" of normal size. On master: <code>the open was refused: ["Error opening file: stream did not contain valid UTF-8"]</code>. Green on the branch: the text with �, the mark, the notice, and a Save that asks.</div>
   <div class="why"><strong>Why ISO-8859-1 and UTF-16 are written here.</strong> <code>encoding_rs</code> follows the WHATWG Encoding Standard, where the label "ISO-8859-1" means Windows-1252 and UTF-16 is decoded but never encoded. Real ISO-8859-1 (0x80 is U+0080) and the two UTF-16 encoders are a few lines each, with round-trip tests. Every byte 0x00 to 0xFF round-trips in Windows-1252 and ISO-8859-1, so any file reopened in them saves back byte for byte.</div>
+  <div class="why"><strong>What round-trips byte for byte, and what does not.</strong> UTF-8, UTF-16 and the single-byte encodings save an unedited file back byte for byte. Shift-JIS and GBK save back the same text, but <code>encoding_rs</code> writes a character that has two byte sequences as its canonical one, so a few bytes can change: Shift-JIS <code>87 90</code> ("≒") is written back as <code>81 E0</code>, GBK <code>A2 E3</code> ("€") as <code>80</code>. A GBK file with GB18030's four-byte sequences opens, but every save of it is refused, naming the first such character (for example U+0080). The coordinator's decision: documented here, no extra question at Save. Pinned by <code>encoding_duplicate_mappings_keep_the_text_not_the_bytes</code>.</div>
   <div class="followup"><strong class="tag">File, not Format (the coordinator's decision).</strong> Reopen and Save with Encoding are in the File menu, as in VS Code, not in a Format → Encoding submenu: an encoding is how the file sits on disk, while Format edits the text (Line Endings is an undoable edit of it). Overturn it, and both submenus move together.</div>
   <div class="followup"><strong class="tag">Non-UTF-8 files open (the coordinator's decision).</strong> A file of normal size that is not UTF-8 was refused; it now opens as T0210's large files do: � shown, "UTF-8 (invalid bytes)", the toast, and Save asks before it writes � over the bytes. The alternative, a refusal with an "Open as Windows-1252" button, was turned down.</div>
   <div class="followup"><strong class="tag">The session records the encoding (the coordinator's decision).</strong> Without it, a dirty Windows-1252 tab came back after a restart as UTF-8 text with no � left, and its next Save wrote UTF-8 without asking. The field is optional; any value that is not a known encoding's name reads as none (the session file is not trusted).</div>
@@ -211,6 +214,27 @@
       <span class="expect">"café €", "Windows-1252"; <code>od -c /tmp/w1252.txt</code> shows the same bytes as before.</span></li>
     <li>Type "→", Save
       <span class="expect">a message names "→" (U+2192), its line and column, and Windows-1252; the file is unchanged.</span></li>
+    <li>Open a UTF-8 "¥100" (<code>printf '\xc2\xa5100\n' &gt; /tmp/yen.txt</code>), then File → Save with Encoding → Shift-JIS
+      <span class="expect">"The character “¥” (U+00A5) on line 1, column 1 cannot be written in Shift-JIS. …"; the file is unchanged, the status bar still says "UTF-8".</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>The independent review's fixes</h2>
+  <p>The review of <code class="sha">be9ddb98</code> asked for changes: one blocking finding, five others. Fixed in <code class="sha">7496be32</code>, with the gates green.</p>
+  <ul>
+    <li><strong>Blocking: Shift-JIS wrote three characters as others.</strong> <code>encoding_rs</code>'s Shift_JIS encoder writes "¥" (U+00A5) as <code>5C</code>, "‾" (U+203E) as <code>7E</code> and "−" (U+2212) as <code>81 7C</code>, which read back as a backslash, "~" and "－": the save changed the text and said nothing. Now every <code>encoding_rs</code> save reads its bytes back and refuses at the first character that differs, with the usual message. This covers any such substitution, in every encoding, not only these three.</li>
+    <li><strong>"Byte for byte" was too strong</strong> for Shift-JIS and GBK: the page and the ticket's acceptance criterion now say what holds (the box above).</li>
+    <li><strong>More text than the editable limit.</strong> Read in another encoding, a file can be larger as text than on disk: in ISO-8859-1 each byte from <code>80</code> becomes two bytes of UTF-8, a UTF-16 file up to half as large again, a byte shown as � three. Reopen with Encoding, Reload, the open, the session restore and the streamed open now check the text against the limit (never past FLTK's) before it reaches the buffer: "'big.txt', read as ISO-8859-1, is more than the 1.0 MB FerrisPad edits at once, so it was not reopened: the tab keeps the text it had." The streamed open stops at the block that crosses it.</li>
+    <li><strong>A format character in the refusal</strong> (Unicode category Cf, such as U+202E, which would reorder the dialog's text) is no longer quoted: only its code point is shown.</li>
+    <li>Two doc comments that had moved to the wrong test are back on their own.</li>
+    <li>Plugins and the MCP server reading the file as UTF-8: unchanged, still in <em>What remains open</em>.</li>
+  </ul>
+  <div class="bad"><strong class="tag">Red first.</strong> <code>encoding_a_character_written_as_another_is_refused</code> saves "¥100", "a‾" and "1 − 2" in Shift-JIS, and checks that every character from U+0020 to U+2FFF and U+FF00 to U+FFEF reads back as itself in every encoding. Before the fix: <code>left: Ok([92, 49, 48, 48])</code>, <code>right: Err(Unrepresentable { ch: '¥', line: 1, column: 1 })</code>. Green after it.</div>
+  <h3>How to test the fixes</h3>
+  <ol class="steps">
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test encoding' scripts/gates.sh</code>
+      <span class="expect">green, with <code>encoding_a_character_written_as_another_is_refused</code>, <code>encoding_duplicate_mappings_keep_the_text_not_the_bytes</code>, <code>encoding_a_format_character_is_named_by_its_code_point_only</code> and the file test <code>encoding_more_text_than_the_editable_limit_is_refused</code> (a reopen and a reload refused at 1999 bytes and not at 2000, an open over a 1 MB limit refused, a streamed UTF-16 open stopped at 2999 bytes and not at 3000).</span></li>
   </ol>
 </section>
 
@@ -277,7 +301,7 @@
 </section>
 
 <footer>
-  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>bce55fa0</code> ·
+  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>7496be32</code> ·
   ticket <code>docs/tickets/2-review/T0221-status-bar-encoding-and-reopen-save-with.md</code> · issue #454.
 </footer>
 </div>
