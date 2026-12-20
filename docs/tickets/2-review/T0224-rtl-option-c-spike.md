@@ -123,7 +123,9 @@ cd ~/.cache/ferrispad-uitest-T0224/ltr-unchanged && for f in before/*.png; do \
 - `rtl-today-sans-arabic`, by default (no shortcut pressed): the lines
   read in the same order as on `master`; the cursor sits at its real
   place inside right-to-left text, and a selection covers the selected
-  letters, with no repeated text.
+  letters, with no repeated text. The pieces of a mixed line sit on
+  different baselines (`rtl-plain-light` differs from `master` in 1731
+  pixels): a known defect, see *What does not work*.
 - `rtl-option-c*`, after Ctrl + Right Shift: lines right-aligned and
   read right to left; the cursor after the 3rd letter of line 2 is after
   the 3rd letter from the right; selections cover their letters; line 1
@@ -232,11 +234,22 @@ branch `main`, with the upstream licenses (fltk-rs and cfltk MIT, FLTK
 LGPL 2 with its static-linking exceptions) and a README saying where it
 starts from:
 
-- `dcb760a`: `fltk-sys` 1.5.24 exactly as published on crates.io
-  (fltk-rs `fbc13b491ac5a4d2030cefde61d6659f714cedc4`, bundled FLTK
-  1.4.5 and cfltk);
+- `dcb760a`: `fltk-sys` 1.5.24 from crates.io (fltk-rs
+  `fbc13b491ac5a4d2030cefde61d6659f714cedc4`, bundled FLTK 1.4.5 and
+  cfltk), **not byte for byte** (found in review, checked against the
+  `.crate` file, sha256 `1c4875e0…` as in `Cargo.lock`):
+  `cfltk/fltk/src/Fl_win32.cxx` already has fltk-sys's own
+  `cfltk/fltk.patch` applied, and 13 `Makefile`s, `makesrcdist` and 9
+  git files (`.gitignore` and the like) are missing. The built library is
+  the same: `build/source.rs` applies that patch on Windows anyway (its
+  `git apply` failure on a patched file is ignored), `Fl_win32.cxx` is
+  compiled only on Windows, and cmake reads none of the missing files;
 - `11bb759` and `340d1e7`: the patch;
-- `40312b7`: the README only.
+- `40312b7`: the README only; `74f7e21`: the README corrected about
+  `dcb760a`, no code change.
+
+The code branch pins `40312b7`; `74f7e21` differs from it in the README
+only, so the pin needs no change.
 
 `Cargo.toml` pins it by commit, never by branch:
 `[patch.crates-io] fltk-sys = { git =
@@ -248,8 +261,9 @@ starts from:
 +410 / −5 lines, of which `Fl_Text_Display.cxx` +327 / −5 (256 lines of
 code, the rest comments and blank lines), `Fl_Text_Display.H` +36,
 `Fl_Text_Editor.cxx` +4, cfltk +23, fltk-sys +20. On the FerrisPad side:
-`bidi.rs` 278 lines (half of them tests), `rtl_toggle.rs` 174 (a third
-tests), 12 lines in `editor_container.rs`. Unsafe: two FFI calls and the
+`bidi.rs` 276 lines at `82eb485b` (half of them tests), `rtl_toggle.rs`
+174 (a third tests), 12 lines in `editor_container.rs`. Unsafe: three FFI
+calls (`set_bidi_hook`, `set_paragraph_rtl`, `paragraph_rtl`) and the
 hook's two slices, each with its `SAFETY` note.
 
 **How it works.**
@@ -291,9 +305,14 @@ hook's two slices, each with its `SAFETY` note.
   - **default** (changed from the draft's "LTR"): each line in its own
     direction, from its first strong letter (UBA P2–P3), laid out from
     the left. On `master`, Pango already reordered a whole line by its
-    first strong letter (T0222 §1), so the default look does not change
-    (the `rtl-today` shots read in the same order before and after); what
-    changes is that the cursor, clicks and the selection now follow it. A
+    first strong letter (T0222 §1), so the default mode keeps `master`'s
+    **order** (the `rtl-today` shots read in the same order before and
+    after), and the cursor, clicks and the selection now follow it. The
+    **look** does change on every line that holds a right-to-left letter
+    (found in review): each piece is its own `fl_draw()`, so its own Pango
+    layout, placed by its own font's ascent, so the pieces of one line
+    sit on different baselines and the spacing at run boundaries changes
+    (see *What does not work*, and ticket 2). A
     strict left-to-right paragraph (Notepad's, and `master`'s order on
     Windows) would reorder Arabic-first lines on Linux and macOS: the
     `rtl-today` comparison of the first build showed it, so the default
@@ -380,6 +399,54 @@ setup, fastest / median ms per page, two runs:
 
 ### What does not work, or not yet
 
+- **The pieces of one line sit on different baselines**, in every mode,
+  on every line with a right-to-left letter, in every text widget (found
+  in review). Each piece is drawn by its own `fl_draw()` (fork
+  `Fl_Text_Display.cxx`, the `DRAW_LINE` branch of `handle_vline_bidi`),
+  so by its own Pango layout, placed by the ascent of the font Pango picks
+  for it. On `master` the whole line is one layout with one baseline. In
+  `rtl-today-sans-arabic.sh` at font 18, by default (no shortcut),
+  `master` against `838600e`: `rtl-plain-light` differs in 1731 pixels
+  (`magick compare -metric AE`; 1700 in dark), and the reviewer's run of
+  `rtl-today.sh` at the default font gives 1069. Line 3's Latin sits
+  higher than its Arabic and the gap between `FerrisPad` and `هذا` shrinks;
+  line 5's Hebrew sits above `1.0`; line 7's `notes.txt` and line 8's
+  `Hello` and `world 42` sit above their Arabic. The right-to-left shots
+  show the same. Ticket 2 draws a line's pieces on one baseline.
+- **Explicit overrides are drawn in logical order** (found in review):
+  RLO … PDF (U+202E … U+202C) and LRO … PDF. `unicode-bidi` gives the
+  overridden letters their level (`cd` in `ab<RLO>cd<PDF>ef` at level 1), but the
+  piece is drawn behind an RLM, which sets Pango's base direction and does
+  not reverse strong letters: "left <RLO>WXYZ<PDF> right" shows `left WXYZ right`
+  where `master` shows `left ZYXW right`. The caret and the selection
+  follow the levels, so they are mirrored against glyphs that are not:
+  selecting W and X highlights the glyphs `YZ`. The bytes are shown in
+  logical order, which hides less than `master` does, so the reviewer
+  triaged it as a correctness bug, not a security defect; it touches
+  bidi control characters (the "Trojan Source" family), so the user may
+  want to confirm that triage. Ticket 2 draws each piece inside an
+  override (RLO or LRO … PDF) instead of a mark: a piece is one resolved
+  level, so an override gives exactly the algorithm's order.
+- **Long lines are slow, and their memory grows with the line** (found
+  in review). The hook runs the bidi algorithm on the whole visual line
+  at every draw, every `position_to_xy` (which copies the whole line
+  first), every Up/Down and every `measure_vline`, twice when the line
+  has more than 32 runs; the C side then allocates `(len + 1)` pieces of
+  about 40 bytes, about 40 bytes per byte of the line, at each call. The
+  reviewer's bench of the same `unicode-bidi` 0.3.18 calls (release, a
+  loaded machine): a 10 MB line takes about 1.4 s per call, by default
+  or right to left; a 100 MB line 9.8 s by default and 15.8 s right to
+  left (5.5 million runs), at about 790 MB of peak memory. A one-line
+  minified JSON or log of 10–100 MB with one Arabic word would freeze for
+  seconds on each keystroke (FerrisPad opens files up to 1.9 GiB).
+  Ticket 2 caches the layout per line, allocates pieces by run count,
+  and bounds huge lines.
+- **Left-to-right lines pay a copy too** (found in review, not timed):
+  `position_to_xy` and Up/Down copy and scan the whole visual line
+  (`bidi_x`) before FLTK's own prefix copy, on every line, left to right
+  included. The pixels and the draws are unchanged (`ltr-unchanged`,
+  `draw_timing`), but cursor moves on long lines cost more. Ticket 2's
+  cache removes the copy.
 - **No word wrap, a right-to-left line wider than the window**: it runs
   off the left edge and cannot be scrolled to (`rtl-option-c-nowrap`):
   FLTK's horizontal scroll is anchored at the left.
@@ -403,6 +470,10 @@ setup, fastest / median ms per page, two runs:
   can be a pixel or two off the joined glyph's edge.
 - **A style change inside an Arabic word** (a syntax colour) breaks the
   joining there, as today: each piece is shaped alone.
+- **The caret at the start of a right-to-left line** is flush with the
+  editor's right border (x 1093–1098 of 1100 in the `wrap-rtl` shot).
+- **Shift before Ctrl never toggles**: the shortcut is armed only when
+  Ctrl is already down at the Shift press. Notepad was not compared.
 - **The direction is the editor widget's**, not the document's: it stays
   when switching tabs, is not saved in the session, has no menu item and
   no status bar sign; the split view's panes cannot be switched.
@@ -417,7 +488,8 @@ setup, fastest / median ms per page, two runs:
   fix. macOS's Core Text takes the base direction from the first strong
   character as Pango does, so the marks should work; kerning is off
   there. The Shift detection rule is already proven on all three (T0222
-  §3).
+  §3). **Linux on Wayland** was not checked either: the spike ran on X11
+  only.
 - **The gutter and scrollbar stay where they are** (line numbers at the
   left, the scrollbar at the right): no mirrored chrome, as in Notepad.
 
@@ -430,14 +502,32 @@ which has the pin, the hook, the toggle and their tests.
    `fedro86/fltk-sys-ferrispad` and `unicode-bidi` from the code branch
    (CI already builds it there on Linux x64 and arm64, Windows x64 and
    macOS); `THIRD-PARTY-NOTICES.md`'s FLTK section naming the fork as the
-   source of the modified FLTK (LGPL); the rebase recipe for each
-   fltk-sys bump in `docs/guides/BUILD_GUIDE.md`.
-2. **Production bidi layout in `Fl_Text_Display`** (L): levels resolved
-   per logical line and reordered per visual line; the line layout cached
-   per visual line between draw and cursor calls (today every
-   `position_to_xy` lays the line out again); C++ cleanup and FLTK-style
-   comments; unit tests of the C++ layout through the C API. The default
-   mode is each line in its own direction (decision 2).
+   source of the modified FLTK (LGPL); the LGPL 2 §2(b) notice that FLTK's
+   COPYING (exception 3: changes under sections 1, 2 and 4) asks for, a
+   prominent "changed by FerrisPad, and when" header in each modified FLTK
+   file (`Fl_Text_Display.cxx`, `Fl_Text_Display.H`,
+   `Fl_Text_Editor.cxx`; today they have only inline "fork, T0224"
+   comments); the rebase recipe for each fltk-sys bump in
+   `docs/guides/BUILD_GUIDE.md`, starting from the pristine unpacked
+   `.crate` (not a cargo registry copy, see `dcb760a` above), then the
+   patch.
+2. **Production bidi layout in `Fl_Text_Display`** (L, at its top end
+   with the review's findings): levels resolved per logical line and
+   reordered per visual line; the line layout cached per line between
+   draw and cursor calls (today every `position_to_xy` lays the line out
+   again, and copies it), with the pieces allocated by run count, not by
+   byte; a bound for huge lines (a byte limit above which a line falls
+   back to FLTK's own path, or the layout of the visible part only), with
+   a timing test on a 10 MB line; one baseline for all the pieces of a
+   line, and the spacing at run boundaries as one layout gives it; each
+   piece drawn inside an override (RLO or LRO … PDF) instead of a mark,
+   so explicit overrides show in the algorithm's order; the hook's runs
+   checked on the C side, increasing, disjoint and inside the line, the
+   line falling back to FLTK's own path otherwise (fail closed: today an
+   overlapping run would overflow the piece array; FerrisPad's hook cannot
+   return one, but the C side takes the runs as untrusted); C++ cleanup
+   and FLTK-style comments; unit tests of the C++ layout through the C
+   API. The default mode is each line in its own direction (decision 2).
 3. **Caret and keys** (L, was M: decision 3 makes Left/Right visual):
    Left/Right move the caret to the visually adjacent position, across
    run boundaries and through an embedded English word (Left always goes
@@ -462,15 +552,21 @@ which has the pin, the hook, the toggle and their tests.
    shots in winvm, the Shift side from `event_key_down(ShiftR)`. The
    default mode, each line in its own direction (decision 2), changes
    Windows' look: today GDI draws an Arabic-first line in a left-to-right
-   paragraph.
+   paragraph. After ticket 2's piece allocation by run count: Windows
+   does not overcommit memory, so the spike's 40 bytes per byte of a
+   line would be committed there.
 7. **macOS** (M): Core Text with the marks, kerning, the Shift side from
    `event_key()`, shots on the real Mac by the user.
 8. Already planned for 1.0.0, unchanged: **Arabic-script lines cut on
    Linux** (S–M) and **the status bar's counts** (T0223, S).
 
+Linux on Wayland is checked in ticket 2 (the spike ran on X11 only).
+
 Total for full right-to-left support on the three platforms, by these
 sizes: about 6–9 weeks of work (5–8 before ticket 3 grew), with 2, 3 and
-6 the largest risks.
+6 the largest risks; ticket 2 is at the top of L with the review's
+findings (one baseline, overrides, long lines, run checks), and is the
+first to split if it does not fit two weeks.
 
 ## Open questions for the user
 
