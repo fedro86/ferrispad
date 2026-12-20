@@ -1215,7 +1215,16 @@ impl FileController {
         };
         // Read in another encoding, a whole file can be more text than
         // FerrisPad edits at once (review of #455). (A part was read capped.)
+        // A refused Reload takes the file's mtime, as a part's does
+        // (T0209): the refusal shows once per change on disk, not at every
+        // focus. (A refused Reopen with Encoding, the user's own, leaves it:
+        // a change on disk it did not load is still noticed.)
         if part.is_none() && text.exceeds(max_bytes) {
+            if encoding.is_none()
+                && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
+            {
+                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+            }
             let verb = if encoding.is_some() {
                 "reopened"
             } else {
@@ -3816,6 +3825,40 @@ pub mod main_thread_checks {
         };
         assert_eq!(buffer_text_no_leak(&buffer), "日本".repeat(500));
         assert_eq!(format.encoding, TextEncoding::Utf16Le);
+    }
+
+    /// Review round 2 of #455, red first: a clean tab whose file grows
+    /// past the editable limit is reloaded at the next focus, refused, and
+    /// keeps its text. The refusal takes the file's mtime, as a part's does
+    /// (T0209): the next focus does not report the same change again (its
+    /// modal error came back at every focus); a new change on disk does.
+    pub fn encoding_a_reload_over_the_limit_is_told_once_per_change() {
+        let (dir, path, mut tabs, files, _) = open_bytes("enc-reload-once", b"small\n");
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, vec![b'y'; 2000]).expect("grow the file");
+        set_mtime(&path, 1_000);
+        let first = reported(&mut tabs);
+        let refused = files.reload_file(id, &mut tabs, 1999);
+        let again = reported(&mut tabs);
+        set_mtime(&path, 2_000);
+        let changed = reported(&mut tabs);
+        let text = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(first, vec![id], "the grown file was not noticed");
+        let [message] = errors(&refused)[..] else {
+            panic!("the reload was not refused: {:?}", errors(&refused));
+        };
+        assert!(
+            message.ends_with("so it was not reloaded: the tab keeps the text it had."),
+            "{message}"
+        );
+        assert_eq!(text, "small\n", "the tab lost its text");
+        assert!(
+            again.is_empty(),
+            "the same change was reported again at the next focus"
+        );
+        assert_eq!(changed, vec![id], "a new change on disk was not noticed");
     }
 
     /// T0221: Reopen with Encoding asks before it discards unsaved

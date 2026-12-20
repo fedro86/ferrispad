@@ -1140,6 +1140,85 @@ pub mod main_thread_checks {
         );
     }
 
+    /// Review round 2 of #455: read in the encoding the session recorded,
+    /// a file can be more text than FerrisPad edits at once (600 KB of
+    /// 0xE9 are 1.2 MB of text in Windows-1252, over a 1 MB limit). The
+    /// restore does not open it: a clean tab is left out, and a tab's
+    /// unsaved edits come back in an untitled tab, with a notice that says
+    /// why. Under a limit it fits, the same session restores the file.
+    pub fn encoding_a_restore_over_the_limit_keeps_the_edits_apart() {
+        use crate::app::services::encoding::TextEncoding;
+        let latin = vec![0xE9u8; 600 * 1024];
+        let (dir, file) = bom_fixture("enc-restore-limit", &latin);
+        let path = file.to_string_lossy().into_owned();
+        let session = |edit: bool| {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut open = TabManager::new(sender);
+            open.add_from_file(
+                path.clone(),
+                &FileText::decoded_as(latin.clone(), TextEncoding::Windows1252),
+            );
+            if edit {
+                type_at(&open, 0, "x");
+            }
+            let data = write_session(&open, &dir);
+            assert_eq!(
+                data.documents.first().and_then(|d| d.encoding),
+                Some(TextEncoding::Windows1252)
+            );
+            data
+        };
+        let restore = |data: &SessionData, max_mb: u32| {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let settings = Rc::new(RefCell::new(AppSettings {
+                large_file_warning_mb: 10,
+                max_editable_size_mb: max_mb,
+                ..AppSettings::default()
+            }));
+            let result = SessionController::restore_data(
+                &mut tabs,
+                &settings,
+                SessionRestore::Full,
+                data,
+                |name| std::fs::read_to_string(dir.join(name)).ok(),
+            );
+            let bound = tabs
+                .documents()
+                .iter()
+                .any(|d| d.file_path.as_deref() == Some(path.as_str()));
+            (tabs, bound, result.notice)
+        };
+        let clean = session(false);
+        let edited = session(true);
+        let (_, clean_bound, clean_notice) = restore(&clean, 1);
+        let (tabs, edited_bound, edited_notice) = restore(&edited, 1);
+        let edits = active_text(&tabs);
+        let (tabs, fits_bound, _) = restore(&clean, 10);
+        let fits = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(!clean_bound, "a clean tab over the limit was restored");
+        assert_eq!(clean_notice, None, "nothing unsaved, nothing to tell");
+        assert!(!edited_bound, "an edited tab over the limit was restored");
+        assert_eq!(
+            edited_notice.as_deref(),
+            Some(
+                "The unsaved edits of bom.txt are in Untitled: read as Windows-1252, the file is now too large to edit whole (more than 1.0 MB)"
+            )
+        );
+        assert!(
+            edits.starts_with("xéé") && edits.chars().count() == 600 * 1024 + 1,
+            "the unsaved edits were lost"
+        );
+        assert!(
+            fits_bound,
+            "under a limit it fits, the file was not restored"
+        );
+        assert_eq!(fits, "é".repeat(600 * 1024));
+    }
+
     /// T0206, red first: a file with a BOM, closed with unsaved edits (or
     /// after an auto-save, then a crash): the next start restores the
     /// edits, and the save writes the BOM once, at the start. Edits made

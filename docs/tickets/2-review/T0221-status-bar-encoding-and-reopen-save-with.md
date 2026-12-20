@@ -266,6 +266,39 @@ read or written correctly.
    U+202E, which would reorder the dialog's text): only its code point.
    Test: `encoding_a_format_character_is_named_by_its_code_point_only`.
 
+## Review fixes, round 2 (2026-12-20, the re-review of #455 at `14fd9c6`, which approves)
+
+- **A. A Reload over the limit was told at every focus.** `read_again`'s
+  size refusal returned before it took the file's mtime, so a clean tab
+  whose file grew past the editable limit was reloaded again, and its
+  modal "…so it was not reloaded" error shown again, at every window
+  focus (`state.rs`'s silent auto-reload). A refused Reload now takes the
+  file's mtime, as a part's does (T0209): the error shows once per change
+  on disk. A refused Reopen with Encoding, which the user asked for, leaves
+  it, so a change on disk it did not load is still noticed. Red test
+  first, `encoding_a_reload_over_the_limit_is_told_once_per_change`, on
+  `14fd9c6`:
+
+  ```
+  FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread encoding_a_re' scripts/gates.sh
+  thread 'main' panicked at src/app/controllers/file.rs:3848:9:
+  the same change was reported again at the next focus
+  test encoding_a_reload_over_the_limit_is_told_once_per_change ... FAILED
+  ```
+
+  Green after it.
+- **B. The session restore's limit check has its own test**:
+  `encoding_a_restore_over_the_limit_keeps_the_edits_apart` (600 KB of
+  `E9`, recorded as Windows-1252, is 1.2 MB of text: under a 1 MB limit a
+  clean tab is left out, an edited one's edits come back in an untitled
+  tab with the notice "…: read as Windows-1252, the file is now too large
+  to edit whole (more than 1.0 MB)"; under a 10 MB limit the file is
+  restored).
+- **C. Not changed:** each save in an `encoding_rs` encoding decodes its
+  bytes once more to compare them with the text, so while the save runs it
+  holds a second copy of the text. Fine at normal sizes; noted for memory
+  frugality.
+
 ## Runs (2026-12-20)
 
 - **The release binary's size** (Linux x86_64, `nix develop -c cargo build
@@ -299,3 +332,5 @@ read or written correctly.
   Xvfb). No visible change but the text of two messages (the refusal of a
   format character, the new "more than … FerrisPad edits at once"), so no
   new shots.
+- Round 2: `scripts/gates.sh` green (the library's 1008 tests and the 131
+  main-thread checks).

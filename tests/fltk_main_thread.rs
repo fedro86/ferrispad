@@ -289,8 +289,16 @@ const CHECKS: &[(&str, fn())] = &[
         file::encoding_more_text_than_the_editable_limit_is_refused,
     ),
     (
+        "encoding_a_reload_over_the_limit_is_told_once_per_change",
+        file::encoding_a_reload_over_the_limit_is_told_once_per_change,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
+    ),
+    (
+        "encoding_a_restore_over_the_limit_keeps_the_edits_apart",
+        session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
     ),
     (
         "a_chunk_past_the_last_line_appends_what_is_typed",
