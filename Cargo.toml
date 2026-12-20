@@ -57,6 +57,9 @@ flate2 = "1.1"
 # Already in the tree through syntect (walkdir): whether Save As of a part
 # targets the part's own file, hard links included, on every OS (T0209)
 same-file = "1.0.6"
+# The Unicode Bidirectional Algorithm for the patched FLTK's right-to-left
+# layout (T0224, a spike): levels and visual runs in Rust, not in C
+unicode-bidi = "0.3.18"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 tikv-jemallocator = "0.6"
@@ -137,3 +140,10 @@ assets = [
     # own and every third-party notice (T0133). cargo-deb then writes none.
     ["THIRD-PARTY-NOTICES.md", "usr/share/doc/ferrispad/copyright", "644"],
 ]
+
+# FLTK's text display with a right-to-left layout fed by Rust's bidi levels
+# (T0224, a spike): a fork of fltk-sys 1.5.24, pinned by commit. While the
+# spike runs it is a local clone, so this checkout builds only on the
+# machine that has it (CI cannot).
+[patch.crates-io]
+fltk-sys = { git = "file:///home/fedro/Code/personal/fltk-rs-fork", rev = "340d1e706de3482ca238f0a6941a8bf9beabc31c" }

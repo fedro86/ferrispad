@@ -175,6 +175,10 @@ Coordinates are relative to the main window.
 | `reload-over-limit.sh` | an unedited tail whose file gained one 2 MB line, reloaded when the window gets the focus back: before T0211 the 2 MB line in the tab; after it the refusal, and the tab keeps its lines (T0211) | a file changed behind the app, and the focus handed back through Find; the Error dialog shot only when it shows |
 
 | `official-plugins.sh` | the five official plugins loaded (the Plugins menu), yaml-json-viewer's tree of `fixtures/nested.yaml`, file-explorer, and Rust Lint's Run All Checks on `fixtures/hello.rs` (T0218) | plugins copied from a checkout outside the repository (`target/ferrispad-plugins`, a clone of fedro86/ferrispad-plugins), and a plugin setting in `SETTINGS_EXTRA` (`plugin_configs`) |
+| `ltr-unchanged.sh` | `fixtures/ltr-scripts.txt`, Latin with accents, Greek, Cyrillic, CJK, symbols, tabs: as opened, the cursor in the CJK line, a selection over three lines. Shot on `master` and the branch, the pairs must be pixel-identical (T0224) | a check that a change leaves a look alone (`magick compare -metric AE` on `before/` and `after/`) |
+| `rtl-option-c.sh` | `rtl-today.sh`'s fixture after Ctrl + Right Shift: right to left, the same cursor positions and selections as `rtl-today.sh` (Left moves on in reading order there), Down, a click, and Ctrl + Left Shift back (T0224) | a shortcut pressed with `key ctrl+Shift_R`; Arabic readable through `_rtl-arabic-font.sh` |
+| `rtl-option-c-code.sh` | `fixtures/rtl-code.rs` (Arabic comment and string, tabs, Persian digits) as opened, right to left, and a selection inside the string (T0224) | highlighting colours inside right-to-left runs |
+| `rtl-option-c-wrap.sh`, `rtl-option-c-nowrap.sh` | `fixtures/rtl-wrap.txt`, a long Arabic paragraph, right to left with word wrap on and off (T0224) | `SETTINGS_EXTRA` for word wrap |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

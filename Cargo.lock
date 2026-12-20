@@ -37,6 +37,7 @@ dependencies = [
  "tikv-jemalloc-ctl",
  "tikv-jemallocator",
  "toml 1.2.1+spec-1.1.0",
+ "unicode-bidi",
  "ureq",
  "vte",
  "windows",
@@ -447,8 +448,7 @@ dependencies = [
 [[package]]
 name = "fltk-sys"
 version = "1.5.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c4875e000369874f50a6c09abf99f08ff45b867daa340ffe5965122a849c83b"
+source = "git+file:///home/fedro/Code/personal/fltk-rs-fork?rev=340d1e706de3482ca238f0a6941a8bf9beabc31c#340d1e706de3482ca238f0a6941a8bf9beabc31c"
 dependencies = [
  "cmake",
  "cmk",
@@ -1468,6 +1468,12 @@ name = "unicase"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-ident"
