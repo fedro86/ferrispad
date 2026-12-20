@@ -1,7 +1,7 @@
 ---
 id: T0220
 title: Show the line ending in the status bar, and convert a file's line endings
-status: review
+status: done
 created: 2026-12-19
 severity: ~
 area: ui
@@ -249,3 +249,10 @@ CRLFs back.
    limit of 3 bytes for a 6-byte text.
 3. **The last choice** is kept after a conversion too, so a text that then
    loses every line break keeps it for its new lines and its label. Tested.
+
+## Verified (2026-12-20)
+
+The user approved the merge on 2026-12-20 ("puoi procedere con la 452").
+Not driven by hand before the merge: an input method's or a dead key's
+Enter on macOS (Option+E then E, a Japanese input method), which the
+container's Xvfb cannot drive (see *Re-review fixes*, item 1).

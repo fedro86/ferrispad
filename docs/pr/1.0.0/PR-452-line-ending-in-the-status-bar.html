@@ -94,7 +94,7 @@
     <li>Enter (and the keypad's, with any modifier) types CRLF in a CRLF file, CR in a CR file, the majority in a mixed one, and the platform's in a new or one-line document: the user's choice (option B) of 2026-12-20.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0220</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0220</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>22</strong> files · +1582 / −115 (code commit)</span>
     <span class="chip warn">Enter types the file's own line ending</span>
     <span class="chip warn">new: Format → Line Endings</span>
@@ -111,11 +111,15 @@
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">f88aad73</code></td>
-      <td>The detector and converter, the document's counts, the status bar segment, the menu, Enter, the read-only viewer's label; unit tests, FLTK main-thread checks, the UI test <code>tests/line_endings_ui.rs</code>; the Linux scenarios <code>line-endings.sh</code> and <code>line-endings-part.sh</code> with the fixture <code>crlf-notes.rs</code>; the ticket in <code>2-review/</code>.</td></tr>
+      <td>The detector and converter, the document's counts, the status bar segment, the menu, Enter, the read-only viewer's label; unit tests, FLTK main-thread checks, the UI test <code>tests/line_endings_ui.rs</code>; the Linux scenarios <code>line-endings.sh</code> and <code>line-endings-part.sh</code> with the fixture <code>crlf-notes.rs</code>; the ticket in <code>2-review/</code> (now in <code>3-done/</code>).</td></tr>
     <tr><td><code class="sha">95d12af8</code></td>
       <td>Docs and test only: the Windows scenario <code>docs/pr/scenarios/windows/line-endings.sh</code>, the ticket's record of the runs, and this page.</td></tr>
-    <tr><td><code class="sha">7eb48f3c</code></td>
+    <tr><td><code class="sha">7eb48f32</code></td>
       <td>Review fixes: a conversion past the editable limit is refused; the menu with no tab open; a chosen line ending for a text with no line break; Go to Line in the viewer keeps the label; a streamed file gets no style bytes; every Enter with a modifier; tests for each, this page and the ticket.</td></tr>
+    <tr><td><code class="sha">3af9c1b2</code></td>
+      <td>Re-review fixes: an input method's or a dead key's Enter types no line break; shrinking conversions (CRLF to LF or CR) are never refused; the last choice is kept after a conversion.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval, the ticket moved to <code>3-done/</code>, this page.</td></tr>
     <tr><td><em>the re-review commit</em></td>
       <td>Re-review fixes: an input method's or a dead key's Enter types no line break; a shrinking conversion is never refused; the last conversion's choice is kept; tests, this page and the ticket.</td></tr>
   </table>
@@ -271,8 +275,8 @@
 </section>
 
 <footer>
-  Presentation of PR #452 · branch <code>ticket/T0220</code> · commits <code>f88aad73</code> → the re-review commit ·
-  ticket <code>docs/tickets/2-review/T0220-status-bar-line-ending-and-conversion.md</code> · issue #451, part of #446.
+  Presentation of PR #452 · branch <code>ticket/T0220</code> · commits <code>f88aad73</code> → <code>3af9c1b2</code>, then the <code>3-done/</code> move ·
+  ticket <code>docs/tickets/3-done/T0220-status-bar-line-ending-and-conversion.md</code> · issue #451, part of #446.
 </footer>
 </div>
 </body>
