@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0221</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>25</strong> files · +2870 / −218</span>
+    <span class="chip"><strong>25</strong> files · +3035 / −218</span>
     <span class="chip warn">non-UTF-8 files now open</span>
     <span class="chip">binary +275 440 bytes</span>
     <span class="chip green">gates green at every commit</span>
@@ -115,6 +115,8 @@
       <td>Review fix found in the shots: a shortened path in the status bar kept no gap from "Ln X, Col Y". The screenshot scenarios (Linux and Windows).</td></tr>
     <tr><td><code class="sha">7496be32</code></td>
       <td>The independent review's fixes: a save that would write a character as another is refused; a file whose text is more than the editable limit is refused before it reaches the buffer; a format character is named by its code point only; two doc comments back on their tests. With the red test and three new tests.</td></tr>
+    <tr><td><code class="sha">500f4817</code></td>
+      <td>The second review's fixes: a Reload refused over the editable limit takes the file's mtime, so its error shows once per change on disk and not at every focus (red test first); a test of the session restore's limit check.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at <code class="sha">e13693fb</code>, master's head.</p>
@@ -231,10 +233,18 @@
     <li>Plugins and the MCP server reading the file as UTF-8: unchanged, still in <em>What remains open</em>.</li>
   </ul>
   <div class="bad"><strong class="tag">Red first.</strong> <code>encoding_a_character_written_as_another_is_refused</code> saves "¥100", "a‾" and "1 − 2" in Shift-JIS, and checks that every character from U+0020 to U+2FFF and U+FF00 to U+FFEF reads back as itself in every encoding. Before the fix: <code>left: Ok([92, 49, 48, 48])</code>, <code>right: Err(Unrepresentable { ch: '¥', line: 1, column: 1 })</code>. Green after it.</div>
+  <h3>The second review (approve), and its two remarks</h3>
+  <p>The re-review of <code class="sha">14fd9c62</code> approves, with two remarks fixed in <code class="sha">500f4817</code> and one noted:</p>
+  <ul>
+    <li><strong>A Reload over the limit was told at every focus.</strong> The size refusal returned before the tab took the file's mtime, so a clean tab whose file grew past the editable limit was reloaded again, and its modal "…so it was not reloaded" error shown again, at every window focus. A refused Reload now takes the mtime, as a part's does (T0209): the error shows once per change on disk. A refused Reopen with Encoding, the user's own, leaves it, so a change on disk it did not load is still noticed.</li>
+    <li><strong>The session restore's limit check</strong> now has a test of its own: 600 KB of <code>E9</code> recorded as Windows-1252 is 1.2 MB of text; under a 1 MB limit a clean tab is left out, an edited one's edits come back in an untitled tab with the notice "…: read as Windows-1252, the file is now too large to edit whole (more than 1.0 MB)"; under 10 MB the file is restored.</li>
+    <li><strong>Not changed:</strong> a save in an <code>encoding_rs</code> encoding decodes its bytes once more to compare them with the text, so while it runs it holds a second copy of the text. Fine at normal sizes; noted for memory frugality.</li>
+  </ul>
+  <div class="bad"><strong class="tag">Red first.</strong> <code>encoding_a_reload_over_the_limit_is_told_once_per_change</code> on <code class="sha">14fd9c62</code>: <code>the same change was reported again at the next focus</code>. Green after the fix.</div>
   <h3>How to test the fixes</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test encoding' scripts/gates.sh</code>
-      <span class="expect">green, with <code>encoding_a_character_written_as_another_is_refused</code>, <code>encoding_duplicate_mappings_keep_the_text_not_the_bytes</code>, <code>encoding_a_format_character_is_named_by_its_code_point_only</code> and the file test <code>encoding_more_text_than_the_editable_limit_is_refused</code> (a reopen and a reload refused at 1999 bytes and not at 2000, an open over a 1 MB limit refused, a streamed UTF-16 open stopped at 2999 bytes and not at 3000).</span></li>
+      <span class="expect">green, with <code>encoding_a_character_written_as_another_is_refused</code>, <code>encoding_duplicate_mappings_keep_the_text_not_the_bytes</code>, <code>encoding_a_format_character_is_named_by_its_code_point_only</code> and the file test <code>encoding_more_text_than_the_editable_limit_is_refused</code> (a reopen and a reload refused at 1999 bytes and not at 2000, an open over a 1 MB limit refused, a streamed UTF-16 open stopped at 2999 bytes and not at 3000), and the round-2 tests <code>encoding_a_reload_over_the_limit_is_told_once_per_change</code> and <code>encoding_a_restore_over_the_limit_keeps_the_edits_apart</code>.</span></li>
   </ol>
 </section>
 
@@ -301,7 +311,7 @@
 </section>
 
 <footer>
-  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>7496be32</code> ·
+  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>500f4817</code> ·
   ticket <code>docs/tickets/2-review/T0221-status-bar-encoding-and-reopen-save-with.md</code> · issue #454.
 </footer>
 </div>
