@@ -96,7 +96,7 @@
   <p>What this PR lands on <code>master</code>, by the user's decision: the ticket with the findings, the left-to-right drawing-time test and the <code>ltr-unchanged</code> scenario. <code>master</code> keeps the crates.io <code>fltk-sys</code>. The code stays on <a href="https://github.com/fedro86/ferrispad/tree/spike/T0224-rtl-code"><code>spike/T0224-rtl-code</code></a> at <code class="sha">82eb485b</code>, where implementation tickets 1 and 2 start.</p>
   <div class="meta">
     <span class="chip"><strong>T0224</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +856 / −0</span>
+    <span class="chip"><strong>7</strong> files · +857 / −0</span>
     <span class="chip warn">findings only: no app change</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/456">PR #456 on GitHub</a></span>
@@ -127,9 +127,11 @@
       <td>Docs only: this page for the findings-only PR.</td></tr>
     <tr><td><code class="sha">72d479c8</code></td>
       <td>Review fix, docs only: the ticket corrects its findings. The default mode keeps <code>master</code>'s order but not its look. <code>dcb760a</code> is not a byte-for-byte copy of the crate. Four defects are added to what does not work: explicit overrides, long lines, one baseline per piece, and the extra line copy per cursor move. Tickets 1, 2 and 6 grow to cover them.</td></tr>
+    <tr><td><code class="sha">761abc38</code></td>
+      <td>Docs only: this page takes the review's corrections.</td></tr>
   </table>
   </div>
-  <p>This page's update for the review follows, docs only. No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
+  <p>One more docs-only commit follows, for the re-review: it corrects the files <code>dcb760a</code> lacks (the 13 <code>Makefile</code>s only), in the ticket and on this page. No merge of <code>master</code> was needed: the branch starts from <code class="sha">e13693fb</code>, still <code>master</code>'s head.</p>
 </section>
 
 <section class="card">
@@ -151,7 +153,7 @@
   </div>
   <p>Everything in this card was measured and shot on the spike's code, now branch <code>spike/T0224-rtl-code</code> (<code class="sha">82eb485b</code>); "the branch" in the captions is that code. Ctrl + Right Shift sets a right-to-left paragraph. Ctrl + Left Shift goes back to the default, as in Notepad (T0222 Notes §3). The shortcut acts on the key's release, and only if no other key went down in between, so Ctrl + Shift + Z and the like are not affected. The fixture is <code>docs/pr/scenarios/fixtures/rtl-mixed.txt</code> (English, Arabic, Hebrew, Persian with Persian digits, Latin words inside them). The shots use Noto Sans Arabic at font 18 (<code>_rtl-arabic-font.sh</code>) so that the letters can be read.</p>
   <ul>
-    <li><strong>The fork:</strong> <a href="https://github.com/fedro86/fltk-sys-ferrispad"><code>fedro86/fltk-sys-ferrispad</code></a>, branch <code>main</code>. Commit <code class="sha">dcb760a</code> is <code>fltk-sys</code> 1.5.24 from crates.io (fltk-rs <code class="sha">fbc13b49</code>, FLTK 1.4.5), but not byte for byte, as the review found. Its <code>Fl_win32.cxx</code> already has fltk-sys's own <code>fltk.patch</code> applied, and 13 <code>Makefile</code>s, <code>makesrcdist</code> and 9 git files are missing. The built library is the same: the crate's build applies that patch on Windows anyway, the file is compiled only there, and cmake reads none of the missing files. <code class="sha">11bb759</code> and <code class="sha">340d1e7</code> are the patch. <code class="sha">40312b7</code> is the README, and <code class="sha">74f7e21</code> corrects it about <code>dcb760a</code>, with no code change. The code branch pins rev <code>40312b76ed4719a05035a5349d77870968dc5e3b</code>, which needs no change.</li>
+    <li><strong>The fork:</strong> <a href="https://github.com/fedro86/fltk-sys-ferrispad"><code>fedro86/fltk-sys-ferrispad</code></a>, branch <code>main</code>. Commit <code class="sha">dcb760a</code> is <code>fltk-sys</code> 1.5.24 from crates.io (fltk-rs <code class="sha">fbc13b49</code>, FLTK 1.4.5), but not byte for byte, as the review found. Its <code>Fl_win32.cxx</code> already has fltk-sys's own <code>fltk.patch</code> applied, and the 13 <code>Makefile</code>s under <code>cfltk/fltk/</code> are missing (the crate has 1656 files, <code>dcb760a</code> 1643). The built library is the same: the crate's build applies that patch on Windows anyway, the file is compiled only there, and cmake reads none of the missing files. <code class="sha">11bb759</code> and <code class="sha">340d1e7</code> are the patch. <code class="sha">40312b7</code> is the README, and <code class="sha">74f7e21</code> and <code class="sha">7141dc8</code> correct it about <code>dcb760a</code>, with no code change. The code branch pins rev <code>40312b76ed4719a05035a5349d77870968dc5e3b</code>, which needs no change.</li>
     <li><strong>The patch:</strong> <code>Fl_Text_Display.cxx</code> +327 / −5 (256 lines of code), <code>Fl_Text_Display.H</code> +36, <code>Fl_Text_Editor.cxx</code> +4 (Left/Right swapped in a right-to-left paragraph), cfltk +23, fltk-sys +20.</li>
     <li><strong>FerrisPad's side:</strong> <code>bidi.rs</code> 276 lines (half of them tests), <code>rtl_toggle.rs</code> 174 (a third tests), 12 lines in <code>editor_container.rs</code>. The <code>unsafe</code> code is three FFI calls (<code>set_bidi_hook</code>, <code>set_paragraph_rtl</code>, <code>paragraph_rtl</code>) and the hook's two slices, each with its <code>SAFETY</code> note.</li>
   </ul>

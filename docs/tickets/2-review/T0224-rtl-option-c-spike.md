@@ -239,17 +239,18 @@ starts from:
   cfltk), **not byte for byte** (found in review, checked against the
   `.crate` file, sha256 `1c4875e0…` as in `Cargo.lock`):
   `cfltk/fltk/src/Fl_win32.cxx` already has fltk-sys's own
-  `cfltk/fltk.patch` applied, and 13 `Makefile`s, `makesrcdist` and 9
-  git files (`.gitignore` and the like) are missing. The built library is
+  `cfltk/fltk.patch` applied, and the 13 `Makefile`s under
+  `cfltk/fltk/` are missing (the crate has 1656 files, `dcb760a` 1643;
+  re-review). The built library is
   the same: `build/source.rs` applies that patch on Windows anyway (its
   `git apply` failure on a patched file is ignored), `Fl_win32.cxx` is
   compiled only on Windows, and cmake reads none of the missing files;
 - `11bb759` and `340d1e7`: the patch;
-- `40312b7`: the README only; `74f7e21`: the README corrected about
-  `dcb760a`, no code change.
+- `40312b7`: the README only; `74f7e21` and `7141dc8`: the README
+  corrected about `dcb760a`, no code change.
 
-The code branch pins `40312b7`; `74f7e21` differs from it in the README
-only, so the pin needs no change.
+The code branch pins `40312b7`; `74f7e21` and `7141dc8` differ from it
+in the README only, so the pin needs no change.
 
 `Cargo.toml` pins it by commit, never by branch:
 `[patch.crates-io] fltk-sys = { git =
