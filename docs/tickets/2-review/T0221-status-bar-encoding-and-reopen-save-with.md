@@ -217,3 +217,20 @@ read or written correctly.
   table, so the CJK encodings cost nothing extra.
 - `scripts/gates.sh`: green (fmt, clippy `-D warnings`, every test on the
   private Xvfb).
+- **Screenshots** (new-pr `compare.sh`, light and dark, editor font 16 and
+  18): `docs/pr/scenarios/encoding.sh` (a Windows-1252 file: refused on
+  master; on the branch opened with U+FFFD, the toast, Reopen with
+  Encoding, Windows-1252, the refused save of "→", Save with Encoding, a
+  520 px and a 420 px window) and `encoding-utf16.sh` (a UTF-16 LE file:
+  refused on master, text and "UTF-16 LE" on the branch). The shots found
+  one layout fault, fixed in `bce55fa`: a shortened path in the status bar
+  could end right against "Ln X, Col Y"; it now keeps a segment's gap
+  (`a_shortened_path_keeps_its_gap_from_the_position`).
+- **Windows** (winvm, Windows 11 x64, CI's build of `ad641c3`, run
+  50637568193; `docs/pr/scenarios/windows/encoding.sh`, light and dark):
+  Windows PowerShell writes a file in the ANSI code page, which Notepad
+  names "ANSI"; FerrisPad opens it as "UTF-8 (invalid bytes)", Reopen with
+  Encoding → Windows-1252 shows it right and leaves its bytes as they are;
+  Save with Encoding → UTF-16 LE writes `FF-FE-4F-00…` (the € as `AC-20`),
+  and Notepad reads that file as "UTF-16 LE", the same text.
+- CI on `ad641c3`: every check green.
