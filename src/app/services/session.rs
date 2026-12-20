@@ -762,8 +762,6 @@ fn is_plain_temp_name(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// T0128: the saved index is the active tab's entry among the saved
-    /// ones; an unsaved active tab gives the nearest saved one.
     /// T0221: the session file is not trusted. An `encoding` that is not
     /// the name of a known encoding (a number, an object, an unknown or
     /// overlong name) reads as none, and the rest of the session still
@@ -821,6 +819,8 @@ mod tests {
         assert!(!json.contains("encoding"), "{json}");
     }
 
+    /// T0128: the saved index is the active tab's entry among the saved
+    /// ones; an unsaved active tab gives the nearest saved one.
     #[test]
     fn saved_active_index_counts_only_saved_tabs() {
         // Tabs 0..3, tab 0 not saved: tab 1 is entry 0.

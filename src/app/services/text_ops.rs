@@ -913,9 +913,6 @@ mod tests {
         }
     }
 
-    /// T0210, red first: the stream says when it replaced bytes that are
-    /// not UTF-8, wherever the blocks end (a sequence cut by a block is one
-    /// replacement, and it counts); a real U+FFFD in the file is not one.
     /// T0221: a stream that starts with a UTF-16 byte order mark is decoded
     /// as UTF-16, whatever the block sizes cut (a code unit, a surrogate
     /// pair), as the whole file decodes; an odd byte at the end is one
@@ -962,6 +959,9 @@ mod tests {
         }
     }
 
+    /// T0210, red first: the stream says when it replaced bytes that are
+    /// not UTF-8, wherever the blocks end (a sequence cut by a block is one
+    /// replacement, and it counts); a real U+FFFD in the file is not one.
     #[test]
     fn a_stream_says_when_it_replaced_bytes() {
         let samples: [(&str, &[u8], bool); 8] = [

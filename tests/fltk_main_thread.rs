@@ -285,6 +285,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::encoding_reopen_asks_first_and_refuses_a_part,
     ),
     (
+        "encoding_more_text_than_the_editable_limit_is_refused",
+        file::encoding_more_text_than_the_editable_limit_is_refused,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),

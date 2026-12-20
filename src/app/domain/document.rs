@@ -10,7 +10,7 @@ use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::encoding::TextEncoding;
-use crate::app::services::file_size::{FilePart, PartKind};
+use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes};
 use crate::app::services::line_endings::{
     LineEnding, LineEndingCounts, LineEndingScan, LineEndingStyle,
 };
@@ -273,6 +273,12 @@ fn register_modify_callback(
     data
 }
 
+/// Whether `len` bytes of text are more than the `max_bytes` FerrisPad
+/// edits at once, or than FLTK's buffer holds ([`FileText::exceeds`]).
+pub fn exceeds(len: usize, max_bytes: u64) -> bool {
+    u64::try_from(len).unwrap_or(u64::MAX) > max_bytes.min(max_editable_bytes(u64::MAX))
+}
+
 /// A file's text as the editor holds it (T0205, T0206): what was read from
 /// disk, without its byte order mark and with each NUL byte shown as a
 /// placeholder, and how it sat on disk. Every load of a file into a document
@@ -288,6 +294,14 @@ pub struct FileText {
 }
 
 impl FileText {
+    /// Whether its text is more than the `max_bytes` FerrisPad edits at
+    /// once, and never more than FLTK's buffer holds (review of #455). A
+    /// file can be larger as text than on disk: read in ISO-8859-1, each
+    /// byte from 0x80 is two bytes of UTF-8; a byte shown as U+FFFD, three.
+    pub fn exceeds(&self, max_bytes: u64) -> bool {
+        exceeds(self.text.len(), max_bytes)
+    }
+
     /// The text read from a whole file, or from a copy of one (the
     /// session's copy of unsaved edits is written the same way).
     pub fn from_file(raw: String) -> Self {

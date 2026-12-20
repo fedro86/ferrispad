@@ -75,7 +75,9 @@ impl Unrepresentable {
 
     /// What the refused save says about it, in `encoding`.
     pub fn describe(self, encoding: TextEncoding) -> String {
-        let shown = if self.ch.is_control() || self.ch.is_whitespace() {
+        // A control, a space or a format character (category Cf, such as
+        // U+202E, which would reorder the dialog's text) is not quoted.
+        let shown = if self.ch.is_control() || self.ch.is_whitespace() || is_format(self.ch) {
             String::new()
         } else {
             format!("\u{201C}{}\u{201D} ", self.ch)
@@ -88,6 +90,34 @@ impl Unrepresentable {
             encoding.label()
         )
     }
+}
+
+/// Whether `ch` is a format character, Unicode's general category Cf
+/// (Unicode 16): invisible, and some of them reorder the text around them.
+fn is_format(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0xAD | 0x600..=0x605
+            | 0x61C
+            | 0x6DD
+            | 0x70F
+            | 0x890..=0x891
+            | 0x8E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 /// An item of File > Save with Encoding (T0221): an encoding, and whether
@@ -296,8 +326,36 @@ fn whatwg_decode(encoding: &'static Encoding, bytes: &[u8]) -> (String, bool) {
 }
 
 /// `text` encoded by `encoding_rs`, refused at the first character the
-/// encoding cannot hold (its own encoder would write `&#NNNN;` there).
+/// encoding cannot hold (its own encoder would write `&#NNNN;` there), or
+/// writes as another one: Shift_JIS writes "¥" as 0x5C, which reads back
+/// as a backslash (review of #455). The bytes are read back, and the first
+/// character that differs from the text's is the one refused.
 fn whatwg_encode(encoding: &'static Encoding, text: &str) -> Result<Vec<u8>, Unrepresentable> {
+    let out = whatwg_encode_mapped(encoding, text)?;
+    let (back, _) = encoding.decode_without_bom_handling(&out);
+    if back == text {
+        return Ok(out);
+    }
+    let mut back = back.chars();
+    let mut last = None;
+    for (at, ch) in text.char_indices() {
+        if back.next() != Some(ch) {
+            return Err(Unrepresentable::at(text, at, ch));
+        }
+        last = Some((at, ch));
+    }
+    // The text is a start of what was read back: its last character, or
+    // the first one, wrote more than itself.
+    let (at, ch) = last.unwrap_or((0, '\u{FFFD}'));
+    Err(Unrepresentable::at(text, at, ch))
+}
+
+/// [`whatwg_encode`]'s bytes, refused only where `encoding_rs` has no
+/// mapping.
+fn whatwg_encode_mapped(
+    encoding: &'static Encoding,
+    text: &str,
+) -> Result<Vec<u8>, Unrepresentable> {
     let mut encoder = encoding.new_encoder();
     let mut out = Vec::with_capacity(
         encoder
@@ -515,6 +573,99 @@ mod tests {
             TextEncoding::Utf16Be,
         ] {
             assert!(encoding.encode(text).is_ok(), "{encoding:?}");
+        }
+    }
+
+    /// Review of #455, red first: `encoding_rs`'s Shift_JIS encoder writes
+    /// "¥" as 0x5C, "‾" as 0x7E and "−" as 81 7C, which read back as "\",
+    /// "~" and "－". A save that would change a character is refused at it,
+    /// as one the encoding cannot hold is, in every encoding.
+    #[test]
+    fn encoding_a_character_written_as_another_is_refused() {
+        for (text, ch, column) in [("¥100", '¥', 1), ("a‾", '‾', 2), ("1 − 2", '−', 3)] {
+            assert_eq!(
+                TextEncoding::ShiftJis.encode(text),
+                Err(Unrepresentable {
+                    ch,
+                    line: 1,
+                    column
+                }),
+                "{text:?} in Shift-JIS"
+            );
+        }
+        // What every encoding writes reads back as the same text.
+        let probe: String = (0x20u32..0x3000)
+            .chain(0xFF00..0xFFF0)
+            .filter_map(char::from_u32)
+            .collect();
+        for encoding in TextEncoding::ALL {
+            for ch in probe.chars() {
+                let one = ch.to_string();
+                if let Ok(bytes) = encoding.encode(&one) {
+                    assert_eq!(
+                        encoding.decode(bytes.into_owned()).0,
+                        one,
+                        "{encoding:?}: U+{:04X} was written as another character",
+                        u32::from(ch)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Review of #455, the limits the page states: a duplicate mapping of
+    /// Shift-JIS or GBK reads as its character and is written back as that
+    /// character's canonical bytes (the text is the same, a few bytes are
+    /// not); GBK reads GB18030's four-byte sequences, and a save refuses
+    /// their characters, naming them.
+    #[test]
+    fn encoding_duplicate_mappings_keep_the_text_not_the_bytes() {
+        for (encoding, bytes, text, canonical) in [
+            (
+                TextEncoding::ShiftJis,
+                &b"\x87\x90"[..],
+                "≒",
+                &b"\x81\xE0"[..],
+            ),
+            (TextEncoding::Gbk, &b"\xA2\xE3"[..], "€", &b"\x80"[..]),
+        ] {
+            let (read, invalid) = encoding.decode(bytes.to_vec());
+            assert_eq!((read.as_str(), invalid), (text, false), "{encoding:?}");
+            assert_eq!(
+                encoding.encode(&read).as_deref(),
+                Ok(canonical),
+                "{encoding:?}"
+            );
+        }
+        let (read, invalid) = TextEncoding::Gbk.decode(b"a\x81\x30\x81\x30".to_vec());
+        assert_eq!((read.as_str(), invalid), ("a\u{80}", false));
+        assert_eq!(
+            TextEncoding::Gbk.encode(&read),
+            Err(Unrepresentable {
+                ch: '\u{80}',
+                line: 1,
+                column: 2
+            })
+        );
+    }
+
+    /// Review of #455: a format character (Unicode category Cf, such as
+    /// the right-to-left override U+202E) is not quoted in the refusal,
+    /// where it would reorder the dialog's text: only its code point is.
+    #[test]
+    fn encoding_a_format_character_is_named_by_its_code_point_only() {
+        for ch in ['\u{202E}', '\u{200B}', '\u{2066}', '\u{FEFF}', '\u{AD}'] {
+            let refused = Unrepresentable {
+                ch,
+                line: 1,
+                column: 1,
+            }
+            .describe(TextEncoding::Iso8859_1);
+            assert!(!refused.contains(ch), "U+{:04X} was quoted", u32::from(ch));
+            assert!(
+                refused.starts_with(&format!("The character (U+{:04X})", u32::from(ch))),
+                "{refused}"
+            );
         }
     }
 

@@ -62,7 +62,15 @@ read or written correctly.
 ## Acceptance criteria
 
 - [ ] The status bar names the encoding; BOM and UTF-8 detection on open.
-- [ ] Reopen and save with each listed encoding round-trip byte for byte.
+- [ ] Reopen and save with each listed encoding round-trip the text, and
+      in UTF-8, UTF-16 and the single-byte encodings the bytes too. In
+      Shift-JIS and GBK, `encoding_rs` writes a character that has two byte
+      sequences as its canonical one: the text round-trips, but a few
+      bytes can change (Shift-JIS `87 90` "≒" is written back as `81 E0`,
+      GBK `A2 E3` "€" as `80`). A GBK file with GB18030's four-byte
+      sequences opens, but every save of it is refused, naming the
+      character (the coordinator's decision on the review of #455:
+      documented, no extra question).
 - [ ] No silent loss: unrepresentable characters refuse the save.
 - [ ] Gates green; shots on Linux and Windows; binary size recorded.
 
@@ -206,6 +214,58 @@ read or written correctly.
      on), start again, Save: the file is still Windows-1252.
 4. `scripts/gates.sh`.
 
+## Review fixes (2026-12-20, the review of #455 at `be9ddb9`)
+
+1. **Blocking: Shift-JIS wrote three characters as others.**
+   `encoding_rs`'s Shift_JIS encoder writes "¥" (U+00A5) as `5C`, "‾"
+   (U+203E) as `7E` and "−" (U+2212) as `81 7C`, which read back as "\",
+   "~" and "－": a save changed the text without a word. Now
+   `whatwg_encode` reads its bytes back and refuses the save at the first
+   character that differs from the text, with the usual message, in every
+   `encoding_rs` encoding. Red test first,
+   `encoding_a_character_written_as_another_is_refused` ("¥100", "a‾",
+   "1 − 2" in Shift-JIS, and every character from U+0020 to U+2FFF and
+   U+FF00 to U+FFEF in every encoding must read back as itself), before
+   the fix:
+
+   ```
+   FERRISPAD_GATES_CMD='nix develop -c cargo test --lib encoding_a_' scripts/gates.sh
+   panicked at src/app/services/encoding.rs:528:13:
+     left: Ok([92, 49, 48, 48])
+    right: Err(Unrepresentable { ch: '¥', line: 1, column: 1 })
+   ```
+
+   Green after it.
+2. **"Byte for byte" was too strong for Shift-JIS and GBK.** The
+   acceptance criterion and the page now say what holds: the text
+   round-trips; a duplicate mapping is written back as its canonical bytes
+   (`87 90` → `81 E0`, `A2 E3` → `80`); a GBK file with four-byte GB18030
+   sequences opens, and every save is refused, naming the character.
+   Pinned by `encoding_duplicate_mappings_keep_the_text_not_the_bytes`.
+3. **More text than the editable limit.** Read in another encoding, a file
+   can be larger as text than on disk (ISO-8859-1: two bytes of UTF-8 for
+   each byte from `80`; UTF-16: up to three for two; a byte shown as
+   U+FFFD: three). `FileText::exceeds(max_bytes)` (never past FLTK's
+   limit, `max_editable_bytes`) is now checked before the text reaches the
+   buffer: by Reopen with Encoding and Reload (`read_again`: "…, so it was
+   not reopened: the tab keeps the text it had."), by the open of a normal
+   file, by the session restore (the tab's unsaved edits are kept, as for
+   a file now too large), and by the streamed open, which stops at the
+   block that crosses the limit (`StreamLoadResult::TooLarge`). The message:
+   "'big.txt', read as ISO-8859-1, is more than the 1.0 MB FerrisPad edits
+   at once, so it was not opened." Test:
+   `encoding_more_text_than_the_editable_limit_is_refused` (a reopen and a
+   reload at 1999 bytes refused and at 2000 not, an open over a 1 MB limit,
+   a streamed UTF-16 open at 2999 bytes stopped and at 3000 not).
+4. MCP and plugins reading the file from disk as UTF-8: no change; it stays
+   in *What remains open* on the page.
+5. Two doc comments are back on their own tests
+   (`a_stream_says_when_it_replaced_bytes`,
+   `saved_active_index_counts_only_saved_tabs`).
+6. The refusal no longer quotes a format character (category Cf, such as
+   U+202E, which would reorder the dialog's text): only its code point.
+   Test: `encoding_a_format_character_is_named_by_its_code_point_only`.
+
 ## Runs (2026-12-20)
 
 - **The release binary's size** (Linux x86_64, `nix develop -c cargo build
@@ -234,3 +294,8 @@ read or written correctly.
   Save with Encoding → UTF-16 LE writes `FF-FE-4F-00…` (the € as `AC-20`),
   and Notepad reads that file as "UTF-16 LE", the same text.
 - CI on `ad641c3`: every check green.
+- The review fixes: `scripts/gates.sh` green (fmt, clippy `-D warnings`,
+  the library's 1008 tests and the 129 main-thread checks on the private
+  Xvfb). No visible change but the text of two messages (the refusal of a
+  format character, the new "more than … FerrisPad edits at once"), so no
+  new shots.

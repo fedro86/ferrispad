@@ -318,7 +318,20 @@ impl SessionController {
                                     doc_session.encoding.unwrap_or_default(),
                                 )
                             })
-                            .map_err(not_read),
+                            .map_err(not_read)
+                            // Read in the session's encoding, it can be
+                            // more text than on disk (review of #455).
+                            .and_then(|text| {
+                                if text.exceeds(max_bytes) {
+                                    Err(format!(
+                                        "read as {}, the file is now too large to edit whole (more than {})",
+                                        text.format.encoding.label(),
+                                        format_size(max_bytes)
+                                    ))
+                                } else {
+                                    Ok(text)
+                                }
+                            }),
                     };
                     match (read, unsaved) {
                         (Ok(content), unsaved) => {
@@ -1330,7 +1343,8 @@ pub mod main_thread_checks {
             ("an edit undone", true, "caf\u{FFFD}\nplain\n", false),
         ] {
             let (dir, file) = bom_fixture("not-utf8-restore", bytes);
-            let loaded = load_to_buffer_with_progress(&file, bytes.len() as u64, (0, 0, 0));
+            let loaded =
+                load_to_buffer_with_progress(&file, bytes.len() as u64, u64::MAX, (0, 0, 0));
             let StreamLoadResult::Success { buffer, format } = loaded else {
                 panic!("{what}: the streaming load failed");
             };

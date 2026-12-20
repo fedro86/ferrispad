@@ -214,6 +214,27 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
     }
 }
 
+/// What the user is told when the text of `path`, read in `encoding`, is
+/// more than the `max_bytes` FerrisPad edits at once (review of #455): a
+/// file can be larger as text than on disk. `again` is `None` for an open,
+/// else what was not done ("reloaded", "reopened"), the tab keeping the
+/// text it had.
+pub(crate) fn text_too_large_message(
+    path: &str,
+    encoding: TextEncoding,
+    max_bytes: u64,
+    again: Option<&str>,
+) -> String {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let max = format_size(max_bytes.min(max_editable_bytes(u64::MAX)));
+    let enc = encoding.label();
+    let head = format!("'{name}', read as {enc}, is more than the {max} FerrisPad edits at once");
+    match again {
+        None => format!("{head}, so it was not opened."),
+        Some(verb) => format!("{head}, so it was not {verb}: the tab keeps the text it had."),
+    }
+}
+
 /// The question a save puts before it writes U+FFFD where the file had
 /// bytes that are not UTF-8 (T0210), or `None` when there is nothing to
 /// ask: the file had none, or the text no longer holds a U+FFFD (a real
@@ -568,7 +589,8 @@ impl FileController {
                     return vec![]; // User cancelled
                 }
                 // Stream directly to TextBuffer to avoid ~2x memory
-                match load_to_buffer_with_progress(path_ref, size, theme_bg) {
+                let max_bytes = max_editable_bytes(max_editable_mb);
+                match load_to_buffer_with_progress(path_ref, size, max_bytes, theme_bg) {
                     StreamLoadResult::Success { buffer, format } => {
                         return self.open_large_file_buffer(
                             path,
@@ -580,6 +602,11 @@ impl FileController {
                         );
                     }
                     StreamLoadResult::Cancelled => return vec![],
+                    StreamLoadResult::TooLarge(encoding) => {
+                        return vec![FileAction::ShowError(text_too_large_message(
+                            &path, encoding, max_bytes, None,
+                        ))];
+                    }
                     StreamLoadResult::Error(e) => {
                         return vec![FileAction::ShowError(format!("Error opening file: {}", e))];
                     }
@@ -596,7 +623,11 @@ impl FileController {
         // UTF-8, or UTF-16 by its byte order mark; bytes that are not valid
         // are shown as U+FFFD and marked, as in the streamed open (T0210,
         // T0221), so File > Reopen with Encoding can read it in another one.
+        let max_bytes = max_editable_bytes(max_editable_mb);
         match fs::read(&path).map(|bytes| FileText::from_bytes(bytes, TextEncoding::Utf8)) {
+            Ok(text) if text.exceeds(max_bytes) => vec![FileAction::ShowError(
+                text_too_large_message(&path, text.format.encoding, max_bytes, None),
+            )],
             Ok(text) => self.open_file_content(path, text, tab_manager, tabs_enabled, cleared),
             Err(e) => {
                 vec![FileAction::ShowError(format!("Error opening file: {}", e))]
@@ -1182,6 +1213,21 @@ impl FileController {
                 ))];
             }
         };
+        // Read in another encoding, a whole file can be more text than
+        // FerrisPad edits at once (review of #455). (A part was read capped.)
+        if part.is_none() && text.exceeds(max_bytes) {
+            let verb = if encoding.is_some() {
+                "reopened"
+            } else {
+                "reloaded"
+            };
+            return vec![FileAction::ShowError(text_too_large_message(
+                &path,
+                text.format.encoding,
+                max_bytes,
+                Some(verb),
+            ))];
+        }
         let new_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
@@ -1976,6 +2022,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             NUL_FILE.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2035,6 +2082,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             plain.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2737,6 +2785,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             bytes.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2806,6 +2855,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             bytes.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -3680,6 +3730,92 @@ pub mod main_thread_checks {
             label, "Windows-1252",
             "the refused save changed the encoding"
         );
+    }
+
+    /// Review of #455: read in another encoding, a file can be more text
+    /// than on disk (1000 bytes of 0xE9 are 2000 bytes of text in
+    /// ISO-8859-1, 3000 as UTF-8 with each shown as U+FFFD). Over the
+    /// editable limit, Reopen with Encoding and Reload refuse it before it
+    /// reaches the buffer, and the tab keeps its text; so does an open, and
+    /// the streamed open of a UTF-16 file (2 bytes a character on disk, 3
+    /// in the editor) stops.
+    pub fn encoding_more_text_than_the_editable_limit_is_refused() {
+        let starts = |m: &str, name: &str, enc: &str| {
+            m.starts_with(&format!("'{name}', read as {enc}, is more than the "))
+        };
+        let bytes = vec![0xE9u8; 1000];
+        let (dir, _path, mut tabs, files, _) = open_bytes("enc-over-limit", &bytes);
+        let opened = active_text(&tabs);
+        let reopen = files.reopen_with_encoding(TextEncoding::Iso8859_1, &mut tabs, 1999, |_| true);
+        let after_reopen = (active_text(&tabs), encoding_label(&tabs));
+        let fits = files.reopen_with_encoding(TextEncoding::Iso8859_1, &mut tabs, 2000, |_| true);
+        let reopened = (active_text(&tabs), encoding_label(&tabs));
+        let id = tabs.active_id().expect("the tab");
+        let reload = files.reload_file(id, &mut tabs, 1999);
+        let after_reload = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(opened, "\u{FFFD}".repeat(1000));
+        let [refused] = errors(&reopen)[..] else {
+            panic!("the reopen was not refused: {:?}", errors(&reopen));
+        };
+        assert!(starts(refused, "test_file.txt", "ISO-8859-1"), "{refused}");
+        assert!(
+            refused.ends_with("so it was not reopened: the tab keeps the text it had."),
+            "{refused}"
+        );
+        assert_eq!(after_reopen, (opened, "UTF-8 (invalid bytes)"));
+        assert!(errors(&fits).is_empty(), "{:?}", errors(&fits));
+        assert_eq!(reopened, ("é".repeat(1000), "ISO-8859-1"));
+        let [refused] = errors(&reload)[..] else {
+            panic!("the reload was not refused: {:?}", errors(&reload));
+        };
+        assert!(
+            refused.ends_with("so it was not reloaded: the tab keeps the text it had."),
+            "{refused}"
+        );
+        assert_eq!(after_reload, "é".repeat(1000));
+
+        // An open: 400 KB on disk, 1.2 MB of text, over a 1 MB limit.
+        let dir = scratch_dir("enc-over-limit-open");
+        let file = dir.join("latin.txt");
+        std::fs::write(&file, vec![0xE9u8; 400 * 1024]).expect("fixture");
+        let small = Rc::new(RefCell::new(AppSettings {
+            large_file_warning_mb: 10,
+            max_editable_size_mb: 1,
+            ..AppSettings::default()
+        }));
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let mut files = FileController::default();
+        let path = file.to_string_lossy().into_owned();
+        let open = files.open_file(path, &mut tabs, &small, (0, 0, 0), true);
+        let tabs_after = tabs.count();
+
+        // The streamed open of a UTF-16 file.
+        let utf16 = dir.join("wide.txt");
+        let bytes = utf16_with_bom(&"日本".repeat(500), true);
+        std::fs::write(&utf16, &bytes).expect("fixture");
+        let size = bytes.len() as u64;
+        let over = load_to_buffer_with_progress(&utf16, size, 2999, (0, 0, 0));
+        let under = load_to_buffer_with_progress(&utf16, size, 3000, (0, 0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let [refused] = errors(&open)[..] else {
+            panic!("the open was not refused: {:?}", errors(&open));
+        };
+        assert!(starts(refused, "latin.txt", "UTF-8"), "{refused}");
+        assert!(refused.ends_with("so it was not opened."), "{refused}");
+        assert_eq!(tabs_after, 0, "a tab was opened");
+        assert!(
+            matches!(over, StreamLoadResult::TooLarge(TextEncoding::Utf16Le)),
+            "the streamed open was not stopped"
+        );
+        let StreamLoadResult::Success { buffer, format } = under else {
+            panic!("the streamed open at the limit failed");
+        };
+        assert_eq!(buffer_text_no_leak(&buffer), "日本".repeat(500));
+        assert_eq!(format.encoding, TextEncoding::Utf16Le);
     }
 
     /// T0221: Reopen with Encoding asks before it discards unsaved
