@@ -5,7 +5,7 @@
 # File → Reopen with Encoding. Then that submenu, Windows-1252 (the text is
 # right, the status bar says "Windows-1252"), a "→" typed and File → Save
 # refused with a message that names it, File → Save with Encoding, and a
-# narrow window (the encoding is left out first). The fixture is generated
+# narrow window, then a narrower one (the encoding is left out first). The fixture is generated
 # and opened from the run's own copy (shoot.sh): a save changes that copy,
 # never the repository's file. Menu items are reached with the arrow keys.
 # Helpers: _dialog-helpers.sh.
@@ -20,8 +20,8 @@ source "$scenario_dir/_dialog-helpers.sh"
 windows_1252_fixture() {
   local f=$scenario_dir/fixtures/generated-windows-1252.txt
   printf 'Order 4821 from Milano: un caff\xe9, due cornetti\r\nPrice: 3,50 \x80 \x96 \x93thanks\x94\r\nna\xefve r\xe9sum\xe9, \xdcbergr\xf6\xdfe\r\n' > "$f"
-  [ "$(head -c 31 "$f" | tail -c 1 | od -An -tx1 | tr -d ' ')" = e9 ] \
-    || die "windows-1252 fixture: byte 31 is not the Windows-1252 é"
+  [ "$(head -c 32 "$f" | tail -c 1 | od -An -tx1 | tr -d ' ')" = e9 ] \
+    || die "windows-1252 fixture: byte 32 is not the Windows-1252 é"
 }
 windows_1252_fixture
 
@@ -69,4 +69,7 @@ scenario() {
   xdotool windowsize "$wid" 520 400
   wait_idle
   shot narrow
+  xdotool windowsize "$wid" 420 400
+  wait_idle
+  shot narrower
 }

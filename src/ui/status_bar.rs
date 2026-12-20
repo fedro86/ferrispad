@@ -324,7 +324,9 @@ fn right_side(pos: &str, segments: &[String], total: usize) -> String {
 fn compose_label(path: &str, pos: &str, total: usize) -> String {
     let pos_len = columns(pos);
     let margin = 6; // 2 chars left + 4 chars right padding
-    let available_for_path = total.saturating_sub(pos_len + margin);
+    // The path keeps a segment's gap from the right side: a shortened
+    // path never runs into "Ln X" (T0221's longer right side made it show).
+    let available_for_path = total.saturating_sub(pos_len + margin + SEGMENT_GAP.len());
 
     let display_path = fit_path_left(path, available_for_path);
 
@@ -590,6 +592,27 @@ mod tests {
                 label.ends_with(&format!("{want}    ")),
                 "{total}: {label:?}"
             );
+            assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
+        }
+    }
+
+    /// T0221: a shortened path keeps a segment's gap (4 columns) from
+    /// "Ln X, Col Y", at every width.
+    #[test]
+    fn a_shortened_path_keeps_its_gap_from_the_position() {
+        let path = "/home/user/projects/generated-windows-1252.txt";
+        let segments = ["100%", "Windows (CRLF)", "Windows-1252"].map(String::from);
+        let min = (STATUS_BAR_MIN_WIDTH / CHAR_WIDTH) as usize;
+        for total in min..=120 {
+            let right = right_side("Ln 1, Col 1", &segments, total);
+            let label = compose_label(path, &right, total);
+            let Some(at) = label.find(&right) else {
+                panic!("{total}: {label:?}");
+            };
+            let left = label[..at].trim_start();
+            if !left.is_empty() {
+                assert!(left.ends_with(SEGMENT_GAP), "{total}: {label:?}");
+            }
             assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
         }
     }
