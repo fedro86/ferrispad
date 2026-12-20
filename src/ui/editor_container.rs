@@ -3,6 +3,29 @@ use std::rc::Rc;
 
 use crate::app::services::line_endings::LineEnding;
 use crate::app::{AppSettings, Message};
+
+thread_local! {
+    /// FLTK called the editor's Enter binding for the key event being
+    /// handled (T0220): only then does Enter type a line ending. An input
+    /// method or a dead key confirmed with Enter commits its text through
+    /// `Fl::compose` instead, without calling the binding, and must not
+    /// get a line break too.
+    static ENTER_BINDING_FIRED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The editor's Enter binding: FLTK calls it for an Enter that is a key,
+/// not an input method's commit. It types nothing itself (it has no
+/// line ending to type); our handle() does, after it.
+fn enter_binding(_key: fltk::enums::Key, _editor: fltk::text::TextEditorPtr) -> i32 {
+    ENTER_BINDING_FIRED.with(|f| f.set(true));
+    1
+}
+
+/// Whether FLTK called the Enter binding since the last call: read once
+/// per Enter key event, and reset.
+fn take_enter_binding() -> bool {
+    ENTER_BINDING_FIRED.with(|f| f.replace(false))
+}
 use crate::ui::color::fltk_rgb;
 use fltk::{
     app::Sender,
@@ -61,7 +84,7 @@ pub fn install_editor_handler(
         // state, so each needs its no-op. Our handle() types the line
         // ending.
         for state in all_modifier_states() {
-            editor.add_key_binding(key, state, |_key, _editor| 1);
+            editor.add_key_binding(key, state, enter_binding);
         }
     }
     editor.handle(move |editor, event| {
@@ -82,7 +105,9 @@ pub fn install_editor_handler(
                 fltk::enums::Key::Enter | fltk::enums::Key::KPEnter
             )
         {
-            return type_line_ending(editor, new_line_ending.get());
+            // FLTK's handler ran first: only an Enter it gave the binding
+            // types a line ending; an input method's commit does not.
+            return take_enter_binding() && type_line_ending(editor, new_line_ending.get());
         }
         if event == Event::KeyDown
             && fltk::app::event_key() == fltk::enums::Key::Tab
@@ -167,6 +192,23 @@ mod tests {
     /// T0156: Ctrl+Tab and Ctrl+Shift+Tab are File → Next Tab and Previous
     /// Tab. With Ctrl, Alt or Meta held the editor types nothing and leaves
     /// the key to the menu's shortcuts; plain Tab and Shift+Tab indent.
+    /// Re-review of #452: an Enter key event that FLTK did not give the
+    /// Enter binding (an input method or a dead key committing its text
+    /// through `Fl::compose`) types no line ending; one it gave the
+    /// binding types one, once.
+    #[test]
+    fn enter_types_a_line_ending_only_after_the_binding() {
+        use super::{enter_binding, take_enter_binding};
+        let _ = take_enter_binding();
+        assert!(!take_enter_binding(), "a commit: the binding did not fire");
+        assert_eq!(
+            enter_binding(fltk::enums::Key::Enter, std::ptr::null_mut()),
+            1
+        );
+        assert!(take_enter_binding(), "a key: the binding fired");
+        assert!(!take_enter_binding(), "consumed by one event");
+    }
+
     /// Review of #452: every modifier combination gets its Enter binding.
     #[test]
     fn enter_bindings_cover_every_modifier_state() {

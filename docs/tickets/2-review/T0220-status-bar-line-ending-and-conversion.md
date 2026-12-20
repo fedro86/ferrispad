@@ -227,3 +227,25 @@ CRLFs back.
    and our handler types the document's line ending
    (`enter_bindings_cover_every_modifier_state`; the UI test sends
    Ctrl+Return and Alt+Return in a CR file).
+
+## Re-review fixes (2026-12-20, review of head 7eb48f3)
+
+1. **Input methods (blocking).** With an input method or a dead key, Enter
+   confirms a candidate: FLTK's `handle_key` commits it through
+   `Fl::compose` and returns without calling the Enter binding, but our
+   handler, which cfltk runs after FLTK's, saw KeyDown + Enter and typed a
+   line ending too. Now the Enter binding sets a thread-local flag and the
+   handler types a line ending only when it consumes that flag: an Enter
+   FLTK did not give the binding types nothing. Test:
+   `enter_types_a_line_ending_only_after_the_binding` (no binding, nothing;
+   the binding, once); the real Return, KP_Enter, Shift/Ctrl/Alt+Return of
+   `tests/line_endings_ui.rs` still go through the binding. Composition
+   itself was not driven: the container's Xvfb has no input method server,
+   so the macOS check with a Japanese or a dead-key layout stays for the
+   user.
+2. **Shrinking conversions** (CRLF to LF or CR) are never refused, even of
+   a text already over `max_editable_size_mb`; a growing one is refused
+   over that limit, and anything over FLTK's own 1.9 GiB. Tested at a
+   limit of 3 bytes for a 6-byte text.
+3. **The last choice** is kept after a conversion too, so a text that then
+   loses every line break keeps it for its new lines and its label. Tested.

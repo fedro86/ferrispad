@@ -114,8 +114,10 @@
       <td>The detector and converter, the document's counts, the status bar segment, the menu, Enter, the read-only viewer's label; unit tests, FLTK main-thread checks, the UI test <code>tests/line_endings_ui.rs</code>; the Linux scenarios <code>line-endings.sh</code> and <code>line-endings-part.sh</code> with the fixture <code>crlf-notes.rs</code>; the ticket in <code>2-review/</code>.</td></tr>
     <tr><td><code class="sha">95d12af8</code></td>
       <td>Docs and test only: the Windows scenario <code>docs/pr/scenarios/windows/line-endings.sh</code>, the ticket's record of the runs, and this page.</td></tr>
-    <tr><td><em>the review-fix commit</em></td>
+    <tr><td><code class="sha">7eb48f3c</code></td>
       <td>Review fixes: a conversion past the editable limit is refused; the menu with no tab open; a chosen line ending for a text with no line break; Go to Line in the viewer keeps the label; a streamed file gets no style bytes; every Enter with a modifier; tests for each, this page and the ticket.</td></tr>
+    <tr><td><em>the re-review commit</em></td>
+      <td>Re-review fixes: an input method's or a dead key's Enter types no line break; a shrinking conversion is never refused; the last conversion's choice is kept; tests, this page and the ticket.</td></tr>
   </table>
   </div>
   <p>The branch starts at master <code class="sha">1c022c4</code> (T0219 merged); no merge of master was needed.</p>
@@ -202,6 +204,7 @@
   <div class="why"><strong>Why counts in the change callback.</strong> The ticket asks for the buffer to be read once per change, not per loop iteration. Reading the whole text again after each keystroke would cost a copy of the file per key in a large file; the callback already runs for every change and knows where it was, so the counts follow the edit by reading three bytes. A test edits every range of a mixed text with every insertion and compares with a fresh count.</div>
   <div class="why"><strong>Why the test helpers moved.</strong> The X event helpers of <code>tests/zoom_wheel.rs</code> are now <code>tests/support/x11.rs</code>, shared with <code>tests/line_endings_ui.rs</code>, which sends real Return, KP_Enter and Shift+Return key presses.</div>
   <div class="bad"><strong class="tag">Review fixes (head 95d12af).</strong> (1, blocking) A conversion to CRLF adds a byte per line, so an LF file under the limit could grow past FLTK's 32-bit buffer: the result's size is now computed from the counts (<code>LineEndingCounts::converted_len</code>, O(1)) and a conversion over <code>max_editable_bytes()</code>, the limit a file open uses, is refused with a message before anything is read. (2) With no tab open, a clicked item stayed checked: <code>SetLineEnding</code> now reaches <code>set_line_ending</code> without the tab gate and the menu is resynced. (3) On a new or one-line document the choice snapped back to the platform's: it is now kept for that document (Enter, status bar and menu follow it) until the text has line breaks. (4) The viewer's Go to Line label keeps the line ending; a bounds nit. (5) Ctrl+N in the Windows run was not a bug: with tabs on a new tab is Ctrl+T. (6) A file streamed over the highlight limit has no style bytes; the change callback used to give every insert style bytes, so converting a 500 MB file would have built a 500 MB style buffer: such a buffer now stays empty. (7) Ctrl, Alt and Meta + Enter typed a bare LF; every modifier combination now types the document's line ending. Each has a test: <code>line_ending_converted_len_matches_the_conversion</code>, <code>the_viewers_line_range_label_names_the_line_ending</code>, <code>enter_bindings_cover_every_modifier_state</code>, more cases in <code>line_ending_conversion_is_one_undo_step</code> (limit, chosen ending, streamed style buffer) and in the UI test (Ctrl/Alt+Return, the chosen CR, no tab open). No visible change in the shots above.</div>
+  <div class="bad"><strong class="tag">Re-review fixes (head 7eb48f3).</strong> (1, blocking) Confirming an input method's candidate, or a dead key, with Enter also typed a line break: FLTK commits it through <code>Fl::compose</code> without calling the Enter binding, but FerrisPad's handler, run after FLTK's, saw the Enter key. Now the Enter binding sets a flag and only an Enter that reached the binding types a line ending (<code>enter_types_a_line_ending_only_after_the_binding</code>); real key presses still go through it (the UI test). Composition itself could not be driven in the container's Xvfb (no input method server): <strong>pending user on macOS</strong> with a Japanese input source or a dead key (Option+E, then Enter). (2) A shrinking conversion (CRLF to LF or CR) is never refused, even of a text over the limit. (3) After a conversion, a text that loses every line break keeps that line ending for its new lines.</div>
   <h3>How to test T0220</h3>
   <ol class="steps">
     <li><code>scripts/linux-container.sh -- nix develop -c cargo test --lib line_ending</code> (Linux: <code>nix develop -c cargo test --lib line_ending</code>)
@@ -227,7 +230,7 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>T0221:</strong> the encoding, next in the status bar.</li>
-    <li><strong>macOS by hand:</strong> the Cocoa build was not run here; Enter, Shift+Enter, Ctrl+Enter and the keypad's Enter in a CRLF file, and Format → Line Endings; the user.</li>
+    <li><strong>macOS by hand:</strong> the Cocoa build was not run here; Enter, Shift+Enter, Ctrl+Enter and the keypad's Enter in a CRLF file, and an input method's candidate (or a dead key) confirmed with Enter, which must type no line break, and Format → Line Endings; the user.</li>
     <li><strong>Paste:</strong> pasted text keeps its line endings (the ticket's scope); converting them on paste, as Notepad does, would be a ticket of its own.</li>
     <li><strong>Issue #446:</strong> stays open; the user answers there when all its parts have landed.</li>
   </ul>
@@ -268,7 +271,7 @@
 </section>
 
 <footer>
-  Presentation of PR #452 · branch <code>ticket/T0220</code> · commits <code>f88aad73</code> → the review-fix commit ·
+  Presentation of PR #452 · branch <code>ticket/T0220</code> · commits <code>f88aad73</code> → the re-review commit ·
   ticket <code>docs/tickets/2-review/T0220-status-bar-line-ending-and-conversion.md</code> · issue #451, part of #446.
 </footer>
 </div>

@@ -745,13 +745,23 @@ impl Document {
             return LineEndingConversion::Chosen;
         }
         if self.line_ending_style() == LineEndingStyle::One(to) {
+            self.chosen_line_ending = Some(to);
             return LineEndingConversion::Unchanged;
         }
         let len = u64::try_from(self.buffer.length()).unwrap_or(0);
         let bytes = self.line_endings.get().converted_len(len, to);
-        if bytes > max_bytes {
-            return LineEndingConversion::RefusedTooLarge { bytes, max_bytes };
+        // A text that grows past the editable limit is refused; one that
+        // shrinks (CRLF to LF or CR) never is, even above the limit. Past
+        // FLTK's own buffer limit nothing goes.
+        let fltk_limit = crate::app::services::file_size::max_editable_bytes(u64::MAX);
+        if bytes > fltk_limit || (bytes > len && bytes > max_bytes) {
+            return LineEndingConversion::RefusedTooLarge {
+                bytes,
+                max_bytes: max_bytes.min(fltk_limit),
+            };
         }
+        // Kept for the text's new lines should it lose every line break.
+        self.chosen_line_ending = Some(to);
         let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&self.buffer);
         let cursor = usize::try_from(cursor).unwrap_or(0);
         let (converted, cursor) =
@@ -1025,6 +1035,26 @@ pub mod main_thread_checks {
             lf_doc.convert_line_endings(LineEnding::Crlf, 0, 6),
             LineEndingConversion::Converted { .. }
         ));
+        // Re-review of #452: a shrinking conversion is never refused, even
+        // of a text already over the limit (6 bytes, limit 3).
+        assert!(matches!(
+            lf_doc.convert_line_endings(LineEnding::Lf, 0, 3),
+            LineEndingConversion::Converted { .. }
+        ));
+        assert_eq!(buffer_text_no_leak(&lf_doc.buffer), "a\nb\n");
+        // Re-review of #452: the last conversion's line ending is kept when
+        // the text then loses every line break.
+        assert!(matches!(
+            lf_doc.convert_line_endings(LineEnding::Cr, 0, u64::MAX),
+            LineEndingConversion::Converted { .. }
+        ));
+        let mut lf_buf = lf_doc.buffer.clone();
+        lf_buf.set_text("ab");
+        assert_eq!(lf_doc.line_ending_style(), LineEndingStyle::None);
+        assert_eq!(
+            lf_doc.line_ending_for_new_lines(LineEnding::platform()),
+            LineEnding::Cr
+        );
 
         // Review of #452: a text with no line break keeps the chosen line
         // ending for its new lines; a load forgets it.
