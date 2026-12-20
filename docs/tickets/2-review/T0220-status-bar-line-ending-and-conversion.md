@@ -57,7 +57,7 @@ which one a file uses.
 - [x] The status bar names the line ending of every kind of file.
 - [x] The conversion is one undo step and round-trips byte for byte.
 - [x] Parts and read-only files refuse it with a message.
-- [ ] Gates green; shots on Linux and Windows.
+- [x] Gates green; shots on Linux and Windows.
 
 ## Affected files
 
@@ -168,3 +168,20 @@ Manual, on any host: open a file saved by Windows Notepad: the status bar
 says "Windows (CRLF)"; press Enter, it still does; Format → Line Endings →
 Unix (LF): "Unix (LF)", the tab shows unsaved changes, Ctrl+Z brings the
 CRLFs back.
+
+## Runs (2026-12-20)
+
+- `scripts/gates.sh`: green, 1277 tests passed (the first run had its
+  linkers OOM-killed while T0222's gates ran in the same 8 GB Docker VM;
+  a `cargo test --no-run -j 2` first, then the gates, passed).
+- `compare.sh line-endings.sh` and `line-endings-part.sh`, light and dark,
+  against master 1c022c4: read edge by edge, no clipping. On master the
+  same menu keys open Font Size (no Line Endings item), so its "before"
+  text is at 10.
+- Windows 11 ARM64 (winvm), release.yml run 50556497489 (head f88aad7),
+  `docs/pr/scenarios/windows/line-endings.sh`, light and dark: Notepad
+  wrote `C:\t\notepad.txt` with `0D-0A`; FerrisPad showed Windows (CRLF)
+  in a 640x520 window and maximized, kept it after Enter, converted to
+  Unix (LF) (after Ctrl+S the file holds `0A` only), and a new tab showed
+  Windows (CRLF). In the light run Ctrl+N gave no new tab after the save;
+  the scenario now clicks the tab bar's "+" (dark run: ok).
