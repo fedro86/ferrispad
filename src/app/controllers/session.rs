@@ -291,10 +291,11 @@ impl SessionController {
                     if unsaved.is_none() || !was_a_part(&doc_session.display_name, path) =>
                 {
                     // A file too large to edit whole is not opened (no
-                    // dialogs at startup). A large file is read as its
-                    // streamed open reads it: bytes that are not UTF-8 shown
-                    // as U+FFFD and marked, not refused (T0210). Below the
-                    // warning, as File > Open, UTF-8 only.
+                    // dialogs at startup). Any other is read as File > Open
+                    // reads it: bytes that are not valid shown as U+FFFD
+                    // and marked, not refused (T0210, T0221), in the
+                    // encoding its byte order mark names, else the one the
+                    // session recorded, else UTF-8 (T0221).
                     let path_ref = std::path::Path::new(path);
                     let warning_mb = settings.borrow().large_file_warning_mb as u64;
                     let max_editable_mb = settings.borrow().max_editable_size_mb as u64;
@@ -310,12 +311,27 @@ impl SessionController {
                             "the file is now too large to edit whole ({})",
                             format_size(size)
                         )),
-                        Ok(FileSizeCheck::Large(_)) => fs::read(path)
-                            .map(FileText::from_bytes_lossy)
-                            .map_err(not_read),
-                        _ => fs::read_to_string(path)
-                            .map(FileText::from_file)
-                            .map_err(not_read),
+                        _ => fs::read(path)
+                            .map(|bytes| {
+                                FileText::from_bytes(
+                                    bytes,
+                                    doc_session.encoding.unwrap_or_default(),
+                                )
+                            })
+                            .map_err(not_read)
+                            // Read in the session's encoding, it can be
+                            // more text than on disk (review of #455).
+                            .and_then(|text| {
+                                if text.exceeds(max_bytes) {
+                                    Err(format!(
+                                        "read as {}, the file is now too large to edit whole (more than {})",
+                                        text.format.encoding.label(),
+                                        format_size(max_bytes)
+                                    ))
+                                } else {
+                                    Ok(text)
+                                }
+                            }),
                     };
                     match (read, unsaved) {
                         (Ok(content), unsaved) => {
@@ -335,8 +351,11 @@ impl SessionController {
                                 // is restored too: the format travels with the copy.
                                 let mut temp_content = FileText::from_file(temp_content);
                                 // Its U+FFFD stand for the file's bytes that are not
-                                // UTF-8, as the file's own text does (T0210).
-                                temp_content.format.not_utf8 = content.format.not_utf8;
+                                // UTF-8, as the file's own text does (T0210). The
+                                // copy is UTF-8; the file's encoding is the one its
+                                // save writes (T0221).
+                                temp_content.format.invalid_bytes = content.format.invalid_bytes;
+                                temp_content.format.encoding = content.format.encoding;
                                 if temp_content != content {
                                     doc.restore_unsaved_text(&temp_content);
                                 }
@@ -504,6 +523,7 @@ pub mod main_thread_checks {
             group_index: None,
             owner: None,
             part: None,
+            encoding: None,
         }
     }
 
@@ -554,6 +574,7 @@ pub mod main_thread_checks {
             group_index: None,
             owner: None,
             part: None,
+            encoding: None,
         }
     }
 
@@ -1074,6 +1095,130 @@ pub mod main_thread_checks {
         assert_eq!(on_disk, expected, "{what}");
     }
 
+    /// T0221: a Windows-1252 file reopened as Windows-1252, edited and not
+    /// saved: the session records its encoding, and at the next start the
+    /// edits come back in it, so the save writes Windows-1252 byte for
+    /// byte. Without the record the tab came back as UTF-8, and its save
+    /// wrote UTF-8 without asking.
+    pub fn encoding_a_restored_windows_1252_tab_saves_in_windows_1252() {
+        use crate::app::services::encoding::TextEncoding;
+        const LATIN: &[u8] = b"caf\xE9\r\nna\xEFve\r\n";
+        let (dir, file) = bom_fixture("enc-1252-restore", LATIN);
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::decoded_as(LATIN.to_vec(), TextEncoding::Windows1252),
+        );
+        type_at(&open, 0, "x");
+        let data = write_session(&open, &dir);
+        let recorded = data.documents.first().and_then(|d| d.encoding);
+        // Through the session file's JSON, as the next start reads it.
+        let json = serde_json::to_string(&data).expect("the session as JSON");
+        let data: SessionData = serde_json::from_str(&json).expect("the session read back");
+
+        let mut tabs = restore_full(&data, &dir);
+        let text = active_text(&tabs);
+        let dirty = tabs.active_doc().expect("the restored document").is_dirty();
+        let label = tabs
+            .active_doc()
+            .expect("the restored document")
+            .disk_format()
+            .label();
+        let on_disk = save_active(&mut tabs, &file);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(recorded, Some(TextEncoding::Windows1252));
+        assert!(json.contains("\"encoding\":\"windows-1252\""), "{json}");
+        assert_eq!(text, "xcafé\r\nnaïve\r\n", "the edits are not restored");
+        assert!(dirty, "the unsaved edits show as saved");
+        assert_eq!(label, "Windows-1252");
+        assert_bytes(
+            &on_disk,
+            b"xcaf\xE9\r\nna\xEFve\r\n",
+            "the restored tab saved in another encoding",
+        );
+    }
+
+    /// Review round 2 of #455: read in the encoding the session recorded,
+    /// a file can be more text than FerrisPad edits at once (600 KB of
+    /// 0xE9 are 1.2 MB of text in Windows-1252, over a 1 MB limit). The
+    /// restore does not open it: a clean tab is left out, and a tab's
+    /// unsaved edits come back in an untitled tab, with a notice that says
+    /// why. Under a limit it fits, the same session restores the file.
+    pub fn encoding_a_restore_over_the_limit_keeps_the_edits_apart() {
+        use crate::app::services::encoding::TextEncoding;
+        let latin = vec![0xE9u8; 600 * 1024];
+        let (dir, file) = bom_fixture("enc-restore-limit", &latin);
+        let path = file.to_string_lossy().into_owned();
+        let session = |edit: bool| {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut open = TabManager::new(sender);
+            open.add_from_file(
+                path.clone(),
+                &FileText::decoded_as(latin.clone(), TextEncoding::Windows1252),
+            );
+            if edit {
+                type_at(&open, 0, "x");
+            }
+            let data = write_session(&open, &dir);
+            assert_eq!(
+                data.documents.first().and_then(|d| d.encoding),
+                Some(TextEncoding::Windows1252)
+            );
+            data
+        };
+        let restore = |data: &SessionData, max_mb: u32| {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            tabs.add_untitled();
+            let settings = Rc::new(RefCell::new(AppSettings {
+                large_file_warning_mb: 10,
+                max_editable_size_mb: max_mb,
+                ..AppSettings::default()
+            }));
+            let result = SessionController::restore_data(
+                &mut tabs,
+                &settings,
+                SessionRestore::Full,
+                data,
+                |name| std::fs::read_to_string(dir.join(name)).ok(),
+            );
+            let bound = tabs
+                .documents()
+                .iter()
+                .any(|d| d.file_path.as_deref() == Some(path.as_str()));
+            (tabs, bound, result.notice)
+        };
+        let clean = session(false);
+        let edited = session(true);
+        let (_, clean_bound, clean_notice) = restore(&clean, 1);
+        let (tabs, edited_bound, edited_notice) = restore(&edited, 1);
+        let edits = active_text(&tabs);
+        let (tabs, fits_bound, _) = restore(&clean, 10);
+        let fits = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(!clean_bound, "a clean tab over the limit was restored");
+        assert_eq!(clean_notice, None, "nothing unsaved, nothing to tell");
+        assert!(!edited_bound, "an edited tab over the limit was restored");
+        assert_eq!(
+            edited_notice.as_deref(),
+            Some(
+                "The unsaved edits of bom.txt are in Untitled: read as Windows-1252, the file is now too large to edit whole (more than 1.0 MB)"
+            )
+        );
+        assert!(
+            edits.starts_with("xéé") && edits.chars().count() == 600 * 1024 + 1,
+            "the unsaved edits were lost"
+        );
+        assert!(
+            fits_bound,
+            "under a limit it fits, the file was not restored"
+        );
+        assert_eq!(fits, "é".repeat(600 * 1024));
+    }
+
     /// T0206, red first: a file with a BOM, closed with unsaved edits (or
     /// after an auto-save, then a crash): the next start restores the
     /// edits, and the save writes the BOM once, at the start. Edits made
@@ -1277,7 +1422,8 @@ pub mod main_thread_checks {
             ("an edit undone", true, "caf\u{FFFD}\nplain\n", false),
         ] {
             let (dir, file) = bom_fixture("not-utf8-restore", bytes);
-            let loaded = load_to_buffer_with_progress(&file, bytes.len() as u64, (0, 0, 0));
+            let loaded =
+                load_to_buffer_with_progress(&file, bytes.len() as u64, u64::MAX, (0, 0, 0));
             let StreamLoadResult::Success { buffer, format } = loaded else {
                 panic!("{what}: the streaming load failed");
             };
@@ -1313,7 +1459,7 @@ pub mod main_thread_checks {
             let restored = tabs.active_doc().map(|doc| {
                 (
                     doc.file_path.clone(),
-                    doc.disk_format().not_utf8,
+                    doc.disk_format().invalid_bytes,
                     doc.is_dirty(),
                 )
             });

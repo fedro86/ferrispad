@@ -9,6 +9,7 @@ use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
+use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::file_size::{
     FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
     format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, same_file,
@@ -133,6 +134,22 @@ fn disk_text(doc: &Document) -> Result<String, FileAction> {
     })
 }
 
+/// `text` as the file's bytes in `format`'s encoding (T0221), or the
+/// refusal that names the first character the encoding cannot hold: a save
+/// never writes `?` in its place. `name`: the tab's name.
+fn disk_bytes<'a>(
+    format: DiskFormat,
+    text: &'a str,
+    name: &str,
+) -> Result<std::borrow::Cow<'a, [u8]>, FileAction> {
+    format.to_bytes(text).map_err(|refused| {
+        FileAction::ShowError(format!(
+            "{name} was not saved.\n\n{}\n\nRemove it, or choose another encoding in File > Save with Encoding.",
+            refused.describe(format.encoding)
+        ))
+    })
+}
+
 /// The text and the part that the read-only viewer's Open puts in a tab
 /// (T0210): the whole lines it showed, read again as Open Lines reads them,
 /// so no character and no line is cut, and lines that are not UTF-8 are
@@ -197,6 +214,27 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
     }
 }
 
+/// What the user is told when the text of `path`, read in `encoding`, is
+/// more than the `max_bytes` FerrisPad edits at once (review of #455): a
+/// file can be larger as text than on disk. `again` is `None` for an open,
+/// else what was not done ("reloaded", "reopened"), the tab keeping the
+/// text it had.
+pub(crate) fn text_too_large_message(
+    path: &str,
+    encoding: TextEncoding,
+    max_bytes: u64,
+    again: Option<&str>,
+) -> String {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let max = format_size(max_bytes.min(max_editable_bytes(u64::MAX)));
+    let enc = encoding.label();
+    let head = format!("'{name}', read as {enc}, is more than the {max} FerrisPad edits at once");
+    match again {
+        None => format!("{head}, so it was not opened."),
+        Some(verb) => format!("{head}, so it was not {verb}: the tab keeps the text it had."),
+    }
+}
+
 /// The question a save puts before it writes U+FFFD where the file had
 /// bytes that are not UTF-8 (T0210), or `None` when there is nothing to
 /// ask: the file had none, or the text no longer holds a U+FFFD (a real
@@ -204,11 +242,12 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
 /// the file's path or the tab's name; `save_as`: the text goes to another
 /// file.
 fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) -> Option<String> {
-    if !format.not_utf8 || !text.contains('\u{FFFD}') {
+    if !format.invalid_bytes || !text.contains('\u{FFFD}') {
         return None;
     }
     let name = crate::app::services::text_ops::extract_filename(name);
     let r = '\u{FFFD}';
+    let encoding = format.encoding.label();
     let what = if save_as {
         format!("The new file gets the character {r} in their place; '{name}' keeps its bytes.")
     } else {
@@ -217,7 +256,7 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
         )
     };
     Some(format!(
-        "'{name}' contained bytes that are not UTF-8, shown as {r}. {what}\n\nSave anyway?"
+        "'{name}' contained bytes that are not {encoding}, shown as {r}. {what}\n\nSave anyway?"
     ))
 }
 
@@ -247,6 +286,10 @@ fn save_anyway(choice: Option<usize>) -> bool {
     choice == Some(0)
 }
 
+/// Why File > Reopen with Encoding and Save with Encoding refuse a part of
+/// a file (T0221).
+const PART_ENCODING_REFUSAL: &str = "This tab holds only a part of the file. Its encoding cannot be changed: the save writes back only the lines it shows, in the file's own encoding.\n\nOpen the whole file to change it.";
+
 /// The most characters of a file name in a notice (T0210).
 const NOTICE_NAME_CHARS: usize = 40;
 
@@ -260,16 +303,18 @@ fn format_notice(format: DiskFormat, path: &str) -> Option<FileAction> {
     use crate::app::services::text_ops::{extract_filename, shorten_middle};
     let name = shorten_middle(&extract_filename(path), NOTICE_NAME_CHARS);
     let r = '\u{FFFD}';
-    let message = match (format.nul, format.not_utf8) {
+    let encoding = format.encoding.label();
+    let message = match (format.nul, format.invalid_bytes) {
         (NulBytes::None, false) => return None,
+        // T0221: File > Reopen with Encoding reads it in the right one.
         (NulBytes::None, true) => format!(
-            "{name} contains bytes that are not UTF-8, shown as {r}: Save asks before writing them as {r}"
+            "{name} contains bytes that are not {encoding}, shown as {r}: try File > Reopen with Encoding"
         ),
         (NulBytes::Shown(c), false) => {
             format!("{name} contains NUL bytes, shown as {c}: they are kept when you save")
         }
         (NulBytes::Shown(c), true) => format!(
-            "{name} contains bytes that are not UTF-8, shown as {r}, and NUL bytes, shown as {c}: Save keeps the NUL bytes and asks before writing {r}"
+            "{name} contains bytes that are not {encoding}, shown as {r}, and NUL bytes, shown as {c}: Save keeps the NUL bytes and asks before writing {r}"
         ),
         (NulBytes::Unsafe(c), _) => format!(
             "{name} contains NUL bytes, shown as {c}, and also \u{FFFD} and \u{A4}: FerrisPad will not save it"
@@ -544,7 +589,8 @@ impl FileController {
                     return vec![]; // User cancelled
                 }
                 // Stream directly to TextBuffer to avoid ~2x memory
-                match load_to_buffer_with_progress(path_ref, size, theme_bg) {
+                let max_bytes = max_editable_bytes(max_editable_mb);
+                match load_to_buffer_with_progress(path_ref, size, max_bytes, theme_bg) {
                     StreamLoadResult::Success { buffer, format } => {
                         return self.open_large_file_buffer(
                             path,
@@ -556,6 +602,11 @@ impl FileController {
                         );
                     }
                     StreamLoadResult::Cancelled => return vec![],
+                    StreamLoadResult::TooLarge(encoding) => {
+                        return vec![FileAction::ShowError(text_too_large_message(
+                            &path, encoding, max_bytes, None,
+                        ))];
+                    }
                     StreamLoadResult::Error(e) => {
                         return vec![FileAction::ShowError(format!("Error opening file: {}", e))];
                     }
@@ -569,7 +620,14 @@ impl FileController {
             }
         }
 
-        match fs::read_to_string(&path).map(FileText::from_file) {
+        // UTF-8, or UTF-16 by its byte order mark; bytes that are not valid
+        // are shown as U+FFFD and marked, as in the streamed open (T0210,
+        // T0221), so File > Reopen with Encoding can read it in another one.
+        let max_bytes = max_editable_bytes(max_editable_mb);
+        match fs::read(&path).map(|bytes| FileText::from_bytes(bytes, TextEncoding::Utf8)) {
+            Ok(text) if text.exceeds(max_bytes) => vec![FileAction::ShowError(
+                text_too_large_message(&path, text.format.encoding, max_bytes, None),
+            )],
             Ok(text) => self.open_file_content(path, text, tab_manager, tabs_enabled, cleared),
             Err(e) => {
                 vec![FileAction::ShowError(format!("Error opening file: {}", e))]
@@ -737,7 +795,7 @@ impl FileController {
         ask: impl FnOnce(&str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (file_path, text, format, doc_id, partial_info) = {
+        let (file_path, text, format, doc_id, partial_info, display_name) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -749,6 +807,7 @@ impl FileController {
                     doc.disk_format(),
                     doc.id.0,
                     doc.partial_info.clone(),
+                    doc.display_name.clone(),
                 )
             } else {
                 return vec![];
@@ -771,9 +830,14 @@ impl FileController {
             let text_to_save = hook_result.modified_content.unwrap_or(text);
 
             let save_result = match &partial_info {
-                PartialFileInfo::Full => fs::write(path, &text_to_save)
-                    .map(|_| None)
-                    .map_err(|e| format!("Error saving file: {}", e)),
+                // In the file's encoding (T0221): a character it cannot
+                // hold refuses the save, nothing is written.
+                PartialFileInfo::Full => match disk_bytes(format, &text_to_save, &display_name) {
+                    Ok(bytes) => fs::write(path, bytes)
+                        .map(|_| None)
+                        .map_err(|e| format!("Error saving file: {}", e)),
+                    Err(refusal) => return vec![refusal],
+                },
                 PartialFileInfo::Part(part) => {
                     save_partial(std::path::Path::new(path), &text_to_save, part)
                         .map(Some)
@@ -785,11 +849,12 @@ impl FileController {
                 Ok(saved_part) => {
                     if let Some(doc) = tab_manager.active_doc_mut() {
                         doc.mark_clean();
-                        // What the tab holds is on disk as UTF-8 now: the
-                        // whole file, or a part's own lines (a part is never
-                        // marked: its lines were refused if they were not
-                        // UTF-8, T0208). Nothing is left to ask about (T0210).
-                        doc.written_as_utf8();
+                        // What the tab holds is on disk now, in its encoding:
+                        // the whole file, or a part's own lines (a part is
+                        // never marked: its lines were refused if they were
+                        // not UTF-8, T0208). Nothing is left to ask about
+                        // (T0210).
+                        doc.written_whole();
                         doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
                         // The part now ends where the saved text ends (T0209).
                         if let Some(part) = saved_part {
@@ -891,6 +956,12 @@ impl FileController {
         {
             return vec![];
         }
+        // A character the encoding cannot hold is refused before the
+        // dialog too (T0221).
+        let bytes = match disk_bytes(format, &text, &suggested_name) {
+            Ok(bytes) => bytes,
+            Err(refusal) => return vec![refusal],
+        };
 
         // The path is written as the dialog returns it: the suggestion's
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
@@ -906,7 +977,7 @@ impl FileController {
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
-            match fs::write(&path, &text) {
+            match fs::write(&path, &bytes) {
                 Ok(_) => {
                     // The preview and the lint hook see line 1 as the editor
                     // holds it: no byte order mark (T0206).
@@ -919,8 +990,8 @@ impl FileController {
                             doc.partial_info = PartialFileInfo::Full;
                             doc.update_display_name();
                             doc.mark_clean();
-                            // The new file is all UTF-8 (T0210).
-                            doc.written_as_utf8();
+                            // The new file holds what the text says (T0210).
+                            doc.written_whole();
                             doc.disk_mtime =
                                 fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                             Some(doc.id)
@@ -970,7 +1041,127 @@ impl FileController {
         tab_manager: &mut TabManager,
         max_bytes: u64,
     ) -> Vec<FileAction> {
-        let (path, part) = {
+        self.read_again(doc_id, tab_manager, max_bytes, None)
+    }
+
+    /// File > Reopen with Encoding (T0221): read the active document's
+    /// file again in `encoding`, whatever its byte order mark says. A tab
+    /// with unsaved changes asks first (`ask`, `true` to discard them); a
+    /// part of a file (a tail, a line range) is refused, its save writes
+    /// only the bytes it was read from; an untitled tab has no file.
+    pub fn reopen_with_encoding(
+        &self,
+        encoding: TextEncoding,
+        tab_manager: &mut TabManager,
+        max_bytes: u64,
+        ask: impl FnOnce(&str) -> bool,
+    ) -> Vec<FileAction> {
+        let Some(doc) = tab_manager.active_doc() else {
+            return vec![];
+        };
+        if doc.file_path.is_none() {
+            return vec![FileAction::ShowError(
+                "This tab has no file yet: there is nothing to reopen.".to_string(),
+            )];
+        }
+        if let PartialFileInfo::Part(_) = doc.partial_info {
+            return vec![FileAction::ShowError(PART_ENCODING_REFUSAL.to_string())];
+        }
+        let id = doc.id;
+        if doc.is_dirty()
+            && !ask(&format!(
+                "'{}' has unsaved changes. Reopening it in {} discards them.\n\nReopen anyway?",
+                doc.display_name,
+                encoding.label()
+            ))
+        {
+            return vec![];
+        }
+        self.read_again(id, tab_manager, max_bytes, Some(encoding))
+    }
+
+    /// File > Save with Encoding (T0221): save the active document in
+    /// `target`'s encoding, with its byte order mark or not (UTF-8 offers
+    /// the choice; UTF-16 always has one). Later saves keep it. A save that
+    /// is cancelled or refused (a character the encoding cannot hold)
+    /// leaves the document's encoding as it was. A part of a file is
+    /// refused.
+    pub fn save_with_encoding(
+        &mut self,
+        target: SaveEncoding,
+        tab_manager: &mut TabManager,
+        plugins: &PluginManager,
+        theme_bg: (u8, u8, u8),
+    ) -> Vec<FileAction> {
+        self.save_with_encoding_with(
+            target,
+            tab_manager,
+            plugins,
+            theme_bg,
+            |message| ask_not_utf8(theme_bg, message),
+            native_save_dialog,
+        )
+    }
+
+    /// [`FileController::save_with_encoding`], with `ask` and `pick` as in
+    /// [`FileController::save_with`].
+    pub(crate) fn save_with_encoding_with(
+        &mut self,
+        target: SaveEncoding,
+        tab_manager: &mut TabManager,
+        plugins: &PluginManager,
+        theme_bg: (u8, u8, u8),
+        ask: impl FnOnce(&str) -> bool,
+        pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
+    ) -> Vec<FileAction> {
+        let Some(doc) = tab_manager.active_doc_mut() else {
+            return vec![];
+        };
+        if let PartialFileInfo::Part(_) = doc.partial_info {
+            return vec![FileAction::ShowError(PART_ENCODING_REFUSAL.to_string())];
+        }
+        let before = doc.disk_format();
+        // Its U+FFFD stand for bytes that were not valid in the encoding it
+        // was read in: asked about in that one, before it changes (T0210).
+        let question = match disk_text(doc) {
+            Ok(text) => not_utf8_question(
+                before,
+                &text,
+                doc.file_path.as_deref().unwrap_or(&doc.display_name),
+                doc.file_path.is_none(),
+            ),
+            Err(refusal) => return vec![refusal],
+        };
+        if let Some(question) = question
+            && !ask(&question)
+        {
+            return vec![];
+        }
+        doc.set_encoding(target.encoding, target.bom);
+        let actions = self.save_with(tab_manager, plugins, theme_bg, |_| true, pick);
+        let saved = actions
+            .iter()
+            .any(|a| matches!(a, FileAction::UpdateWindowTitle))
+            && !actions
+                .iter()
+                .any(|a| matches!(a, FileAction::ShowError(_)));
+        if !saved && let Some(doc) = tab_manager.active_doc_mut() {
+            doc.set_encoding(before.encoding, before.bom);
+        }
+        actions
+    }
+
+    /// Read a document's file again (Reload, and Reopen with Encoding in
+    /// `encoding`, T0221). Without `encoding`, a whole file is read in the
+    /// one its byte order mark names, else in the document's own.
+    fn read_again(
+        &self,
+        doc_id: DocumentId,
+        tab_manager: &mut TabManager,
+        max_bytes: u64,
+        encoding: Option<TextEncoding>,
+    ) -> Vec<FileAction> {
+        let (path, part, own) = {
             if let Some(doc) = tab_manager.doc_by_id(doc_id) {
                 let path = match doc.file_path.as_ref() {
                     Some(p) => p.clone(),
@@ -980,15 +1171,19 @@ impl FileController {
                     PartialFileInfo::Full => None,
                     PartialFileInfo::Part(part) => Some(part.kind),
                 };
-                (path, part)
+                (path, part, doc.disk_format().encoding)
             } else {
                 return vec![];
             }
         };
 
+        let decode = |bytes: Vec<u8>| match encoding {
+            Some(encoding) => FileText::decoded_as(bytes, encoding),
+            None => FileText::from_bytes(bytes, own),
+        };
         let read =
             match part {
-                None => fs::read_to_string(&path).map(|raw| (FileText::from_file(raw), None)),
+                None => fs::read(&path).map(|bytes| (decode(bytes), None)),
                 Some(kind) => read_part(std::path::Path::new(&path), kind, max_bytes).map(
                     |(content, part)| (FileText::from_range(content, part.start == 0), Some(part)),
                 ),
@@ -1018,6 +1213,30 @@ impl FileController {
                 ))];
             }
         };
+        // Read in another encoding, a whole file can be more text than
+        // FerrisPad edits at once (review of #455). (A part was read capped.)
+        // A refused Reload takes the file's mtime, as a part's does
+        // (T0209): the refusal shows once per change on disk, not at every
+        // focus. (A refused Reopen with Encoding, the user's own, leaves it:
+        // a change on disk it did not load is still noticed.)
+        if part.is_none() && text.exceeds(max_bytes) {
+            if encoding.is_none()
+                && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
+            {
+                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+            }
+            let verb = if encoding.is_some() {
+                "reopened"
+            } else {
+                "reloaded"
+            };
+            return vec![FileAction::ShowError(text_too_large_message(
+                &path,
+                text.format.encoding,
+                max_bytes,
+                Some(verb),
+            ))];
+        }
         let new_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
@@ -1812,6 +2031,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             NUL_FILE.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -1846,7 +2066,7 @@ pub mod main_thread_checks {
                 DiskFormat {
                     bom: false,
                     nul: NulBytes::Shown('\u{A4}'),
-                    not_utf8: false,
+                    ..DiskFormat::default()
                 },
                 &mut tabs,
                 tabs_enabled,
@@ -1871,6 +2091,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             plain.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2573,6 +2794,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             bytes.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2598,26 +2820,23 @@ pub mod main_thread_checks {
         );
     }
 
-    /// T0206, a guard (it holds today): a UTF-16 file (`FF FE`, `FE FF`) is
-    /// not taken for UTF-8 with a BOM. It is not UTF-8, so the open fails
-    /// with a message, as before, and nothing is loaded.
+    /// T0206, a guard: a UTF-16 file (`FF FE`, `FE FF`) is not taken for
+    /// UTF-8 with a BOM. Until T0221 its open failed with a message; since
+    /// T0221 it opens as UTF-16, its byte order mark telling which.
     pub fn a_utf16_bom_file_is_not_taken_for_utf8() {
-        for (i, bytes) in [b"\xFF\xFEa\x00".as_slice(), b"\xFE\xFF\x00a".as_slice()]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, bytes, label) in [
+            (0, b"\xFF\xFEa\x00".as_slice(), "UTF-16 LE"),
+            (1, b"\xFE\xFF\x00a".as_slice(), "UTF-16 BE"),
+        ] {
             let (dir, _path, tabs, _files, actions) = open_bytes(&format!("bom-utf16-{i}"), bytes);
             let _ = std::fs::remove_dir_all(&dir);
             assert!(
-                actions
-                    .iter()
-                    .any(|a| matches!(a, FileAction::ShowError(_))),
-                "UTF-16 file {i}: the open did not fail with a message"
+                errors(&actions).is_empty(),
+                "UTF-16 file {i}: {:?}",
+                errors(&actions)
             );
-            assert!(
-                tabs.active_doc().is_none_or(|d| d.file_path.is_none()),
-                "UTF-16 file {i}: a document was loaded"
-            );
+            assert_eq!(active_text(&tabs), "a", "UTF-16 file {i}");
+            assert_eq!(encoding_label(&tabs), label, "UTF-16 file {i}");
         }
     }
 
@@ -2645,6 +2864,7 @@ pub mod main_thread_checks {
         let loaded = load_to_buffer_with_progress(
             std::path::Path::new(&path),
             bytes.len() as u64,
+            u64::MAX,
             (0, 0, 0),
         );
         let StreamLoadResult::Success { buffer, format } = loaded else {
@@ -2911,7 +3131,7 @@ pub mod main_thread_checks {
                 .active_doc()
                 .expect("the document")
                 .disk_format()
-                .not_utf8;
+                .invalid_bytes;
             type_x(&tabs);
             let (asked_again, _) = save_answering(&mut files, &mut tabs, false);
             let after_again = std::fs::read(&path).expect("the file");
@@ -2923,7 +3143,10 @@ pub mod main_thread_checks {
                 "{what}: the cancelled save wrote"
             );
             assert_eq!(asked_cancel.len(), 1, "{what}: the save did not ask");
-            assert!(format.not_utf8, "{what}: the open did not mark the file");
+            assert!(
+                format.invalid_bytes,
+                "{what}: the open did not mark the file"
+            );
             assert!(
                 notices.len() == 1 && notice_has.iter().all(|w| notices[0].contains(w)),
                 "{what}: the open's notice: {notices:?}"
@@ -3009,7 +3232,7 @@ pub mod main_thread_checks {
         let (asked, _) = save_answering(&mut files, &mut tabs, false);
         let on_disk = std::fs::read(&path).expect("the file");
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(!format.not_utf8, "a real U+FFFD marked the file");
+        assert!(!format.invalid_bytes, "a real U+FFFD marked the file");
         assert!(notices(&actions).is_empty(), "a real U+FFFD was noticed");
         assert!(asked.is_empty(), "a real U+FFFD was asked about");
         let mut saved = b"x".to_vec();
@@ -3062,7 +3285,7 @@ pub mod main_thread_checks {
             .active_doc()
             .expect("the document")
             .disk_format()
-            .not_utf8;
+            .invalid_bytes;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             cancelled,
@@ -3107,7 +3330,7 @@ pub mod main_thread_checks {
             .active_doc()
             .expect("the document")
             .disk_format()
-            .not_utf8;
+            .invalid_bytes;
         let save_as = files.save_as_with(
             &mut tabs,
             &PluginManager::new(false),
@@ -3122,7 +3345,7 @@ pub mod main_thread_checks {
             .active_doc()
             .expect("the document")
             .disk_format()
-            .not_utf8;
+            .invalid_bytes;
         let (asked_again, _) = save_answering(&mut files, &mut tabs, false);
         assert_eq!(asked.len(), 1, "the save did not ask");
         assert!(failed, "the save did not fail");
@@ -3159,7 +3382,7 @@ pub mod main_thread_checks {
             .active_doc()
             .expect("the document")
             .disk_format()
-            .not_utf8;
+            .invalid_bytes;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(on_disk, b"plain\n", "the save");
         assert!(!marked, "the saved file is still marked");
@@ -3203,6 +3426,495 @@ pub mod main_thread_checks {
             assert_bytes(&as_lf, &expected_lf, &format!("{name}: as LF"));
             assert_bytes(&as_crlf, &original, &format!("{name}: back to CRLF"));
         }
+    }
+
+    // ===== T0221: encodings =====
+
+    /// T0221, red first: a file of normal size that is not UTF-8 (a
+    /// Windows-1252 "café") opens, as the streamed open of a large one does
+    /// (T0210): each invalid byte shown as U+FFFD, the document marked, the
+    /// notice pointing at File > Reopen with Encoding, and Save asks first.
+    /// Before T0221 its open was refused ("stream did not contain valid
+    /// UTF-8"), so no tab existed to reopen with another encoding.
+    pub fn encoding_a_small_file_not_utf8_opens_marked() {
+        const LATIN: &[u8] = b"caf\xE9\r\nplain line\r\n";
+        let (dir, path, mut tabs, mut files, actions) = open_bytes("enc-not-utf8", LATIN);
+        let errors: Vec<&str> = actions
+            .iter()
+            .filter_map(|a| match a {
+                FileAction::ShowError(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !errors.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("the open was refused: {errors:?}");
+        }
+        let text = tabs.active_doc().map(|d| buffer_text_no_leak(&d.buffer));
+        let marked = tabs
+            .active_doc()
+            .is_some_and(|d| d.disk_format().invalid_bytes);
+        let notice = notices(&actions).join("|");
+        type_x(&tabs);
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        let after = std::fs::read(&path).expect("the file");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text.as_deref(), Some("caf\u{FFFD}\r\nplain line\r\n"));
+        assert!(marked, "the document is not marked");
+        assert!(
+            notice.contains("not UTF-8") && notice.contains("Reopen with Encoding"),
+            "the notice: {notice:?}"
+        );
+        assert_eq!(asked.len(), 1, "the save did not ask");
+        assert_bytes(&after, LATIN, "the cancelled save");
+    }
+
+    /// File > Reopen with Encoding on the active document, answering
+    /// `answer` to its question: the questions put, and its actions.
+    fn reopen_answering(
+        files: &FileController,
+        tabs: &mut TabManager,
+        encoding: TextEncoding,
+        answer: bool,
+    ) -> (Vec<String>, Vec<FileAction>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let actions = files.reopen_with_encoding(encoding, tabs, u64::MAX, |message| {
+            asked.borrow_mut().push(message.to_string());
+            answer
+        });
+        (asked.into_inner(), actions)
+    }
+
+    /// File > Save with Encoding on the active document, which must ask
+    /// nothing and open no dialog.
+    fn save_in(
+        files: &mut FileController,
+        tabs: &mut TabManager,
+        target: SaveEncoding,
+    ) -> Vec<FileAction> {
+        files.save_with_encoding_with(
+            target,
+            tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            never_picked,
+        )
+    }
+
+    /// The errors among `actions`.
+    fn errors(actions: &[FileAction]) -> Vec<&str> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                FileAction::ShowError(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The active document's status bar name for its encoding.
+    fn encoding_label(tabs: &TabManager) -> &'static str {
+        tabs.active_doc()
+            .expect("the document")
+            .disk_format()
+            .label()
+    }
+
+    /// `text` as UTF-16 with its byte order mark, little- or big-endian.
+    fn utf16_with_bom(text: &str, little: bool) -> Vec<u8> {
+        format!("\u{FEFF}{text}")
+            .encode_utf16()
+            .flat_map(|u| {
+                if little {
+                    u.to_le_bytes()
+                } else {
+                    u.to_be_bytes()
+                }
+            })
+            .collect()
+    }
+
+    /// T0221: a Windows-1252 file, reopened as Windows-1252, shows "café",
+    /// is no longer marked, and saves back byte for byte; an edit saves in
+    /// Windows-1252 too.
+    pub fn encoding_a_windows_1252_file_reopened_saves_back_byte_for_byte() {
+        const LATIN: &[u8] = b"caf\xE9\r\nna\xEFve \x80 \x93ok\x94\r\n";
+        let (dir, path, mut tabs, mut files, _) = open_bytes("enc-1252", LATIN);
+        let (asked, actions) =
+            reopen_answering(&files, &mut tabs, TextEncoding::Windows1252, false);
+        let text = active_text(&tabs);
+        let label = encoding_label(&tabs);
+        let saved = errors(&save_unasked(
+            &mut files,
+            &mut tabs,
+            &PluginManager::new(false),
+        ))
+        .is_empty();
+        let as_is = std::fs::read(&path).expect("the file");
+        let edited = type_x_and_save(&mut tabs, &mut files, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(asked.is_empty(), "a clean tab asked: {asked:?}");
+        assert!(errors(&actions).is_empty(), "{:?}", errors(&actions));
+        assert!(notices(&actions).is_empty(), "{:?}", notices(&actions));
+        assert_eq!(text, "café\r\nnaïve € \u{201C}ok\u{201D}\r\n");
+        assert_eq!(label, "Windows-1252");
+        assert!(saved, "the save showed an error");
+        assert_bytes(&as_is, LATIN, "saved as it was read");
+        assert_bytes(&edited, &with_x(LATIN), "an edit saved in Windows-1252");
+    }
+
+    /// T0221: a UTF-16 file with its byte order mark, little- and
+    /// big-endian, opens as text, named so in the status bar, and saves
+    /// back byte for byte; an edit is written in UTF-16 too, BOM first.
+    pub fn encoding_a_utf16_file_opens_as_text_and_saves_back() {
+        const TEXT: &str = "café\r\n日本語 😀\r\n";
+        for (little, label) in [(true, "UTF-16 LE"), (false, "UTF-16 BE")] {
+            let bytes = utf16_with_bom(TEXT, little);
+            let (dir, path, mut tabs, mut files, actions) = open_bytes("enc-utf16", &bytes);
+            let text = active_text(&tabs);
+            let shown = encoding_label(&tabs);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+            let as_is = std::fs::read(&path).expect("the file");
+            let edited = type_x_and_save(&mut tabs, &mut files, &path);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                notices(&actions).is_empty(),
+                "{label}: {:?}",
+                notices(&actions)
+            );
+            assert_eq!(text, TEXT, "{label}: the text");
+            assert_eq!(shown, label);
+            assert_eq!(as_is, bytes, "{label}: saved as it was read");
+            assert_eq!(
+                edited,
+                utf16_with_bom(&format!("x{TEXT}"), little),
+                "{label}: the edit"
+            );
+        }
+    }
+
+    /// T0221: a UTF-16 file in the large-file band opens through the
+    /// streaming load as text too, a character cut by its block boundary
+    /// included, and saves back byte for byte.
+    pub fn encoding_a_streamed_utf16_file_opens_as_text() {
+        let mut text = "a".repeat(BLOCK / 2 - 2);
+        // The surrogate pair of 😀 is cut by the first block's end.
+        text.push_str("😀é\r\nend\r\n");
+        let bytes = utf16_with_bom(&text, true);
+        let (dir, path, mut tabs, mut files, actions) =
+            open_streamed("enc-utf16-big", &bytes, true);
+        let shown = active_text(&tabs);
+        let label = encoding_label(&tabs);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let as_is = std::fs::read(&path).expect("the file");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(notices(&actions).is_empty(), "{:?}", notices(&actions));
+        assert!(shown == text, "the streamed text differs");
+        assert_eq!(label, "UTF-16 LE");
+        assert!(as_is == bytes, "the save changed the file");
+    }
+
+    /// T0221: a UTF-8 file saved as UTF-8 with BOM gains only the three
+    /// bytes of the BOM, and saved as UTF-8 again loses them.
+    pub fn encoding_utf8_saved_with_a_bom_gains_three_bytes() {
+        const PLAIN: &[u8] = "café\nline\n".as_bytes();
+        let (dir, path, mut tabs, mut files, _) = open_bytes("enc-utf8-bom", PLAIN);
+        let with = SaveEncoding {
+            encoding: TextEncoding::Utf8,
+            bom: true,
+        };
+        let actions = save_in(&mut files, &mut tabs, with);
+        let added = std::fs::read(&path).expect("the file");
+        let label = encoding_label(&tabs);
+        let without = SaveEncoding {
+            encoding: TextEncoding::Utf8,
+            bom: false,
+        };
+        save_in(&mut files, &mut tabs, without);
+        let removed = std::fs::read(&path).expect("the file");
+        let label_after = encoding_label(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errors(&actions).is_empty(), "{:?}", errors(&actions));
+        assert_bytes(&added, &with_bom(PLAIN), "with a BOM");
+        assert_eq!(label, "UTF-8 with BOM");
+        assert_bytes(&removed, PLAIN, "without it again");
+        assert_eq!(label_after, "UTF-8");
+    }
+
+    /// T0221: each item of File > Save with Encoding writes the text in its
+    /// encoding (a sample of its script); reopened in it, the text comes
+    /// back, and saved again, the file is the same byte for byte.
+    pub fn encoding_each_save_encoding_round_trips_on_disk() {
+        for target in SaveEncoding::all() {
+            let sample = match target.encoding {
+                TextEncoding::Utf8 | TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+                    "café\r\nПривет 日本語 😀\r\n"
+                }
+                TextEncoding::Windows1252 => "café € \u{201C}ok\u{201D}\r\n",
+                TextEncoding::Iso8859_1 => "café ÿ ß\r\n",
+                TextEncoding::Iso8859_15 => "café € Œ\r\n",
+                TextEncoding::Windows1250 => "Łódź Příliš\r\n",
+                TextEncoding::Windows1251 => "Привет мир\r\n",
+                TextEncoding::ShiftJis => "日本語 カナ\r\n",
+                TextEncoding::Gbk => "中文 €\r\n",
+            };
+            let what = target.label();
+            let (dir, path, mut tabs, mut files, _) = open_bytes("enc-each", sample.as_bytes());
+            let actions = save_in(&mut files, &mut tabs, target);
+            let written = std::fs::read(&path).expect("the file");
+            let (_, reopened) = reopen_answering(&files, &mut tabs, target.encoding, false);
+            let text = active_text(&tabs);
+            save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+            let again = std::fs::read(&path).expect("the file");
+            let _ = std::fs::remove_dir_all(&dir);
+            let bom = if target.bom { "\u{FEFF}" } else { "" };
+            let expected = target
+                .encoding
+                .encode(&format!("{bom}{sample}"))
+                .expect("the sample fits")
+                .into_owned();
+            assert!(
+                errors(&actions).is_empty(),
+                "{what}: {:?}",
+                errors(&actions)
+            );
+            assert!(
+                errors(&reopened).is_empty(),
+                "{what}: {:?}",
+                errors(&reopened)
+            );
+            assert_eq!(written, expected, "{what}: written");
+            assert_eq!(text, sample, "{what}: reopened");
+            assert_eq!(again, expected, "{what}: saved again");
+            if target.encoding != TextEncoding::Utf8 {
+                assert_ne!(written, sample.as_bytes(), "{what}: written as UTF-8");
+            }
+        }
+    }
+
+    /// T0221: a character the encoding cannot hold refuses the save, with
+    /// a message that names it and where it is; nothing is written, the
+    /// text stays unsaved, and a Save with Encoding that is refused keeps
+    /// the encoding the document had.
+    pub fn encoding_a_character_the_target_cannot_hold_refuses_the_save() {
+        const LATIN: &[u8] = b"caf\xE9\r\n";
+        let (dir, path, mut tabs, mut files, _) = open_bytes("enc-refuse", LATIN);
+        reopen_answering(&files, &mut tabs, TextEncoding::Windows1252, false);
+        tabs.active_doc()
+            .expect("the document")
+            .buffer
+            .clone()
+            .insert(6, "a → b");
+        let refused = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let after = std::fs::read(&path).expect("the file");
+        let dirty = tabs.active_doc().expect("the document").is_dirty();
+        let in_latin1 = save_in(
+            &mut files,
+            &mut tabs,
+            SaveEncoding {
+                encoding: TextEncoding::Iso8859_1,
+                bom: false,
+            },
+        );
+        let after_latin1 = std::fs::read(&path).expect("the file");
+        let label = encoding_label(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+        let refusal = errors(&refused).join("|");
+        assert!(
+            refusal.contains("\u{201C}→\u{201D} (U+2192) on line 2, column 3")
+                && refusal.contains("Windows-1252")
+                && refusal.contains("Save with Encoding"),
+            "the refusal: {refusal:?}"
+        );
+        assert_bytes(&after, LATIN, "the refused save wrote");
+        assert!(dirty, "the refused save marked the text saved");
+        assert!(
+            errors(&in_latin1).join("|").contains("ISO-8859-1"),
+            "Save with Encoding: {:?}",
+            errors(&in_latin1)
+        );
+        assert_bytes(&after_latin1, LATIN, "the refused Save with Encoding wrote");
+        assert_eq!(
+            label, "Windows-1252",
+            "the refused save changed the encoding"
+        );
+    }
+
+    /// Review of #455: read in another encoding, a file can be more text
+    /// than on disk (1000 bytes of 0xE9 are 2000 bytes of text in
+    /// ISO-8859-1, 3000 as UTF-8 with each shown as U+FFFD). Over the
+    /// editable limit, Reopen with Encoding and Reload refuse it before it
+    /// reaches the buffer, and the tab keeps its text; so does an open, and
+    /// the streamed open of a UTF-16 file (2 bytes a character on disk, 3
+    /// in the editor) stops.
+    pub fn encoding_more_text_than_the_editable_limit_is_refused() {
+        let starts = |m: &str, name: &str, enc: &str| {
+            m.starts_with(&format!("'{name}', read as {enc}, is more than the "))
+        };
+        let bytes = vec![0xE9u8; 1000];
+        let (dir, _path, mut tabs, files, _) = open_bytes("enc-over-limit", &bytes);
+        let opened = active_text(&tabs);
+        let reopen = files.reopen_with_encoding(TextEncoding::Iso8859_1, &mut tabs, 1999, |_| true);
+        let after_reopen = (active_text(&tabs), encoding_label(&tabs));
+        let fits = files.reopen_with_encoding(TextEncoding::Iso8859_1, &mut tabs, 2000, |_| true);
+        let reopened = (active_text(&tabs), encoding_label(&tabs));
+        let id = tabs.active_id().expect("the tab");
+        let reload = files.reload_file(id, &mut tabs, 1999);
+        let after_reload = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(opened, "\u{FFFD}".repeat(1000));
+        let [refused] = errors(&reopen)[..] else {
+            panic!("the reopen was not refused: {:?}", errors(&reopen));
+        };
+        assert!(starts(refused, "test_file.txt", "ISO-8859-1"), "{refused}");
+        assert!(
+            refused.ends_with("so it was not reopened: the tab keeps the text it had."),
+            "{refused}"
+        );
+        assert_eq!(after_reopen, (opened, "UTF-8 (invalid bytes)"));
+        assert!(errors(&fits).is_empty(), "{:?}", errors(&fits));
+        assert_eq!(reopened, ("é".repeat(1000), "ISO-8859-1"));
+        let [refused] = errors(&reload)[..] else {
+            panic!("the reload was not refused: {:?}", errors(&reload));
+        };
+        assert!(
+            refused.ends_with("so it was not reloaded: the tab keeps the text it had."),
+            "{refused}"
+        );
+        assert_eq!(after_reload, "é".repeat(1000));
+
+        // An open: 400 KB on disk, 1.2 MB of text, over a 1 MB limit.
+        let dir = scratch_dir("enc-over-limit-open");
+        let file = dir.join("latin.txt");
+        std::fs::write(&file, vec![0xE9u8; 400 * 1024]).expect("fixture");
+        let small = Rc::new(RefCell::new(AppSettings {
+            large_file_warning_mb: 10,
+            max_editable_size_mb: 1,
+            ..AppSettings::default()
+        }));
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        let mut files = FileController::default();
+        let path = file.to_string_lossy().into_owned();
+        let open = files.open_file(path, &mut tabs, &small, (0, 0, 0), true);
+        let tabs_after = tabs.count();
+
+        // The streamed open of a UTF-16 file.
+        let utf16 = dir.join("wide.txt");
+        let bytes = utf16_with_bom(&"日本".repeat(500), true);
+        std::fs::write(&utf16, &bytes).expect("fixture");
+        let size = bytes.len() as u64;
+        let over = load_to_buffer_with_progress(&utf16, size, 2999, (0, 0, 0));
+        let under = load_to_buffer_with_progress(&utf16, size, 3000, (0, 0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let [refused] = errors(&open)[..] else {
+            panic!("the open was not refused: {:?}", errors(&open));
+        };
+        assert!(starts(refused, "latin.txt", "UTF-8"), "{refused}");
+        assert!(refused.ends_with("so it was not opened."), "{refused}");
+        assert_eq!(tabs_after, 0, "a tab was opened");
+        assert!(
+            matches!(over, StreamLoadResult::TooLarge(TextEncoding::Utf16Le)),
+            "the streamed open was not stopped"
+        );
+        let StreamLoadResult::Success { buffer, format } = under else {
+            panic!("the streamed open at the limit failed");
+        };
+        assert_eq!(buffer_text_no_leak(&buffer), "日本".repeat(500));
+        assert_eq!(format.encoding, TextEncoding::Utf16Le);
+    }
+
+    /// Review round 2 of #455, red first: a clean tab whose file grows
+    /// past the editable limit is reloaded at the next focus, refused, and
+    /// keeps its text. The refusal takes the file's mtime, as a part's does
+    /// (T0209): the next focus does not report the same change again (its
+    /// modal error came back at every focus); a new change on disk does.
+    pub fn encoding_a_reload_over_the_limit_is_told_once_per_change() {
+        let (dir, path, mut tabs, files, _) = open_bytes("enc-reload-once", b"small\n");
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, vec![b'y'; 2000]).expect("grow the file");
+        set_mtime(&path, 1_000);
+        let first = reported(&mut tabs);
+        let refused = files.reload_file(id, &mut tabs, 1999);
+        let again = reported(&mut tabs);
+        set_mtime(&path, 2_000);
+        let changed = reported(&mut tabs);
+        let text = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(first, vec![id], "the grown file was not noticed");
+        let [message] = errors(&refused)[..] else {
+            panic!("the reload was not refused: {:?}", errors(&refused));
+        };
+        assert!(
+            message.ends_with("so it was not reloaded: the tab keeps the text it had."),
+            "{message}"
+        );
+        assert_eq!(text, "small\n", "the tab lost its text");
+        assert!(
+            again.is_empty(),
+            "the same change was reported again at the next focus"
+        );
+        assert_eq!(changed, vec![id], "a new change on disk was not noticed");
+    }
+
+    /// T0221: Reopen with Encoding asks before it discards unsaved
+    /// changes, and Cancel keeps them; a part of a file and an untitled tab
+    /// are refused, and so is a part's Save with Encoding.
+    pub fn encoding_reopen_asks_first_and_refuses_a_part() {
+        const LATIN: &[u8] = b"caf\xE9\n";
+        let (dir, _path, mut tabs, files, _) = open_bytes("enc-reopen-dirty", LATIN);
+        type_x(&tabs);
+        let (asked_cancel, _) =
+            reopen_answering(&files, &mut tabs, TextEncoding::Windows1252, false);
+        let kept = active_text(&tabs);
+        let label_kept = encoding_label(&tabs);
+        let (asked_yes, _) = reopen_answering(&files, &mut tabs, TextEncoding::Windows1252, true);
+        let reopened = active_text(&tabs);
+        let clean = !tabs.active_doc().expect("the document").is_dirty();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(asked_cancel.len(), 1, "a dirty tab did not ask");
+        assert!(
+            asked_cancel[0].contains("unsaved changes") && asked_cancel[0].contains("Windows-1252"),
+            "{asked_cancel:?}"
+        );
+        assert_eq!(kept, "xcaf\u{FFFD}\n", "Cancel lost the edit");
+        assert_eq!(label_kept, "UTF-8 (invalid bytes)");
+        assert_eq!(asked_yes.len(), 1);
+        assert_eq!(reopened, "café\n");
+        assert!(clean, "the reopened text shows unsaved changes");
+
+        let mut o = open_part("enc-part", SIX, Part::Tail(2));
+        let (asked, reopen) =
+            reopen_answering(&o.files, &mut o.tabs, TextEncoding::Windows1252, true);
+        let save = save_in(
+            &mut o.files,
+            &mut o.tabs,
+            SaveEncoding {
+                encoding: TextEncoding::Utf16Le,
+                bom: true,
+            },
+        );
+        assert!(asked.is_empty());
+        assert_eq!(errors(&reopen), [PART_ENCODING_REFUSAL]);
+        assert_eq!(errors(&save), [PART_ENCODING_REFUSAL]);
+        assert_eq!(encoding_label(&o.tabs), "UTF-8");
+
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut untitled = TabManager::new(sender);
+        untitled.add_untitled();
+        let (asked, actions) =
+            reopen_answering(&files, &mut untitled, TextEncoding::Windows1252, true);
+        assert!(asked.is_empty());
+        assert_eq!(
+            errors(&actions).len(),
+            1,
+            "an untitled tab: {actions:?}",
+            actions = errors(&actions)
+        );
     }
 
     // ===== T0208: a tail or a chunk keeps its line endings =====
@@ -4660,7 +5372,8 @@ mod tests {
         let both = DiskFormat {
             bom: false,
             nul: NulBytes::Shown('\u{A4}'),
-            not_utf8: true,
+            invalid_bytes: true,
+            ..DiskFormat::default()
         };
         let Some(FileAction::Notice(message)) = format_notice(both, &long) else {
             panic!("no notice");

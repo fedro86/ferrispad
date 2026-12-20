@@ -1,6 +1,8 @@
 use regex_lite::RegexBuilder;
 use std::path::Path;
 
+use crate::app::services::encoding::{TextEncoding, Unrepresentable};
+
 /// Extract filename from a file path
 ///
 /// Returns the filename component of a path, or "Unknown" if it can't be extracted.
@@ -85,20 +87,24 @@ pub fn show_nul_bytes(text: String) -> (String, NulBytes) {
 pub const BOM: char = '\u{FEFF}';
 
 /// How a file's text sits on disk, apart from the text itself (T0205,
-/// T0206): whether the file starts with a UTF-8 byte order mark, and how
-/// its NUL bytes are shown. [`DiskFormat::decode`] is the one way a text read
+/// T0206, T0221): its encoding, whether the file starts with a byte order
+/// mark, and how its NUL bytes are shown. [`DiskFormat::decode`] is the one way a text read
 /// from a file becomes the editor's text, and [`DiskFormat::encode`] the one
 /// way back, so every read and every write keeps both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DiskFormat {
+    /// The file's encoding (T0221): UTF-8 unless a UTF-16 byte order mark
+    /// or File > Reopen with Encoding says otherwise.
+    pub encoding: TextEncoding,
     /// The file starts with a byte order mark, which is not in the text.
     pub bom: bool,
     /// How the file's NUL bytes are shown in the text.
     pub nul: NulBytes,
-    /// The file held bytes that are not UTF-8, each invalid sequence shown
-    /// as U+FFFD (T0210): a save writes them as U+FFFD, `EF BF BD`. Only a
-    /// decode that replaced bytes sets it, never a real U+FFFD in the file.
-    pub not_utf8: bool,
+    /// The file held bytes that are not valid in its encoding (not UTF-8,
+    /// T0210), each invalid sequence shown as U+FFFD: a save writes them as
+    /// U+FFFD. Only a decode that replaced bytes sets it, never a real
+    /// U+FFFD in the file.
+    pub invalid_bytes: bool,
 }
 
 impl DiskFormat {
@@ -115,11 +121,30 @@ impl DiskFormat {
         (
             text,
             DiskFormat {
+                encoding: TextEncoding::Utf8,
                 bom,
                 nul,
-                not_utf8: false,
+                invalid_bytes: false,
             },
         )
+    }
+
+    /// The status bar's name for it (T0221): "UTF-8", "UTF-8 with BOM",
+    /// "Windows-1252", "UTF-8 (invalid bytes)" when bytes of the file were
+    /// shown as U+FFFD (T0210).
+    pub fn label(self) -> &'static str {
+        match (self.encoding, self.bom, self.invalid_bytes) {
+            (encoding, _, true) => encoding.invalid_label(),
+            (TextEncoding::Utf8, true, false) => "UTF-8 with BOM",
+            (encoding, _, false) => encoding.label(),
+        }
+    }
+
+    /// `text`, as [`DiskFormat::encode`] gives it, as the file's bytes in
+    /// its encoding (T0221). A character the encoding cannot hold refuses
+    /// it: the save says which one, and writes nothing.
+    pub fn to_bytes(self, text: &str) -> Result<std::borrow::Cow<'_, [u8]>, Unrepresentable> {
+        self.encoding.encode(text)
     }
 
     /// `text` as it goes back to the file: the byte order mark first if the
@@ -161,14 +186,17 @@ impl DiskFormat {
 /// choose their placeholder: bytes that are not UTF-8 become U+FFFD, in any
 /// block. They are always shown as U+00A4, which a lossy decoding never
 /// makes, and the text is unsafe if it held a U+00A4 of its own.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct DiskStream {
     started: bool,
+    /// A UTF-16 file, told by its byte order mark (T0221): its decoder,
+    /// which keeps a code unit cut by a block for the next one.
+    utf16: Option<(TextEncoding, encoding_rs::Decoder)>,
     bom: bool,
     nul: bool,
     alt: bool,
     /// A U+FFFD was shown for bytes that are not UTF-8 (T0210).
-    not_utf8: bool,
+    invalid_bytes: bool,
     /// The bytes of a character the last block cut off (at most 3).
     kept: Vec<u8>,
 }
@@ -180,6 +208,17 @@ impl DiskStream {
     /// invalid run, which may be a character the block cut off, is kept for
     /// the next block.
     pub fn push(&mut self, block: &[u8]) -> String {
+        if !self.started && self.utf16.is_none() && self.kept.is_empty() {
+            let utf16 = match TextEncoding::sniff(block) {
+                Some(TextEncoding::Utf16Le) => Some((TextEncoding::Utf16Le, encoding_rs::UTF_16LE)),
+                Some(TextEncoding::Utf16Be) => Some((TextEncoding::Utf16Be, encoding_rs::UTF_16BE)),
+                _ => None,
+            };
+            self.utf16 = utf16.map(|(e, rs)| (e, rs.new_decoder_without_bom_handling()));
+        }
+        if self.utf16.is_some() {
+            return self.push_utf16(block, false);
+        }
         let joined;
         let bytes = if self.kept.is_empty() {
             block
@@ -204,7 +243,7 @@ impl DiskStream {
                 self.kept.extend_from_slice(invalid);
             } else {
                 text.push(char::REPLACEMENT_CHARACTER);
-                self.not_utf8 = true;
+                self.invalid_bytes = true;
             }
         }
         if text.is_empty() {
@@ -217,11 +256,42 @@ impl DiskStream {
     /// The end of the file: a character cut off by it is one U+FFFD, as
     /// `String::from_utf8_lossy` gives for the whole file.
     pub fn flush(&mut self) -> String {
+        if self.utf16.is_some() {
+            return self.push_utf16(&[], true);
+        }
         if std::mem::take(&mut self.kept).is_empty() {
             String::new()
         } else {
-            self.not_utf8 = true;
+            self.invalid_bytes = true;
             self.show(char::REPLACEMENT_CHARACTER.to_string())
+        }
+    }
+
+    /// The text of a UTF-16 file's next block (T0221); `last` at its end,
+    /// where a code unit cut off by it is one U+FFFD.
+    fn push_utf16(&mut self, block: &[u8], last: bool) -> String {
+        let Some((_, decoder)) = self.utf16.as_mut() else {
+            return String::new();
+        };
+        let room = decoder
+            .max_utf8_buffer_length(block.len())
+            .unwrap_or(block.len().saturating_mul(3).saturating_add(4));
+        let mut text = String::with_capacity(room);
+        let mut read = 0;
+        loop {
+            let rest = block.get(read..).unwrap_or(&[]);
+            let (result, n, replaced) = decoder.decode_to_string(rest, &mut text, last);
+            read += n;
+            self.invalid_bytes |= replaced;
+            match result {
+                encoding_rs::CoderResult::InputEmpty => break,
+                encoding_rs::CoderResult::OutputFull => text.reserve(text.capacity().max(1024)),
+            }
+        }
+        if text.is_empty() {
+            text
+        } else {
+            self.show(text)
         }
     }
 
@@ -252,9 +322,10 @@ impl DiskStream {
             (true, true) => NulBytes::Unsafe(NUL_PLACEHOLDER_ALT),
         };
         DiskFormat {
+            encoding: self.utf16.as_ref().map_or(TextEncoding::Utf8, |(e, _)| *e),
             bom: self.bom,
             nul,
-            not_utf8: self.not_utf8,
+            invalid_bytes: self.invalid_bytes,
         }
     }
 }
@@ -842,6 +913,52 @@ mod tests {
         }
     }
 
+    /// T0221: a stream that starts with a UTF-16 byte order mark is decoded
+    /// as UTF-16, whatever the block sizes cut (a code unit, a surrogate
+    /// pair), as the whole file decodes; an odd byte at the end is one
+    /// U+FFFD, and marked.
+    #[test]
+    fn a_utf16_stream_matches_the_whole_file() {
+        let text = "\u{FEFF}café 😀\r\n日本\0end";
+        for (little, encoding) in [
+            (true, TextEncoding::Utf16Le),
+            (false, TextEncoding::Utf16Be),
+        ] {
+            let bytes: Vec<u8> = text
+                .encode_utf16()
+                .flat_map(|u| {
+                    if little {
+                        u.to_le_bytes()
+                    } else {
+                        u.to_be_bytes()
+                    }
+                })
+                .collect();
+            for size in 1..=7 {
+                let mut stream = DiskStream::default();
+                let mut shown = String::new();
+                for block in bytes.chunks(size) {
+                    shown.push_str(&stream.push(block));
+                }
+                shown.push_str(&stream.flush());
+                let format = stream.finish();
+                if size >= 2 {
+                    assert_eq!(shown, "café 😀\r\n日本\u{A4}end", "{encoding:?} {size}");
+                    assert_eq!(format.encoding, encoding, "{size}");
+                    assert!(format.bom && !format.invalid_bytes, "{size}");
+                    assert_eq!(format.nul, NulBytes::Shown(NUL_PLACEHOLDER_ALT));
+                }
+            }
+            let mut odd = bytes.clone();
+            odd.push(b'z');
+            let mut stream = DiskStream::default();
+            let mut shown = stream.push(&odd);
+            shown.push_str(&stream.flush());
+            assert!(shown.ends_with("end\u{FFFD}"), "{shown:?}");
+            assert!(stream.finish().invalid_bytes);
+        }
+    }
+
     /// T0210, red first: the stream says when it replaced bytes that are
     /// not UTF-8, wherever the blocks end (a sequence cut by a block is one
     /// replacement, and it counts); a real U+FFFD in the file is not one.
@@ -878,11 +995,11 @@ mod tests {
                     whole.matches('\u{FFFD}').count(),
                     "{what}, {how}: the replacements"
                 );
-                assert_eq!(format.not_utf8, replaced, "{what}, {how}: the mark");
+                assert_eq!(format.invalid_bytes, replaced, "{what}, {how}: the mark");
             }
         }
         let (_, format) = DiskFormat::decode("a real \u{FFFD}".into(), true);
-        assert!(!format.not_utf8, "a text read whole is all UTF-8");
+        assert!(!format.invalid_bytes, "a text read whole is all UTF-8");
     }
 
     /// T0207: a character cut off by a block is not shown before the block

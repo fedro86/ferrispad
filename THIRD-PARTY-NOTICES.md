@@ -1462,6 +1462,10 @@ License: MIT. Source: https://github.com/MoAlyousef/cmk
 
 License: Apache-2.0 OR MIT. Source: https://github.com/RustCrypto/formats
 
+## core_detect 1.0.0
+
+License: MIT OR Apache-2.0. Source: https://github.com/thomcc/core_detect
+
 ## cpufeatures 0.2.17
 
 License: MIT OR Apache-2.0. Source: https://github.com/RustCrypto/utils
@@ -1533,6 +1537,10 @@ License: BSD-3-Clause. Source: https://github.com/dalek-cryptography/curve25519-
 ## either 1.15.0
 
 License: MIT OR Apache-2.0. Source: https://github.com/rayon-rs/either
+
+## encoding_rs 0.8.44
+
+License: (Apache-2.0 OR MIT) AND BSD-3-Clause. Source: https://github.com/hsivonen/encoding_rs
 
 ## equivalent 1.0.2
 
@@ -1693,6 +1701,10 @@ License: MIT. Source: https://github.com/mlua-rs/mlua
 This crate ships no license file of its own: the text quoted for it is
 the standard text of its license, with that text's placeholders.
 
+## multiversion_no_op 1.0.0
+
+License: Apache-2.0 OR MIT. Source: https://github.com/hsivonen/multiversion_no_op
+
 ## nix 0.28.0
 
 License: MIT. Source: https://github.com/nix-rust/nix
@@ -1842,6 +1854,10 @@ License: MIT OR Apache-2.0. Source: https://github.com/rustls/pki-types
 
 License: ISC. Source: https://github.com/rustls/webpki
 
+## rustversion 1.0.23
+
+License: MIT OR Apache-2.0. Source: https://github.com/dtolnay/rustversion
+
 ## ryu 1.0.20
 
 License: Apache-2.0 OR BSL-1.0. Source: https://github.com/dtolnay/ryu
@@ -1913,6 +1929,10 @@ License: Apache-2.0 OR MIT. Source: https://github.com/RustCrypto/traits/tree/ma
 ## simd-adler32 0.3.8
 
 License: MIT. Source: https://github.com/mcountryman/simd-adler32
+
+## simdutf8 0.1.5
+
+License: MIT OR Apache-2.0. Source: https://github.com/rusticstuff/simdutf8
 
 ## similar 3.2.1
 
@@ -2647,7 +2667,39 @@ Used by: ed25519-dalek 2.2.0
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-### Community Data License Agreement Permissive 2.0 (CDLA-Permissive-2.0), text 5
+### BSD 3-Clause "New" or "Revised" License (BSD-3-Clause), text 5
+
+Used by: encoding_rs 0.8.44
+
+    Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+       contributors may be used to endorse or promote products derived from
+       this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+### Community Data License Agreement Permissive 2.0 (CDLA-Permissive-2.0), text 6
 
 Used by: webpki-roots 1.0.12
 
@@ -2714,7 +2766,7 @@ Used by: webpki-roots 1.0.12
     insights.
 
 
-### ISC License (ISC), text 6
+### ISC License (ISC), text 7
 
 Used by: untrusted 0.9.0
 
@@ -2733,7 +2785,7 @@ Used by: untrusted 0.9.0
     // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
-### ISC License (ISC), text 7
+### ISC License (ISC), text 8
 
 Used by: ring 0.17.14
 
@@ -2752,7 +2804,7 @@ Used by: ring 0.17.14
     CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
-### ISC License (ISC), text 8
+### ISC License (ISC), text 9
 
 Used by: rustls-webpki 0.103.15
 
@@ -2777,7 +2829,7 @@ Used by: rustls-webpki 0.103.15
     third-party/chromium/LICENSE.
 
 
-### MIT License (MIT), text 9
+### MIT License (MIT), text 10
 
 Used by: windows-core 0.58.0, windows-implement 0.58.0, windows-interface 0.58.0, windows-link 0.2.0, windows-result 0.2.0, windows-strings 0.1.0, windows-sys 0.48.0, windows-sys 0.52.0, windows-sys 0.59.0, windows-targets 0.48.5, windows-targets 0.52.6, windows 0.58.0, windows_aarch64_gnullvm 0.48.5, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.48.5, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.48.5, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.48.5, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.48.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.48.5, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.48.5, windows_x86_64_msvc 0.52.6
 
@@ -2804,7 +2856,7 @@ Used by: windows-core 0.58.0, windows-implement 0.58.0, windows-interface 0.58.0
         SOFTWARE
 
 
-### MIT License (MIT), text 10
+### MIT License (MIT), text 11
 
 Used by: onig_sys 69.9.1
 
@@ -2840,7 +2892,7 @@ Used by: onig_sys 69.9.1
     > SOFTWARE.
 
 
-### MIT License (MIT), text 11
+### MIT License (MIT), text 12
 
 Used by: onig 6.5.1
 
@@ -2875,7 +2927,7 @@ Used by: onig 6.5.1
     > SOFTWARE.
 
 
-### MIT License (MIT), text 12
+### MIT License (MIT), text 13
 
 Used by: mlua 0.12.3
 
@@ -2906,7 +2958,7 @@ Used by: mlua 0.12.3
     SOFTWARE.
 
 
-### MIT License (MIT), text 13
+### MIT License (MIT), text 14
 
 Used by: sha2 0.10.9
 
@@ -2939,7 +2991,7 @@ Used by: sha2 0.10.9
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 14
+### MIT License (MIT), text 15
 
 Used by: lazy_static 1.5.0
 
@@ -2970,7 +3022,7 @@ Used by: lazy_static 1.5.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 15
+### MIT License (MIT), text 16
 
 Used by: hex 0.4.3
 
@@ -2996,7 +3048,7 @@ Used by: hex 0.4.3
     SOFTWARE.
 
 
-### MIT License (MIT), text 16
+### MIT License (MIT), text 17
 
 Used by: percent-encoding 2.3.2
 
@@ -3027,7 +3079,7 @@ Used by: percent-encoding 2.3.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 17
+### MIT License (MIT), text 18
 
 Used by: cc 1.11.3, cfg-if 1.0.3, cmake 0.1.58, find-msvc-tools 0.1.15, pkg-config 0.3.32, tikv-jemalloc-sys 0.6.1+5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7, tikv-jemallocator 0.6.1, toml 0.5.11
 
@@ -3058,7 +3110,7 @@ Used by: cc 1.11.3, cfg-if 1.0.3, cmake 0.1.58, find-msvc-tools 0.1.15, pkg-conf
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 18
+### MIT License (MIT), text 19
 
 Used by: errno 0.3.14
 
@@ -3089,7 +3141,7 @@ Used by: errno 0.3.14
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 19
+### MIT License (MIT), text 20
 
 Used by: bitflags 1.3.2, bitflags 2.9.4, getopts 0.2.24, log 0.4.28, num-traits 0.2.19, regex-lite 0.1.9, regex-syntax 0.8.9
 
@@ -3120,7 +3172,7 @@ Used by: bitflags 1.3.2, bitflags 2.9.4, getopts 0.2.24, log 0.4.28, num-traits 
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 20
+### MIT License (MIT), text 21
 
 Used by: flate2 1.1.11
 
@@ -3151,7 +3203,7 @@ Used by: flate2 1.1.11
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 21
+### MIT License (MIT), text 22
 
 Used by: unicase 2.9.0
 
@@ -3177,7 +3229,7 @@ Used by: unicase 2.9.0
 
 
 
-### MIT License (MIT), text 22
+### MIT License (MIT), text 23
 
 Used by: either 1.15.0
 
@@ -3208,7 +3260,7 @@ Used by: either 1.15.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 23
+### MIT License (MIT), text 24
 
 Used by: plist 1.10.0
 
@@ -3232,7 +3284,7 @@ Used by: plist 1.10.0
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-### MIT License (MIT), text 24
+### MIT License (MIT), text 25
 
 Used by: winreg 0.10.1, winreg 0.52.0
 
@@ -3257,7 +3309,7 @@ Used by: winreg 0.10.1, winreg 0.52.0
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 25
+### MIT License (MIT), text 26
 
 Used by: tempfile 3.27.0
 
@@ -3288,7 +3340,7 @@ Used by: tempfile 3.27.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 26
+### MIT License (MIT), text 27
 
 Used by: linked-hash-map 0.5.6, unicode-width 0.2.2
 
@@ -3319,7 +3371,7 @@ Used by: linked-hash-map 0.5.6, unicode-width 0.2.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 27
+### MIT License (MIT), text 28
 
 Used by: which 8.0.7
 
@@ -3344,7 +3396,7 @@ Used by: which 8.0.7
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 28
+### MIT License (MIT), text 29
 
 Used by: winapi 0.3.9
 
@@ -3369,7 +3421,7 @@ Used by: winapi 0.3.9
     SOFTWARE.
 
 
-### MIT License (MIT), text 29
+### MIT License (MIT), text 30
 
 Used by: httparse 1.10.1
 
@@ -3395,7 +3447,7 @@ Used by: httparse 1.10.1
 
 
 
-### MIT License (MIT), text 30
+### MIT License (MIT), text 31
 
 Used by: hashbrown 0.16.1
 
@@ -3426,7 +3478,7 @@ Used by: hashbrown 0.16.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 31
+### MIT License (MIT), text 32
 
 Used by: vte 0.15.0
 
@@ -3457,7 +3509,7 @@ Used by: vte 0.15.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 32
+### MIT License (MIT), text 33
 
 Used by: rustls 0.23.46
 
@@ -3488,7 +3540,7 @@ Used by: rustls 0.23.46
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 33
+### MIT License (MIT), text 34
 
 Used by: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, rustc_version 0.4.1
 
@@ -3519,7 +3571,7 @@ Used by: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, rustc_ver
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 34
+### MIT License (MIT), text 35
 
 Used by: shell-words 1.1.1
 
@@ -3550,7 +3602,7 @@ Used by: shell-words 1.1.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 35
+### MIT License (MIT), text 36
 
 Used by: indexmap 2.13.0
 
@@ -3581,7 +3633,7 @@ Used by: indexmap 2.13.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 36
+### MIT License (MIT), text 37
 
 Used by: equivalent 1.0.2
 
@@ -3612,7 +3664,7 @@ Used by: equivalent 1.0.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 37
+### MIT License (MIT), text 38
 
 Used by: scopeguard 1.2.0
 
@@ -3643,7 +3695,7 @@ Used by: scopeguard 1.2.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 38
+### MIT License (MIT), text 39
 
 Used by: sha2 0.11.3
 
@@ -3677,7 +3729,7 @@ Used by: sha2 0.11.3
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 39
+### MIT License (MIT), text 40
 
 Used by: digest 0.10.7
 
@@ -3708,7 +3760,7 @@ Used by: digest 0.10.7
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 40
+### MIT License (MIT), text 41
 
 Used by: fnv 1.0.7
 
@@ -3739,7 +3791,7 @@ Used by: fnv 1.0.7
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 41
+### MIT License (MIT), text 42
 
 Used by: shared_library 0.1.9
 
@@ -3769,7 +3821,7 @@ Used by: shared_library 0.1.9
     IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-### MIT License (MIT), text 42
+### MIT License (MIT), text 43
 
 Used by: redox_syscall 0.5.18
 
@@ -3797,7 +3849,7 @@ Used by: redox_syscall 0.5.18
     WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 43
+### MIT License (MIT), text 44
 
 Used by: tikv-jemalloc-ctl 0.6.1
 
@@ -3822,7 +3874,7 @@ Used by: tikv-jemalloc-ctl 0.6.1
     SOFTWARE.
 
 
-### MIT License (MIT), text 44
+### MIT License (MIT), text 45
 
 Used by: http 1.5.0
 
@@ -3853,7 +3905,38 @@ Used by: http 1.5.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 45
+### MIT License (MIT), text 46
+
+Used by: core_detect 1.0.0
+
+    Copyright (c) 2017-2020 The Rust Project Developers
+
+    Permission is hereby granted, free of charge, to any
+    person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the
+    Software without restriction, including without
+    limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software
+    is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice
+    shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+### MIT License (MIT), text 47
 
 Used by: digest 0.11.2
 
@@ -3885,7 +3968,7 @@ Used by: digest 0.11.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 46
+### MIT License (MIT), text 48
 
 Used by: bytes 1.12.1
 
@@ -3916,7 +3999,7 @@ Used by: bytes 1.12.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 47
+### MIT License (MIT), text 49
 
 Used by: autocfg 1.5.0
 
@@ -3947,7 +4030,7 @@ Used by: autocfg 1.5.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 48
+### MIT License (MIT), text 50
 
 Used by: smallvec 1.15.1
 
@@ -3978,7 +4061,7 @@ Used by: smallvec 1.15.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 49
+### MIT License (MIT), text 51
 
 Used by: block-buffer 0.10.4
 
@@ -4009,7 +4092,7 @@ Used by: block-buffer 0.10.4
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 50
+### MIT License (MIT), text 52
 
 Used by: dirs-sys 0.5.0, dirs 7.0.0
 
@@ -4034,7 +4117,7 @@ Used by: dirs-sys 0.5.0, dirs 7.0.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 51
+### MIT License (MIT), text 53
 
 Used by: ed25519 2.2.3, signature 2.2.0
 
@@ -4065,7 +4148,7 @@ Used by: ed25519 2.2.3, signature 2.2.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 52
+### MIT License (MIT), text 54
 
 Used by: getrandom 0.2.16
 
@@ -4097,7 +4180,7 @@ Used by: getrandom 0.2.16
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 53
+### MIT License (MIT), text 55
 
 Used by: block-buffer 0.12.0
 
@@ -4128,7 +4211,7 @@ Used by: block-buffer 0.12.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 54
+### MIT License (MIT), text 56
 
 Used by: getrandom 0.4.4
 
@@ -4160,7 +4243,7 @@ Used by: getrandom 0.4.4
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 55
+### MIT License (MIT), text 57
 
 Used by: downcast-rs 1.2.1
 
@@ -4191,7 +4274,7 @@ Used by: downcast-rs 1.2.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 56
+### MIT License (MIT), text 58
 
 Used by: memmap2 0.9.12
 
@@ -4223,7 +4306,7 @@ Used by: memmap2 0.9.12
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 57
+### MIT License (MIT), text 59
 
 Used by: cpufeatures 0.2.17, cpufeatures 0.3.0
 
@@ -4254,7 +4337,7 @@ Used by: cpufeatures 0.2.17, cpufeatures 0.3.0
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 58
+### MIT License (MIT), text 60
 
 Used by: const-oid 0.10.2
 
@@ -4285,7 +4368,7 @@ Used by: const-oid 0.10.2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 59
+### MIT License (MIT), text 61
 
 Used by: crypto-common 0.1.7
 
@@ -4316,7 +4399,7 @@ Used by: crypto-common 0.1.7
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 60
+### MIT License (MIT), text 62
 
 Used by: crypto-common 0.2.1
 
@@ -4347,7 +4430,7 @@ Used by: crypto-common 0.2.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 61
+### MIT License (MIT), text 63
 
 Used by: hybrid-array 0.4.10
 
@@ -4378,7 +4461,7 @@ Used by: hybrid-array 0.4.10
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 62
+### MIT License (MIT), text 64
 
 Used by: rustls-pki-types 1.15.1
 
@@ -4409,7 +4492,7 @@ Used by: rustls-pki-types 1.15.1
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 63
+### MIT License (MIT), text 65
 
 Used by: num-conv 0.2.0
 
@@ -4434,7 +4517,7 @@ Used by: num-conv 0.2.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 64
+### MIT License (MIT), text 66
 
 Used by: powerfmt 0.2.0
 
@@ -4459,7 +4542,7 @@ Used by: powerfmt 0.2.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 65
+### MIT License (MIT), text 67
 
 Used by: deranged 0.5.6
 
@@ -4484,7 +4567,7 @@ Used by: deranged 0.5.6
     SOFTWARE.
 
 
-### MIT License (MIT), text 66
+### MIT License (MIT), text 68
 
 Used by: serde_spanned 1.1.3, toml 1.2.1+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 
@@ -4509,7 +4592,7 @@ Used by: serde_spanned 1.1.3, toml 1.2.1+spec-1.1.0, toml_datetime 1.1.3+spec-1.
     SOFTWARE.
 
 
-### MIT License (MIT), text 67
+### MIT License (MIT), text 69
 
 Used by: time-core 0.1.8, time 0.3.47
 
@@ -4534,7 +4617,7 @@ Used by: time-core 0.1.8, time 0.3.47
     SOFTWARE.
 
 
-### MIT License (MIT), text 68
+### MIT License (MIT), text 70
 
 Used by: libc 0.2.191
 
@@ -4565,7 +4648,7 @@ Used by: libc 0.2.191
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 69
+### MIT License (MIT), text 71
 
 Used by: arrayvec 0.7.6
 
@@ -4596,7 +4679,7 @@ Used by: arrayvec 0.7.6
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 70
+### MIT License (MIT), text 72
 
 Used by: winres 0.1.12
 
@@ -4627,7 +4710,7 @@ Used by: winres 0.1.12
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 71
+### MIT License (MIT), text 73
 
 Used by: ureq-proto 0.7.1
 
@@ -4640,7 +4723,38 @@ Used by: ureq-proto 0.7.1
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 72
+### MIT License (MIT), text 74
+
+Used by: encoding_rs 0.8.44, multiversion_no_op 1.0.0
+
+    Copyright Mozilla Foundation
+
+    Permission is hereby granted, free of charge, to any
+    person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the
+    Software without restriction, including without
+    limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software
+    is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice
+    shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+### MIT License (MIT), text 75
 
 Used by: syntect 5.3.0
 
@@ -4667,7 +4781,7 @@ Used by: syntect 5.3.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 73
+### MIT License (MIT), text 76
 
 Used by: crc32fast 1.5.0
 
@@ -4694,7 +4808,7 @@ Used by: crc32fast 1.5.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 74
+### MIT License (MIT), text 77
 
 Used by: filedescriptor 0.8.3, portable-pty 0.9.0
 
@@ -4721,7 +4835,7 @@ Used by: filedescriptor 0.8.3, portable-pty 0.9.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 75
+### MIT License (MIT), text 78
 
 Used by: zeroize 1.8.2
 
@@ -4748,7 +4862,7 @@ Used by: zeroize 1.8.2
     SOFTWARE.
 
 
-### MIT License (MIT), text 76
+### MIT License (MIT), text 79
 
 Used by: ureq 3.5.2
 
@@ -4775,7 +4889,7 @@ Used by: ureq 3.5.2
     SOFTWARE.
 
 
-### MIT License (MIT), text 77
+### MIT License (MIT), text 80
 
 Used by: lua-src 551.1.1
 
@@ -4824,7 +4938,7 @@ Used by: lua-src 551.1.1
     SOFTWARE.
 
 
-### MIT License (MIT), text 78
+### MIT License (MIT), text 81
 
 Used by: cfg_aliases 0.1.1
 
@@ -4839,7 +4953,7 @@ Used by: cfg_aliases 0.1.1
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 79
+### MIT License (MIT), text 82
 
 Used by: luajit-src 210.7.5+63c8f1a
 
@@ -4866,7 +4980,7 @@ Used by: luajit-src 210.7.5+63c8f1a
     SOFTWARE.
 
 
-### MIT License (MIT), text 80
+### MIT License (MIT), text 83
 
 Used by: libredox 0.1.10
 
@@ -4893,7 +5007,7 @@ Used by: libredox 0.1.10
     SOFTWARE.
 
 
-### MIT License (MIT), text 81
+### MIT License (MIT), text 84
 
 Used by: maybe-dangling 0.1.2
 
@@ -4920,7 +5034,7 @@ Used by: maybe-dangling 0.1.2
     SOFTWARE.
 
 
-### MIT License (MIT), text 82
+### MIT License (MIT), text 85
 
 Used by: is-docker 0.2.0, is-wsl 0.4.0
 
@@ -4947,7 +5061,7 @@ Used by: is-docker 0.2.0, is-wsl 0.4.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 83
+### MIT License (MIT), text 86
 
 Used by: cmk 0.1.2
 
@@ -4973,7 +5087,7 @@ Used by: cmk 0.1.2
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-### MIT License (MIT), text 84
+### MIT License (MIT), text 87
 
 Used by: FerrisPad 0.9.11
 
@@ -5000,7 +5114,7 @@ Used by: FerrisPad 0.9.11
     SOFTWARE.
 
 
-### MIT License (MIT), text 85
+### MIT License (MIT), text 88
 
 Used by: mlua-sys 0.14.0, objc2-encode 4.1.0, objc2 0.6.5, r-efi 7.2.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
@@ -5024,7 +5138,7 @@ Used by: mlua-sys 0.14.0, objc2-encode 4.1.0, objc2 0.6.5, r-efi 7.2.0, winapi-i
     USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 86
+### MIT License (MIT), text 89
 
 Used by: simd-adler32 0.3.8
 
@@ -5051,7 +5165,7 @@ Used by: simd-adler32 0.3.8
     SOFTWARE.
 
 
-### MIT License (MIT), text 87
+### MIT License (MIT), text 90
 
 Used by: miniz_oxide 0.9.1
 
@@ -5082,7 +5196,7 @@ Used by: miniz_oxide 0.9.1
     SOFTWARE.
 
 
-### MIT License (MIT), text 88
+### MIT License (MIT), text 91
 
 Used by: fltk-sys 1.5.24, fltk 1.5.24
 
@@ -5109,9 +5223,9 @@ Used by: fltk-sys 1.5.24, fltk 1.5.24
     SOFTWARE.
 
 
-### MIT License (MIT), text 89
+### MIT License (MIT), text 92
 
-Used by: minipaste 0.1.0
+Used by: minipaste 0.1.0, simdutf8 0.1.5
 
     MIT License
 
@@ -5133,7 +5247,7 @@ Used by: minipaste 0.1.0
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-### MIT License (MIT), text 90
+### MIT License (MIT), text 93
 
 Used by: rustc-hash 2.1.1
 
@@ -5161,9 +5275,9 @@ Used by: rustc-hash 2.1.1
     IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-### MIT License (MIT), text 91
+### MIT License (MIT), text 94
 
-Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, zmij 1.0.21
+Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, fastrand 2.3.0, itoa 1.0.15, linux-raw-sys 0.12.1, once_cell 1.21.3, paste 1.0.15, proc-macro2 1.0.101, quote 1.0.41, rustix 1.1.4, rustversion 1.0.23, semver 1.0.27, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, serde_yaml 0.9.34+deprecated, syn 2.0.106, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, unicode-ident 1.0.19, unsafe-libyaml 0.2.11, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, zmij 1.0.21
 
     Permission is hereby granted, free of charge, to any
     person obtaining a copy of this software and associated
@@ -5190,7 +5304,7 @@ Used by: adler2 2.0.1, anyhow 1.0.102, curve25519-dalek-derive 0.1.1, fastrand 2
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 92
+### MIT License (MIT), text 95
 
 Used by: winnow 1.0.5
 
@@ -5214,7 +5328,7 @@ Used by: winnow 1.0.5
     WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 93
+### MIT License (MIT), text 96
 
 Used by: pulldown-cmark-escape 0.11.0, pulldown-cmark 0.13.6
 
@@ -5241,7 +5355,7 @@ Used by: pulldown-cmark-escape 0.11.0, pulldown-cmark 0.13.6
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 94
+### MIT License (MIT), text 97
 
 Used by: typenum 1.19.0
 
@@ -5268,7 +5382,7 @@ Used by: typenum 1.19.0
     SOFTWARE.
 
 
-### MIT License (MIT), text 95
+### MIT License (MIT), text 98
 
 Used by: base64 0.22.1
 
@@ -5295,7 +5409,7 @@ Used by: base64 0.22.1
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 96
+### MIT License (MIT), text 99
 
 Used by: memchr 2.7.6, walkdir 2.5.0
 
@@ -5322,7 +5436,7 @@ Used by: memchr 2.7.6, walkdir 2.5.0
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 97
+### MIT License (MIT), text 100
 
 Used by: nix 0.28.0
 
@@ -5349,7 +5463,7 @@ Used by: nix 0.28.0
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 98
+### MIT License (MIT), text 101
 
 Used by: yaml-rust 0.4.5
 
@@ -5376,7 +5490,7 @@ Used by: yaml-rust 0.4.5
     SOFTWARE.
 
 
-### MIT License (MIT), text 99
+### MIT License (MIT), text 102
 
 Used by: shlex 2.0.1
 
@@ -5403,7 +5517,7 @@ Used by: shlex 2.0.1
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 100
+### MIT License (MIT), text 103
 
 Used by: fiat-crypto 0.2.9
 
@@ -5430,7 +5544,7 @@ Used by: fiat-crypto 0.2.9
     SOFTWARE.
 
 
-### MIT License (MIT), text 101
+### MIT License (MIT), text 104
 
 Used by: same-file 1.0.6, winapi-util 0.1.11
 
@@ -5457,7 +5571,7 @@ Used by: same-file 1.0.6, winapi-util 0.1.11
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 102
+### MIT License (MIT), text 105
 
 Used by: redox_users 0.5.2
 
@@ -5485,7 +5599,7 @@ Used by: redox_users 0.5.2
 
 
 
-### MIT License (MIT), text 103
+### MIT License (MIT), text 106
 
 Used by: bstr 1.12.1
 
@@ -5512,7 +5626,7 @@ Used by: bstr 1.12.1
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 104
+### MIT License (MIT), text 107
 
 Used by: crossbeam-channel 0.5.15, crossbeam-utils 0.8.21
 
@@ -5545,7 +5659,7 @@ Used by: crossbeam-channel 0.5.15, crossbeam-utils 0.8.21
     DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 105
+### MIT License (MIT), text 108
 
 Used by: base64 0.23.1
 
@@ -5572,7 +5686,7 @@ Used by: base64 0.23.1
     THE SOFTWARE.
 
 
-### MIT License (MIT), text 106
+### MIT License (MIT), text 109
 
 Used by: open 5.4.5
 
@@ -5603,7 +5717,7 @@ Used by: open 5.4.5
     OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 107
+### MIT License (MIT), text 110
 
 Used by: version_check 0.9.5
 
@@ -5628,7 +5742,7 @@ Used by: version_check 0.9.5
     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-### MIT License (MIT), text 108
+### MIT License (MIT), text 111
 
 Used by: bincode 1.3.3
 
@@ -5655,7 +5769,7 @@ Used by: bincode 1.3.3
     SOFTWARE.
 
 
-### MIT License (MIT), text 109
+### MIT License (MIT), text 112
 
 Used by: generic-array 0.14.7
 
@@ -5681,7 +5795,7 @@ Used by: generic-array 0.14.7
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-### MIT License (MIT), text 110
+### MIT License (MIT), text 113
 
 Used by: quick-xml 0.41.0
 
@@ -5710,7 +5824,7 @@ Used by: quick-xml 0.41.0
     THE SOFTWARE.
 
 
-### Mozilla Public License 2.0 (MPL-2.0), text 111
+### Mozilla Public License 2.0 (MPL-2.0), text 114
 
 Used by: option-ext 0.2.0
 
@@ -6089,7 +6203,7 @@ Used by: option-ext 0.2.0
       defined by the Mozilla Public License, v. 2.0.
 
 
-### Unicode License v3 (Unicode-3.0), text 112
+### Unicode License v3 (Unicode-3.0), text 115
 
 Used by: unicode-ident 1.0.19
 

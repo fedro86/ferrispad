@@ -253,6 +253,54 @@ const CHECKS: &[(&str, fn())] = &[
         file::line_ending_conversion_round_trips_on_disk,
     ),
     (
+        "encoding_a_small_file_not_utf8_opens_marked",
+        file::encoding_a_small_file_not_utf8_opens_marked,
+    ),
+    (
+        "encoding_a_windows_1252_file_reopened_saves_back_byte_for_byte",
+        file::encoding_a_windows_1252_file_reopened_saves_back_byte_for_byte,
+    ),
+    (
+        "encoding_a_utf16_file_opens_as_text_and_saves_back",
+        file::encoding_a_utf16_file_opens_as_text_and_saves_back,
+    ),
+    (
+        "encoding_a_streamed_utf16_file_opens_as_text",
+        file::encoding_a_streamed_utf16_file_opens_as_text,
+    ),
+    (
+        "encoding_utf8_saved_with_a_bom_gains_three_bytes",
+        file::encoding_utf8_saved_with_a_bom_gains_three_bytes,
+    ),
+    (
+        "encoding_each_save_encoding_round_trips_on_disk",
+        file::encoding_each_save_encoding_round_trips_on_disk,
+    ),
+    (
+        "encoding_a_character_the_target_cannot_hold_refuses_the_save",
+        file::encoding_a_character_the_target_cannot_hold_refuses_the_save,
+    ),
+    (
+        "encoding_reopen_asks_first_and_refuses_a_part",
+        file::encoding_reopen_asks_first_and_refuses_a_part,
+    ),
+    (
+        "encoding_more_text_than_the_editable_limit_is_refused",
+        file::encoding_more_text_than_the_editable_limit_is_refused,
+    ),
+    (
+        "encoding_a_reload_over_the_limit_is_told_once_per_change",
+        file::encoding_a_reload_over_the_limit_is_told_once_per_change,
+    ),
+    (
+        "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
+        session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
+    ),
+    (
+        "encoding_a_restore_over_the_limit_keeps_the_edits_apart",
+        session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
+    ),
+    (
         "a_chunk_past_the_last_line_appends_what_is_typed",
         file::a_chunk_past_the_last_line_appends_what_is_typed,
     ),

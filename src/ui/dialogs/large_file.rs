@@ -5,6 +5,8 @@
 
 use super::DialogTheme;
 use super::{escape_symbols, label_width};
+use crate::app::domain::document::exceeds;
+use crate::app::services::encoding::TextEncoding;
 use crate::app::services::text_ops::{DiskFormat, DiskStream, shorten_middle_to_fit};
 use fltk::{
     app,
@@ -285,6 +287,11 @@ pub enum StreamLoadResult {
     },
     /// User cancelled the loading
     Cancelled,
+    /// The file, read in this encoding, is more text than FerrisPad edits
+    /// at once (review of #455): a UTF-16 file's text can be half as large
+    /// again as the file, a byte shown as U+FFFD is three. The load stopped
+    /// there.
+    TooLarge(TextEncoding),
     /// Error reading file
     Error(io::Error),
 }
@@ -308,28 +315,48 @@ enum Step {
     Done(DiskFormat),
     /// Reading failed.
     Failed(io::Error),
+    /// The text is now more than the limit: nothing more was appended.
+    TooLarge(TextEncoding),
 }
 
 /// Takes one message from the reader thread: decodes a block through the
 /// stream and hands its text to `append`, or ends the load. The text of a
 /// character cut off by a block waits in `disk`; it is appended only with
 /// the block that completes it, or as U+FFFD at the end of the file. A load
-/// that fails or is cancelled appends nothing more (T0207).
-fn take_message(msg: ChunkMessage, disk: &mut DiskStream, mut append: impl FnMut(&str)) -> Step {
+/// that fails or is cancelled appends nothing more (T0207). `held` is the
+/// length of the text appended so far: a block that would take it past
+/// `max_bytes` is not appended, and ends the load (review of #455).
+fn take_message(
+    msg: ChunkMessage,
+    disk: &mut DiskStream,
+    held: &mut usize,
+    max_bytes: u64,
+    mut append: impl FnMut(&str),
+) -> Step {
     let mut add = |text: String| {
+        let total = held.saturating_add(text.len());
+        if exceeds(total, max_bytes) {
+            return false;
+        }
+        *held = total;
         if !text.is_empty() {
             append(&text);
         }
+        true
     };
     match msg {
         ChunkMessage::Chunk(bytes) => {
             // FLTK would end the text at a NUL byte (T0205); the byte order
             // mark stays out of the buffer (T0206).
-            add(disk.push(&bytes));
+            if !add(disk.push(&bytes)) {
+                return Step::TooLarge(disk.finish().encoding);
+            }
             Step::Read(bytes.len())
         }
         ChunkMessage::Done => {
-            add(disk.flush());
+            if !add(disk.flush()) {
+                return Step::TooLarge(disk.finish().encoding);
+            }
             Step::Done(disk.finish())
         }
         ChunkMessage::Error(e) => Step::Failed(e),
@@ -422,6 +449,7 @@ pub fn build_loading_dialog(theme: &DialogTheme, filename: &str, size: u64) -> L
 pub fn load_to_buffer_with_progress(
     path: &Path,
     size: u64,
+    max_bytes: u64,
     theme_bg: (u8, u8, u8),
 ) -> StreamLoadResult {
     let filename = path
@@ -469,6 +497,7 @@ pub fn load_to_buffer_with_progress(
     let mut bytes_loaded: u64 = 0;
     let mut buf = buffer.clone();
     let mut disk = DiskStream::default();
+    let mut held = 0;
 
     // Event loop - process chunks and FLTK events
     while dialog.shown() {
@@ -477,7 +506,9 @@ pub fn load_to_buffer_with_progress(
         // Process all available chunks (don't block)
         loop {
             match rx.try_recv() {
-                Ok(msg) => match take_message(msg, &mut disk, |text| buf.append(text)) {
+                Ok(msg) => match take_message(msg, &mut disk, &mut held, max_bytes, |text| {
+                    buf.append(text)
+                }) {
                     Step::Read(n) => {
                         bytes_loaded += n as u64;
                         // Update progress UI
@@ -495,6 +526,12 @@ pub fn load_to_buffer_with_progress(
                     Step::Failed(e) => {
                         dialog.hide();
                         return StreamLoadResult::Error(e);
+                    }
+                    Step::TooLarge(encoding) => {
+                        // The reader thread stops at its next block.
+                        cancelled.store(true, Ordering::Relaxed);
+                        dialog.hide();
+                        return StreamLoadResult::TooLarge(encoding);
                     }
                 },
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -612,7 +649,7 @@ mod tests {
 
         let mut disk = DiskStream::default();
         let mut text = String::new();
-        let step = take_message(block(), &mut disk, |t| text.push_str(t));
+        let step = take_message(block(), &mut disk, &mut 0, u64::MAX, |t| text.push_str(t));
         assert!(matches!(step, Step::Read(4)));
         assert_eq!(text, "ab", "the cut character waits");
         let cancelled = AtomicBool::new(false);
@@ -624,16 +661,18 @@ mod tests {
 
         let mut disk = DiskStream::default();
         let mut text = String::new();
-        take_message(block(), &mut disk, |t| text.push_str(t));
+        take_message(block(), &mut disk, &mut 0, u64::MAX, |t| text.push_str(t));
         let error = ChunkMessage::Error(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
-        let step = take_message(error, &mut disk, |t| text.push_str(t));
+        let step = take_message(error, &mut disk, &mut 0, u64::MAX, |t| text.push_str(t));
         assert!(matches!(step, Step::Failed(_)));
         assert_eq!(text, "ab", "an error: nothing more appended");
 
         let mut disk = DiskStream::default();
         let mut text = String::new();
-        take_message(block(), &mut disk, |t| text.push_str(t));
-        let step = take_message(ChunkMessage::Done, &mut disk, |t| text.push_str(t));
+        take_message(block(), &mut disk, &mut 0, u64::MAX, |t| text.push_str(t));
+        let step = take_message(ChunkMessage::Done, &mut disk, &mut 0, u64::MAX, |t| {
+            text.push_str(t)
+        });
         assert!(matches!(step, Step::Done(_)));
         assert_eq!(text, "ab\u{FFFD}", "the end of the file");
     }
