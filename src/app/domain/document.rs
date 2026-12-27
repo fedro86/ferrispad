@@ -448,10 +448,6 @@ pub struct Document {
     /// line break yet (T0220): its new lines get it, until the text has
     /// line endings of its own. Cleared by a load.
     chosen_line_ending: Option<LineEnding>,
-    /// The session temp file this document's unsaved text was restored
-    /// from (T0099): saving the session writes back to it, so the document
-    /// keeps one identity across restarts.
-    pub restored_temp_file: Option<String>,
     /// Unsaved edits of this file that the session restore could not read
     /// (T0213): closing the tab asks whether to discard them for good.
     pub unread_edits: Vec<UnreadEdits>,
@@ -560,7 +556,6 @@ impl Document {
             line_endings,
             untitled_number: Some(number),
             chosen_line_ending: None,
-            restored_temp_file: None,
             unread_edits: Vec::new(),
             format: DiskFormat::default(),
             modify_cb_data,
@@ -777,7 +772,6 @@ impl Document {
             line_endings,
             untitled_number: None,
             chosen_line_ending: None,
-            restored_temp_file: None,
             unread_edits: Vec::new(),
             format,
             modify_cb_data,

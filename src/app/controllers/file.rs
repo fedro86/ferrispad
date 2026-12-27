@@ -5506,16 +5506,6 @@ pub mod main_thread_checks {
                 let json = o.session(FULL);
                 o.restart(&json, FULL, limit);
                 let restored = o.shown();
-                // It keeps its session identity: the next session writes
-                // its edits back to the same temp file (T0101).
-                assert!(
-                    o.tabs
-                        .active_doc()
-                        .expect("the part")
-                        .restored_temp_file
-                        .is_some(),
-                    "{what}: the part did not keep its temp file"
-                );
                 let actions = o.save();
                 assert_bytes(
                     &o.on_disk(),

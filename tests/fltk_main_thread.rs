@@ -359,6 +359,14 @@ const CHECKS: &[(&str, fn())] = &[
         "session_identity_an_unread_long_range_opens_once",
         session::session_identity_an_unread_long_range_opens_once,
     ),
+    (
+        "session_identity_two_started_together_keep_both_edits",
+        session::session_identity_two_started_together_keep_both_edits,
+    ),
+    (
+        "session_identity_a_failed_save_keeps_the_restored_edits",
+        session::session_identity_a_failed_save_keeps_the_restored_edits,
+    ),
     #[cfg(unix)]
     (
         "session_identity_a_running_instances_part_is_not_taken",

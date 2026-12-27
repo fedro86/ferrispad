@@ -481,19 +481,18 @@ impl SessionController {
                 (None, None) => continue,
             };
 
-            // The tab stands for the entry from now on, and saves back to its
-            // temp file, unless the edits are still in the entry, or another
-            // live instance still writes it (T0101, T0216).
+            // The tab stands for the entry from now on, unless the edits are
+            // still in the entry, or another live instance still writes it
+            // (T0101, T0216).
             let owner = session::entry_owner(doc_session, session_data);
-            let adopt = !edits_left && session::reuse_restored_temp(&owner);
-            if adopt && let Some(key) = session::entry_key(doc_session) {
+            if !edits_left
+                && session::can_take_over(&owner)
+                && let Some(key) = session::entry_key(doc_session)
+            {
                 adopted.push((key, owner));
             }
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                if adopt {
-                    doc.restored_temp_file = doc_session.temp_file.clone();
-                }
                 doc.cursor_position = doc_session.cursor_position;
                 doc.group_id = group_id;
                 doc.unread_edits.extend(unread_here);
@@ -1709,6 +1708,137 @@ pub mod main_thread_checks {
             }
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(entries, [2, 2, 2], "{case:?}: entries after each start");
+        }
+    }
+
+    /// Every unsaved text the session `data` in `dir` lists, sorted.
+    fn unsaved_texts(data: &SessionData, dir: &std::path::Path) -> Vec<String> {
+        let mut texts: Vec<String> = data
+            .documents
+            .iter()
+            .filter_map(|d| d.temp_file.as_ref())
+            .map(|name| {
+                let text = std::fs::read(dir.join(name)).expect("the temp file of an entry");
+                String::from_utf8(text).expect("UTF-8")
+            })
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    /// The temp files in `dir`, sorted.
+    fn temp_files(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("the session folder")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .into_string()
+                    .expect("UTF-8")
+            })
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The one tab with unsaved edits.
+    fn edited_tab(tabs: &TabManager) -> &Document {
+        let mut edited = tabs.documents().iter().filter(|d| d.is_dirty());
+        let doc = edited.next().expect("a tab with unsaved edits");
+        assert!(edited.next().is_none(), "one tab with unsaved edits");
+        doc
+    }
+
+    /// T0216, red first: two FerrisPads started together restore the same
+    /// unsaved edits, of an instance that is gone, before either saves. Each
+    /// goes on editing: the last one to save must not write over the other's
+    /// text. A whole file, a tail, and an untitled document.
+    pub fn session_identity_two_started_together_keep_both_edits() {
+        let mut cases: Vec<_> = WholeAndTail::all(Some(b"edited\n"))
+            .map(|case| (case, false))
+            .into();
+        cases.push((cases[0].0, true));
+        for (case, untitled) in cases {
+            let what = format!("{case:?}, untitled {untitled}");
+            let (dir, mut data) = whole_file_and_tail_session("t0216-together", case);
+            if untitled {
+                let entry = data.documents.iter_mut().find(|d| d.temp_file.is_some());
+                let entry = entry.expect("the edited entry");
+                entry.file_path = None;
+                entry.part = None;
+                entry.display_name = "Untitled".to_string();
+                let json = serde_json::to_string(&data).expect("the session as JSON");
+                std::fs::write(dir.join("session.json"), json).expect("write the session");
+            }
+            let mut windows = ["999999991-1", "999999992-1"].map(|me| {
+                let (tabs, result) = restore_with_result(&data, &dir);
+                let mut controller = SessionController::default();
+                controller.took(&result);
+                (me, tabs, controller)
+            });
+            for (me, tabs, controller) in &mut windows {
+                save_as_instance(tabs, &dir, me, controller);
+            }
+            for ((_, tabs, _), typed) in windows.iter().zip(["FIRST ", "SECOND "]) {
+                edited_tab(tabs).buffer.clone().insert(0, typed);
+            }
+            for (me, tabs, controller) in &mut windows {
+                data = save_as_instance(tabs, &dir, me, controller);
+            }
+            let texts = unsaved_texts(&data, &dir);
+            let files = temp_files(&dir).len();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(texts, ["FIRST edited\n", "SECOND edited\n"], "{what}");
+            assert_eq!(files, 2, "{what}: temp files");
+        }
+    }
+
+    /// T0216: a restored tab saves its edits to a temp file of its own, and
+    /// the one it came from goes only when the new one and the session are
+    /// written: when either write fails, the session on disk still brings
+    /// the edits back. Then one save leaves one temp file.
+    pub fn session_identity_a_failed_save_keeps_the_restored_edits() {
+        for case in WholeAndTail::all(Some(b"edited\n")) {
+            let (dir, data) = whole_file_and_tail_session("t0216-failed", case);
+            let me = "999999991-1";
+            let (tabs, result) = restore_with_result(&data, &dir);
+            let mut controller = SessionController::default();
+            controller.took(&result);
+            let doc = edited_tab(&tabs);
+            doc.buffer.clone().insert(0, "more ");
+            let path = doc.file_path.as_deref().expect("a file");
+            let new = dir.join(session::temp_file_name(path, doc.id.0, me));
+            let mut save = |tabs: &TabManager| {
+                let mode = SessionRestore::Full;
+                session::save_session_in(tabs, mode, None, &dir, me, &mut controller.ownership)
+            };
+            let json = dir.join("session.json");
+            let aside = dir.join("aside.json");
+
+            // The new temp file cannot be written: a folder has its name.
+            std::fs::create_dir(&new).expect("the folder");
+            assert!(save(&tabs).is_err(), "{case:?}: the temp file was written");
+            std::fs::remove_dir(&new).expect("the folder");
+            assert_eq!(unsaved_texts(&data, &dir), ["edited\n"], "{case:?}");
+
+            // It can, but session.json cannot.
+            std::fs::rename(&json, &aside).expect("move the session");
+            std::fs::create_dir(&json).expect("the folder");
+            assert!(save(&tabs).is_err(), "{case:?}: the session was written");
+            std::fs::remove_dir(&json).expect("the folder");
+            std::fs::rename(&aside, &json).expect("the session back");
+            assert_eq!(unsaved_texts(&data, &dir), ["edited\n"], "{case:?}");
+
+            save(&tabs).expect("save the session");
+            let json = std::fs::read(&json).expect("the session file");
+            let after: SessionData = serde_json::from_slice(&json).expect("the session");
+            let texts = unsaved_texts(&after, &dir);
+            let files = temp_files(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(texts, ["more edited\n"], "{case:?}");
+            let new = new.file_name().expect("a name").to_string_lossy();
+            assert_eq!(files, [new], "{case:?}: temp files");
         }
     }
 

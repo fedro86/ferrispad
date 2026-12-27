@@ -51,6 +51,13 @@ it is fixed:
   and T0215 renames line ranges at the restore. It holds for whole
   files too, where `master` has the same defect. An entry of an instance
   that is still running is not taken.
+- **A restored tab saves its edits to a temp file of its own** (added after
+  the second review of #475). Two FerrisPads started within about 0.3 s
+  restore the same entry, and both kept its temp file's name: the last one
+  to save wrote over the other's unsaved edits. `master` does this too. It
+  is fixed here because the name was kept only so that the merge would
+  recognise the entry, and the record of restored entries above now does
+  that.
 - **The part's kind, not its bytes.** A tail that grows keeps one
   identity: the kind (`Tail { lines }`, `Lines { first, last }`) counts,
   not the text. The kind is set when the tab opens (T0209); T0215 may
@@ -253,6 +260,49 @@ lines, each with and without the whole file open: the range clean, with
 unsaved edits, and with edits that cannot be read. One tab for the range at
 every start, and the edits' file still there.
 
+## The second review of #475 (2026-12-27, at `1a0f7ed7`)
+
+**Two FerrisPads started together.** Both read the session before either has
+saved, both find its owner gone, and both wrote to the restored temp file.
+Red before the fix, for a whole file, its tail and an untitled document:
+
+```
+session_identity_two_started_together_keep_both_edits
+  left: ["SECOND edited\n"]   right: ["FIRST edited\n", "SECOND edited\n"]
+```
+
+Now each document's temp file has a name of its own, whether it was restored
+or not, and the record of restored entries drops the old entry. The cost, in
+this rare case only: the edits come back in two tabs, one from each window.
+
+When the old temp file goes:
+
+- A save writes the new temp files, then `session.json`, and only then
+  deletes. When either write fails, the session on disk and its temp file are
+  as they were (`session_identity_a_failed_save_keeps_the_restored_edits`,
+  red before: the restored temp file itself was written over). One save later
+  there is one temp file, the new one.
+- With names of their own, two windows that save at the same moment could
+  each delete the file the other has just written, whose entry is not in the
+  session yet. The clean-up now deletes a file that no session listed only
+  when it is over a minute old
+  (`session_identity_clean_up_spares_a_temp_file_just_written`, red before:
+  left `[false, true, false, false]`, right `[false, true, true, false]`).
+  A file the session listed until this save goes at once, so a normal start
+  and save leaves no file behind.
+
+Removed, with nothing left to use them: `Document::restored_temp_file`, the
+restored name in `temp_file_name`, the check for our own temp file in the
+merge, and the tests `session_identity_restored_doc_keeps_its_temp_file` and
+`session_identity_restored_name_must_be_plain` (a name from the session is no
+longer written to; that only a plain name is read has its own test).
+`reuse_restored_temp` is now `can_take_over`. The tests over several runs and
+on an old session follow the new names.
+
+In the app, two windows started 0, 0.1, 0.2 and 3 s apart on a tail with an
+unsaved edit, a word typed in each, both quit without saving. Before, at 0 s
+only the second word was left; now both are, at every distance.
+
 ## 0.9.11 and this version
 
 - `session_identity_sessions_go_both_ways_with_0_9_11` checks both
@@ -289,6 +339,8 @@ every start, and the edits' file still there.
   with the whole file open dropped it.
 - A line range past the end of the file, with unsaved edits that cannot be
   read, in a file that gains lines between two starts: lines 1-4 and lines
-  1-5 are then two parts, and the range opens once more. No edits are lost.
-  It needs all of this at once, and stops when the edits are discarded or
-  the file has all the lines.
+  1-5 are then two parts, and the range opens once more at every start after
+  which the file has grown: 1, 2, 3, 4, 5 tabs over five starts of a log that
+  grows each time. The same with edits that can be read, when session restore
+  is on "Saved Files", which does not restore them. No edits are lost. It
+  stops when the edits are discarded or the file has all the lines.
