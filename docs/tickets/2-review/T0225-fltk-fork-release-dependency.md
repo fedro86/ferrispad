@@ -44,34 +44,114 @@ runs when FerrisPad installs a hook, and that is the next ticket (T0226).
 
 ```bash
 scripts/linux-container.sh -- nix develop -c cargo test --test third_party_notices   # macOS host
-nix develop -c cargo test --test third_party_notices                                 # Linux host
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test third_party_notices' scripts/gates.sh   # Linux host
 ```
 
 - Before: the new test on `Cargo.lock`'s `fltk-sys` source fails, the
   source is crates.io. After: it passes.
 - `compare.sh`, `master` against the branch, light and dark:
   `ltr-unchanged.sh`, `rtl-today.sh` and `rtl-today-sans-arabic.sh`.
-  Every pair is identical (`magick compare -metric AE` gives 0).
+  Every pair is identical (`magick compare -metric AE` gives 0), except
+  that the light theme can differ in the editor frame's four rounded
+  corners, where `master` also differs from itself (see *Measurements*).
 - `cargo build` in a fresh clone with an empty cargo home finds the pinned
   commit.
 
 ## Acceptance criteria
 
-- [ ] `master` builds on the pinned fork on Linux x64 and arm64, Windows
+- [x] `master` builds on the pinned fork on Linux x64 and arm64, Windows
       and macOS (CI), and the release builds do too.
-- [ ] No pixel changes in the three scenarios above.
-- [ ] The notices name the fork; the modified FLTK files carry the notice.
-- [ ] The guide's recipe was followed once, for this ticket's own fork
+- [x] No pixel changes in the three scenarios above (the frame corners'
+      own variation on `master` aside, see *Measurements*).
+- [x] The notices name the fork; the modified FLTK files carry the notice.
+- [x] The guide's recipe was followed once, for this ticket's own fork
       commit.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
 - `Cargo.toml`, `Cargo.lock`
 - `THIRD-PARTY-NOTICES.md`, `scripts/gen-notices.sh`,
-  `tests/third_party_notices.rs`
+  `scripts/notices/components.md`, `tests/third_party_notices.rs`
 - `docs/guides/BUILD_GUIDE.md`
-- The fork: headers in the three FLTK files, README
+- `tests/support/draw_timing.rs` (one comment)
+- The fork: headers in four FLTK files (`Fl_win32.cxx` too), README
+
+## What was done
+
+**The fork.** Commit `2fbcb1cac5be77821e50f04f7efeb40dff222265`, on the new
+branch `T0225-licence-notices` (from `main`, `7141dc8`), tag
+`1.5.24-ferrispad.1`. It changes comments and the README only. The bidi
+code in it is the spike's; nothing in FerrisPad installs its hook.
+
+**The licence.** What the fork's `fltk-sys/cfltk/fltk/COPYING` asks:
+
+- FLTK's exception 3: "If you link the application or widget to a modified
+  version of FLTK, then the changes to FLTK must be provided under the
+  terms of the LGPL in sections 1, 2, and 4."
+- LGPL 2, section 2(b): "You must cause the files modified to carry
+  prominent notices stating that you changed the files and the date of any
+  change."
+
+So each changed FLTK file says at its top that it is changed, by whom, on
+which date (2026-12-20), what changes, and where the source is. **Four
+files, not three:** the fork also carries `src/Fl_win32.cxx` with
+fltk-sys's own `cfltk/fltk.patch` applied, so that file is changed too.
+The notices (`scripts/notices/components.md`) name the fork, the tag, the
+commit and the four files.
+
+**`Fl_win32.cxx` has to stay patched in the fork.** fltk-sys's build
+script runs `git apply ../fltk.patch` in `cfltk/fltk` on Windows. Checked
+with the pristine crate: outside a git repository the patch applies;
+inside one, where cargo puts a git dependency, git says "Skipped patch
+'src/Fl_win32.cxx'", exits 0 and changes nothing. With the crate's own
+file in the fork, Windows builds would lose the patch in silence. The
+fork's first commit already had it applied; its README gave the wrong
+reason, now corrected, and the guide has it as a rule.
+
+**The test.** `fltk_sys_comes_from_the_pinned_fork` in
+`tests/third_party_notices.rs`: exactly one `fltk-sys` in `Cargo.lock`,
+from the fork's URL, at a full 40-character `rev`, and the notices name
+that commit. Red before the pin:
+
+```
+Cargo.lock takes fltk-sys from ["\"registry+https://github.com/rust-lang/crates.io-index\""], not from "git+https://github.com/fedro86/fltk-sys-ferrispad?rev=<full commit>
+test result: FAILED. 5 passed; 1 failed
+```
+
+**The guide.** `BUILD_GUIDE.md`, *The FLTK fork*: the rules, *Change the
+fork* (followed for this commit) and *Move the fork to a new fltk-sys*.
+The second was run up to its cherry-pick as a dry run with 1.5.24 itself,
+from the `.crate` (sha256 `1c4875e0…`, as crates.io's index says): no
+conflict, and the result is the pinned tree plus the 13 `Makefile`s the
+fork's first commit lacks (the build reads none of them).
+
+## Measurements
+
+- **Gates:** 1313 passed, 0 failed, 5 ignored, no warning.
+- **Screenshots:** `compare.sh`, `master` `463c7bff` against `c543b762`,
+  font 18: 38 pairs. 34 give AE 0. Four, all light
+  (`ltr-cursor-cjk`, and `cursor-ar-3`, `cursor-ar-end`, `select-ar-word`
+  of `rtl-today-sans-arabic`), differ in 10 to 14 pixels, all in the four
+  rounded corners of the editor's frame. With those corners masked, all
+  38 give AE 0.
+- **The corners are not this change:** `master` shot again several times
+  differs from itself in the same four shots and pixels, with values that
+  vary with the machine's load. The likely cause is the number of full
+  redraws before the shot, each blending the frame's soft corner over
+  itself (not traced further). With those extra `master` runs, each of
+  the 82 branch shots taken has a `master` shot with AE 0 over the whole
+  picture.
+- **Fresh clone, empty `CARGO_HOME`:** `cargo build --locked` fetched
+  `2fbcb1ca` and finished in 2 min 31 s.
+- **Release builds:** `release.yml`, run by hand on the branch at
+  `c543b762` (run 52131299515: it builds, and signs and publishes
+  nothing), is green for Linux amd64 and arm64, Windows x64 and arm64,
+  and macOS universal.
+- **Not measured:** binary size and drawing time (T0224 has them for the
+  hook installed). With no hook, Up/Down also look up the end of the
+  cursor's visual line, which stock FLTK does not do; T0226 reworks that
+  code.
 
 ## Notes
 
