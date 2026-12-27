@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use super::{DialogTheme, SCROLLBAR_SIZE, show_themed_message};
 use crate::app::services::file_size::format_size;
+use crate::app::services::viewer_lines::{last_line, line_at, line_offset, whole_lines};
 use crate::ui::scrollbar::style_scrollbars;
 
 /// Size of each page in bytes (1MB chunks for smooth scrolling)
@@ -37,8 +38,9 @@ struct ViewerState {
     current_start_line: usize,
     /// Its last line number: the line holding its last byte (T0210).
     current_end_line: usize,
-    /// The bytes of the whole lines `current_start_line..=current_end_line`,
-    /// which hold every byte shown: what Open puts in a tab (T0210).
+    /// The bytes shown: a page, or the whole lines of a range. Its first
+    /// byte is on `current_start_line`, so the next page's line is counted
+    /// from there (T0214). Open widens it to whole lines (T0210).
     current_span: (usize, usize),
     /// Width of the line-number prefix (digits + separator) for current page
     current_prefix_width: usize,
@@ -60,7 +62,7 @@ impl ViewerState {
         }
     }
 
-    fn load_current_page(&mut self, buffer: &mut TextBuffer, pos_label: &mut Frame) {
+    fn load_current_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         let start = self.current_page * PAGE_SIZE;
         let end = (start + PAGE_SIZE).min(self.file_size);
 
@@ -75,15 +77,17 @@ impl ViewerState {
         // saved (Open reads whole lines again, T0210).
         let text = String::from_utf8_lossy(slice);
 
-        let (start_line, end_line, span) = self.page_lines(start, end);
+        let known = (self.current_span.0, self.current_start_line);
+        let start_line = line_at(&self.mmap, start, known);
+        let end_line = last_line(&self.mmap, start, end, start_line);
 
         // Prepend real line numbers to each line
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         self.current_start_line = start_line;
         self.current_end_line = end_line;
-        self.current_span = span;
+        self.current_span = (start, end);
         self.current_prefix_width = Self::line_number_prefix_width(end_line);
-        buffer.set_text(&prefixed);
+        show_text(display, &prefixed);
 
         pos_label.set_label(&format!(
             "Page {}/{} | Lines {}-{}{}",
@@ -95,90 +99,55 @@ impl ViewerState {
         ));
     }
 
-    fn go_to_page(&mut self, page: usize, buffer: &mut TextBuffer, pos_label: &mut Frame) {
+    fn go_to_page(&mut self, page: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
         if page < self.total_pages {
             self.current_page = page;
-            self.load_current_page(buffer, pos_label);
+            self.load_current_page(display, pos_label);
         }
     }
 
-    fn prev_page(&mut self, buffer: &mut TextBuffer, pos_label: &mut Frame) {
+    fn prev_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         if self.current_page > 0 {
             self.current_page -= 1;
-            self.load_current_page(buffer, pos_label);
+            self.load_current_page(display, pos_label);
         }
     }
 
-    fn next_page(&mut self, buffer: &mut TextBuffer, pos_label: &mut Frame) {
+    fn next_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         if self.current_page < self.total_pages - 1 {
             self.current_page += 1;
-            self.load_current_page(buffer, pos_label);
+            self.load_current_page(display, pos_label);
         }
     }
 
-    /// Find byte offset for a given line number
-    fn find_line_offset(&self, target_line: usize) -> usize {
-        if target_line <= 1 {
-            return 0;
-        }
-        let mut line_count = 1usize;
-        for (i, &byte) in self.mmap.iter().enumerate() {
-            if line_count >= target_line {
-                return i;
-            }
-            if byte == b'\n' {
-                line_count += 1;
-            }
-        }
-        self.file_size
-    }
-
-    fn go_to_line(&mut self, target_line: usize, buffer: &mut TextBuffer, pos_label: &mut Frame) {
+    fn go_to_line(&mut self, target_line: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
         if target_line == 0 {
             return;
         }
-        let byte_offset = self.find_line_offset(target_line);
+        let byte_offset = line_offset(&self.mmap, target_line);
         let target_page = byte_offset / PAGE_SIZE;
-        self.go_to_page(target_page, buffer, pos_label);
-    }
-
-    /// The lines of the bytes `start..end` (a page): the first line holding
-    /// one of them, the last one (the line holding byte `end - 1`), and the
-    /// bytes of those whole lines (T0210).
-    fn page_lines(&self, start: usize, end: usize) -> (usize, usize, (usize, usize)) {
-        let nl = |b: &u8| *b == b'\n';
-        let first = self.mmap[..start].iter().filter(|b| nl(b)).count() + 1;
-        let inner = end.saturating_sub(1).max(start);
-        let last = first + self.mmap[start..inner].iter().filter(|b| nl(b)).count();
-        let span_start = self.mmap[..start].iter().rposition(nl).map_or(0, |i| i + 1);
-        let span_end = if end > start && self.mmap[end - 1] == b'\n' {
-            end
-        } else {
-            self.mmap[end..]
-                .iter()
-                .position(nl)
-                .map_or(self.file_size, |i| end + i + 1)
-        };
-        (first, last, (span_start, span_end))
+        self.go_to_page(target_page, display, pos_label);
     }
 
     /// What the Open button hands to the editor: the whole lines shown,
-    /// read again as Open Lines reads them (T0210).
+    /// read again as Open Lines reads them (T0210). Their ends are searched
+    /// here, once, and not at every page turn: a line can be as long as the
+    /// file (T0214).
     fn open_request(&self) -> ViewerOpenRequest {
-        let (start, end) = self.current_span;
+        let (start, end) = whole_lines(&self.mmap, self.current_span.0, self.current_span.1);
         ViewerOpenRequest {
             first: self.current_start_line,
             last: self.current_end_line,
-            len: (end - start.min(end)) as u64,
+            len: (end - start) as u64,
         }
     }
 
-    /// Load a specific line range into buffer (for chunk-based viewing)
+    /// Load a specific line range into the display (for chunk-based viewing)
     fn load_line_range(
         &mut self,
         start_line: usize,
         end_line: usize,
-        buffer: &mut TextBuffer,
+        display: &mut TextDisplay,
         pos_label: &mut Frame,
     ) {
         let Some(end_line) = self.select_lines(start_line, end_line) else {
@@ -189,7 +158,7 @@ impl ViewerState {
 
         // Prepend real line numbers
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
-        buffer.set_text(&prefixed);
+        show_text(display, &prefixed);
 
         pos_label.set_label(&self.range_label(start_line, end_line));
     }
@@ -215,19 +184,18 @@ impl ViewerState {
             return None;
         }
 
-        let start_offset = self.find_line_offset(start_line);
-        let end_offset = self.find_line_offset(end_line + 1); // Include end line
-
+        let start_offset = line_offset(&self.mmap, start_line);
         if start_offset >= self.file_size {
             return None;
         }
 
-        let end_offset = end_offset.min(self.file_size);
+        // From the first line on, so its search is not done twice (T0214).
+        let lines = (end_line - start_line).saturating_add(2); // Include end line
+        let end_offset = start_offset + line_offset(&self.mmap[start_offset..], lines);
         // A range past the file's end stops at its last line, the line
         // holding the span's last byte (ferrispad-a0's review): Open gives
         // that line last, and the tab's name says so.
-        let inner = &self.mmap[start_offset..end_offset.saturating_sub(1).max(start_offset)];
-        let end_line = end_line.min(start_line + inner.iter().filter(|b| **b == b'\n').count());
+        let end_line = end_line.min(last_line(&self.mmap, start_offset, end_offset, start_line));
         self.current_start_line = start_line;
         self.current_end_line = end_line;
         self.current_span = (start_offset, end_offset);
@@ -241,7 +209,6 @@ impl ViewerState {
         &mut self,
         query: &str,
         from_start: bool,
-        buffer: &mut TextBuffer,
         pos_label: &mut Frame,
         display: &mut TextDisplay,
     ) -> bool {
@@ -267,7 +234,7 @@ impl ViewerState {
 
             // Navigate to the page containing this match
             let target_page = found_pos / PAGE_SIZE;
-            self.go_to_page(target_page, buffer, pos_label);
+            self.go_to_page(target_page, display, pos_label);
 
             // Position cursor at the match in the prefixed buffer.
             // We need to account for the line-number prefixes added to each line.
@@ -298,7 +265,6 @@ impl ViewerState {
     fn search_backward(
         &mut self,
         query: &str,
-        buffer: &mut TextBuffer,
         pos_label: &mut Frame,
         display: &mut TextDisplay,
     ) -> bool {
@@ -322,7 +288,7 @@ impl ViewerState {
             self.search_pos = rel_pos;
 
             let target_page = rel_pos / PAGE_SIZE;
-            self.go_to_page(target_page, buffer, pos_label);
+            self.go_to_page(target_page, display, pos_label);
 
             let page_start = self.current_page * PAGE_SIZE;
             let local_byte_pos = rel_pos - page_start;
@@ -381,6 +347,18 @@ impl ViewerState {
 
         result
     }
+}
+
+/// Show `text` in the viewer's `display`. When a wrapped text is replaced,
+/// FLTK wraps both the old and the new one to count their lines, a few
+/// hundred ms for a page of short lines. So the text is replaced unwrapped,
+/// and wrapped once (T0214).
+fn show_text(display: &mut TextDisplay, text: &str) {
+    display.wrap_mode(WrapMode::None, 0);
+    if let Some(mut buffer) = display.buffer() {
+        buffer.set_text(text);
+    }
+    display.wrap_mode(WrapMode::AtBounds, 0);
 }
 
 /// Data returned when the user clicks "Open" in the read-only viewer: the
@@ -661,7 +639,7 @@ pub fn show_readonly_viewer(
 
     let ReadonlyViewerUi {
         mut window,
-        buffer,
+        buffer: _,
         display,
         page_input,
         mut page_btn,
@@ -687,11 +665,11 @@ pub fn show_readonly_viewer(
 
     // Load initial page
     {
-        let mut buf = buffer.clone();
+        let mut display = display.clone();
         let mut pos_label = position_label.clone();
         state
             .borrow_mut()
-            .load_current_page(&mut buf, &mut pos_label);
+            .load_current_page(&mut display, &mut pos_label);
     }
 
     // Close button
@@ -702,42 +680,44 @@ pub fn show_readonly_viewer(
 
     // Previous page button
     let state_prev = Rc::clone(&state);
-    let mut buf_prev = buffer.clone();
+    let mut display_prev = display.clone();
     let mut pos_label_prev = position_label.clone();
     prev_btn.set_callback(move |_| {
         state_prev
             .borrow_mut()
-            .prev_page(&mut buf_prev, &mut pos_label_prev);
+            .prev_page(&mut display_prev, &mut pos_label_prev);
     });
 
     // Next page button
     let state_next = Rc::clone(&state);
-    let mut buf_next = buffer.clone();
+    let mut display_next = display.clone();
     let mut pos_label_next = position_label.clone();
     next_btn.set_callback(move |_| {
         state_next
             .borrow_mut()
-            .next_page(&mut buf_next, &mut pos_label_next);
+            .next_page(&mut display_next, &mut pos_label_next);
     });
 
     // Go to page button
     let state_page = Rc::clone(&state);
-    let mut buf_page = buffer.clone();
+    let mut display_page = display.clone();
     let mut pos_label_page = position_label.clone();
     let page_input_val = page_input.clone();
     page_btn.set_callback(move |_| {
         if let Ok(page_num) = page_input_val.value().trim().parse::<usize>()
             && page_num >= 1
         {
-            state_page
-                .borrow_mut()
-                .go_to_page(page_num - 1, &mut buf_page, &mut pos_label_page);
+            state_page.borrow_mut().go_to_page(
+                page_num - 1,
+                &mut display_page,
+                &mut pos_label_page,
+            );
         }
     });
 
     // Go to line button (supports single line or range like "100-200")
     let state_goto = Rc::clone(&state);
-    let mut buf_goto = buffer.clone();
+    let mut display_goto = display.clone();
     let mut pos_label_goto = position_label.clone();
     let goto_input_val = goto_input.clone();
     goto_btn.set_callback(move |_| {
@@ -753,20 +733,19 @@ pub fn show_readonly_viewer(
                 state_goto.borrow_mut().load_line_range(
                     start_line,
                     end_line,
-                    &mut buf_goto,
+                    &mut display_goto,
                     &mut pos_label_goto,
                 );
             }
         } else if let Ok(target_line) = line_str.parse::<usize>() {
             state_goto
                 .borrow_mut()
-                .go_to_line(target_line, &mut buf_goto, &mut pos_label_goto);
+                .go_to_line(target_line, &mut display_goto, &mut pos_label_goto);
         }
     });
 
     // Search button (from start)
     let state_search = Rc::clone(&state);
-    let mut buf_search = buffer.clone();
     let mut pos_label_search = position_label.clone();
     let mut display_search = display.clone();
     let search_input_val = search_input.clone();
@@ -775,7 +754,6 @@ pub fn show_readonly_viewer(
         let found = state_search.borrow_mut().search(
             &query,
             true,
-            &mut buf_search,
             &mut pos_label_search,
             &mut display_search,
         );
@@ -786,7 +764,6 @@ pub fn show_readonly_viewer(
 
     // Search next button
     let state_search_next = Rc::clone(&state);
-    let mut buf_search_next = buffer.clone();
     let mut pos_label_search_next = position_label.clone();
     let mut display_search_next = display.clone();
     let search_input_next = search_input.clone();
@@ -795,7 +772,6 @@ pub fn show_readonly_viewer(
         let found = state_search_next.borrow_mut().search(
             &query,
             false,
-            &mut buf_search_next,
             &mut pos_label_search_next,
             &mut display_search_next,
         );
@@ -807,7 +783,6 @@ pub fn show_readonly_viewer(
 
     // Search previous button
     let state_search_prev = Rc::clone(&state);
-    let mut buf_search_prev = buffer.clone();
     let mut pos_label_search_prev = position_label.clone();
     let mut display_search_prev = display.clone();
     let search_input_prev = search_input.clone();
@@ -815,7 +790,6 @@ pub fn show_readonly_viewer(
         let query = search_input_prev.value();
         let found = state_search_prev.borrow_mut().search_backward(
             &query,
-            &mut buf_search_prev,
             &mut pos_label_search_prev,
             &mut display_search_prev,
         );
@@ -835,7 +809,7 @@ pub fn show_readonly_viewer(
 
     // Handle keyboard shortcuts
     let state_key = Rc::clone(&state);
-    let mut buf_key = buffer.clone();
+    let mut display_key = display.clone();
     let mut pos_label_key = position_label.clone();
     window.handle(move |_, ev| match ev {
         Event::KeyDown => {
@@ -844,26 +818,28 @@ pub fn show_readonly_viewer(
                 Key::PageUp => {
                     state_key
                         .borrow_mut()
-                        .prev_page(&mut buf_key, &mut pos_label_key);
+                        .prev_page(&mut display_key, &mut pos_label_key);
                     true
                 }
                 Key::PageDown => {
                     state_key
                         .borrow_mut()
-                        .next_page(&mut buf_key, &mut pos_label_key);
+                        .next_page(&mut display_key, &mut pos_label_key);
                     true
                 }
                 Key::Home if app::event_state().contains(fltk::enums::Shortcut::Ctrl) => {
                     state_key
                         .borrow_mut()
-                        .go_to_page(0, &mut buf_key, &mut pos_label_key);
+                        .go_to_page(0, &mut display_key, &mut pos_label_key);
                     true
                 }
                 Key::End if app::event_state().contains(fltk::enums::Shortcut::Ctrl) => {
                     let total = state_key.borrow().total_pages;
-                    state_key
-                        .borrow_mut()
-                        .go_to_page(total - 1, &mut buf_key, &mut pos_label_key);
+                    state_key.borrow_mut().go_to_page(
+                        total - 1,
+                        &mut display_key,
+                        &mut pos_label_key,
+                    );
                     true
                 }
                 Key::Escape => {
@@ -936,6 +912,16 @@ mod tests {
         assert_eq!(page_line_ending_label(b"ab", 5, 9), "");
     }
     use crate::app::services::file_size::save_partial;
+
+    impl ViewerState {
+        /// The first and last line of the bytes `start..end`, and the bytes
+        /// of those whole lines, as the page and its Open give them.
+        fn page_lines(&self, start: usize, end: usize) -> (usize, usize, (usize, usize)) {
+            let first = line_at(&self.mmap, start, (0, 1));
+            let last = last_line(&self.mmap, start, end, first);
+            (first, last, whole_lines(&self.mmap, start, end))
+        }
+    }
 
     /// A scratch file holding `bytes`, and the viewer on it at `page`, as
     /// the page buttons leave it.
