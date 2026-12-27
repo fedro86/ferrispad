@@ -355,6 +355,10 @@ const CHECKS: &[(&str, fn())] = &[
         "session_identity_a_renamed_part_replaces_its_entry",
         session::session_identity_a_renamed_part_replaces_its_entry,
     ),
+    (
+        "session_identity_an_unread_long_range_opens_once",
+        session::session_identity_an_unread_long_range_opens_once,
+    ),
     #[cfg(unix)]
     (
         "session_identity_a_running_instances_part_is_not_taken",

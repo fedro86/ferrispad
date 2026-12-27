@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
 use crate::app::domain::document::{
-    DocumentId, FileText, PartialFileInfo, UnreadEdits, part_label,
+    Document, DocumentId, FileText, PartialFileInfo, UnreadEdits, part_label,
 };
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::file_size::{
@@ -333,7 +333,7 @@ impl SessionController {
             // for the file, or the same part of it (T0216), as it is on disk:
             // one tab stands for both (T0213).
             let edits_left = doc_session.temp_file.is_some() && unsaved.is_none();
-            if edits_left && let Some(id) = find_same_file(tab_manager, doc_session) {
+            if edits_left && let Some(id) = find_same_file(tab_manager, doc_session, max_bytes) {
                 if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                     doc.unread_edits.extend(unread_here);
                 }
@@ -595,14 +595,17 @@ fn restore_part(
 }
 
 /// The tab that already holds the entry's file, or the same part of it
-/// (T0216).
-fn find_same_file(tab_manager: &TabManager, entry: &DocumentSession) -> Option<DocumentId> {
+/// (T0216): the part as the session names it, or as it opens now. Lines
+/// 1-100 of a file that has four open as lines 1-4 (T0215).
+fn find_same_file(
+    tab_manager: &TabManager,
+    entry: &DocumentSession,
+    max_bytes: u64,
+) -> Option<DocumentId> {
     let path = entry.file_path.as_deref()?;
-    let identity = session::file_identity(path, entry.part.as_ref());
-    tab_manager
-        .documents()
-        .iter()
-        .find(|doc| {
+    let find = |part: Option<&FilePart>| {
+        let identity = session::file_identity(path, part);
+        let same = |doc: &&Document| {
             let part = match &doc.partial_info {
                 PartialFileInfo::Part(part) => Some(part),
                 PartialFileInfo::Full => None,
@@ -610,8 +613,14 @@ fn find_same_file(tab_manager: &TabManager, entry: &DocumentSession) -> Option<D
             doc.file_path
                 .as_deref()
                 .is_some_and(|p| session::file_identity(p, part) == identity)
-        })
-        .map(|doc| doc.id)
+        };
+        tab_manager.documents().iter().find(same).map(|doc| doc.id)
+    };
+    find(entry.part.as_ref()).or_else(|| {
+        let kind = entry.part.as_ref()?.kind;
+        let (_, now) = read_part(std::path::Path::new(path), kind, max_bytes).ok()?;
+        find(Some(&now))
+    })
 }
 
 /// Whether an entry from before T0211, which has no part record, held a
@@ -1726,23 +1735,9 @@ pub mod main_thread_checks {
         (dir, data)
     }
 
-    /// A restored tab on lines 1-100 becomes one on lines 1-4, the lines
-    /// the file has: its entry had another identity.
-    fn name_the_lines_read(tabs: &mut TabManager) {
-        let ids: Vec<_> = tabs.documents().iter().map(|d| d.id).collect();
-        for id in ids {
-            let doc = tabs.doc_by_id_mut(id).expect("the tab");
-            if let PartialFileInfo::Part(part) = doc.partial_info.clone() {
-                doc.set_part(FilePart {
-                    kind: PartKind::Lines { first: 1, last: 4 },
-                    ..part
-                });
-            }
-        }
-    }
-
-    /// T0216, red first: a tab that comes back under another identity than
-    /// its entry's still replaces the entry, over any number of starts, and
+    /// T0216, red first: lines 1-100 of a file that has four come back as
+    /// lines 1-4 (T0215), another identity than their entry's. The tab still
+    /// replaces the entry, over any number of starts, and
     /// closed it stays closed.
     pub fn session_identity_a_renamed_part_replaces_its_entry() {
         let (dir, mut data) = long_range_session("t0216-renamed", "999999999-1");
@@ -1750,7 +1745,6 @@ pub mod main_thread_checks {
         for restart in 1..=4 {
             let me = format!("99999999{restart}-1");
             let (mut tabs, result) = restore_with_result(&data, &dir);
-            name_the_lines_read(&mut tabs);
             seen.push(tabs.count());
             let mut controller = SessionController::default();
             controller.took(&result);
@@ -1768,13 +1762,63 @@ pub mod main_thread_checks {
         );
     }
 
+    /// T0216, red first: the same lines 1-100 with unsaved edits that cannot
+    /// be read back. Their entry stays as it is, next to the clean one of
+    /// the tab on lines 1-4, and one tab stands for both at every start:
+    /// with or without the whole file open, and when a tab still named
+    /// lines 1-100, for its own unsaved edits, is there instead.
+    pub fn session_identity_an_unread_long_range_opens_once() {
+        for (whole, edited) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (dir, mut data) = long_range_session("t0216-unread-range", "999999999-1");
+            let range = &mut data.documents[1];
+            range.temp_file = Some("unread.tmp".to_string());
+            range.was_dirty = true;
+            std::fs::write(dir.join("unread.tmp"), b"x\xFF\n").expect("write the edits");
+            if edited {
+                let mut readable: DocumentSession =
+                    serde_json::from_value(serde_json::to_value(&*range).expect("JSON"))
+                        .expect("the entry");
+                readable.temp_file = Some("edits.tmp".to_string());
+                std::fs::write(dir.join("edits.tmp"), "edited\n").expect("write the edits");
+                data.documents.insert(1, readable);
+            }
+            if !whole {
+                data.documents.remove(0);
+            }
+            let json = serde_json::to_string(&data).expect("the session as JSON");
+            std::fs::write(dir.join("session.json"), json).expect("write the session");
+
+            let name = if edited {
+                "bom.txt (lines 1-100)"
+            } else {
+                "bom.txt (lines 1-4)"
+            };
+            let mut want = vec![(name, 1)];
+            if whole {
+                want.insert(0, ("bom.txt", 0));
+            }
+            for restart in 1..=3 {
+                let (tabs, result) = restore_with_result(&data, &dir);
+                assert_eq!(
+                    tabs_and_unread(&tabs),
+                    want,
+                    "whole file {whole}, edited {edited}, restart {restart}"
+                );
+                let mut controller = SessionController::default();
+                controller.took(&result);
+                let me = format!("99999999{restart}-1");
+                data = save_as_instance(&tabs, &dir, &me, &mut controller);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// T0216: an entry of an instance that still runs (pid 1) is not taken
     /// over: closing our copy of its lines leaves its own in the session.
     #[cfg(unix)]
     pub fn session_identity_a_running_instances_part_is_not_taken() {
         let (dir, data) = long_range_session("t0216-running", "1");
         let (mut tabs, result) = restore_with_result(&data, &dir);
-        name_the_lines_read(&mut tabs);
         let mut controller = SessionController::default();
         controller.took(&result);
         let me = "999999991-1";

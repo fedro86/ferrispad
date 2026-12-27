@@ -6,7 +6,7 @@ created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
 release: 1.0.0          # the planned release, X.Y.Z (e.g. 0.9.11); new-pr's page folder
-depends-on: [T0213]          # other ticket IDs that must land first
+depends-on: [T0213, T0215]          # other ticket IDs that must land first
 issue: 472
 ---
 
@@ -48,12 +48,12 @@ it is fixed:
   another identity, was then replaced and closed by nobody, and its tab
   came back once more at every start. The reason to do it here: it is the
   same record this ticket changes, it decides whether effect 2 is fixed,
-  and T0215 will rename line ranges at the restore. It holds for whole
+  and T0215 renames line ranges at the restore. It holds for whole
   files too, where `master` has the same defect. An entry of an instance
   that is still running is not taken.
 - **The part's kind, not its bytes.** A tail that grows keeps one
   identity: the kind (`Tail { lines }`, `Lines { first, last }`) counts,
-  not the text. The kind is set when the tab opens (T0209); T0215 will
+  not the text. The kind is set when the tab opens (T0209); T0215 may
   shorten a range that goes past the end of the file.
 - **Old sessions.** An entry without `part` keeps the bare path, so a
   session written before this change merges and restores as before.
@@ -210,15 +210,8 @@ session_identity_a_renamed_part_replaces_its_entry
 ```
 
 The second one names the range in the session after the lines it holds, as
-T0215 will do at the restore.
-
-**Left for the merge of T0215.** A trial merge of its branch (`7291d9d3`) has
-no conflict, and the test above passes there on T0215's own renaming too. One
-case fails there, and only there: a range past the end of the file whose
-unsaved edits cannot be read. Its tab is renamed to lines 1-4 while the entry
-of the edits, which must stay, still says 1-100, so `find_same_file` does not
-match them and the tab comes back once more at every start (2, 3, 4 tabs).
-That is a second cause, in the lookup and not in the record of entries.
+T0215 does at the restore (since its merge, the test runs on T0215's own
+renaming).
 
 Three tests were green before the fix too, and guard its limits. Each was
 seen failing with the code it guards changed:
@@ -233,6 +226,33 @@ seen failing with the code it guards changed:
   whose edits were left is recorded, or when entries are recorded by their
   identity alone.
 
+## The merge of T0215 (2026-12-27, `7291d9d3`)
+
+No conflict. One case failed only with both branches together: a line range
+past the end of the file whose unsaved edits cannot be read back. Their
+entry has to stay and still says lines 1-100, while the tab, and its clean
+entry, are on lines 1-4. `find_same_file` compared the names only, so the
+range opened once more at every start:
+
+```
+session_identity_an_unread_long_range_opens_once
+  whole file true, edited false, restart 2
+  left:  [("bom.txt", 0), ("bom.txt (lines 1-4)", 0), ("bom.txt (lines 1-4)", 1)]
+  right: [("bom.txt", 0), ("bom.txt (lines 1-4)", 1)]
+```
+
+`find_same_file` now looks for the part as the session names it, then for
+the part as it opens now. Keeping the entry's own part on the tab would not
+be enough: from the second start on, the tab comes from its clean entry,
+which already says 1-4. The test covers the whole file open or not, and a
+tab still named lines 1-100 for its own unsaved edits, which fails without
+the first of the two lookups.
+
+In the app, five starts of a session with lines 1-100 of a file of four
+lines, each with and without the whole file open: the range clean, with
+unsaved edits, and with edits that cannot be read. One tab for the range at
+every start, and the edits' file still there.
+
 ## 0.9.11 and this version
 
 - `session_identity_sessions_go_both_ways_with_0_9_11` checks both
@@ -244,6 +264,9 @@ seen failing with the code it guards changed:
   tabs; the session 0.9.11 then wrote at its quit opened here as three
   tabs. As before this ticket, 0.9.11 ignores `part` and opens each entry
   as the whole file.
+- Run again after the review's fix and the merge of T0215, on one session
+  opened in turn by this version, 0.9.11, this version, 0.9.11 and this
+  version: three tabs at every start, the unsaved edits still there.
 
 ## How to test (as run)
 
@@ -264,3 +287,8 @@ seen failing with the code it guards changed:
 - A part of another instance that can no longer be read (its file was
   deleted) stays in the session file, as a whole file does. Before, a save
   with the whole file open dropped it.
+- A line range past the end of the file, with unsaved edits that cannot be
+  read, in a file that gains lines between two starts: lines 1-4 and lines
+  1-5 are then two parts, and the range opens once more. No edits are lost.
+  It needs all of this at once, and stops when the edits are discarded or
+  the file has all the lines.
