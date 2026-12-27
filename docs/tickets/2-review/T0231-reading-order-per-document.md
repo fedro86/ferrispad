@@ -152,7 +152,7 @@ further along a long line in view is scrolled to.
 ## Checks
 
 - Draft PR #479, stacked on #474.
-- `scripts/gates.sh`: 1351 tests passed, 0 failed, zero warnings.
+- `scripts/gates.sh`: 1352 tests passed, 0 failed, zero warnings.
 - Screenshots, light and dark, with `compare.sh` against `ticket/T0226`
   (`d120aa3f`), font 18: `reading-order.sh`, `reading-order-split.sh` and
   `reading-order-restored.sh`. A document in the default order, and another
