@@ -290,6 +290,38 @@ a_part_does_not_open_a_fifo                                    (N1)
   `+ 1`, no check for a part, a question for a file that is gone, the mtime
   dropped when the file is out of reach.
 
+## Second review fixes (2026-12-27)
+
+The second review, at `98e8f904`, confirmed the fixes above and found one
+blocking point in the empty Untitled tab. The red tests, on that commit:
+
+```
+closed_files_leave_the_session_when_an_empty_tab_is_left       (B4)
+  Draft: the entries left
+  left: ["bom.txt", "other.txt", "Untitled"]   right: ["Untitled"]
+an_opened_file_does_not_replace_the_tab_of_unread_edits        (N5)
+  (way, unread edits): the empty tab
+  left: [("whole", true), ("large", true), ("part", true)]   right: []
+```
+
+- **B4.** With only the empty tab of unreadable edits left, the save took
+  the session for one with nothing in it and wrote nothing: a file saved and
+  closed came back as its old draft. Now a FerrisPad that restored
+  unreadable edits, or discarded some, always writes its session. One rule
+  covers both: after Discard Edits, the closed files stayed too when an
+  ordinary empty tab was left. Otherwise an ordinary empty Untitled tab
+  leaves the session as it is, as on master.
+- **N5.** One helper, `TabManager::lone_empty_untitled`, says which tab an
+  opened file may replace, and leaves out the one that stands for unreadable
+  edits. The three opens and the start page use it instead of four copies.
+- **N6.** `unread_edits_are_discarded_only_while_they_are_unreadable` covers
+  three conditions that no test needed: edits written again by another
+  FerrisPad stay, edits repaired meanwhile are not asked about, and a tab
+  already open for the file carries them. Each was removed by hand, and so
+  was B4's condition on discarded edits: the tests fail each time.
+- **N7.** The page's recipe names the one folder it writes in, and stops when
+  the variables are not set.
+
 ## How to test (as run)
 
 1. One test: `FERRISPAD_GATES_CMD='nix develop -c cargo test <name>'
@@ -320,5 +352,5 @@ a_part_does_not_open_a_fifo                                    (N1)
 - After the review: `session-unread-discard.sh` (light and dark, fonts 16
   and 18; the temp file stays after Enter and is gone after Discard Edits)
   and `save-to-a-fifo.sh` (light and dark).
-- `scripts/gates.sh`: green (the library's 1014 tests, the 141 main-thread
-  checks).
+- `scripts/gates.sh`: green (the library's 1013 tests and 1
+  ignored, the 144 main-thread checks).
