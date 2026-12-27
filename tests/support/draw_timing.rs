@@ -4,10 +4,8 @@
 //! other, timed from the redraw to the X server's reply (`XSync`), so the
 //! server's own rendering counts too.
 //!
-//! Used by `tests/draw_timing.rs`, and by the right-to-left
-//! code (branch `spike/T0224-rtl-code`, whose
-//! `tests/draw_timing_rtl.rs` times its right-to-left paragraphs). It is
-//! `#[ignore]`: it measures, it does not gate. Run it in release (an
+//! Used by `tests/draw_timing.rs` and `tests/draw_timing_rtl.rs`, which are
+//! `#[ignore]`: they measure, they do not gate. Run them in release (an
 //! optimized FLTK), on a private Xvfb as the gates do (the ticket has the
 //! command).
 
@@ -76,7 +74,7 @@ pub fn rig() -> Rig {
 }
 
 impl Rig {
-    fn pump(&mut self) {
+    pub fn pump(&mut self) {
         for _ in 0..20 {
             let _ = fltk::app::wait_for(0.01);
             while self.receiver.recv().is_some() {}
