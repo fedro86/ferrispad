@@ -308,6 +308,25 @@ const CHECKS: &[(&str, fn())] = &[
         "a_save_after_a_failed_reload_asks",
         file::a_save_after_a_failed_reload_asks,
     ),
+    #[cfg(unix)]
+    (
+        "a_folder_unreadable_for_a_moment_does_not_lose_the_file",
+        file::a_folder_unreadable_for_a_moment_does_not_lose_the_file,
+    ),
+    #[cfg(unix)]
+    ("a_save_never_opens_a_fifo", file::a_save_never_opens_a_fifo),
+    (
+        "a_save_after_a_failed_reload_asks_only_when_it_would_replace",
+        file::a_save_after_a_failed_reload_asks_only_when_it_would_replace,
+    ),
+    (
+        "closing_a_tab_with_unread_edits_can_discard_them",
+        session::closing_a_tab_with_unread_edits_can_discard_them,
+    ),
+    (
+        "an_entry_whose_temp_file_is_gone_restores_once",
+        session::an_entry_whose_temp_file_is_gone_restores_once,
+    ),
     (
         "unreadable_unsaved_edits_are_kept_and_announced",
         session::unreadable_unsaved_edits_are_kept_and_announced,
@@ -319,6 +338,14 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "session_identity_an_unread_part_opens_next_to_the_whole_file",
         session::session_identity_an_unread_part_opens_next_to_the_whole_file,
+    ),
+    (
+        "session_identity_a_part_whose_edits_are_gone_keeps_its_tab",
+        session::session_identity_a_part_whose_edits_are_gone_keeps_its_tab,
+    ),
+    (
+        "session_identity_discarding_a_parts_edits_keeps_the_whole_file",
+        session::session_identity_discarding_a_parts_edits_keeps_the_whole_file,
     ),
     (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",

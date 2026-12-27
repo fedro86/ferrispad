@@ -181,6 +181,8 @@ Coordinates are relative to the main window.
 | `session-unread-edits.sh`, `session-unread-edits-many.sh` | a restored session whose unsaved edits cannot be read back, alone and with edits that come back as Untitled: the toast (T0213) | a scenario that reuses another and replaces its session |
 | `session-part-other-window.sh` | `notes.log` open whole; the session another window leaves, with its tail, is written behind it, then FerrisPad is quit and started again: before T0216 the tail's tab was lost, after it both open (T0216) | an app quit and started again inside one run, session entries built in `_session-part-steps.sh` |
 | `session-part-unread.sh` | the same session with a temp file that is not UTF-8: before T0216 only `notes.log` opened; after it the tail too, as it is on disk (T0216) | as `session-part-other-window.sh` |
+| `session-unread-discard.sh` | closing a tab whose unsaved edits could not be read back: the question, answered Keep Edits, then Discard Edits, with the temp files left in the log (T0213) | a session file's effect checked in the log |
+| `save-to-a-fifo.sh` | File → Save when a FIFO took the file's place: refused with a message (T0213) | a special file put in place of a fixture |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

@@ -140,9 +140,35 @@ session_identity_an_unread_part_opens_next_to_the_whole_file
   `tail <lines>` or `lines <first>-<last>`. `session_identity` uses it, so
   the merge and the ownership tell parts apart.
 - The restore gives `keep_identity` the same identity.
-- Unreadable edits (T0213): the tab that stands for them is one on the same
-  part, no longer any tab with the same path.
+- Edits that are not restored (T0213: unreadable, or their temp file is
+  gone): the tab that stands for them is one on the same part, no longer any
+  tab with the same path. After the merge of `98e8f904` this is one call,
+  `find_same_file`, in the one place where T0213 looks the tab up.
 - The identity is only in memory. The session file's format is unchanged.
+
+## The merge of T0213's review fixes (2026-12-27, `98e8f904`)
+
+T0213 now also lets one tab stand for an entry whose temp file is gone, and
+asks, when a tab closes, whether to discard the unreadable edits it stands
+for. Both found the tab by path. Resolved with T0213's restore loop and this
+ticket's lookup in it. `merge_and_persist` needed nothing by hand: T0213
+drops such an entry by its temp file, which a part and its file never share.
+
+Three tests cover the whole file and its tail with the edits on either one,
+in either order in the session. Red with the lookup by path:
+
+```
+session_identity_an_unread_part_opens_next_to_the_whole_file
+  left: [("bom.txt", 1)]   right: [("bom.txt", 0), ("bom.txt (tail)", 1)]
+session_identity_a_part_whose_edits_are_gone_keeps_its_tab
+  left: [("bom.txt", 0)]   right: [("bom.txt", 0), ("bom.txt (tail)", 0)]
+session_identity_discarding_a_parts_edits_keeps_the_whole_file
+  closing bom.txt asked: The unsaved edits of 'bom.txt (tail)' could not be
+  read back. ...
+```
+
+(The number is how many unreadable edits a tab stands for.) The first two
+also restart three times, with a save after each.
 
 ## 0.9.11 and this version
 
