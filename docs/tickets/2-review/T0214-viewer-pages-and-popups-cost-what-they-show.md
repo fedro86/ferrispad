@@ -109,7 +109,8 @@ nix develop -c cargo test viewer_lines
 - [x] The viewer's lines, spans and labels are unchanged
       (`viewer_lines_match_the_byte_by_byte_count`).
 - [x] `Cargo.lock` gains no new package.
-- [ ] The gates are green.
+- [x] The gates are green (1314 passed, 0 failed, 5 ignored; CI green at
+      fa2c31e).
 
 ## Affected files
 
@@ -229,8 +230,12 @@ depends on the next one, so where a break falls depends on which lengths
 the bisection tries. Every line still fits. A word of up to 64 characters
 is measured at the same lengths as before.
 
-The shots are on the PR's page (`docs/pr/scenarios/viewer-pages.sh` and
-`popup-long-name.sh`).
+Shots, master 463c7bff and fa2c31e, light and dark
+(`docs/pr/scenarios/viewer-pages.sh`, `popup-long-name.sh`): every popup is
+identical pixel by pixel. So is the viewer, except three light shots, which
+differ by at most 76 faint pixels (10 levels of 255) inside the Prev Page
+and Next Page buttons just clicked; two runs of the same build differ there
+too.
 
 ### Limits
 
