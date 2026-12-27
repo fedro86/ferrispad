@@ -1150,6 +1150,29 @@ mod tests {
         }
     }
 
+    /// T0215: a file cut by another program while the viewer shows it. Open
+    /// says how many lines are left when the ones shown are all gone, and
+    /// names the ones that are left otherwise.
+    #[test]
+    fn the_viewers_open_of_lines_cut_meanwhile_says_so() {
+        let (_dir, path, mut state) = viewer_at("cut.txt", b"1\n2\n3\n4\n5\n", 0);
+        state.select_lines(3, 5).expect("lines 3-5");
+        let req = state.open_request();
+        // The map goes first: a page past the new end cannot be read.
+        drop(state);
+        std::fs::write(&path, "1\n2\n").expect("cut the file");
+        assert_eq!(
+            viewer_part(&path, req, u64::MAX).err().as_deref(),
+            Some("'cut.txt' has 2 lines, so lines 3-5 were not opened.")
+        );
+        std::fs::write(&path, "1\n2\n3\n4\n").expect("write it again");
+        let (text, part) = viewer_part(&path, req, u64::MAX).expect("lines 3-4");
+        assert_eq!(
+            (text.as_str(), part.kind.label().as_str()),
+            ("3\n4\n", "lines 3-4")
+        );
+    }
+
     /// Review of #452: Go to Line keeps the line ending in its label.
     #[test]
     fn the_viewers_line_range_label_names_the_line_ending() {

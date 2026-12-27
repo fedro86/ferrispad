@@ -158,9 +158,22 @@ open_lines_of_no_range_is_refused
   right: (["Line 10 comes after line 5, so lines 10-5 of 'app.log' were not opened."], "Untitled", "")
 ```
 
-The first four ran with one change to the code, so that a test can reach Open Lines
-without its dialog: the two equal arms of Open Tail and Open Lines became
-`FileController::open_part`.
+Added after the review of `7291d9d3`:
+
+```
+open_lines_takes_line_numbers_only
+  "199,990" "200,000": OpenChunk(1, 10000)
+  "" "10000": OpenChunk(1, 10000)
+  "1" "ten": OpenChunk(1, 10000)
+  "199.990" "200000": OpenChunk(1, 200000)
+  "+1" "2": OpenChunk(1, 2)
+  ... (14 of its 16 inputs)
+```
+
+It ran with the parsing moved, unchanged, from the button's callback to
+`lines_asked`. The first four ran with one change to the code, so that a
+test can reach Open Lines without its dialog: the two equal arms of Open
+Tail and Open Lines became `FileController::open_part`.
 
 ## What was done
 
@@ -181,6 +194,13 @@ without its dialog: the two equal arms of Open Tail and Open Lines became
   at the start of the file. The viewer's Go to Line refuses the same
   ranges: it shows nothing new and says nothing, as for a line past the
   end. Its test now covers both.
+- **The two fields of Open Lines** take commas between groups of three
+  digits, "199,990", as the messages write a count. Anything else that is
+  not a number is refused, and nothing opens: "Open Lines needs two line
+  numbers, such as 1 and 10,000, so no lines of 'app.log' were opened."
+  Before, such a field stood for 1 or 10000, without a word. **An empty
+  field is refused too:** the dialog shows its defaults as text in the
+  fields, so an emptied field shows no default.
 - **Reload** of a part gives the tab the name of the lines it now holds.
   Wholly past the end: "'app.log' now has 5,000 lines, so lines
   199990-200000 were not reloaded: the tab keeps the lines it had.", once
@@ -192,8 +212,18 @@ without its dialog: the two equal arms of Open Tail and Open Lines became
   its "10,000" (the orchestrator, 2026-12-27; this ticket's text has
   "1 000"). That dialog's number is part of a fixed label, so there was no
   helper to reuse: `grouped` in `controllers/file.rs` does it.
+- Tests after the review: `a_line_count_is_grouped_by_three` (without the
+  `i > 0` guard it fails with ",200" and ",200,000") and
+  `the_viewers_open_of_lines_cut_meanwhile_says_so`.
 - `a_chunk_past_the_last_line_appends_what_is_typed` (T0208) is gone:
   lines past the end no longer open.
+
+## Limits, on purpose
+
+- **A Reload partly past the end narrows the range for good.** Lines
+  9990-10000 of a log cut to 9 995 lines become lines 9990-9995, in the
+  tab's name and in what the next Reload reads. If the log grows back, a
+  Reload still reads 9990-9995; Open Lines again gives the longer range.
 
 ## The edge tests and their mutants
 
@@ -215,7 +245,8 @@ these three tests run):
 
 1. One test: `FERRISPAD_GATES_CMD='nix develop -c cargo test <name>'
    scripts/gates.sh`, with `open_lines_`, `reload_of_lines`,
-   `cannot_compare` and `exactly_the_limit`.
+   `cannot_compare`, `exactly_the_limit`, `grouped_by_three` and
+   `cut_meanwhile`.
 2. By hand, in a throwaway config (`XDG_CONFIG_HOME=$(mktemp -d)
    XDG_DATA_HOME=$(mktemp -d) nix develop -c cargo run`): the manual repro
    above; the message says "'<file>' has 200,000 lines".
@@ -227,7 +258,8 @@ these three tests run):
 
 - Screenshots (`compare.sh --before origin/ticket/T0213`, light and dark):
   `lines-past-end.sh`, `lines-partly-past-end.sh`,
-  `lines-past-end-reload.sh`, `lines-reversed.sh`, `lines-from-zero.sh`;
+  `lines-past-end-reload.sh`, `lines-reversed.sh`, `lines-from-zero.sh`,
+  `lines-with-commas.sh`, `lines-not-numbers.sh`;
   `lines-past-end.sh` also at font 18.
 - **Not shot: the refused Save As.** `shoot.sh` opens a Save As dialog only
   in the arm64 Linux container, which this x86_64 host cannot run. Its text
@@ -235,5 +267,5 @@ these three tests run):
 - T0213's review fixes (`98e8f904`, then `e40acd87`) merged in. The
   first conflicted (two tests and two table rows side by side, all kept),
   the second did not. The screenshots are of the result.
-- `scripts/gates.sh`: green (the library's 1015 tests, the 149 main-thread
+- `scripts/gates.sh`: green (the library's 1018 tests, the 149 main-thread
   checks).

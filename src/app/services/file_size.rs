@@ -212,9 +212,9 @@ fn read_tail_from(
 /// file's last line when the range goes past it (T0215). A range wholly
 /// past it is the empty range at the end of the file. A range whose bytes
 /// are not UTF-8 is refused (`InvalidData`); a byte that is not UTF-8
-/// before it does not matter. A range longer than `max_bytes` is refused (`FileTooLarge`, T0211) once
-/// one byte past it is read, and a line before the range is skipped in
-/// blocks: no line is ever held whole on the way.
+/// before it does not matter. A range longer than `max_bytes` is refused
+/// (`FileTooLarge`, T0211) once one byte past it is read, and a line before
+/// the range is skipped in blocks: no line is ever held whole on the way.
 pub fn read_chunk(
     path: &Path,
     start_line: usize,
