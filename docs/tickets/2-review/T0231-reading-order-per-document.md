@@ -147,6 +147,7 @@ order changes, and keeps the top line.
 
 ## Checks
 
+- Draft PR #479, stacked on #474.
 - `scripts/gates.sh`: 1351 tests passed, 0 failed, zero warnings.
 - Screenshots, light and dark, with `compare.sh` against `ticket/T0226`
   (`d120aa3f`), font 18: `reading-order.sh`, `reading-order-split.sh` and
