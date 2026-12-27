@@ -468,8 +468,7 @@ dependencies = [
 [[package]]
 name = "fltk-sys"
 version = "1.5.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c4875e000369874f50a6c09abf99f08ff45b867daa340ffe5965122a849c83b"
+source = "git+https://github.com/fedro86/fltk-sys-ferrispad?rev=2fbcb1cac5be77821e50f04f7efeb40dff222265#2fbcb1cac5be77821e50f04f7efeb40dff222265"
 dependencies = [
  "cmake",
  "cmk",
