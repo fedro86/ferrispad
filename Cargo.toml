@@ -57,6 +57,9 @@ flate2 = "1.1"
 # Already in the tree through syntect (walkdir): whether Save As of a part
 # targets the part's own file, hard links included, on every OS (T0209)
 same-file = "1.0.6"
+# The text encodings of File > Reopen with Encoding and Save with Encoding
+# (T0221): Windows-125x, ISO-8859-15, Shift_JIS, GBK. Pure Rust, linked in.
+encoding_rs = "0.8.44"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 tikv-jemallocator = "0.6"

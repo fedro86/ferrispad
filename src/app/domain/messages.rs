@@ -23,6 +23,10 @@ pub enum Message {
     ClearRecentFiles,
     FileReload,
     FileReloadAll,
+    /// File → Reopen with Encoding (T0221): read the file again in it.
+    ReopenWithEncoding(crate::app::services::encoding::TextEncoding),
+    /// File → Save with Encoding (T0221): save the file in it.
+    SaveWithEncoding(crate::app::services::encoding::SaveEncoding),
     FileQuit,
     WindowClose,
     WindowFocusGained,

@@ -22,6 +22,7 @@ fn test_session_roundtrip_via_disk() {
                 group_index: Some(0),
                 owner: None,
                 part: None,
+                encoding: None,
             },
             DocumentSession {
                 file_path: None,
@@ -32,6 +33,7 @@ fn test_session_roundtrip_via_disk() {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             },
         ],
         last_open_directory: Some("/home/user".to_string()),
@@ -78,6 +80,7 @@ fn test_session_with_groups_roundtrip() {
             group_index: Some(1),
             owner: None,
             part: None,
+            encoding: None,
         }],
         last_open_directory: None,
         groups: vec![
@@ -151,6 +154,7 @@ fn test_session_unicode_paths() {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             },
             DocumentSession {
                 file_path: Some("/tmp/\u{1F600}emoji.md".to_string()),
@@ -161,6 +165,7 @@ fn test_session_unicode_paths() {
                 group_index: None,
                 owner: None,
                 part: None,
+                encoding: None,
             },
         ],
         last_open_directory: Some("/home/user/\u{6587}\u{4EF6}\u{5939}".to_string()),

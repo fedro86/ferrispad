@@ -718,6 +718,8 @@ fn main() {
                 | Message::FileOpen
                 | Message::FileReload
                 | Message::FileReloadAll
+                | Message::ReopenWithEncoding(_)
+                | Message::SaveWithEncoding(_)
                 | Message::FileSave
                 | Message::FileSaveAs
                 | Message::OpenRecentFile(_)
@@ -967,6 +969,11 @@ fn main() {
         // not just message dispatch — mouse selection doesn't generate messages.
         // The line ending (T0220) only reads counts its document keeps.
         let line_ending = state.line_ending_status();
+        // The encoding (T0221) reads the format its document keeps.
+        let encoding = state
+            .tab_manager
+            .active_doc()
+            .map(|d| d.disk_format().label());
         let file_path = state
             .tab_manager
             .active_doc()
@@ -981,6 +988,7 @@ fn main() {
             &ui::status_bar::StatusInfo {
                 zoom_percent: state.view.zoom_percent,
                 line_ending,
+                encoding,
             },
         );
         editor_context.update(&state.editor, file_path);

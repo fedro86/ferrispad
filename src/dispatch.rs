@@ -57,6 +57,21 @@ pub fn handle_file(msg: Message, state: &mut AppState) -> DispatchResult {
             state.file_reload_all();
             state.session.mark_dirty();
         }
+        Message::ReopenWithEncoding(encoding) => {
+            state.reopen_with_encoding(encoding);
+            state.session.mark_dirty();
+        }
+        Message::SaveWithEncoding(target) => {
+            let theme_bg = state.highlight.highlighter().theme_background();
+            let actions = state.file.save_with_encoding(
+                target,
+                &mut state.tab_manager,
+                &state.plugins,
+                theme_bg,
+            );
+            state.dispatch_file_actions(actions);
+            state.session.mark_dirty();
+        }
         Message::FileOpen => {
             let theme_bg = state.highlight.highlighter().theme_background();
             let actions = state.file.file_open(

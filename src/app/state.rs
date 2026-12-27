@@ -723,6 +723,27 @@ impl AppState {
         }
     }
 
+    /// File → Reopen with Encoding (T0221): the active document's file
+    /// read again in `encoding`; unsaved changes are discarded only when
+    /// the user says so.
+    pub fn reopen_with_encoding(&mut self, encoding: crate::app::services::encoding::TextEncoding) {
+        let max_bytes = self.max_editable_bytes();
+        let theme_bg = self.highlight.highlighter().theme_background();
+        let actions =
+            self.file
+                .reopen_with_encoding(encoding, &mut self.tab_manager, max_bytes, |message| {
+                    crate::ui::dialogs::show_themed_choice(
+                        theme_bg,
+                        "Reopen with Encoding",
+                        message,
+                        "Discard and Reopen",
+                        "Cancel",
+                        "",
+                    ) == Some(0)
+                });
+        self.dispatch_file_actions(actions);
+    }
+
     /// Reload all file-backed documents from disk.
     pub fn file_reload_all(&mut self) {
         let max_bytes = self.max_editable_bytes();
