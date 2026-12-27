@@ -1329,6 +1329,24 @@ mod tests {
         assert_eq!(wrap_lines("short", 700, seven), ["short"]);
     }
 
+    /// T0214 (the review of #470): a word is broken at the last character
+    /// that fits, on either side of the 64 characters measured first.
+    #[test]
+    fn wrap_lines_fills_a_line_around_the_first_probe() {
+        for fit in [WRAP_PROBE - 1, WRAP_PROBE, WRAP_PROBE + 1] {
+            for len in [fit - 1, fit, fit + 1, fit + 2, 200] {
+                let word = "é".repeat(len);
+                let lines = wrap_lines(&word, fit as i32 * 7, seven);
+                let counts: Vec<usize> = lines.iter().map(|l| l.chars().count()).collect();
+                let mut expected = vec![fit; len / fit];
+                if len % fit > 0 {
+                    expected.push(len % fit);
+                }
+                assert_eq!(counts, expected, "{len} characters, {fit} a line");
+            }
+        }
+    }
+
     /// T0105: the user-chosen field border reads at >= 3:1 against the
     /// dialog background (WCAG 1.4.11) on every theme.
     #[test]

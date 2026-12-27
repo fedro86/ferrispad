@@ -63,12 +63,10 @@ impl ViewerState {
     }
 
     fn load_current_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
-        let start = self.current_page * PAGE_SIZE;
-        let end = (start + PAGE_SIZE).min(self.file_size);
-
-        if start >= self.file_size {
+        let Some((start, end)) = self.select_current_page() else {
             return;
-        }
+        };
+        let (start_line, end_line) = (self.current_start_line, self.current_end_line);
 
         // Get the slice from memory map
         let slice = &self.mmap[start..end];
@@ -77,16 +75,8 @@ impl ViewerState {
         // saved (Open reads whole lines again, T0210).
         let text = String::from_utf8_lossy(slice);
 
-        let known = (self.current_span.0, self.current_start_line);
-        let start_line = line_at(&self.mmap, start, known);
-        let end_line = last_line(&self.mmap, start, end, start_line);
-
         // Prepend real line numbers to each line
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
-        self.current_start_line = start_line;
-        self.current_end_line = end_line;
-        self.current_span = (start, end);
-        self.current_prefix_width = Self::line_number_prefix_width(end_line);
         show_text(display, &prefixed);
 
         pos_label.set_label(&format!(
@@ -97,6 +87,23 @@ impl ViewerState {
             end_line,
             page_line_ending_label(&self.mmap, start, end),
         ));
+    }
+
+    /// Make `current_page` the bytes shown: its span, and its first and
+    /// last line, counted from the bytes shown before (T0214). Returns the
+    /// span, or `None` past the file's end.
+    fn select_current_page(&mut self) -> Option<(usize, usize)> {
+        let start = self.current_page * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(self.file_size);
+        if start >= self.file_size {
+            return None;
+        }
+        let known = (self.current_span.0, self.current_start_line);
+        self.current_start_line = line_at(&self.mmap, start, known);
+        self.current_end_line = last_line(&self.mmap, start, end, self.current_start_line);
+        self.current_span = (start, end);
+        self.current_prefix_width = Self::line_number_prefix_width(self.current_end_line);
+        Some(self.current_span)
     }
 
     fn go_to_page(&mut self, page: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
@@ -939,12 +946,7 @@ mod tests {
         let mmap = unsafe { Mmap::map(&file) }.expect("map the fixture");
         let mut state = ViewerState::new(mmap, bytes.len());
         state.current_page = page;
-        let start = page * PAGE_SIZE;
-        let end = (start + PAGE_SIZE).min(bytes.len());
-        let (first, last, span) = state.page_lines(start, end);
-        state.current_start_line = first;
-        state.current_end_line = last;
-        state.current_span = span;
+        state.select_current_page();
         (dir, path, state)
     }
 
@@ -1091,6 +1093,12 @@ mod tests {
                 && message.ends_with("Use Open Lines with a smaller range."),
             "the refusal: {message:?}"
         );
+        // The size is the whole line's, not the page's (T0214).
+        assert_ne!(format_size(len), format_size(PAGE_SIZE as u64));
+        assert!(
+            message.contains(&format!("holds {}, more than", format_size(len))),
+            "the size: {message:?}"
+        );
         let opened = viewer_part(&path, state.open_request(), len);
         assert_eq!(opened.map(|(t, _)| t.len() as u64), Ok(len), "at the limit");
 
@@ -1129,6 +1137,60 @@ mod tests {
             assert_eq!(state.select_lines(3, 4), Some(4), "{what}: inside the file");
             assert_eq!(state.select_lines(6, 9), None, "{what}: past the end");
         }
+    }
+
+    /// T0214, red first (the review of #470): a range up to the largest
+    /// number ends at the file's last line. The line count of the range
+    /// overflowed. From line 1 it is the largest there is.
+    #[test]
+    fn the_viewers_lines_up_to_the_largest_number_end_at_the_last_line() {
+        let bytes = b"one\ntwo\nthree\n";
+        for (first, start) in [(1, 0), (2, 4), (3, 8)] {
+            let (_dir, _path, mut state) = viewer_at("three.txt", bytes, 0);
+            assert_eq!(state.select_lines(first, usize::MAX), Some(3), "{first}-");
+            assert_eq!(state.current_span, (start, bytes.len()), "{first}-");
+        }
+    }
+
+    /// T0214 (the review of #470): each page's line numbers, counted from
+    /// whatever was shown before, are those of a count from the file's
+    /// start: the next page, the one before, a far one, and after a range.
+    #[test]
+    fn the_viewers_pages_count_their_lines_from_any_page() {
+        // Lines of 0 to 96 bytes: pages of different line counts, with
+        // edges inside a line.
+        let mut bytes = Vec::new();
+        for n in 0.. {
+            if bytes.len() > 5 * PAGE_SIZE + PAGE_SIZE / 2 {
+                break;
+            }
+            bytes.resize(bytes.len() + n * 31 % 97, b'a');
+            bytes.push(b'\n');
+        }
+        let line_of = |byte: usize| 1 + bytes[..byte].iter().filter(|b| **b == b'\n').count();
+        let (_dir, _path, mut state) = viewer_at("pages.txt", &bytes, 0);
+        assert_eq!(state.total_pages, 6);
+        let turn = |state: &mut ViewerState, page: usize, what: &str| {
+            state.current_page = page;
+            let span = (page * PAGE_SIZE, ((page + 1) * PAGE_SIZE).min(bytes.len()));
+            assert_eq!(state.select_current_page(), Some(span), "{what}");
+            assert_eq!(
+                (state.current_start_line, state.current_end_line),
+                (line_of(span.0), line_of(span.1 - 1)),
+                "{what}: page {page}"
+            );
+        };
+        for page in [0, 1, 2, 3, 2, 1, 5, 4, 0, 5, 1] {
+            turn(&mut state, page, "from a page");
+        }
+        let far = line_of(4 * PAGE_SIZE + 1000);
+        for page in [0, 3, 4, 5] {
+            assert_eq!(state.select_lines(far, far + 10), Some(far + 10));
+            assert_eq!(line_of(state.current_span.0), far, "the range's start");
+            turn(&mut state, page, "from a range");
+        }
+        state.current_page = 6;
+        assert_eq!(state.select_current_page(), None, "past the end");
     }
 
     /// Review of #452: Go to Line keeps the line ending in its label.

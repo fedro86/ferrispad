@@ -145,7 +145,8 @@ Branch `ticket/T0214` from `master` 463c7bff, issue #465.
   file.
 - **Go to Line** with a range searches its last line from its first one,
   not from the file's start again. The arithmetic saturates: a range up to
-  the largest number overflowed before.
+  the largest number overflowed before, and closed FerrisPad (see
+  *Review*).
 - **The text is replaced unwrapped, then wrapped once** (`show_text`).
   This is not in the scope list: the measurement showed it. With the
   search gone, a page turn still took 250 to 400 ms, because FLTK wraps
@@ -244,3 +245,44 @@ too.
   the target.
 - If another program rewrites the file while the viewer shows it, the line
   numbers follow the count so far, not a new count from the start.
+
+### Review of #470, at a6188b36 (2026-12-27)
+
+The code was found correct; tests were missing. Added:
+
+- **The overflow in Go to Line** (blocking).
+  `the_viewers_lines_up_to_the_largest_number_end_at_the_last_line`:
+  `select_lines(first, usize::MAX)` from lines 1, 2 and 3 of a 3-line file
+  returns line 3 and a span that ends at the file's end. On master, Go to
+  Line `2-18446744073709551615` panicked. The test's red run on master's
+  viewer:
+
+  ```
+  debug:   readonly_viewer.rs:219:48: attempt to add with overflow
+  release: left: Some(1), right: Some(3)
+  ```
+
+  Line 1 is needed: from line 2 on, a plain `+ 2` does not overflow
+  (`usize::MAX - 2 + 2`), so only the case from line 1 catches it.
+- **The line numbers of a page turn.**
+  `the_viewers_pages_count_their_lines_from_any_page` turns the pages of a
+  real `ViewerState`, forward, back, far and after a range, and compares
+  the lines with a count from the file's start. For this, the part of
+  `load_current_page` without widgets is now `select_current_page`; what it
+  does is the same.
+- **The test helper `viewer_at`** calls `select_current_page` too, so it
+  holds the bare page as the buttons do.
+  `the_viewers_open_refuses_lines_longer_than_the_editor_takes` also checks
+  the size its message names: the whole line's, not the page's.
+- **The wrap around 64 characters.**
+  `wrap_lines_fills_a_line_around_the_first_probe`: lines that hold 63, 64
+  and 65 characters, for words just under, at and over them.
+
+Each was checked with a mutant, which failed the test named:
+
+| Mutant | Fails |
+|---|---|
+| `current_end_line` as the known line | `the_viewers_pages_count_their_lines_from_any_page` |
+| Open without `whole_lines` | `the_viewers_open_refuses_lines_longer_than_the_editor_takes` |
+| a plain `+ 2` in `select_lines`, debug and release | `the_viewers_lines_up_to_the_largest_number_end_at_the_last_line` |
+| `fitting_prefix`'s upper bound one lower, or its lower bound one higher | `wrap_lines_fills_a_line_around_the_first_probe` |
