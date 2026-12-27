@@ -81,24 +81,27 @@ look needs the user's OK.
 
 ## Acceptance criteria
 
-- [ ] Cursor, clicks and selection match the letters on every line of
+- [x] Cursor, clicks and selection match the letters on every line of
       `rtl-mixed.txt`.
-- [ ] All pieces of a line share one baseline.
-- [ ] Overrides show as the algorithm says ("left ZYXW right"), and the
+- [x] All pieces of a line share one baseline.
+- [x] Overrides show as the algorithm says ("left ZYXW right"), and the
       selection highlights the letters it holds.
-- [ ] Bad runs from the hook never crash or write out of bounds.
-- [ ] A left-to-right file draws pixel-identically to `master`
+- [x] Bad runs from the hook never crash or write out of bounds.
+- [x] A left-to-right file draws pixel-identically to `master`
       (`ltr-unchanged.sh`, `AE 0`), and no slower beyond noise
-      (`tests/draw_timing.rs`, numbers in the ticket).
-- [ ] The red test failed before the fix.
+      (`tests/draw_timing.rs`, numbers below).
+- [x] The red test failed before the fix.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [ ] By hand, by the user: X11 and Wayland; the changed look.
 
 ## Affected files
 
 - The fork: `Fl_Text_Display.cxx`, `Fl_Text_Display.H`, the cfltk bindings
-- `src/app/services/bidi.rs` (new), `src/app/services/mod.rs`, `src/main.rs`
+- `src/app/services/bidi.rs` (new), `src/app/services/mod.rs`,
+  `src/ui/editor_container.rs`
 - `Cargo.toml` (`unicode-bidi`, the rev), `THIRD-PARTY-NOTICES.md`
-- `tests/rtl_layout_ui.rs`, `docs/pr/scenarios/`
+- `tests/rtl_layout_ui.rs`, `tests/bidi_hook_ui.rs`, `tests/draw_timing_rtl.rs`,
+  `docs/pr/scenarios/`
 
 ## Notes
 
@@ -116,3 +119,107 @@ look needs the user's OK.
   The spike's code is branch `spike/T0224-rtl-code` (`82eb485b`, no PR).
 - Issue #446: this ticket's own issue says "Part of #446" and never closes
   or comments on #446.
+
+## What was done
+
+**Where the code is.** The layout is one new file in the fork,
+`src/Fl_Text_Display_bidi.cxx`; its head explains how it works. Everything
+one layout knows is in one struct, `Bidi_Line`, which T0227 can keep.
+FLTK's own files only call into it. FerrisPad pins the fork's tag
+`1.5.24-ferrispad.3` (`7423fac6`), on its branch `T0226-bidi-layout`. The
+tag `.2` is an earlier step of this ticket.
+
+**The levels.** `services/bidi.rs` gives C++ the level runs of the visual
+line, in logical order. They are resolved on the whole logical line. The
+hook is installed in `EditorContainer::new`, not in `main.rs`, so the UI
+tests run with it too.
+
+**The runs are checked in C++** before use: in order, no gap, no overlap,
+inside the line, on character boundaries, a level that exists, no more
+runs than bytes, the same count when asked twice. Otherwise FLTK draws the
+line as before. A Rust panic is caught before it reaches C++.
+
+**The override.** Each piece is drawn between LRO or RLO and PDF. The
+invisible controls of the text itself are left out of the drawn copy: they
+have already done their work in the levels.
+
+**One baseline.** Pango puts the baseline of a fallback font higher or
+lower than the main font's. `draw_on_baseline()`, new in FLTK's graphics
+driver, moves the text by that difference, and by nothing for text in the
+main font. Only Linux's Cairo driver needs it.
+
+**The spacing.** A space takes the font of its neighbors (Pango), so alone
+it had another width. Its width is now what the text around it gets wider
+by when the space is there. The words of each fixture line stay where
+`master` puts them.
+
+**Which lines.** Only a line with a character of a right-to-left script, or
+with RLM, RLE, RLO or RLI, gets to the hook. A first version let in every
+byte of 0xD6 or more, and Chinese and Japanese lines cost about 3 % more
+to draw: hence the tag `.3`.
+
+**The temporary limit** is 4096 bytes (`BIDI_MAX_LINE`), for the whole
+logical line. The worst line under it, Arabic and Latin word by word, takes
+0.2 to 0.3 s to draw. At 16 KB it took 1.1 s.
+
+**The red test**, on T0225's code:
+
+```
+tests/rtl_layout_ui.rs:51:5:
+the cursor after the 3rd letter (71) must be left of the line's start (45)
+```
+
+The baseline check fails too with the shift taken out: "the Hebrew letters
+end at row 13, the Latin ones at 17".
+
+**The right-to-left paragraph** (`bidi::set_paragraph_rtl`) works and is
+tested, but nothing in the app sets it (T0231).
+
+## Measurements
+
+Release build (`tests/draw_timing.rs`), private Xvfb, 7 rounds of 200
+pages. Times on this shared machine vary by more than any difference, so
+`master` and the branch ran side by side, each on its own core, and `perf
+stat` counted the program's own instructions too:
+
+| File | | `master` | branch |
+|------|---|------:|------:|
+| code (`ltr-code`) | fastest round, per page | 9.93 ms | 10.00 ms |
+| | instructions, whole run | 96.0 G | 96.5 G (+0.5 %) |
+| Chinese, Japanese, Greek (`ltr-cjk`) | fastest round, per page | 14.35 ms | 14.45 ms |
+| | instructions, whole run | 163.9 G | 165.2 G (+0.8 %) |
+
+- **Right-to-left text is about 3.7 times slower than on `master`:** 31 ms
+  against 8.4 ms for a page full of it
+  (medians of two runs each, in turns). FLTK measures every visible line
+  again at each redraw, and each measure lays the line out from nothing.
+  T0227's cache is for this.
+- **Long lines** (ms, no word wrap):
+
+| Text | Bytes | Draw | Cursor | Click |
+|------|------:|-----:|-------:|------:|
+| Latin, one Arabic word | 4009 | 8.0 | 1.1 | 1.5 |
+| Arabic | 4005 | 7.5 | 1.2 | 7.1 |
+| Arabic and Latin, word by word | 3999 | 196 | 21 | 21 |
+| the same, wrapped | 3999 | 268 | 0.9 | 0.8 |
+| the same, over the limit (FLTK's drawing) | 8003 | 40 | 1.8 | 4.6 |
+
+- **Screenshots:** `compare.sh`, `master` `463c7bff` against this branch,
+  font 18, light and dark. The 12 left-to-right pairs (`ltr-unchanged.sh`,
+  `editor.sh`) give AE 0.
+- **Gates:** 1336 passed, 0 failed, no warning.
+
+## What stays as it was
+
+- A line over 4096 bytes, and a file whose only line ends are CR, keep
+  FLTK's own drawing, with the old wrong cursor.
+- A line with Persian digits and no right-to-left letter is on FLTK's path
+  too. Its digits still sit low (line 4 of `rtl-code.rs`).
+- A selection over a line's end colours the empty space on the right, in
+  right-to-left lines too: FLTK's convention.
+- Where two directions meet, one text position has two places on screen.
+  The cursor shows one of them (T0229).
+
+## Not checked
+
+- Wayland, Windows and macOS on screen (CI builds and tests them).
