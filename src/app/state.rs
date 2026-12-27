@@ -854,8 +854,8 @@ impl AppState {
             None => return,
         };
 
+        self.session.took(&result);
         self.file.last_open_directory = result.last_open_directory;
-        self.session.adopt(result.adopted);
 
         // Apply syntax highlighting for each restored document
         for (id, path) in &result.highlight_docs {

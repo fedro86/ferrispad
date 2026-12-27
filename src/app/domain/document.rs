@@ -415,6 +415,10 @@ pub struct Document {
     pub cached_line_count: usize,
     /// Last-known modification time of the on-disk file (None for untitled docs)
     pub disk_mtime: Option<std::time::SystemTime>,
+    /// The file changed on disk and its Reload failed (T0213): the text is
+    /// from before the change, so a save asks before it replaces the file.
+    /// Cleared by a load and by a save.
+    pub reload_failed: bool,
     /// For tail/chunk documents: byte offsets into the original file so edits
     /// can be saved back to the correct position.
     pub partial_info: PartialFileInfo,
@@ -533,6 +537,7 @@ impl Document {
             cached_tree: None,
             cached_line_count: 0,
             disk_mtime: None,
+            reload_failed: false,
             partial_info: PartialFileInfo::Full,
             current_line,
             line_endings,
@@ -576,6 +581,7 @@ impl Document {
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
         self.format = text.format;
+        self.reload_failed = false;
         self.chosen_line_ending = None;
     }
 
@@ -597,9 +603,11 @@ impl Document {
 
     /// The text was just written whole to the document's file: the file
     /// holds what the text says now, so no byte of it is shown as U+FFFD
-    /// any more (T0210). Only after a successful write.
+    /// any more (T0210), and no change on disk is left to load (T0213).
+    /// Only after a successful write.
     pub fn written_whole(&mut self) {
         self.format.invalid_bytes = false;
+        self.reload_failed = false;
     }
 
     /// The encoding and byte order mark the next saves write (File > Save
@@ -725,6 +733,7 @@ impl Document {
             cached_tree: None,
             cached_line_count,
             disk_mtime: None,
+            reload_failed: false,
             partial_info: PartialFileInfo::Full,
             current_line,
             line_endings,

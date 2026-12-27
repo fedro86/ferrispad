@@ -293,6 +293,26 @@ const CHECKS: &[(&str, fn())] = &[
         file::encoding_a_reload_over_the_limit_is_told_once_per_change,
     ),
     (
+        "reload_of_a_whole_file_over_the_limit_keeps_the_tab",
+        file::reload_of_a_whole_file_over_the_limit_keeps_the_tab,
+    ),
+    (
+        "reload_of_a_whole_large_file_reads_it_as_open_does",
+        file::reload_of_a_whole_large_file_reads_it_as_open_does,
+    ),
+    (
+        "a_failed_reload_of_a_whole_file_is_reported_once",
+        file::a_failed_reload_of_a_whole_file_is_reported_once,
+    ),
+    (
+        "a_save_after_a_failed_reload_asks",
+        file::a_save_after_a_failed_reload_asks,
+    ),
+    (
+        "unreadable_unsaved_edits_are_kept_and_announced",
+        session::unreadable_unsaved_edits_are_kept_and_announced,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),

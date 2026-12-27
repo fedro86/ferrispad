@@ -176,6 +176,9 @@ Coordinates are relative to the main window.
 
 | `official-plugins.sh` | the five official plugins loaded (the Plugins menu), yaml-json-viewer's tree of `fixtures/nested.yaml`, file-explorer, and Rust Lint's Run All Checks on `fixtures/hello.rs` (T0218) | plugins copied from a checkout outside the repository (`target/ferrispad-plugins`, a clone of fedro86/ferrispad-plugins), and a plugin setting in `SETTINGS_EXTRA` (`plugin_configs`) |
 | `ltr-unchanged.sh` | `fixtures/ltr-scripts.txt`, Latin with accents, Greek, Cyrillic, CJK, symbols, tabs: as opened, the cursor in the CJK line, a selection over three lines. Shot on `master` and a branch, the pairs must be pixel-identical (T0224; the right-to-left scenarios `rtl-option-c*.sh` live with that code, on branch `spike/T0224-rtl-code`) | a check that a change leaves a look alone (`magick compare -metric AE` on `before/` and `after/`) |
+| `reload-failed-save.sh` | a file that grew past the editable limit while open: the refused Reload, then File → Save, which asks before it replaces the file (T0213) | a file changed on disk behind the app, a question shot only where it exists, a file's size in the log |
+| `reload-failed-once.sh` | a file changed on disk that cannot be read any more: the whole screen at the third focus, with the error again or not (T0213) | a result counted in the log |
+| `session-unread-edits.sh`, `session-unread-edits-many.sh` | a restored session whose unsaved edits cannot be read back, alone and with edits that come back as Untitled: the toast (T0213) | a scenario that reuses another and replaces its session |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

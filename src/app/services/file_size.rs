@@ -65,6 +65,34 @@ pub fn check_file_size(
     })
 }
 
+/// The bytes of a whole file, at most `max_bytes` (T0213). Not a regular
+/// file (a FIFO would block, a device may never end) is refused before it
+/// is opened. A longer file is refused (`FileTooLarge`) by its size, or
+/// after `max_bytes` when it grows while it is read.
+pub fn read_whole(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it is not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    if meta.len() <= max_bytes {
+        bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX))?;
+        std::fs::File::open(path)?
+            .take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 <= max_bytes {
+            return Ok(bytes);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!("it is larger than {}", format_size(max_bytes)),
+    ))
+}
+
 /// The text of a range's bytes, decoded once (T0208). A range whose bytes
 /// are not UTF-8 is refused, as a whole open refuses such a file: shown
 /// with U+FFFD, its save would rewrite bytes nobody edited. The byte order
