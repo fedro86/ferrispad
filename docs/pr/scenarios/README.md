@@ -179,6 +179,8 @@ Coordinates are relative to the main window.
 | `reload-failed-save.sh` | a file that grew past the editable limit while open: the refused Reload, then File → Save, which asks before it replaces the file (T0213) | a file changed on disk behind the app, a question shot only where it exists, a file's size in the log |
 | `reload-failed-once.sh` | a file changed on disk that cannot be read any more: the whole screen at the third focus, with the error again or not (T0213) | a result counted in the log |
 | `session-unread-edits.sh`, `session-unread-edits-many.sh` | a restored session whose unsaved edits cannot be read back, alone and with edits that come back as Untitled: the toast (T0213) | a scenario that reuses another and replaces its session |
+| `session-part-closed.sh` | a saved session with `notes.log` whole and its tail with unsaved edits: the tail closed (Ctrl+W, Discard), FerrisPad quit and started again. Before T0216 the closed tail came back; after it only `notes.log` opens, and the log lists the session's tabs (T0216) | an app quit and started again inside one run (`restart` in `_session-part-steps.sh`) |
+| `session-part-unread.sh` | the same session with a temp file that is not UTF-8: before T0216 only `notes.log` opened; after it the tail too, as it is on disk (T0216) | as `session-part-closed.sh` |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

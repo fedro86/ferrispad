@@ -11,7 +11,7 @@ use crate::app::domain::document::PartialFileInfo;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::encoding::TextEncoding;
-use crate::app::services::file_size::{FilePart, max_editable_bytes, read_whole};
+use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes, read_whole};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SessionRestore {
@@ -100,9 +100,24 @@ mod encoding_field {
 }
 
 /// A session document's identity (T0099/T0101): the file path of a file,
-/// the temp file of an unsaved untitled document.
+/// with the part it holds (see [`file_identity`]), or the temp file of an
+/// unsaved untitled document. Only kept in memory, never written.
 pub fn session_identity(doc: &DocumentSession) -> Option<String> {
-    doc.file_path.clone().or_else(|| doc.temp_file.clone())
+    match &doc.file_path {
+        Some(path) => Some(file_identity(path, doc.part.as_ref())),
+        None => doc.temp_file.clone(),
+    }
+}
+
+/// The identity of the file at `path`, or of its `part` (T0216): the path
+/// alone for a whole file, then for a part a NUL, which no path holds, and
+/// the part's kind. Not its bytes: a tail that grew is the same tail.
+pub fn file_identity(path: &str, part: Option<&FilePart>) -> String {
+    match part.map(|p| p.kind) {
+        None => path.to_string(),
+        Some(PartKind::Tail { lines }) => format!("{path}\0tail {lines}"),
+        Some(PartKind::Lines { first, last }) => format!("{path}\0lines {first}-{last}"),
+    }
 }
 
 /// The instance a session entry belongs to: its `owner`, or for entries
@@ -669,7 +684,8 @@ fn merge_and_persist(
                 // edits are its own), unless it is the very temp file we
                 // write.
                 (_, Some(temp)) => !our_temp_files.contains(temp),
-                // A clean file: once in the session is enough.
+                // A clean file, or the same part of it (T0216): once in
+                // the session is enough.
                 (Some(_), None) => !our_ids.contains(&id),
                 (None, None) => false,
             };
@@ -1724,6 +1740,127 @@ mod tests {
             fs::read_to_string(dir_path.join("620ea35db537a593.tmp")).unwrap(),
             "second unsaved"
         );
+    }
+
+    // --- T0216: a part of a file is not the whole file, nor another part ---
+
+    /// An entry of `path`'s part `kind`, read as `bytes`; no unsaved edits.
+    fn part_entry(path: &str, kind: PartKind, bytes: &[u8], owner: &str) -> DocumentSession {
+        DocumentSession {
+            part: Some(FilePart::new(0, bytes, kind)),
+            ..entry(Some(path), None, owner)
+        }
+    }
+
+    /// The part kinds in the session, in order (`None`: a whole file).
+    fn kinds(dir: &Path) -> Vec<Option<PartKind>> {
+        persisted(dir)
+            .documents
+            .iter()
+            .map(|d| d.part.as_ref().map(|p| p.kind))
+            .collect()
+    }
+
+    /// T0216, red first: another instance's tab on a part of a file stays in
+    /// the session when we save with the whole file, or another part of it.
+    #[test]
+    fn session_identity_a_foreign_part_survives_our_whole_file() {
+        let log = "/x/app.log";
+        let tail = PartKind::Tail { lines: 100 };
+        let first = PartKind::Lines { first: 1, last: 5 };
+        let next = PartKind::Lines { first: 6, last: 10 };
+        for (theirs, ours) in [
+            (Some(tail), None),
+            (Some(first), None),
+            (Some(first), Some(next)),
+            (Some(tail), Some(first)),
+            (None, Some(tail)),
+        ] {
+            let of = |kind: Option<PartKind>, owner: &str| match kind {
+                Some(kind) => part_entry(log, kind, b"text", owner),
+                None => entry(Some(log), None, owner),
+            };
+            let dir = tempfile::tempdir().unwrap();
+            write_session(dir.path(), "B", vec![of(theirs, "B")]);
+            for save_no in 1..=2 {
+                save(dir.path(), "A", vec![of(ours, "A")], &[]);
+                assert_eq!(
+                    kinds(dir.path()),
+                    [ours, theirs],
+                    "A's save {save_no}: B's tab left the session"
+                );
+            }
+        }
+    }
+
+    /// T0216: the same part in two instances is once in the session, as a
+    /// whole file is, and a tail that grew is still the same tail.
+    #[test]
+    fn session_identity_a_grown_tail_is_the_same_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let tail = PartKind::Tail { lines: 100 };
+        let tail_of = |bytes, owner| part_entry("/x/app.log", tail, bytes, owner);
+        write_session(dir.path(), "B", vec![tail_of(b"old", "B")]);
+        save(dir.path(), "A", vec![tail_of(b"old and new", "A")], &[]);
+        assert_eq!(kinds(dir.path()), [Some(tail)]);
+    }
+
+    /// T0216: sessions go both ways between this version and 0.9.11, which
+    /// has no parts, and no tab is lost.
+    #[test]
+    fn session_identity_sessions_go_both_ways_with_0_9_11() {
+        // A session as 0.9.11 writes it: no `part`, no `encoding`. Its
+        // entries keep the bare path, so ours for the same file replaces
+        // one and the other stays.
+        let old = r#"{"version": 1, "active_index": 1, "documents": [
+  {"file_path": "/x/app.log", "display_name": "app.log (tail)", "cursor_position": 7,
+   "temp_file": null, "was_dirty": false, "group_index": null, "owner": "B"},
+  {"file_path": "/x/b.txt", "display_name": "b.txt", "cursor_position": 0,
+   "temp_file": null, "was_dirty": false, "group_index": null, "owner": "B"}
+ ], "last_open_directory": null, "groups": [], "instance_id": "B"}"#;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("session.json"), old).unwrap();
+        assert_eq!(ids(dir.path()), ["/x/app.log", "/x/b.txt"]);
+        save(
+            dir.path(),
+            "A",
+            vec![entry(Some("/x/app.log"), None, "A")],
+            &[],
+        );
+        assert_eq!(ids(dir.path()), ["/x/app.log", "/x/b.txt"]);
+
+        // Ours, read by 0.9.11: the fields it knows, with its types.
+        #[derive(Deserialize)]
+        struct OldSession {
+            documents: Vec<OldEntry>,
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)] // only their types are checked
+        struct OldEntry {
+            file_path: Option<String>,
+            display_name: String,
+            cursor_position: i32,
+            temp_file: Option<String>,
+            was_dirty: bool,
+            group_index: Option<usize>,
+            owner: Option<String>,
+        }
+        let tail = PartKind::Tail { lines: 100 };
+        write_session(
+            dir.path(),
+            "B",
+            vec![part_entry("/x/app.log", tail, b"text", "B")],
+        );
+        save(
+            dir.path(),
+            "A",
+            vec![entry(Some("/x/app.log"), None, "A")],
+            &[],
+        );
+        let json = fs::read_to_string(dir.path().join("session.json")).unwrap();
+        let read: OldSession = serde_json::from_str(&json).unwrap();
+        let paths: Vec<_> = read.documents.iter().map(|d| &d.file_path).collect();
+        assert_eq!(paths, [&Some("/x/app.log".to_string()); 2]);
     }
 
     // Regression (T0015, audit M6): an instance with nothing to contribute must

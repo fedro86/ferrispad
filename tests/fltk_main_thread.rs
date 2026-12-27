@@ -313,6 +313,14 @@ const CHECKS: &[(&str, fn())] = &[
         session::unreadable_unsaved_edits_are_kept_and_announced,
     ),
     (
+        "session_identity_a_closed_adopted_part_stays_closed",
+        session::session_identity_a_closed_adopted_part_stays_closed,
+    ),
+    (
+        "session_identity_an_unread_part_opens_next_to_the_whole_file",
+        session::session_identity_an_unread_part_opens_next_to_the_whole_file,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),
