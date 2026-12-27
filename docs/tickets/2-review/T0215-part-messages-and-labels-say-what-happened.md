@@ -212,5 +212,7 @@ these three tests run):
 - **Not shot: the refused Save As.** `shoot.sh` opens a Save As dialog only
   in the arm64 Linux container, which this x86_64 host cannot run. Its text
   is checked by the test; the popup is the same Error dialog.
+- T0213's review fixes (`98e8f904`) merged in afterwards; the conflicts
+  were two tests and two table rows side by side, and both are kept.
 - `scripts/gates.sh`: green (the library's 1013 tests, the 140 main-thread
   checks).

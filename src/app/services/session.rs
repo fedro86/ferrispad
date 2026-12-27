@@ -181,6 +181,8 @@ struct Saver<'a> {
     closed: &'a HashSet<(String, String)>,
     /// See [`Ownership::keep_unread`].
     unread: &'a HashSet<String>,
+    /// See [`Ownership::settle`].
+    settled: &'a HashSet<String>,
 }
 
 /// What one instance has had in the session, so its saves can tell "another
@@ -197,6 +199,9 @@ pub struct Ownership {
     closed: HashSet<(String, String)>,
     /// Temp files of unsaved edits the restore could not read (T0213).
     unread: HashSet<String>,
+    /// Temp files that were gone at the restore, or whose edits the user
+    /// discarded (T0213).
+    settled: HashSet<String>,
 }
 
 impl Ownership {
@@ -205,6 +210,13 @@ impl Ownership {
     /// clean-up does not delete it.
     pub fn keep_unread(&mut self, temp_file: String) {
         self.unread.insert(temp_file);
+    }
+
+    /// No edits are left in `temp_file` (T0213): the next save drops its
+    /// entry, unless another instance has written the file again.
+    pub fn settle(&mut self, temp_file: String) {
+        self.unread.remove(&temp_file);
+        self.settled.insert(temp_file);
     }
 
     /// Record a copy taken over at restore.
@@ -485,6 +497,7 @@ pub(crate) fn save_session_in(
             instance_id,
             closed: ownership.closed(),
             unread: &ownership.unread,
+            settled: &ownership.settled,
         },
     )
 }
@@ -621,6 +634,7 @@ fn merge_and_persist(
         instance_id,
         closed,
         unread,
+        settled,
     } = saver;
     let session_file = dir.join("session.json");
 
@@ -646,6 +660,13 @@ fn merge_and_persist(
                 .clone()
                 .or_else(|| file_owner.clone())
                 .unwrap_or_default();
+            // Our tab, or its closing, stands for an entry whose edits are
+            // gone (T0213).
+            if doc.temp_file.as_ref().is_some_and(|t| {
+                settled.contains(t) && !(is_plain_temp_name(t) && dir.join(t).exists())
+            }) {
+                continue;
+            }
             // Edits we could not read back are in none of our documents:
             // their entry stays, even one of ours (T0213).
             if doc.temp_file.as_ref().is_some_and(|t| unread.contains(t)) {
@@ -752,6 +773,18 @@ pub fn load_session(mode: SessionRestore, session_name: &str) -> Option<SessionD
 pub fn read_temp_file(temp_file: &str, session_name: &str) -> io::Result<Option<String>> {
     let limit = max_editable_bytes(u64::MAX);
     read_temp_file_in(&session_dir(session_name), temp_file, limit)
+}
+
+/// Delete the temp file `temp_file` of `dir`, whose edits the user
+/// discarded (T0213). Only a plain name, as in [`read_temp_file_in`].
+pub(crate) fn discard_temp_file_in(dir: &Path, temp_file: &str) -> io::Result<()> {
+    if !is_plain_temp_name(temp_file) {
+        return Ok(());
+    }
+    match fs::remove_file(dir.join(temp_file)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Read the temp file `temp_file` of the session directory `dir`. The name
@@ -1077,6 +1110,7 @@ mod tests {
                 instance_id: us,
                 closed: &closed,
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1380,6 +1414,7 @@ mod tests {
                 instance_id: "222",
                 closed: &HashSet::new(),
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1452,6 +1487,7 @@ mod tests {
                 instance_id: "333",
                 closed: &HashSet::new(),
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1570,6 +1606,7 @@ mod tests {
                     instance_id: instance,
                     closed: &HashSet::new(),
                     unread: &HashSet::new(),
+                    settled: &HashSet::new(),
                 },
             )
             .unwrap();
@@ -1706,6 +1743,7 @@ mod tests {
                 instance_id: "777",
                 closed: &HashSet::new(),
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1776,6 +1814,7 @@ mod tests {
                 instance_id: "222",
                 closed: &HashSet::new(),
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1842,6 +1881,7 @@ mod tests {
                 instance_id: "222",
                 closed: &HashSet::new(),
                 unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();

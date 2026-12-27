@@ -772,6 +772,8 @@ pub fn handle_deferred(
                 && let Some(doc) = state.tab_manager.active_doc()
                 && doc.file_path.is_none()
                 && !doc.is_dirty()
+                // Closing it is how its unread edits are discarded (T0213).
+                && doc.unread_edits.is_empty()
                 && crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer).is_empty()
             {
                 let id = doc.id;

@@ -318,16 +318,31 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
 /// its bytes (T0209), nor for a file that is gone.
 fn failed_reload_question(doc: &Document) -> Option<String> {
     let path = doc.file_path.as_deref()?;
-    if !doc.reload_failed
-        || matches!(doc.partial_info, PartialFileInfo::Part(_))
-        || !std::path::Path::new(path).exists()
-    {
+    if matches!(doc.partial_info, PartialFileInfo::Part(_)) {
+        return None;
+    }
+    let now = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    // The file could not be looked at, and changed since.
+    let changed_unseen = doc.unreachable_told.get() && doc.disk_mtime != Some(now);
+    if !doc.reload_failed && !changed_unseen {
         return None;
     }
     let name = crate::app::services::text_ops::extract_filename(path);
     Some(format!(
         "'{name}' was changed on disk and could not be reloaded: this tab holds the text from before the change. Saving replaces what the file holds now.\n\nSave anyway?"
     ))
+}
+
+/// The refusal of a save to `path` when it is there but is not a regular
+/// file (T0213): a FIFO blocks the window until somebody reads it.
+fn not_a_file_refusal(path: &str) -> Option<FileAction> {
+    if fs::metadata(path).map_or(true, |m| m.is_file()) {
+        return None;
+    }
+    let name = crate::app::services::text_ops::extract_filename(path);
+    Some(FileAction::ShowError(format!(
+        "'{name}' is not a regular file, so nothing was saved.\n\nUse Save As to keep your text in another file."
+    )))
 }
 
 /// The title of [`not_utf8_question`]'s popup.
@@ -866,6 +881,9 @@ impl FileController {
         };
 
         if let Some(ref path) = file_path {
+            if let Some(refusal) = not_a_file_refusal(path) {
+                return vec![refusal];
+            }
             // The file holds a change this tab could not load (T0213).
             if let Some(question) = failed_reload
                 && !ask(CHANGED_TITLE, &question)
@@ -1024,6 +1042,9 @@ impl FileController {
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
         // `native_save_dialog`).
         if let Some(path) = pick(start_dir.as_deref(), &suggested_name, theme_bg) {
+            if let Some(refusal) = not_a_file_refusal(&path) {
+                return vec![refusal];
+            }
             // A part saved as the file it was read from would replace the
             // whole file with its lines: refused, nothing written (T0209).
             // So is one that cannot be told apart from it (T0215).
@@ -1261,14 +1282,7 @@ impl FileController {
             if encoding.is_none()
                 && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
             {
-                let mtime = match fs::metadata(&path).and_then(|m| m.modified()) {
-                    // Gone: the focus check says so, and marks the text
-                    // unsaved, only while the tab has an mtime.
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-                    mtime => mtime.ok(),
-                };
-                doc.reload_failed |= mtime.is_none() || mtime != doc.disk_mtime;
-                doc.disk_mtime = mtime;
+                doc.reload_failed |= doc.change_told();
             }
         };
         let verb = if encoding.is_some() {
@@ -1380,7 +1394,16 @@ impl FileController {
                 Some(m) => m,
                 None => continue,
             };
-            match fs::metadata(path).and_then(|m| m.modified()) {
+            let current = fs::metadata(path).and_then(|m| m.modified());
+            // Still out of reach: told already, until it is back (T0213).
+            let out_of_reach =
+                matches!(&current, Err(e) if e.kind() != std::io::ErrorKind::NotFound);
+            if !out_of_reach {
+                doc.unreachable_told.set(false);
+            } else if doc.unreachable_told.get() {
+                continue;
+            }
+            match current {
                 Ok(current_mtime) if current_mtime != stored_mtime => {
                     if let PartialFileInfo::Part(part) = &doc.partial_info
                         && doc.is_dirty()
@@ -4154,6 +4177,128 @@ pub mod main_thread_checks {
         type_x(&tabs);
         save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T0213, review of #469 (B1), red first: a folder that cannot be read
+    /// for a moment is told once, and the tab goes on following its file:
+    /// a later change and the deletion are noticed. A Save that finds the
+    /// file changed meanwhile asks; one that finds it as it was does not.
+    #[cfg(unix)]
+    pub fn a_folder_unreadable_for_a_moment_does_not_lose_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-folder", b"text\n");
+        let id = tabs.active_id().expect("the tab");
+        let mode = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("chmod")
+        };
+        let close_folder = |tabs: &mut TabManager| {
+            mode(0o000);
+            let first = reported(tabs);
+            let failed = files.reload_file(id, tabs, u64::MAX);
+            let again = reported(tabs);
+            mode(0o755);
+            (first, errors(&failed).len(), again)
+        };
+        mode(0o000);
+        let root = std::fs::metadata(&path).is_ok();
+        mode(0o755);
+        if root {
+            // Root reads it anyway: the failure never arises.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let told = close_folder(&mut tabs);
+        let back = reported(&mut tabs);
+        set_mtime(&path, 1_000);
+        let changed = reported(&mut tabs);
+        assert_eq!(told, (vec![id], 1, vec![]), "told once");
+        assert_eq!(back, [], "the file did not change");
+        assert_eq!(changed, [id], "a later change was not noticed");
+        files.reload_file(id, &mut tabs, u64::MAX);
+        let told_again = close_folder(&mut tabs);
+        // Changed before any focus: Save finds out.
+        set_mtime(&path, 2_000);
+        type_x(&tabs);
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        set_mtime(&path, 1_000);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        std::fs::remove_file(&path).expect("delete the file");
+        let gone = FileController::check_external_modifications(&mut tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(told_again, (vec![id], 1, vec![]), "told once each time");
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(
+            matches!(gone[..], [(_, _, _, ExternalChange::Deleted)]),
+            "the deletion was not noticed"
+        );
+    }
+
+    /// T0213, review of #469 (N1), red first: Save and Save As refuse a
+    /// path that is not a regular file. A FIFO blocked the window until
+    /// somebody read it (here a thread does, so that the check fails
+    /// instead of hanging).
+    #[cfg(unix)]
+    pub fn a_save_never_opens_a_fifo() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-fifo", b"text\n");
+        std::fs::remove_file(&path).expect("remove the file");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        std::thread::spawn(move || {
+            while let Ok(bytes) = std::fs::read(&fifo) {
+                let _ = tx.send(bytes);
+            }
+        });
+        type_x(&tabs);
+        let save = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let target = path.clone();
+        let save_as = files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            |_, _, _| Some(target),
+        );
+        let written = rx.recv_timeout(std::time::Duration::from_millis(300)).ok();
+        let dirty = tabs.active_doc().expect("the tab").is_dirty();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(written, None, "the FIFO was written");
+        for (what, actions) in [("Save", save), ("Save As", save_as)] {
+            let [message] = errors(&actions)[..] else {
+                panic!("{what} was not refused: {:?}", errors(&actions));
+            };
+            assert!(message.contains("not a regular file"), "{what}: {message}");
+        }
+        assert!(dirty, "the text shows as saved");
+    }
+
+    /// T0213, review of #469 (N4): after a failed Reload, a Save does not
+    /// ask about a file that is gone (there is nothing to replace), nor
+    /// about a part, whose save checks its own bytes and refuses.
+    pub fn a_save_after_a_failed_reload_asks_only_when_it_would_replace() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-ask-gone", b"old\n");
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, b"longer than the limit\n").expect("change the file");
+        set_mtime(&path, 1_000);
+        files.reload_file(id, &mut tabs, 10);
+        assert!(tabs.active_doc().expect("the tab").reload_failed);
+        std::fs::remove_file(&path).expect("delete the file");
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let written = std::fs::read(&path).expect("the file");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(&written, b"old\n", "the save of a deleted file");
+
+        let mut o = open_part("t0213-ask-part", SIX, Part::Tail(2));
+        o.append(b"caf\xe9 7\n");
+        set_mtime(&o.path, 1_000);
+        let id = o.tabs.active_id().expect("the part");
+        o.files.reload_file(id, &mut o.tabs, u64::MAX);
+        assert!(o.tabs.active_doc().expect("the part").reload_failed);
+        type_x(&o.tabs);
+        let saved = save_unasked(&mut o.files, &mut o.tabs, &PluginManager::new(false));
+        assert!(!shows_error(&saved), "{:?}", errors(&saved));
     }
 
     /// T0221: Reopen with Encoding asks before it discards unsaved

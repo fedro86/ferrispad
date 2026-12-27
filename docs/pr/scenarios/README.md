@@ -179,6 +179,8 @@ Coordinates are relative to the main window.
 | `reload-failed-save.sh` | a file that grew past the editable limit while open: the refused Reload, then File → Save, which asks before it replaces the file (T0213) | a file changed on disk behind the app, a question shot only where it exists, a file's size in the log |
 | `reload-failed-once.sh` | a file changed on disk that cannot be read any more: the whole screen at the third focus, with the error again or not (T0213) | a result counted in the log |
 | `session-unread-edits.sh`, `session-unread-edits-many.sh` | a restored session whose unsaved edits cannot be read back, alone and with edits that come back as Untitled: the toast (T0213) | a scenario that reuses another and replaces its session |
+| `session-unread-discard.sh` | closing a tab whose unsaved edits could not be read back: the question, answered Keep Edits, then Discard Edits, with the temp files left in the log (T0213) | a session file's effect checked in the log |
+| `save-to-a-fifo.sh` | File → Save when a FIFO took the file's place: refused with a message (T0213) | a special file put in place of a fixture |
 | `lines-past-end.sh`, `lines-partly-past-end.sh` | Open Lines wholly and partly past the end of a 200,000-line log: the refusal with the line count, and the tab named up to the last line (T0215) | the File Too Large dialog's two fields filled in; shared steps in `_lines-past-end-steps.sh` |
 | `lines-past-end-reload.sh` | the last lines of the same log open, then the log cut to 5,000 lines and the focus back: the refusal, and the tab that keeps its lines (T0215) | as `reload-over-limit.sh` |
 

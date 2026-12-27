@@ -228,10 +228,67 @@ parameter added and ignored, so that they compile.
 
 ## Limits, on purpose
 
-- The toast shows at every start until the temp file can be read again or
-  the session is deleted.
+- The toast shows at every start until the temp file can be read again, or
+  the tab is closed and its edits are discarded.
+- When the temp file can be read again (somebody repaired it), the file
+  opens in two tabs: the one with the edits, and the clean one that stood
+  for the file meanwhile. Nothing is lost; closing the clean tab ends it.
+  Leaving the clean entry out of the session would lose its place among the
+  tabs.
+- **Out of scope:** a file that is deleted and then created again by another
+  program before the window gets the focus is overwritten by Save without a
+  question. What Save checks before it writes is being decided separately.
 - `reload_failed` is not written in the session. Edits restored after a
   restart are bound to the file as it is then, as before.
+
+## Review fixes (2026-12-27)
+
+The review of PR #469 at `c00196b6` asked for these. Each has its red test,
+run on that commit:
+
+```
+a_folder_unreadable_for_a_moment_does_not_lose_the_file        (B1)
+  a later change was not noticed      left: []   right: [DocumentId(1)]
+closing_a_tab_with_unread_edits_can_discard_them               (B2)
+  the question: asked 0 times instead of 1
+an_entry_whose_temp_file_is_gone_restores_once                 (B3)
+  tabs of bom.txt over four restarts, closed after the third
+  left: 1, 2, 3, 3   right: 1, 1, 1, 0
+a_save_never_opens_a_fifo                                      (N1)
+  the FIFO was written
+a_part_does_not_open_a_fifo                                    (N1)
+  ["part_on_disk", "read_tail", "read_chunk"] opened the FIFO
+```
+
+(B2 had no code to call: its test ran against an empty `close_unread_in`.)
+
+- **B1, a regression of this ticket.** When the folder could not be read for
+  a moment, a failed Reload left the tab without an mtime, and the focus
+  check skips such a tab for ever. Now the tab keeps its old mtime and
+  `Document::unreachable_told` remembers that this failure was told. The
+  check goes on when the file is back, and a Save that finds the file
+  changed meanwhile asks. "Keep Mine" uses the same rule
+  (`Document::change_told`).
+- **B2.** Closing the tab that stands for unreadable edits asks "The unsaved
+  edits of 'notes.txt' could not be read back. ... Discard them for good?",
+  with **Keep Edits** (Enter, Escape) and **Discard Edits**. Discarding
+  deletes the temp file and its entry. Kept, the tab may come back. Edits
+  of an untitled tab have no file to open: an empty Untitled tab stands for
+  them, so they can be discarded too.
+- **B3.** An entry whose temp file is gone has no edits left: its file opens
+  as one clean tab, without a toast, and the next save drops the entry
+  (unless another instance has written the temp file again).
+- **N1.** Save and Save As refuse a target that exists and is not a regular
+  file: "'notes.txt' is not a regular file, so nothing was saved."
+  `read_whole`, `read_tail`, `read_chunk` and `part_on_disk` open a file
+  through one helper, `open_regular`, which refuses the same. `save_partial`
+  is unchanged: Save checks before it is called.
+- **N4.** Two tests for the mutants that survived:
+  `read_whole_refuses_a_file_longer_than_its_size` and
+  `a_save_after_a_failed_reload_asks_only_when_it_would_replace`. Each
+  mutant was put back by hand and fails now: `take(max_bytes)` without the
+  `+ 1`, no check for a part, a question for a file that is gone, the mtime
+  dropped when the file is out of reach.
 
 ## How to test (as run)
 
@@ -245,6 +302,8 @@ parameter added and ignored, so that they compile.
      three times: one error (before: one at every switch);
    - `chmod 644 file`, type a character, File → Save: "File Changed on
      Disk" asks. Cancel leaves the file as it is; Save Anyway replaces it.
+   - `rm file; mkfifo file`, type a character, File → Save: refused with a
+     message (before: the window froze).
    (The manual repro above, with `printf '\xff'`, no longer fails: since
    T0221 the file reloads, marked.)
 
@@ -258,5 +317,8 @@ parameter added and ignored, so that they compile.
   `reload-failed-once.sh` (the error at 3 of 3 focuses before, 1 of 3
   after), `session-unread-edits.sh` (font 16),
   `session-unread-edits-many.sh` (font 18).
-- `scripts/gates.sh`: green (the library's 1011 tests, the 136 main-thread
+- After the review: `session-unread-discard.sh` (light and dark, fonts 16
+  and 18; the temp file stays after Enter and is gone after Discard Edits)
+  and `save-to-a-fifo.sh` (light and dark).
+- `scripts/gates.sh`: green (the library's 1014 tests, the 141 main-thread
   checks).

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
-use crate::app::domain::document::{Document, DocumentId, FileText, part_label};
+use crate::app::domain::document::{Document, DocumentId, FileText, UnreadEdits, part_label};
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::file_size::{
     FilePart, PartKind, format_size, max_editable_bytes, read_part, read_whole,
@@ -29,6 +29,8 @@ pub struct RestoreResult {
     /// Temp files of unsaved edits that could not be read (T0213): the
     /// next saves keep them, see [`SessionController::took`].
     pub unread: Vec<String>,
+    /// Temp files that are gone: their entries have no edits left (T0213).
+    pub gone: Vec<String>,
     /// Where the unsaved text of tabs that could not be bound to their
     /// files went (T0211), or could not be read (T0213): one toast line,
     /// or `None`.
@@ -122,6 +124,56 @@ impl SessionController {
         for temp_file in &restored.unread {
             self.ownership.keep_unread(temp_file.clone());
         }
+        for temp_file in &restored.gone {
+            self.ownership.settle(temp_file.clone());
+        }
+    }
+
+    /// A tab that stands for `edits`, unsaved edits that could not be read
+    /// back, is closing (T0213): `ask` whether to discard them for good.
+    /// Kept, they stay in the session, and the tab may come back at the next
+    /// start. Nothing is asked when none is unreadable any more (repaired,
+    /// or gone). The message for the user when they could not be deleted.
+    pub fn close_unread(
+        &mut self,
+        edits: &[UnreadEdits],
+        ask: impl FnOnce(&str) -> bool,
+    ) -> Option<String> {
+        let dir = session::session_dir(&self.current_session_name);
+        self.close_unread_in(&dir, edits, ask)
+    }
+
+    /// [`Self::close_unread`] with the session directory `dir`.
+    pub(crate) fn close_unread_in(
+        &mut self,
+        dir: &std::path::Path,
+        edits: &[UnreadEdits],
+        ask: impl FnOnce(&str) -> bool,
+    ) -> Option<String> {
+        let limit = max_editable_bytes(u64::MAX);
+        let unread: Vec<&UnreadEdits> = edits
+            .iter()
+            .filter(|e| session::read_temp_file_in(dir, &e.temp_file, limit).is_err())
+            .collect();
+        let name = shorten_middle(&unread.first()?.tab, NOTICE_NAME_CHARS);
+        if !ask(&format!(
+            "The unsaved edits of '{name}' could not be read back. They are kept in the session folder, and the tab may come back at the next start.\n\nDiscard them for good?"
+        )) {
+            return None;
+        }
+        let mut failed = None;
+        for edit in unread {
+            match session::discard_temp_file_in(dir, &edit.temp_file) {
+                Ok(()) => self.ownership.settle(edit.temp_file.clone()),
+                Err(e) => {
+                    failed = Some(format!(
+                        "The unsaved edits of '{name}' could not be deleted ({e}).\n\nThey are in {}",
+                        dir.join(&edit.temp_file).display()
+                    ));
+                }
+            }
+        }
+        failed
     }
 
     /// Mark that the session state has changed and should be auto-saved.
@@ -236,6 +288,7 @@ impl SessionController {
         // Unsaved edits that could not be read: temp files, tab names.
         let mut unread = Vec::new();
         let mut unread_names = Vec::new();
+        let mut gone = Vec::new();
         // No part is read longer than the editable limit (T0211).
         let max_bytes = max_editable_bytes(settings.borrow().max_editable_size_mb as u64);
         // The tab that was active when the session was saved. Every add_*
@@ -251,30 +304,44 @@ impl SessionController {
                 .and_then(|idx| group_ids.get(idx).copied());
             // The entry's unsaved text, in Full mode: its temp file and the
             // text the temp file holds.
+            let mut unread_here = None;
             let unsaved = match (&doc_session.temp_file, mode) {
-                (Some(temp_file), SessionRestore::Full) => {
-                    match read_temp(temp_file) {
-                        Ok(text) => text.map(|text| (temp_file.as_str(), text)),
-                        Err(e) => {
-                            eprintln!("[session] Could not read {temp_file}: {e}");
-                            unread.push(temp_file.clone());
-                            unread_names.push(doc_session.display_name.as_str());
-                            // Its entry stays in the session (T0213), next
-                            // to the one for the file as it is on disk: one
-                            // tab stands for both.
-                            let path = doc_session.file_path.as_deref();
-                            if let Some(id) = path.and_then(|p| tab_manager.find_by_path(p)) {
-                                if i == target_index {
-                                    target_id = Some(id);
-                                }
-                                continue;
-                            }
-                            None
-                        }
+                (Some(temp_file), SessionRestore::Full) => match read_temp(temp_file) {
+                    Ok(Some(text)) => Some((temp_file.as_str(), text)),
+                    Ok(None) => {
+                        gone.push(temp_file.clone());
+                        None
                     }
-                }
+                    Err(e) => {
+                        eprintln!("[session] Could not read {temp_file}: {e}");
+                        unread.push(temp_file.clone());
+                        unread_names.push(doc_session.display_name.as_str());
+                        unread_here = Some(UnreadEdits {
+                            temp_file: temp_file.clone(),
+                            tab: doc_session.display_name.clone(),
+                        });
+                        None
+                    }
+                },
                 _ => None,
             };
+            // An entry whose edits are not restored can sit next to the one
+            // for the file as it is on disk: one tab stands for both (T0213).
+            if doc_session.temp_file.is_some()
+                && unsaved.is_none()
+                && let Some(id) = doc_session
+                    .file_path
+                    .as_deref()
+                    .and_then(|p| tab_manager.find_by_path(p))
+            {
+                if let Some(doc) = tab_manager.doc_by_id_mut(id) {
+                    doc.unread_edits.extend(unread_here);
+                }
+                if i == target_index {
+                    target_id = Some(id);
+                }
+                continue;
+            }
             // Keep the session identity (save back to this temp file),
             // unless another live instance still writes it (T0101).
             let mut keep_identity = |doc: &mut Document, temp_file: &str, identity: &str| {
@@ -424,12 +491,16 @@ impl SessionController {
                     }
                     id
                 }
+                // Nothing to open for edits that could not be read: an empty
+                // tab stands for them, so closing it can discard them.
+                (None, None) if unread_here.is_some() => tab_manager.add_untitled(),
                 (None, None) => continue,
             };
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.cursor_position = doc_session.cursor_position;
                 doc.group_id = group_id;
+                doc.unread_edits.extend(unread_here);
                 if let Some(path) = doc.file_path.clone() {
                     doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                     highlight_docs.push((id, path));
@@ -455,6 +526,7 @@ impl SessionController {
             adopted,
             highlight_docs,
             unread,
+            gone,
             notice,
         }
     }
@@ -1325,6 +1397,140 @@ pub mod main_thread_checks {
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// The session in `dir` after `tabs` are saved in it by `me`.
+    fn save_as_instance(
+        tabs: &TabManager,
+        dir: &std::path::Path,
+        me: &str,
+        controller: &mut SessionController,
+    ) -> SessionData {
+        session::save_session_in(
+            tabs,
+            SessionRestore::Full,
+            None,
+            dir,
+            me,
+            &mut controller.ownership,
+        )
+        .expect("save the session");
+        let json = std::fs::read_to_string(dir.join("session.json")).expect("the session");
+        serde_json::from_str(&json).expect("the session read back")
+    }
+
+    /// `bom.txt` with unsaved edits and a clean `other.txt`, saved by an
+    /// instance that is gone: the folder, the session and the temp file.
+    fn session_with_edits(name: &str) -> (std::path::PathBuf, SessionData, std::path::PathBuf) {
+        let (dir, file) = bom_fixture(name, b"text\n");
+        let other = dir.join("other.txt");
+        std::fs::write(&other, "o\n").expect("fixture");
+        let mut open = open_for_session(&file);
+        type_at(&open, 0, "x");
+        open.add_from_file(
+            other.to_string_lossy().into_owned(),
+            &FileText::from_file("o\n".into()),
+        );
+        let data = save_as_instance(
+            &open,
+            &dir,
+            "999999999-1",
+            &mut SessionController::default(),
+        );
+        let temp = dir.join(data.documents[0].temp_file.as_ref().expect("a temp file"));
+        (dir, data, temp)
+    }
+
+    fn tab_names(tabs: &TabManager) -> Vec<&str> {
+        tabs.documents()
+            .iter()
+            .map(|d| d.display_name.as_str())
+            .collect()
+    }
+
+    /// T0213, review of #469 (B2), red first: closing the tab whose edits
+    /// could not be read back asks once whether to discard them. Kept, the
+    /// tab comes back at the next start; discarded, the temp file and the
+    /// entry are gone, and so is the tab. An entry with no file to open (an
+    /// untitled tab's) comes back as an empty tab, so it can be closed too.
+    pub fn closing_a_tab_with_unread_edits_can_discard_them() {
+        for untitled in [false, true] {
+            let what = if untitled { "untitled" } else { "a file" };
+            let (dir, mut data, temp) = session_with_edits("t0213-discard");
+            std::fs::write(&temp, b"\xFF").expect("break the temp file");
+            if untitled {
+                data.documents[0].file_path = None;
+                data.documents[0].display_name = "Untitled".to_string();
+                let json = serde_json::to_string(&data).expect("the session as JSON");
+                std::fs::write(dir.join("session.json"), json).expect("the session");
+            }
+            let name = data.documents[0].display_name.clone();
+            for (restart, discard) in [(1, false), (2, true), (3, true)] {
+                let (mut tabs, result) = restore_with_result(&data, &dir);
+                let me = format!("99999999{restart}-1");
+                let mut controller = SessionController::default();
+                controller.took(&result);
+                save_as_instance(&tabs, &dir, &me, &mut controller);
+                let ours = tabs
+                    .documents()
+                    .iter()
+                    .find(|d| d.display_name == name)
+                    .map(|d| (d.id, d.unread_edits.clone()));
+                if restart == 3 {
+                    assert_eq!(ours, None, "{what}: discarded edits came back");
+                    assert_eq!(result.notice, None, "{what}");
+                    assert_eq!(tab_names(&tabs), ["other.txt"], "{what}");
+                    break;
+                }
+                let (id, edits) = ours.unwrap_or_else(|| panic!("{what}: no tab to close"));
+                let mut asked = Vec::new();
+                let error = controller.close_unread_in(&dir, &edits, |question| {
+                    asked.push(question.to_string());
+                    discard
+                });
+                tabs.remove(id);
+                data = save_as_instance(&tabs, &dir, &me, &mut controller);
+                assert_eq!(asked.len(), 1, "{what}, restart {restart}: {asked:?}");
+                assert!(asked[0].contains(&name), "{asked:?}");
+                assert_eq!(error, None, "{what}");
+                assert_eq!(temp.exists(), !discard, "{what}: the temp file");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// T0213, review of #469 (B3), red first: when the temp file is gone,
+    /// no edits are left: the file comes back as one clean tab, with no
+    /// notice, and closed it stays closed. (One more tab of it opened at
+    /// each restart.)
+    pub fn an_entry_whose_temp_file_is_gone_restores_once() {
+        let (dir, mut data, temp) = session_with_edits("t0213-gone");
+        std::fs::remove_file(&temp).expect("remove the temp file");
+        let mut seen = Vec::new();
+        for restart in 1..=4 {
+            let (mut tabs, result) = restore_with_result(&data, &dir);
+            let mut controller = SessionController::default();
+            controller.took(&result);
+            let me = format!("99999999{restart}-1");
+            let mut names: Vec<_> = tab_names(&tabs).iter().map(|n| n.to_string()).collect();
+            names.sort();
+            seen.push((names, result.notice));
+            data = save_as_instance(&tabs, &dir, &me, &mut controller);
+            if restart == 3 {
+                let id = tabs
+                    .documents()
+                    .iter()
+                    .find(|d| d.display_name == "bom.txt")
+                    .map(|d| d.id)
+                    .expect("the tab");
+                tabs.remove(id);
+                data = save_as_instance(&tabs, &dir, &me, &mut controller);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = (vec!["bom.txt".to_string(), "other.txt".to_string()], None);
+        let closed = (vec!["other.txt".to_string()], None);
+        assert_eq!(seen, [both.clone(), both.clone(), both, closed]);
     }
 
     /// T0206, red first: a file with a BOM, closed with unsaved edits (or
