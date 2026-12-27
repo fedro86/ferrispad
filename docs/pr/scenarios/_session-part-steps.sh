@@ -32,3 +32,38 @@ write_session() {
  "last_open_directory": null, "groups": [], "instance_id": "999999999-1"}
 JSON
 }
+
+# restart_app: quit FerrisPad (Ctrl+Q, and Return for Quit Without Saving
+# when it asks), list the session's tabs in the log, and start it again as
+# shoot.sh does: the new one is then the run's app.
+# shellcheck disable=SC2154  # shoot.sh sets app_env, bin and log
+restart_app() {
+  local i question
+  xdotool key ctrl+q
+  sleep 1
+  question=$(xdotool search --all --onlyvisible --pid "$pid" --name '^Unsaved Changes|^Quit' 2>/dev/null | tail -1 || true)
+  if [ -n "$question" ]; then
+    xdotool windowfocus --sync "$question"
+    xdotool key Return
+  fi
+  for i in $(seq 1 50); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill -0 "$pid" 2>/dev/null && die "the app did not quit"
+  wait "$pid" 2>/dev/null || true
+  echo "session after the quit:" >> "$log"
+  grep display_name "$session_dir/session.json" >> "$log"
+
+  (cd "$work/files" && exec env -i "${app_env[@]}" setsid "$bin") >>"$log" 2>&1 &
+  pid=$!
+  wid=""
+  for i in $(seq 1 60); do
+    wid=$(xdotool search --all --onlyvisible --pid "$pid" --name 'FerrisPad' 2>/dev/null | head -1 || true)
+    [ -n "$wid" ] && break
+    sleep 0.5
+  done
+  [ -n "$wid" ] || die "no FerrisPad window after the restart"
+  wait_idle
+  focus_main
+}

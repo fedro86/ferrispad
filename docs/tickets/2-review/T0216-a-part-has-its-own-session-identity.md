@@ -41,9 +41,20 @@ it is fixed:
   `app.log#tail` / `app.log#lines 1-100`, in a form that no path can
   produce. Every caller of `session_identity` takes it from there: the
   ownership, the merge, and the restore's `keep_identity`.
+- **A restored tab replaces its entry**, with unsaved edits or without
+  (added after the review of #475, accepted by the coordinator). The
+  restore remembered an entry of an instance that is gone only when its
+  tab came back with edits. An entry whose tab came back clean, or under
+  another identity, was then replaced and closed by nobody, and its tab
+  came back once more at every start. The reason to do it here: it is the
+  same record this ticket changes, it decides whether effect 2 is fixed,
+  and T0215 will rename line ranges at the restore. It holds for whole
+  files too, where `master` has the same defect. An entry of an instance
+  that is still running is not taken.
 - **The part's kind, not its bytes.** A tail that grows keeps one
-  identity: the kind (`Tail { lines }`, `Lines { first, last }`) is fixed
-  for a tab's life (T0209).
+  identity: the kind (`Tail { lines }`, `Lines { first, last }`) counts,
+  not the text. The kind is set when the tab opens (T0209); T0215 will
+  shorten a range that goes past the end of the file.
 - **Old sessions.** An entry without `part` keeps the bare path, so a
   session written before this change merges and restores as before.
 
@@ -51,9 +62,10 @@ it is fixed:
 
 - Temp file names: they already hash the document id and the instance
   (T0099), so two tabs of one path never share a temp file.
-- Two tabs of the same part of the same file in one instance. Open
-  already focuses the existing tab; if it does not, that is a separate
-  ticket.
+- Two tabs of the same part of the same file in one instance. Open Tail
+  and Open Lines always add a tab, also when the same part is already open
+  (`open_part_content`), and this ticket does not change that. Focusing
+  the open one would be a separate ticket.
 
 ## How to test
 
@@ -67,9 +79,10 @@ nix develop -c cargo test session_identity   # Linux host
   existing session file holds B's clean tail of `/x/app.log`. A saves
   with the whole `/x/app.log`. Before the fix, B's entry is gone from
   the merged file. After, it is kept.
-- `session_identity_a_closed_adopted_part_stays_closed`: A adopts B's
-  part of `/x/app.log`, opens the whole file, closes the part and saves.
-  Before the fix, B's part is written back. After, it is not.
+- `session_identity_a_closed_part_stays_closed`: the whole file and its
+  tail are open. A letter is typed in the tail and undone; quit without
+  saving; start; close the tail; quit; start. Before the fix, the tail is
+  back. After, it is not.
 - If effect 2 does not reproduce as described, record why, and keep
   only effect 1's test and fix.
 - `session_identity_old_session_upgrades_cleanly` (T0099) stays green,
@@ -104,15 +117,13 @@ Each point was checked with its red test:
 
 1. **Effect 1 (the merge drops another instance's part):** still there,
    as described.
-2. **Effect 2 (a closed copy comes back):** the ownership and the merge do
-   what the ticket says, and the red test shows it. **A user does not see
-   it:** `AppState::restore_session` saves the session right after the
-   restore, so the entries are this instance's own before any tab can be
-   closed. Checked in the app, on the base: the tail closed (Ctrl+W,
-   Discard), FerrisPad quit and started again, only the whole file opened.
-   It could show only if that first save failed. The test and the identity
-   in `keep_identity` stay all the same: with the merge's new identity and
-   the old one there, a closed part would never match its entry.
+2. **Effect 2 (a closed copy comes back):** still there, and a user sees
+   it. Open the whole file and its tail, type a letter in the tail, undo
+   it, quit without saving, start, close the tail, quit and start: the tail
+   is back. The undone edit leaves an entry with a temp file, and its tab
+   comes back clean. (An earlier version of this ticket said that a user
+   does not see it, because the session is saved right after the restore.
+   That is true only of a tail without such an entry.)
 3. **New since the ticket was written:** T0213 lets one tab stand for a
    file whose unsaved edits cannot be read back. It looked for that tab by
    path, so with the whole file open, a tail with unreadable edits did not
@@ -126,8 +137,7 @@ Each point was checked with its red test:
 session_identity_a_foreign_part_survives_our_whole_file
   assertion `left == right` failed: A's save 1: B's tab left the session
   left: [None]   right: [None, Some(Tail { lines: 100 })]
-session_identity_a_closed_adopted_part_stays_closed
-  the closed tail is back in the session
+session_identity_a_closed_part_stays_closed
   left: ["bom.txt", "bom.txt (tail)"]   right: ["bom.txt"]
 session_identity_an_unread_part_opens_next_to_the_whole_file
   left: ["bom.txt"]   right: ["bom.txt", "bom.txt (tail)"]
@@ -139,7 +149,8 @@ session_identity_an_unread_part_opens_next_to_the_whole_file
   for a part the path, a NUL (which no path holds) and the kind,
   `tail <lines>` or `lines <first>-<last>`. `session_identity` uses it, so
   the merge and the ownership tell parts apart.
-- The restore gives `keep_identity` the same identity.
+- The restore records every entry it takes over (see *The review of #475*
+  below), so `keep_identity` is gone.
 - Edits that are not restored (T0213: unreadable, or their temp file is
   gone): the tab that stands for them is one on the same part, no longer any
   tab with the same path. After the merge of `98e8f904` this is one call,
@@ -170,6 +181,51 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
 (The number is how many unreadable edits a tab stands for.) The first two
 also restart three times, with a save after each.
 
+## The review of #475 (2026-12-27, at `3f3ff71f`)
+
+One rule answers its points 1 and 6: **the restore records every entry whose
+tab it brings back, with edits or without, and each save drops the recorded
+entries.** The open tab is what the save writes; a closed one is not
+written.
+
+- An entry is recorded by its temp file, or by its identity when it has
+  none (`session::entry_key`), together with its owner, as they were in the
+  session: the tab's own identity can change and still replace it.
+- Not recorded: an entry of an instance that is still running, and one whose
+  unsaved edits were not restored (unreadable, or the "saved files" mode,
+  where the save would delete the edits).
+- The record of closed copies (`Ownership::update`, `owned`, `closed`) is
+  removed: an entry of our own is replaced at every save anyway, and a
+  recorded one is dropped whether its tab is open or closed.
+
+Red before the fix, on the merge of T0213 at `e40acd87`:
+
+```
+session_identity_an_undone_edit_does_not_multiply_its_tab
+  entries after each start
+  left: [3, 4, 5]   right: [2, 2, 2]
+session_identity_a_renamed_part_replaces_its_entry
+  tabs at each start, closed after the third
+  left: [2, 3, 4, 4]   right: [2, 2, 2, 1]
+```
+
+The second one names the range in the session after the lines it holds, as
+T0215 will do at the restore. To be run again on T0215's own code once it is
+merged here.
+
+Three tests were green before the fix too, and guard its limits. Each was
+seen failing with the code it guards changed:
+
+- `session_identity_differs_for_each_part_and_path` (point 4): two tail
+  sizes; lines 1-5, 1-10 and 6-10; paths that look like a part. It fails
+  without the tail's size, without the first or the last line, and with `#`
+  in place of the NUL.
+- `session_identity_a_running_instances_part_is_not_taken`: fails when the
+  owner is not checked.
+- `session_identity_edits_not_restored_are_not_taken`: fails when an entry
+  whose edits were left is recorded, or when entries are recorded by their
+  identity alone.
+
 ## 0.9.11 and this version
 
 - `session_identity_sessions_go_both_ways_with_0_9_11` checks both
@@ -191,7 +247,7 @@ also restart three times, with a save after each.
 
 - Screenshots (new-pr `compare.sh`, T0213's branch | this branch, light and
   dark): `session-part-other-window.sh` (font 16), `session-part-unread.sh`
-  (font 18).
+  (font 18), `session-part-undone-edit.sh` (font 16).
   The first is effect 1 in the app: "notes.log" alone in the session after
   the quit before the fix, "notes.log" and "notes.log (tail)" after it.
 - `scripts/gates.sh`: green.
