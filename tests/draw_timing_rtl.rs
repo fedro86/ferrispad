@@ -40,10 +40,15 @@ fn draw_timing_rtl() {
         ("arabic", "كلمة "),
         ("arabic and latin, word by word", "كلمة word "),
         ("a direction change at every letter", "aب"),
+        ("arabic and latin, letter by letter", "a ب "),
     ] {
         for bytes in [1_000, 2_000, 4_000, 8_000] {
             long_line(&mut rig, name, unit, bytes);
         }
+    }
+
+    for bytes in [200, 1_000, 3_900] {
+        page_of_long_lines(&mut rig, bytes);
     }
 
     let (pages, lines, rounds) = (200, 25, 3);
@@ -54,6 +59,21 @@ fn draw_timing_rtl() {
     rig.load("timing.rs", &ltr_code(12_000));
     let ms = rig.draw_pages(pages, lines, rounds);
     report("ltr-code-rtl-paragraph", pages, &ms);
+}
+
+/// A page full of the worst kind of line, each `bytes` long: one draw.
+fn page_of_long_lines(rig: &mut Rig, bytes: usize) {
+    let line = format!("ك {}\n", "a ب ".repeat(bytes / 5));
+    rig.load("page.txt", &line.repeat(60));
+    let editor = &mut rig.state.editor;
+    let draw = millis(|| {
+        editor.redraw();
+        fltk::app::flush();
+    });
+    eprintln!(
+        "TIMING a page of such lines, {} bytes each: draw {draw:.0} ms",
+        line.len()
+    );
 }
 
 /// One line of about `bytes` bytes that holds an Arabic word: a draw, a cursor

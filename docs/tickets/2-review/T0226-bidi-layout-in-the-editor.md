@@ -38,7 +38,7 @@ first strong letter), which is the user's choice for the default mode.
 
 ## Out of scope
 
-- Speed on long lines: T0227. Right-aligned paragraphs and their shortcut:
+- Speed on long lines: T0227, which is merged right after this one. Right-aligned paragraphs and their shortcut:
   T0231. Left/Right by screen order: T0229.
 - Checking how it looks on Windows (T0232) and macOS (T0233).
 - Arabic letters cut at the bottom on Linux: T0234.
@@ -100,7 +100,8 @@ look needs the user's OK.
 - `src/app/services/bidi.rs` (new), `src/app/services/mod.rs`,
   `src/ui/editor_container.rs`
 - `Cargo.toml` (`unicode-bidi`, the rev), `THIRD-PARTY-NOTICES.md`
-- `tests/rtl_layout_ui.rs`, `tests/bidi_hook_ui.rs`, `tests/draw_timing_rtl.rs`,
+- `tests/rtl_layout_ui.rs`, `tests/bidi_hook_ui.rs`, `tests/rtl_random_ui.rs`,
+  `tests/draw_timing_rtl.rs`,
   `docs/pr/scenarios/`
 
 ## Notes
@@ -126,8 +127,8 @@ look needs the user's OK.
 `src/Fl_Text_Display_bidi.cxx`; its head explains how it works. Everything
 one layout knows is in one struct, `Bidi_Line`, which T0227 can keep.
 FLTK's own files only call into it. FerrisPad pins the fork's tag
-`1.5.24-ferrispad.3` (`7423fac6`), on its branch `T0226-bidi-layout`. The
-tag `.2` is an earlier step of this ticket.
+`1.5.24-ferrispad.4` (`44015905`), on its branch `T0226-bidi-layout`. The
+tags `.2` and `.3` are earlier steps of this ticket.
 
 **The levels.** `services/bidi.rs` gives C++ the level runs of the visual
 line, in logical order. They are resolved on the whole logical line. The
@@ -153,14 +154,41 @@ it had another width. Its width is now what the text around it gets wider
 by when the space is there. The words of each fixture line stay where
 `master` puts them.
 
+**A place inside a piece** (from the review). The place of a letter was the
+width of the text before it, measured by itself. With an Arabic font that
+has the ASCII signs too, such as Vazirmatn, "// " alone has another width
+than "// " before an Arabic word: the cursor was wrong by about 10
+pixels, and two letters of a selected word stayed uncoloured. Pieces are cut
+as before. `bidi_advance()` now measures a place in the fonts of the whole
+piece:
+
+- after the piece's first letter: the text from the piece's start, because
+  a sign takes the font of the letters before it;
+- before the first letter (only signs so far): the text up to and with that
+  letter, less the same text without the first signs;
+- at a space: what the text around it gets wider by when the space is
+  there, because a space can take the font of either side;
+- never between a letter and its marks, so that a joined letter keeps its
+  shape. A bidi control inside a word does not cut it either.
+
+This compares widths of texts that hold the same letters, so it does not
+depend on which font a platform chooses, only on that choice being the same
+for the same letters. It was not run on screen on Windows and macOS.
+
+**The leftmost pixel** of a right-to-left run gave the byte after the run to
+`xy_to_position()` for a character. It now gives the run's last letter.
+
 **Which lines.** Only a line with a character of a right-to-left script, or
 with RLM, RLE, RLO or RLI, gets to the hook. A first version let in every
 byte of 0xD6 or more, and Chinese and Japanese lines cost about 3 % more
 to draw: hence the tag `.3`.
 
 **The temporary limit** is 4096 bytes (`BIDI_MAX_LINE`), for the whole
-logical line. The worst line under it, Arabic and Latin word by word, takes
-0.2 to 0.3 s to draw. At 16 KB it took 1.1 s.
+logical line, and it is per line. Arabic and Latin word by word takes 0.2 to
+0.3 s to draw just under it. The worst line found, "a ب " repeated, takes
+1.0 s, about 5 times more, and a page full of such lines 20 s. So this PR
+does not go to `master` alone: **#474 and T0227's PR are merged one right
+after the other.**
 
 **The red test**, on T0225's code:
 
@@ -169,8 +197,38 @@ tests/rtl_layout_ui.rs:51:5:
 the cursor after the 3rd letter (71) must be left of the line's start (45)
 ```
 
+With the lines of `rtl-signs.txt` in the fixtures, before the fix above
+(tag `.3`), in `scripts/gates.sh`:
+
+```
+tests/rtl_layout_ui.rs:123:21:
+// تعليق بالعربية at [3, 5]: 121 then 128 in a right-to-left run
+```
+
 The baseline check fails too with the shift taken out: "the Hebrew letters
 end at row 13, the Latin ones at 17".
+
+**The random check** (`tests/rtl_random_ui.rs`) builds lines of Arabic,
+Hebrew, Latin, Greek, Japanese, digits, signs, marks, tabs and bidi
+controls, whole and wrapped. In each run the cursor's x only goes one way, a
+click on a letter gives that letter, a click where the cursor stands leaves
+it there, a run's letters add up to the width of the drawn text, and a
+space's place holds no ink. The gates run 150 lines.
+`FERRISPAD_RANDOM_LINES` and `FERRISPAD_RANDOM_SEED` ask for others.
+
+- Before the fix, 400 lines gave about 770 problems. After it: none in 3000
+  lines with this machine's fonts (two seeds), and none in 600 lines with each
+  of Noto Naskh, Noto Sans Arabic, Droid Kufi, PakType Naskh and Vazirmatn
+  as the main font.
+- Cursor and click are still not inverse at the edges of a run: 685 positions
+  in 1500 lines, all where two directions, or a tab, meet. There one place
+  on screen belongs to two positions, or one position has two places, and
+  the cursor shows one of them (T0229). In the reviewer's own count, which
+  leaves most edges out, 628 became 5, all of them at such an edge.
+
+**Other tests from the review.** The colour behind each pixel of a selection
+against the letter there; a PDF character in the drawn copy; the CR of a
+CRLF line. Each fails when its code is taken out.
 
 **The right-to-left paragraph** (`bidi::set_paragraph_rtl`) works and is
 tested, but nothing in the app sets it (T0231).
@@ -199,15 +257,21 @@ stat` counted the program's own instructions too:
 | Text | Bytes | Draw | Cursor | Click |
 |------|------:|-----:|-------:|------:|
 | Latin, one Arabic word | 4009 | 8.0 | 1.1 | 1.5 |
-| Arabic | 4005 | 7.5 | 1.2 | 7.1 |
-| Arabic and Latin, word by word | 3999 | 196 | 21 | 21 |
-| the same, wrapped | 3999 | 268 | 0.9 | 0.8 |
+| Arabic | 4005 | 7.2 | 0.9 | 11.9 |
+| Arabic and Latin, word by word | 3999 | 198 | 24 | 23 |
+| the same, wrapped | 3999 | 271 | 0.8 | 0.8 |
+| Arabic and Latin, letter by letter ("a ب ") | 4009 | 999 | 124 | 124 |
 | the same, over the limit (FLTK's drawing) | 8003 | 40 | 1.8 | 4.6 |
 
+- **A page full of "a ب " lines**, one draw: 0.9 s with lines of 204 bytes,
+  5.1 s with 1004, 20 s with 3904.
+- **After the review's fix**, a page of right-to-left text costs what it did
+  (27 ms in this run). A click in a long Arabic line went from 7 to 12 ms.
 - **Screenshots:** `compare.sh`, `master` `463c7bff` against this branch,
   font 18, light and dark. The 12 left-to-right pairs (`ltr-unchanged.sh`,
-  `editor.sh`) give AE 0.
-- **Gates:** 1336 passed, 0 failed, no warning.
+  `editor.sh`) give AE 0, again on the tag `.4`. `rtl-signs.sh` shows the
+  lines with signs, with Vazirmatn.
+- **Gates:** 1340 passed, 0 failed, no warning.
 
 ## What stays as it was
 
