@@ -648,6 +648,12 @@ impl FileController {
                             cleared,
                         );
                     }
+                    TooLargeAction::NotLineNumbers => {
+                        let name = crate::app::services::text_ops::extract_filename(&path);
+                        return vec![FileAction::ShowError(format!(
+                            "Open Lines needs two line numbers, such as 1 and 10,000, so no lines of '{name}' were opened."
+                        ))];
+                    }
                     TooLargeAction::OpenChunk(first, last) => {
                         let kind = PartKind::Lines { first, last };
                         let max_bytes = max_editable_bytes(u64::from(max_mb));
@@ -6001,6 +6007,13 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0215: a comma between groups of three digits, and nowhere else.
+    #[test]
+    fn a_line_count_is_grouped_by_three() {
+        let shown = [7, 200, 1_000, 200_000, 1_234_567].map(grouped);
+        assert_eq!(shown, ["7", "200", "1,000", "200,000", "1,234,567"]);
+    }
 
     /// T0211: Open Tail's and Open Lines' refusal of lines over the
     /// editable limit names them, with a verb that agrees.
