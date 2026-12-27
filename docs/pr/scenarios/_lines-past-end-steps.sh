@@ -1,5 +1,5 @@
-# Shared steps of the lines-past-end*.sh and lines-partly-past-end.sh
-# scenarios (T0215): the generated 200,000-line log over a 1 MB editable
+# Shared steps of the lines-*.sh scenarios (T0215): the generated
+# 200,000-line log over a 1 MB editable
 # limit, and Open Lines FIRST-LAST in the File Too Large dialog. Fixture
 # and settings: _partial-save-steps.sh.
 

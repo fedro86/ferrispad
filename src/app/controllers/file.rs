@@ -11,9 +11,9 @@ use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::file_size::{
-    FilePart, FileSizeCheck, PartKind, PartSaveError, PastTheEnd, TAIL_LINE_COUNT, check_file_size,
-    format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, read_whole,
-    same_file, save_partial,
+    FilePart, FileSizeCheck, NoSuchLines, PartKind, PartSaveError, TAIL_LINE_COUNT,
+    check_file_size, format_size, max_editable_bytes, part_on_disk, read_chunk, read_part,
+    read_tail, read_whole, same_file, save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -177,7 +177,7 @@ pub(crate) fn viewer_part(
         std::io::ErrorKind::InvalidData => format!(
             "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
         ),
-        _ => past_the_end_message(&path.to_string_lossy(), kind, &e, false)
+        _ => no_such_lines_message(&path.to_string_lossy(), kind, &e, false)
             .unwrap_or_else(|| format!("Failed to read file chunk: {e}")),
     })
 }
@@ -216,39 +216,53 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
 }
 
 /// What the user is told when `error` is `read_part`'s refusal of `kind`'s
-/// lines of `path`, all past the file's last line (T0215); `None` for any
-/// other error. `reload`: as for [`part_too_large_message`].
-fn past_the_end_message(
+/// line numbers, which name no line of `path` (T0215); `None` for any other
+/// error. `reload`: as for [`part_too_large_message`].
+fn no_such_lines_message(
     path: &str,
     kind: PartKind,
     error: &std::io::Error,
     reload: bool,
 ) -> Option<String> {
-    let PastTheEnd { lines: count } = error.get_ref()?.downcast_ref()?;
-    let name = crate::app::services::text_ops::extract_filename(path);
-    let (lines, were) = match kind {
-        PartKind::Lines { first, last } if first == last => (format!("line {first}"), "was"),
-        _ => (kind.label(), "were"),
+    let why: &NoSuchLines = error.get_ref()?.downcast_ref()?;
+    let PartKind::Lines { first, last } = kind else {
+        return None;
     };
-    let s = if *count == 1 { "" } else { "s" };
-    let count = grouped(*count);
-    Some(if reload {
-        format!(
-            "'{name}' now has {count} line{s}, so {lines} {were} not reloaded: the tab keeps the lines it had."
-        )
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let (lines, were) = if first == last {
+        (format!("line {first}"), "was")
     } else {
-        format!("'{name}' has {count} line{s}, so {lines} {were} not opened.")
+        (kind.label(), "were")
+    };
+    let done = if reload {
+        format!("{were} not reloaded: the tab keeps the lines it had.")
+    } else {
+        format!("{were} not opened.")
+    };
+    Some(match why {
+        NoSuchLines::PastTheEnd { lines: count } => {
+            let has = if reload { "now has" } else { "has" };
+            let s = if *count == 1 { "" } else { "s" };
+            let count = grouped(*count);
+            format!("'{name}' {has} {count} line{s}, so {lines} {done}")
+        }
+        NoSuchLines::Reversed => {
+            format!("Line {first} comes after line {last}, so {lines} of '{name}' {done}")
+        }
+        NoSuchLines::FromZero => {
+            format!("Line numbers start at 1, so {lines} of '{name}' {done}")
+        }
     })
 }
 
-/// `n` with its digits in groups of three, `200 000`: the spaces do not
-/// break, so a message never wraps inside the number.
+/// `n` with its digits in groups of three, `200,000`, as the File Too
+/// Large dialog writes its 10,000.
 fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('\u{a0}');
+            out.push(',');
         }
         out.push(digit);
     }
@@ -1310,10 +1324,10 @@ impl FileController {
                         None => file_too_large_message(&path, max_bytes, verb),
                     })];
                 }
-                let past_the_end =
-                    part.and_then(|kind| past_the_end_message(&path, kind, &e, true));
+                let no_such_lines =
+                    part.and_then(|kind| no_such_lines_message(&path, kind, &e, true));
                 return vec![FileAction::ShowError(
-                    past_the_end.unwrap_or_else(|| format!("Error reloading file: {e}")),
+                    no_such_lines.unwrap_or_else(|| format!("Error reloading file: {e}")),
                 )];
             }
         };
@@ -1629,7 +1643,7 @@ impl FileController {
                     PartKind::Lines { .. } => "chunk",
                 };
                 vec![FileAction::ShowError(
-                    past_the_end_message(&path, kind, &e, false)
+                    no_such_lines_message(&path, kind, &e, false)
                         .unwrap_or_else(|| format!("Failed to read file {what}: {e}")),
                 )]
             }
@@ -4487,13 +4501,13 @@ pub mod main_thread_checks {
                 numbered(1000),
                 900_000,
                 900_010,
-                "'app.log' has 1\u{a0}000 lines, so lines 900000-900010 were not opened.",
+                "'app.log' has 1,000 lines, so lines 900000-900010 were not opened.",
             ),
             (
                 numbered(1000),
                 1001,
                 1001,
-                "'app.log' has 1\u{a0}000 lines, so line 1001 was not opened.",
+                "'app.log' has 1,000 lines, so line 1001 was not opened.",
             ),
             (
                 // No line end at the end: the last line counts too.
@@ -4511,6 +4525,39 @@ pub mod main_thread_checks {
         ] {
             assert_eq!(
                 open_lines("t0215-past", &bytes, first, last),
+                (
+                    vec![told.to_string()],
+                    "Untitled".to_string(),
+                    String::new()
+                ),
+                "lines {first}-{last}"
+            );
+        }
+    }
+
+    /// T0215, red first: Open Lines from line 0, or from a line after the
+    /// last one asked for, opens no tab and says why. (It opened an empty
+    /// tab with that name, whose save wrote at the start of the file.)
+    pub fn open_lines_of_no_range_is_refused() {
+        for (first, last, told) in [
+            (
+                10,
+                5,
+                "Line 10 comes after line 5, so lines 10-5 of 'app.log' were not opened.",
+            ),
+            (
+                0,
+                5,
+                "Line numbers start at 1, so lines 0-5 of 'app.log' were not opened.",
+            ),
+            (
+                0,
+                0,
+                "Line numbers start at 1, so line 0 of 'app.log' was not opened.",
+            ),
+        ] {
+            assert_eq!(
+                open_lines("t0215-no-range", &numbered(20), first, last),
                 (
                     vec![told.to_string()],
                     "Untitled".to_string(),

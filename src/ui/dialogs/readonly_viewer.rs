@@ -1142,6 +1142,11 @@ mod tests {
             assert_eq!(text.as_bytes(), &bytes[4..], "{what}: the text");
             assert_eq!(state.select_lines(3, 4), Some(4), "{what}: inside the file");
             assert_eq!(state.select_lines(6, 9), None, "{what}: past the end");
+            // Refused by Open Lines too (T0215).
+            assert_eq!(state.select_lines(4, 2), None, "{what}: reversed");
+            assert_eq!(state.select_lines(0, 2), None, "{what}: from line 0");
+            let req = state.open_request();
+            assert_eq!((req.first, req.last), (3, 4), "{what}: the view stays");
         }
     }
 

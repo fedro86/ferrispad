@@ -344,6 +344,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::open_lines_past_the_end_is_refused_with_the_line_count,
     ),
     (
+        "open_lines_of_no_range_is_refused",
+        file::open_lines_of_no_range_is_refused,
+    ),
+    (
         "open_lines_partly_past_the_end_names_the_last_line",
         file::open_lines_partly_past_the_end_names_the_last_line,
     ),

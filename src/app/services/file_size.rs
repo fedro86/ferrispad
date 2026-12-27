@@ -328,8 +328,8 @@ impl FilePart {
 /// restore of a part without unsaved edits (T0211). One longer than
 /// `max_bytes`, the editable limit, is refused (`FileTooLarge`): the
 /// session file, which is untrusted, cannot make FerrisPad read more.
-/// Lines that go past the file's end are named up to its last line; when
-/// all of them are past it, they are refused ([`PastTheEnd`], T0215).
+/// Lines that go past the file's end are named up to its last line; line
+/// numbers that name no line are refused ([`NoSuchLines`], T0215).
 pub fn read_part(path: &Path, kind: PartKind, max_bytes: u64) -> io::Result<(String, FilePart)> {
     let (content, start, kind) = match kind {
         PartKind::Tail { lines } => {
@@ -337,13 +337,17 @@ pub fn read_part(path: &Path, kind: PartKind, max_bytes: u64) -> io::Result<(Str
             (content, start, kind)
         }
         PartKind::Lines { first, last } => {
-            let (content, start, _, last_line) = read_chunk(path, first, last, max_bytes)?;
-            // (`min`: a session's reversed range names no line, and says
-            // nothing about the file's.)
-            if last_line < first.min(last) {
-                return Err(io::Error::other(PastTheEnd { lines: last_line }));
+            let refused = |why: NoSuchLines| Err(io::Error::other(why));
+            if first == 0 {
+                return refused(NoSuchLines::FromZero);
             }
-            let last = last_line;
+            if last < first {
+                return refused(NoSuchLines::Reversed);
+            }
+            let (content, start, _, last) = read_chunk(path, first, last, max_bytes)?;
+            if last < first {
+                return refused(NoSuchLines::PastTheEnd { lines: last });
+            }
             (content, start, PartKind::Lines { first, last })
         }
     };
@@ -351,20 +355,29 @@ pub fn read_part(path: &Path, kind: PartKind, max_bytes: u64) -> io::Result<(Str
     Ok((content, part))
 }
 
-/// Why [`read_part`] refuses lines that are all past the file's last one
-/// (T0215): the file has only `lines` lines.
-#[derive(Debug)]
-pub struct PastTheEnd {
-    pub lines: usize,
+/// Why [`read_part`] refuses line numbers that name no line of the file
+/// (T0215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSuchLines {
+    /// All of them are past the last one: the file has only `lines` lines.
+    PastTheEnd { lines: usize },
+    /// The first is after the last.
+    Reversed,
+    /// The first is line 0.
+    FromZero,
 }
 
-impl std::fmt::Display for PastTheEnd {
+impl std::fmt::Display for NoSuchLines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the file ends at line {}", self.lines)
+        match self {
+            Self::PastTheEnd { lines } => write!(f, "the file ends at line {lines}"),
+            Self::Reversed => write!(f, "the first line is after the last"),
+            Self::FromZero => write!(f, "line numbers start at 1"),
+        }
     }
 }
 
-impl std::error::Error for PastTheEnd {}
+impl std::error::Error for NoSuchLines {}
 
 /// The refusal of a part longer than `max_bytes` (T0211).
 fn part_too_large(max_bytes: u64) -> io::Error {

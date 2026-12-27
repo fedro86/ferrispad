@@ -148,7 +148,17 @@ save_as_of_a_part_over_a_file_it_cannot_compare_says_so
   right: ["FerrisPad could not check whether 'locked.log' is the file these lines were read from, so nothing was saved. ..."]
 ```
 
-They ran with one change to the code, so that a test can reach Open Lines
+Added before the review (on `71ea70f9`; 0-5 failed the same way in the
+shots, the test stops at the first range):
+
+```
+open_lines_of_no_range_is_refused
+  lines 10-5
+  left: ([], "app.log (lines 10-5)", "")
+  right: (["Line 10 comes after line 5, so lines 10-5 of 'app.log' were not opened."], "Untitled", "")
+```
+
+The first four ran with one change to the code, so that a test can reach Open Lines
 without its dialog: the two equal arms of Open Tail and Open Lines became
 `FileController::open_part`.
 
@@ -162,17 +172,26 @@ without its dialog: the two equal arms of Open Tail and Open Lines became
   somewhere whatever became of the part's file.
 - **`read_chunk` also returns the last line it read,** and `read_part`
   names the part with it. When every line asked for is past the end,
-  `read_part` refuses (`PastTheEnd`, with the line count). Open Lines, the
+  `read_part` refuses (`NoSuchLines`, with the line count). Open Lines, the
   viewer's Open, the Reload and the session restore all read parts there.
+- **A range that is none** (10-5, or from line 0) is refused there too:
+  "Line 10 comes after line 5, so lines 10-5 of 'app.log' were not
+  opened.", "Line numbers start at 1, so lines 0-5 of 'app.log' were not
+  opened." Before, it opened an empty tab with that name, whose save wrote
+  at the start of the file. The viewer's Go to Line refuses the same
+  ranges: it shows nothing new and says nothing, as for a line past the
+  end. Its test now covers both.
 - **Reload** of a part gives the tab the name of the lines it now holds.
-  Wholly past the end: "'app.log' now has 5 000 lines, so lines
+  Wholly past the end: "'app.log' now has 5,000 lines, so lines
   199990-200000 were not reloaded: the tab keeps the lines it had.", once
   per change (T0213's rule).
 - **Session restore:** lines without unsaved edits that are now wholly past
   the end are skipped, like any part that cannot be read. Before, an empty
   tab came back. Lines with unsaved edits come back as before.
-- The line count is written in groups of three, as in this ticket, with
-  spaces that do not break.
+- The line count is written "200,000", as the File Too Large dialog writes
+  its "10,000" (the orchestrator, 2026-12-27; this ticket's text has
+  "1 000"). That dialog's number is part of a fixed label, so there was no
+  helper to reuse: `grouped` in `controllers/file.rs` does it.
 - `a_chunk_past_the_last_line_appends_what_is_typed` (T0208) is gone:
   lines past the end no longer open.
 
@@ -199,7 +218,7 @@ these three tests run):
    `cannot_compare` and `exactly_the_limit`.
 2. By hand, in a throwaway config (`XDG_CONFIG_HOME=$(mktemp -d)
    XDG_DATA_HOME=$(mktemp -d) nix develop -c cargo run`): the manual repro
-   above; the message says "'<file>' has 200 000 lines".
+   above; the message says "'<file>' has 200,000 lines".
 3. The refused Save As: open the last lines of that file, make another
    file with `echo other > /tmp/locked.log; chmod 200 /tmp/locked.log`, and
    choose it in File > Save As. Not as root.
@@ -208,11 +227,12 @@ these three tests run):
 
 - Screenshots (`compare.sh --before origin/ticket/T0213`, light and dark):
   `lines-past-end.sh`, `lines-partly-past-end.sh`,
-  `lines-past-end-reload.sh`; `lines-past-end.sh` also at font 18.
+  `lines-past-end-reload.sh`, `lines-reversed.sh`, `lines-from-zero.sh`;
+  `lines-past-end.sh` also at font 18.
 - **Not shot: the refused Save As.** `shoot.sh` opens a Save As dialog only
   in the arm64 Linux container, which this x86_64 host cannot run. Its text
   is checked by the test; the popup is the same Error dialog.
 - T0213's review fixes (`98e8f904`) merged in afterwards; the conflicts
   were two tests and two table rows side by side, and both are kept.
-- `scripts/gates.sh`: green (the library's 1015 tests, the 145 main-thread
+- `scripts/gates.sh`: green (the library's 1015 tests, the 146 main-thread
   checks).
