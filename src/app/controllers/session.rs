@@ -1533,6 +1533,130 @@ pub mod main_thread_checks {
         assert_eq!(seen, [both.clone(), both.clone(), both, closed]);
     }
 
+    /// T0213, second review of #469 (B4), red first: with only the empty
+    /// tab of unreadable edits left, the save still drops the files closed
+    /// meanwhile, and keeps those edits. So does the save after Discard
+    /// Edits on a file, next to that tab or to an ordinary empty one. An
+    /// ordinary empty tab alone leaves the session as it is.
+    pub fn closed_files_leave_the_session_when_an_empty_tab_is_left() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Case {
+            Draft,
+            Discarded,
+            DiscardedNextToOrdinary,
+            Ordinary,
+        }
+        for case in [
+            Case::Draft,
+            Case::Discarded,
+            Case::DiscardedNextToOrdinary,
+            Case::Ordinary,
+        ] {
+            let (dir, mut data, temp) = session_with_edits("t0213-trivial");
+            let stands = matches!(case, Case::Draft | Case::Discarded);
+            let unreadable = "00000000000e0214.tmp";
+            if stands {
+                std::fs::write(dir.join(unreadable), b"\xFF").expect("the unreadable edits");
+                let mut json = serde_json::to_value(&data.documents[0]).expect("an entry");
+                json["file_path"] = serde_json::Value::Null;
+                json["display_name"] = "Untitled".into();
+                json["temp_file"] = unreadable.into();
+                data.documents
+                    .push(serde_json::from_value(json).expect("the entry"));
+                let json = serde_json::to_string(&data).expect("the session as JSON");
+                std::fs::write(dir.join("session.json"), json).expect("the session");
+            }
+            let discard = matches!(case, Case::Discarded | Case::DiscardedNextToOrdinary);
+            if discard {
+                std::fs::write(&temp, b"\xFF").expect("break the temp file");
+            }
+            let mut controller = SessionController::default();
+            let (mut tabs, result) = restore_with_result(&data, &dir);
+            if case == Case::Ordinary {
+                // A second FerrisPad with nothing open: not its session.
+                tabs.clear();
+            } else {
+                controller.took(&result);
+                save_as_instance(&tabs, &dir, "999999991-1", &mut controller);
+            }
+            for (id, edits) in tabs
+                .documents()
+                .iter()
+                .filter(|d| d.file_path.is_some())
+                .map(|d| (d.id, d.unread_edits.clone()))
+                .collect::<Vec<_>>()
+            {
+                controller.close_unread_in(&dir, &edits, |_| true);
+                tabs.remove(id);
+            }
+            if !stands {
+                tabs.add_untitled();
+            }
+            assert_eq!(tabs.count(), 1, "{case:?}");
+            let left: Vec<_> = save_as_instance(&tabs, &dir, "999999991-1", &mut controller)
+                .documents
+                .into_iter()
+                .map(|d| d.display_name)
+                .collect();
+            let kept = dir.join(unreadable).exists();
+            let _ = std::fs::remove_dir_all(&dir);
+            let expected: &[&str] = match case {
+                Case::Draft | Case::Discarded => &["Untitled"],
+                Case::DiscardedNextToOrdinary => &[],
+                Case::Ordinary => &["bom.txt", "other.txt"],
+            };
+            assert_eq!(left, expected, "{case:?}: the entries left");
+            assert_eq!(kept, stands, "{case:?}: the unreadable edits");
+        }
+    }
+
+    /// T0213, second review of #469 (N6): one tab stands for a file and its
+    /// unreadable edits also when the file is already open, and carries the
+    /// edits. Repaired meanwhile, they are not asked about, nor deleted.
+    /// Discarded, but written again by another FerrisPad, their entry stays.
+    pub fn unread_edits_are_discarded_only_while_they_are_unreadable() {
+        let (dir, data, temp) = session_with_edits("t0213-unread-guards");
+        let name = data.documents[0].temp_file.clone().expect("a temp file");
+        std::fs::write(&temp, b"\xFF").expect("break the temp file");
+        let (tabs, result) = restore_with_result(&data, &dir);
+        let mut controller = SessionController::default();
+        controller.took(&result);
+        // The file's clean entry, ours, now comes before the unread one.
+        let data = save_as_instance(&tabs, &dir, "999999991-1", &mut controller);
+
+        let (mut tabs, result) = restore_with_result(&data, &dir);
+        let mut controller = SessionController::default();
+        controller.took(&result);
+        assert_eq!(tab_names(&tabs), ["bom.txt", "other.txt"]);
+        let doc = &tabs.documents()[0];
+        let (id, edits) = (doc.id, doc.unread_edits.clone());
+        let temp_files: Vec<_> = edits.iter().map(|e| e.temp_file.as_str()).collect();
+        assert_eq!(temp_files, [name.as_str()], "the open tab has no edits");
+
+        std::fs::write(&temp, "repaired").expect("repair the temp file");
+        let asked = std::cell::Cell::new(false);
+        controller.close_unread_in(&dir, &edits, |_| {
+            asked.set(true);
+            true
+        });
+        assert!(!asked.get(), "asked about edits that can be read");
+        assert!(temp.exists(), "readable edits were deleted");
+
+        std::fs::write(&temp, b"\xFF").expect("break the temp file again");
+        controller.close_unread_in(&dir, &edits, |_| true);
+        assert!(!temp.exists());
+        std::fs::write(&temp, "another FerrisPad's").expect("write it again");
+        tabs.remove(id);
+        let data = save_as_instance(&tabs, &dir, "999999992-1", &mut controller);
+        let kept = data
+            .documents
+            .iter()
+            .any(|d| d.temp_file.as_ref() == Some(&name));
+        let exists = temp.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(kept && exists, "edits written again were dropped");
+    }
+
     /// T0206, red first: a file with a BOM, closed with unsaved edits (or
     /// after an auto-save, then a crash): the next start restores the
     /// edits, and the save writes the BOM once, at the start. Edits made

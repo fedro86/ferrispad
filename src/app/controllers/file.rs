@@ -1499,17 +1499,7 @@ impl FileController {
                 ];
             }
             // Close empty Untitled tab if it's the only one
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
@@ -1580,17 +1570,7 @@ impl FileController {
                 ];
             }
             // Close empty Untitled tab if it's the only one
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_buffer(path.clone(), buffer, true, format);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
@@ -1669,17 +1649,7 @@ impl FileController {
         let disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         let mut actions = if tabs_enabled {
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
 
             let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(untitled_id) = empty_untitled {
@@ -4286,6 +4256,60 @@ pub mod main_thread_checks {
             assert!(message.contains("not a regular file"), "{what}: {message}");
         }
         assert!(dirty, "the text shows as saved");
+    }
+
+    /// T0213, second review of #469 (N5), red first: a file opened next to
+    /// the empty tab that stands for unreadable edits does not replace it:
+    /// closing it is how they are discarded. An ordinary one is replaced.
+    pub fn an_opened_file_does_not_replace_the_tab_of_unread_edits() {
+        let dir = scratch_dir("t0213-replace");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one\ntwo\n").expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let mut wrong = Vec::new();
+        for unread in [false, true] {
+            for way in ["whole", "large", "part"] {
+                let (sender, _receiver) = fltk::app::channel::<Message>();
+                let mut tabs = TabManager::new(sender);
+                let id = tabs.add_untitled();
+                if unread {
+                    let doc = tabs.doc_by_id_mut(id).expect("the empty tab");
+                    doc.unread_edits
+                        .push(crate::app::domain::document::UnreadEdits {
+                            temp_file: "0.tmp".to_string(),
+                            tab: "Untitled".to_string(),
+                        });
+                }
+                let mut files = FileController::default();
+                match way {
+                    "whole" => {
+                        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+                    }
+                    "large" => {
+                        let mut buffer = fltk::text::TextBuffer::default();
+                        buffer.set_text("one\ntwo\n");
+                        files.open_large_file_buffer(
+                            path.clone(),
+                            buffer,
+                            DiskFormat::default(),
+                            &mut tabs,
+                            true,
+                            &Cleared(()),
+                        );
+                    }
+                    _ => {
+                        let tail = PartKind::Tail { lines: 1 };
+                        open_kind(&mut files, &mut tabs, &path, tail, true);
+                    }
+                }
+                if tabs.doc_by_id(id).is_some() != unread || tabs.count() != 1 + usize::from(unread)
+                {
+                    wrong.push((way, unread));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(wrong, [], "(way, unread edits): the empty tab");
     }
 
     /// T0213, review of #469 (N4): after a failed Reload, a Save does not

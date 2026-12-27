@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0213</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>16</strong> files · +1705 / −161</span>
+    <span class="chip"><strong>17</strong> files · +1949 / −204</span>
     <span class="chip warn">two new questions</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/469">PR #469 on GitHub</a></span>
@@ -112,6 +112,8 @@
       <td>The fix, its tests, the four screenshot scenarios and the ticket.</td></tr>
     <tr><td><code class="sha">dc854037</code></td>
       <td>The review's fixes and their tests, two more scenarios, and the ticket's record.</td></tr>
+    <tr><td><code class="sha">601dd52f</code></td>
+      <td>The second review's fixes: closed files leave the session when only the empty tab of unreadable edits is left, and opening a file does not replace that tab.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -222,12 +224,22 @@ a_save_never_opens_a_fifo
 a_part_does_not_open_a_fifo
   ["part_on_disk", "read_tail", "read_chunk"] opened the FIFO</pre></div>
   <div class="why"><strong>The first one was a regression of this PR:</strong> a failed Reload dropped the modification time the focus check compares, and the tab was never looked at again.</div>
+  <div class="bad"><strong class="tag">The second review's defects, red on this branch before their fixes (98e8f904).</strong>
+    <pre>closed_files_leave_the_session_when_an_empty_tab_is_left
+  Draft: the entries left
+  left: ["bom.txt", "other.txt", "Untitled"]
+  right: ["Untitled"]
+an_opened_file_does_not_replace_the_tab_of_unread_edits
+  (way, unread edits): the empty tab
+  left: [("whole", true), ("large", true), ("part", true)]
+  right: []</pre></div>
+  <div class="why"><strong>An empty tab can matter.</strong> A window with only an empty Untitled tab does not write the session, so that a second FerrisPad does not touch it. One that restored unreadable edits, or discarded some, now writes it: otherwise a file saved and closed came back as its old draft.</div>
   <div class="why"><strong>Were unreadable edits deleted?</strong> The ticket asked to check. After a normal restart, no: the file stayed, but its document opened in one more tab at each restart (1, 2, 3). When the session was left and opened again in the same window, yes: the next save deleted it. Both are fixed.</div>
   <div class="why"><strong>The limit for unsaved edits is the editor's own,</strong> 1.9 GB, not the setting: lowering the setting must not drop edits saved under a higher one.</div>
   <div class="followup"><strong class="tag">Choices of the executor.</strong> The question reuses the title "File Changed on Disk" and the buttons of the not-UTF-8 question: Cancel is what Enter presses. The toast about unreadable edits shows at every start until the file can be read, or its tab is closed and the edits discarded. The question on closing is new: its words, and Keep Edits as the default, are the executor's choice.</div>
   <h3>How to test T0213</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test reload_of_a_whole' scripts/gates.sh</code>, then the same with <code>a_save_after_a_failed</code>, <code>read_temp</code>, <code>unreadable_unsaved</code>, <code>a_folder_unreadable</code>, <code>unread_edits</code>, <code>temp_file_is_gone</code> and <code>a_fifo</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test reload_of_a_whole' scripts/gates.sh</code>, then the same with <code>a_save_after_a_failed</code>, <code>read_temp</code>, <code>unreadable_unsaved</code>, <code>a_folder_unreadable</code>, <code>unread_edits</code>, <code>temp_file_is_gone</code>, <code>closed_files_leave</code> and <code>a_fifo</code>
       <span class="expect">ok; before the fix, the failures above.</span></li>
     <li>The app: the end-to-end verification below.
       <span class="expect">one error, then a question before the save.</span></li>
@@ -290,11 +302,12 @@ a_part_does_not_open_a_fifo
     <li><code>rm /tmp/t0213.txt; mkfifo /tmp/t0213.txt</code>, go back to FerrisPad, close "Error reloading file: it is not a regular file", type "z", Ctrl+S
       <span class="expect">"'t0213.txt' is not a regular file, so nothing was saved." (Before: the window froze.) Then <code>rm /tmp/t0213.txt</code>.</span></li>
   </ol>
-  <h3>Edits that cannot be read back</h3>
+  <h3>Edits that cannot be read back (Linux only)</h3>
+  <p>In the terminal of the starting state, where the two variables are set. The commands write only in the throwaway folders and to <code>/tmp/t0213b.txt</code>, and stop with an error when a variable is not set.</p>
   <ol class="steps">
-    <li>Quit FerrisPad (Quit Without Saving). In the same terminal: <code>echo '{"session_restore": "Full"}' &gt; $XDG_CONFIG_HOME/ferrispad/settings.json; echo text &gt; /tmp/t0213b.txt</code>, then <code>nix develop -c cargo run -- /tmp/t0213b.txt</code>, type "x", Ctrl+Q, Quit Without Saving
+    <li>Quit FerrisPad (Quit Without Saving). In the same terminal: <code>echo '{"session_restore": "Full"}' &gt; "${XDG_CONFIG_HOME:?}/ferrispad/settings.json"; echo text &gt; /tmp/t0213b.txt</code>, then <code>nix develop -c cargo run -- /tmp/t0213b.txt</code>, type "x", Ctrl+Q, Quit Without Saving
       <span class="expect">it quits; the session keeps the edits for the next start.</span></li>
-    <li><code>find $XDG_DATA_HOME $XDG_CONFIG_HOME -name '*.tmp' -exec sh -c 'printf "\377" &gt; "$1"' _ {} \;</code>, then <code>nix develop -c cargo run</code>
+    <li><code>for t in "${XDG_DATA_HOME:?}"/ferrispad/session/default/*.tmp; do printf '\377' &gt; "$t"; done</code>, then <code>nix develop -c cargo run</code>
       <span class="expect">t0213b.txt as it is on disk, and a toast: its unsaved edits could not be read back.</span></li>
     <li>Ctrl+W, then Enter; quit and start again
       <span class="expect">the question; Enter keeps the edits, and the tab and the toast come back.</span></li>
@@ -309,7 +322,7 @@ a_part_does_not_open_a_fifo
 </section>
 
 <footer>
-  Presentation of PR #469 · branch <code>ticket/T0213</code> · commits <code>c65d49c4</code>, <code>dc854037</code> and the page's ·
+  Presentation of PR #469 · branch <code>ticket/T0213</code> · commits <code>c65d49c4</code>, <code>dc854037</code>, <code>601dd52f</code> and the page's ·
   ticket <code>docs/tickets/2-review/T0213-reload-and-restore-read-what-fits.md</code> · issue #466.
 </footer>
 </div>

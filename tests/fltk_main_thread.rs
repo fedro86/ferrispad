@@ -324,6 +324,18 @@ const CHECKS: &[(&str, fn())] = &[
         session::closing_a_tab_with_unread_edits_can_discard_them,
     ),
     (
+        "closed_files_leave_the_session_when_an_empty_tab_is_left",
+        session::closed_files_leave_the_session_when_an_empty_tab_is_left,
+    ),
+    (
+        "unread_edits_are_discarded_only_while_they_are_unreadable",
+        session::unread_edits_are_discarded_only_while_they_are_unreadable,
+    ),
+    (
+        "an_opened_file_does_not_replace_the_tab_of_unread_edits",
+        file::an_opened_file_does_not_replace_the_tab_of_unread_edits,
+    ),
+    (
         "an_entry_whose_temp_file_is_gone_restores_once",
         session::an_entry_whose_temp_file_is_gone_restores_once,
     ),

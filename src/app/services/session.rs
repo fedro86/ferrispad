@@ -462,10 +462,14 @@ pub(crate) fn save_session_in(
     let docs = tab_manager.documents();
 
     // Don't overwrite an existing session if this instance has nothing meaningful
-    // (e.g. a single empty untitled doc from a second app instance)
+    // (e.g. a single empty untitled doc from a second app instance). One
+    // that restored unreadable edits, or discarded some, has: its closed
+    // files must leave the session (T0213).
     let is_trivial = docs.len() == 1
         && docs[0].file_path.is_none()
-        && buffer_text_no_leak(&docs[0].buffer).is_empty();
+        && buffer_text_no_leak(&docs[0].buffer).is_empty()
+        && ownership.unread.is_empty()
+        && ownership.settled.is_empty();
     if is_trivial {
         return Ok(());
     }
