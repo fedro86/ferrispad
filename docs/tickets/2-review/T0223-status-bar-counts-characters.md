@@ -71,8 +71,11 @@ and after (new-pr compare.sh).
 ## Affected files
 
 - `src/ui/status_bar.rs`
-- `tests/fltk_main_thread.rs` (four checks registered)
-- `docs/pr/scenarios/status-bar-counts.sh` (the shots)
+- `src/app/domain/document.rs`, `src/main.rs` (the text's version)
+- `tests/zoom_wheel.rs` (the new argument)
+- `tests/fltk_main_thread.rs` (five checks registered)
+- `docs/pr/scenarios/status-bar-counts.sh` (the shots),
+  `status-bar-typing.sh` (the page's recipe)
 
 ## Notes
 
@@ -95,10 +98,13 @@ and after (new-pr compare.sh).
   long line, and the bar showed it before.
 - **The position follows the text.** `update` recomputed the position only
   when the cursor's byte offset or the selection changed. That was enough
-  for a byte count on one line; characters depend on the text: two tabs
-  with the cursor at the same offset of line 1 ("cafes" and "café") would
-  have shown the first one's column. `update` now also compares the buffer
-  and its length, both O(1).
+  for a byte count on one line; characters depend on the text. The
+  document's modify callback now counts the edits next to the line endings
+  (`TextFacts` in `src/app/domain/document.rs`), and the bar compares
+  `Document::text_version()`, the document's id and that count: O(1), and
+  one rule for another tab, typing, an undo, a reload, Reopen with Encoding
+  and a plugin's rewrite. (The first version compared the buffer and its
+  length: see *Review fixes*.)
 - Tail and chunk modes need nothing: their buffer holds whole lines and the
   column is counted from the line's start in it.
 - The segments' order and what is left out first (T0219, T0220, T0221) are
@@ -164,16 +170,36 @@ counted when nothing changed.
 FERRISPAD_GATES_CMD='nix develop -c cargo test --lib --test fltk_main_thread -- status_bar' scripts/gates.sh
 ```
 
-The four `status_bar_position_*` main-thread checks (11 scripts and cases
+The five `status_bar_position_*` main-thread checks (11 scripts and cases
 for `Col`, the selection, the cap at 999,999 and 1,000,000 characters of 1
-to 4 bytes, the text changing under the same offset) and the bar's
+to 4 bytes, the text changing under the same offset, nothing counted twice) and the bar's
 existing unit tests pass. In the app: open
 `docs/pr/scenarios/fixtures/rtl-mixed.txt`, click line 2, press End: the
 bar says `Ln 2, Col 14`; press Home, Shift+Right: "1 chars selected".
 Screenshots: `docs/pr/scenarios/status-bar-counts.sh` with `compare.sh`.
 
-### Known limit
+## Review fixes (2026-12-27, review of head 4a78031f)
 
-A replacement that keeps both the text's length in bytes and the cursor's
-offset, but not the number of characters before the cursor, shows the old
-column until the cursor moves.
+1. **An undo left a stale `Col`.** "città" replaced by "cities", then
+   Ctrl+Z: the two texts have the same length in bytes and the cursor the
+   same offset, so comparing the buffer and its length saw no change. Red
+   test, the undo case added to `status_bar_position_follows_the_text`:
+
+   ```
+   assertion `left == right` failed: an undo
+     left: "Ln 1, Col 7"
+    right: "Ln 1, Col 6"
+   ```
+
+   Fixed by the edit count above. The test now uses real documents and
+   covers another tab, a replacement, an undo, a load (`load_text`, which
+   Reload and Reopen with Encoding use) and a rewrite of the buffer, all
+   between texts of 6 bytes.
+2. **The page's end-to-end recipe** now starts from the start page's New
+   File. It was run as written: `docs/pr/scenarios/status-bar-typing.sh`
+   with `shoot.sh`, every step as expected.
+3. **Nothing is counted again when nothing changed:**
+   `status_bar_position_is_not_counted_again` changes the text without
+   changing its version and checks that the bar keeps its position, also
+   when the zoom or the path changes. With `pos_changed = true` it fails:
+   `no change: left: "Ln 1, Col 6" right: "Ln 1, Col 7"`.

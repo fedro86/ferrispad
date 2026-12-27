@@ -565,6 +565,10 @@ const CHECKS: &[(&str, fn())] = &[
         "status_bar_position_follows_the_text",
         status_bar::status_bar_position_follows_the_text,
     ),
+    (
+        "status_bar_position_is_not_counted_again",
+        status_bar::status_bar_position_is_not_counted_again,
+    ),
 ];
 
 /// libtest flags that take a value (so the value is not read as a filter).

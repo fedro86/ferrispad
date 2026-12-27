@@ -7,6 +7,7 @@
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
 
+use crate::app::domain::document::TextVersion;
 use crate::app::infrastructure::buffer::text_range_bytes_no_leak;
 use crate::ui::color::fltk_rgb;
 use fltk::{
@@ -79,9 +80,9 @@ pub struct StatusBar {
     last_pos: i32,
     /// Cached selection range.
     last_selection: Option<(i32, i32)>,
-    /// The buffer shown and its length: the same byte offset in another
-    /// text can be another character (T0223).
-    last_text: Option<(TextBuffer, i32)>,
+    /// The text the position was counted in: the same byte offset in
+    /// another text can be another character (T0223).
+    last_text: Option<TextVersion>,
     /// Cached file path string.
     last_file_path: Option<String>,
     /// Cached frame width to detect resizes.
@@ -129,10 +130,12 @@ impl StatusBar {
     }
 
     /// Recompute cursor position, selection info, and file path.
-    /// Short-circuits when nothing has changed.
+    /// Short-circuits when nothing has changed. `text` is the version of the
+    /// text shown (`Document::text_version`), `None` without a document.
     pub fn update(
         &mut self,
         editor: &TextEditor,
+        text: Option<TextVersion>,
         file_path: Option<&str>,
         project_root: Option<&str>,
         info: &StatusInfo,
@@ -143,9 +146,8 @@ impl StatusBar {
         let current_width = self.frame.w();
 
         let path_changed = file_path != self.last_file_path.as_deref();
-        let text_changed =
-            !matches!(&self.last_text, Some((b, len)) if *b == buf && *len == buf.length());
-        let pos_changed = text_changed || pos != self.last_pos || sel != self.last_selection;
+        let pos_changed =
+            text != self.last_text || pos != self.last_pos || sel != self.last_selection;
         let width_changed = current_width != self.last_width;
         let info_changed = self.last_info.as_ref() != Some(info);
 
@@ -160,9 +162,9 @@ impl StatusBar {
         if pos_changed {
             self.last_pos = pos;
             self.last_selection = sel;
+            self.last_text = text;
 
             self.pos_text = position_text(&buf, pos, sel);
-            self.last_text = Some((buf.clone(), buf.length()));
         }
 
         // --- File path text (left side) ---
@@ -431,6 +433,8 @@ impl Themeable for StatusBar {
 #[doc(hidden)]
 pub mod main_thread_checks {
     use super::*;
+    use crate::app::domain::document::{Document, DocumentId, FileText};
+    use crate::app::domain::messages::Message;
 
     /// T0223: `Col` counts characters from the line's start, not bytes, on
     /// every script; a tab, a combining mark and each code point of a joined
@@ -497,37 +501,83 @@ pub mod main_thread_checks {
         }
     }
 
-    /// T0223: the position follows the text, not only the cursor's byte
-    /// offset: two untitled tabs with the cursor at the same offset have
-    /// their own column, and so has a text replaced under the cursor.
-    pub fn status_bar_position_follows_the_text() {
-        let mut window = fltk::window::Window::default().with_size(400, 100);
-        let mut editor = TextEditor::default().with_size(400, 80);
+    /// The main window's editor and status bar, alone in a window.
+    fn editor_and_bar() -> (fltk::window::Window, TextEditor, StatusBar) {
+        let window = fltk::window::Window::default().with_size(800, 100);
+        let editor = TextEditor::default().with_size(800, 80);
         let mut bar = StatusBar::new();
         window.end();
-        bar.frame.set_size(400, STATUS_BAR_HEIGHT);
-        let info = StatusInfo::default();
-        let mut show = |editor: &TextEditor| {
-            bar.update(editor, None, None, &info);
+        bar.frame.set_size(800, STATUS_BAR_HEIGHT);
+        (window, editor, bar)
+    }
+
+    /// T0223: the position follows the text, not only the cursor's byte
+    /// offset: another tab, an undo, a load and a rewrite can each put
+    /// another character at the same offset, in a text of the same length.
+    pub fn status_bar_position_follows_the_text() {
+        let (window, mut editor, mut bar) = editor_and_bar();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        // The position shown with the cursor at byte 6 of `doc`.
+        let mut show = |doc: &Document| {
+            editor.set_buffer(doc.buffer.clone());
+            editor.set_insert_position(6);
+            let info = StatusInfo::default();
+            bar.update(&editor, Some(doc.text_version()), None, None, &info);
             bar.pos_text.clone()
         };
 
-        let mut first = TextBuffer::default();
-        first.set_text("cafes");
-        editor.set_buffer(first);
-        editor.set_insert_position(5);
-        assert_eq!(show(&editor), "Ln 1, Col 6");
+        let mut first = Document::new_untitled(DocumentId(1), 1, sender);
+        first.buffer.set_text("cities");
+        assert_eq!(show(&first), "Ln 1, Col 7");
 
-        let mut second = TextBuffer::default();
-        second.set_text("café");
-        editor.set_buffer(second.clone());
-        editor.set_insert_position(5);
-        assert_eq!(show(&editor), "Ln 1, Col 5", "another tab");
+        let mut doc = Document::new_untitled(DocumentId(2), 2, sender);
+        doc.buffer.set_text("città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "another tab");
+        assert_eq!(show(&first), "Ln 1, Col 7", "back to the first tab");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "and to the second");
 
-        second.set_text("abcdefg");
-        editor.set_insert_position(5);
-        assert_eq!(show(&editor), "Ln 1, Col 6", "another text");
-        window.hide();
+        doc.buffer.replace(0, 6, "cities");
+        assert_eq!(show(&doc), "Ln 1, Col 7", "a replacement");
+        doc.buffer.undo().unwrap();
+        assert_eq!(doc.buffer.text(), "città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "an undo");
+
+        // Reload and Reopen with Encoding both load the text this way.
+        doc.load_text(&FileText {
+            text: "cities".into(),
+            ..FileText::default()
+        });
+        assert_eq!(show(&doc), "Ln 1, Col 7", "a load");
+        // A plugin's rewrite sets the buffer's text.
+        doc.buffer.set_text("città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "a rewrite");
+        fltk::window::Window::delete(window);
+    }
+
+    /// T0223: nothing is counted again when neither the text, the cursor nor
+    /// the selection changed, even when the rest of the bar did. The text is
+    /// changed here behind the bar's back, with the version kept: a new
+    /// count would show it.
+    pub fn status_bar_position_is_not_counted_again() {
+        let (window, mut editor, mut bar) = editor_and_bar();
+        let mut buf = TextBuffer::default();
+        editor.set_buffer(buf.clone());
+        let mut show = |text: &str, version: u64, path: Option<&str>, zoom_percent: u32| {
+            buf.set_text(text);
+            editor.set_insert_position(6);
+            let info = StatusInfo {
+                zoom_percent,
+                ..StatusInfo::default()
+            };
+            let version = Some((DocumentId(1), version));
+            bar.update(&editor, version, path, None, &info);
+            bar.pos_text.clone()
+        };
+        assert_eq!(show("cities", 1, None, 100), "Ln 1, Col 7");
+        assert_eq!(show("città", 1, None, 100), "Ln 1, Col 7", "no change");
+        assert_eq!(show("città", 1, None, 110), "Ln 1, Col 7", "the zoom");
+        assert_eq!(show("città", 1, Some("/a"), 110), "Ln 1, Col 7", "the path");
+        assert_eq!(show("città", 2, Some("/a"), 110), "Ln 1, Col 6", "an edit");
         fltk::window::Window::delete(window);
     }
 }
