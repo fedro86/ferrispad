@@ -89,7 +89,7 @@
   <p><strong>Stacked on #476 (T0215), itself stacked on #469 (T0213); neither is merged yet.</strong> The base of this PR is <code>ticket/T0215</code>, and the sizes and commits below count from there.</p>
   <div class="meta">
     <span class="chip"><strong>T0216</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>14</strong> files · +1812 / −404</span>
+    <span class="chip"><strong>14</strong> files · +1853 / −404</span>
     <span class="chip warn">stacked on #476 and #469</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/475">PR #475 on GitHub</a></span>
@@ -124,6 +124,8 @@
       <td>After the second review: two windows started together no longer share a temp file.</td></tr>
     <tr><td><code class="sha">2dfe9ae6</code></td>
       <td>After the third review: a save cut short leaves the session on disk as it was.</td></tr>
+    <tr><td><code class="sha">90166c46</code></td>
+      <td>The first save after a start flushes the restored edits to disk.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own, the last one after them.</p>
@@ -208,17 +210,17 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
     <p>The undone edit and the renamed part ran on this branch before the review's fix. The range opened once more on the merge with T0215, before its fix. The two windows ran before the second review's fix, and the save cut short before the third's. The last three ran with T0213's lookup by path put back. The number is how many unreadable edits a tab stands for. Each one tries the edits on the file and on its tail, in either order.</p></div>
   <div class="why"><strong>Correction.</strong> An earlier version of this page said that the second effect does not reach a user. It does, with the undone edit above: that edit leaves an entry with a temp file, and its tab comes back without unsaved changes.</div>
   <div class="why"><strong>Wider than the ticket at first.</strong> The restore remembered an entry only when its tab came back with edits; any other entry of a FerrisPad that is gone was replaced and closed by nobody. <code>master</code> does this too. It is fixed here because it is the same record, and because T0215 shortens a line range that goes past the end of its file, which gives the restored tab another name than its entry. The record of closed tabs that this replaces is removed.</div>
-  <div class="why"><strong>When a restored temp file goes.</strong> A save writes the new temp files, then the session, and only then deletes the old ones, and each file replaces the old one whole. So a failed write, a full disk or a crash of FerrisPad loses nothing that was saved. A power cut or a system crash just after a save can still lose the newest text of a document, as on <code>master</code>: the save runs on the UI thread, so only the session file is flushed to disk. Another window may be saving at the same moment, its temp file written and its entry not yet, so a file that no session listed is deleted only when it is over a minute old. A normal start and save leaves no file behind. <code>master</code> has the shared temp file too. It is fixed here because the old name was kept only so that a save would recognise the entry, and the new record does that. Checked in the app with two windows started 0, 0.1, 0.2 and 3 s apart.</div>
+  <div class="why"><strong>When a restored temp file goes.</strong> A save writes the new temp files, then the session, and only then deletes the old ones, and each file replaces the old one whole. So a failed write, a full disk or a crash of FerrisPad loses nothing that was saved. The session file is flushed to disk at every save, and a temp file when its name is new: at the first save after a start, the restored edits are on the disk under the new name before the old file is deleted. Later saves do not flush the temp files, because the save runs on the UI thread, so a power cut or a system crash just after one can still lose the newest text of a document, as on <code>master</code>. No power cut was tried. Another window may be saving at the same moment, its temp file written and its entry not yet, so a file that no session listed is deleted only when it is over a minute old. A normal start and save leaves no file behind. <code>master</code> has the shared temp file too. It is fixed here because the old name was kept only so that a save would recognise the entry, and the new record does that. Checked in the app with two windows started 0, 0.1, 0.2 and 3 s apart.</div>
   <h3>Time of one save</h3>
   <div class="scroll">
   <table>
-    <tr><th>Edited tabs</th><th>Before</th><th>Session file flushed (this PR)</th><th>Every file flushed</th></tr>
-    <tr><td>1</td><td>0.5 ms</td><td>7 ms</td><td>14 ms</td></tr>
-    <tr><td>20</td><td>3.5 ms</td><td>12 ms</td><td>155 ms</td></tr>
-    <tr><td>100</td><td>26 ms</td><td>90 ms</td><td>792 ms</td></tr>
+    <tr><th>Edited tabs</th><th>First save, before</th><th>First save, now</th><th>Later save, before</th><th>Later save, now</th></tr>
+    <tr><td>1</td><td>0.7 ms</td><td>14 ms</td><td>0.8 ms</td><td>7 ms</td></tr>
+    <tr><td>20</td><td>3 ms</td><td>148 ms</td><td>5 ms</td><td>12 ms</td></tr>
+    <tr><td>100</td><td>19 ms</td><td>757 ms</td><td>35 ms</td><td>39 ms</td></tr>
   </table>
   </div>
-  <p>Median of 12 saves, release build, 10 kB of unsaved text in each tab, btrfs on an NVMe drive. A hard disk was not measured. The save runs at most every 30 seconds.</p>
+  <p>The first save is the one right after a start. Median of 12 saves, release build, 10 kB of unsaved text in each tab, btrfs on an NVMe drive. Over 100 first saves with 20 tabs, 2 took more than 0.3 s, the slowest 0.84 s, with other builds running. A hard disk was not measured. The auto-save runs at most every 30 seconds; a save also runs right after the restore, at quit, and when the session is switched or saved under a new name.</p>
   <div class="followup"><strong class="tag">Choice of the executor.</strong> The third effect is not in the ticket, which is older than T0213. It is the same mistake, a part taken for its file, in the same restore, so it is fixed here: one lookup, in the place where T0213 looks the tab up.</div>
   <h3>How to test T0216</h3>
   <ol class="steps">
@@ -279,7 +281,7 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
 </section>
 
 <footer>
-  Presentation of PR #475 · branch <code>ticket/T0216</code>, stacked on <code>ticket/T0215</code> (#476) · eleven commits and the page's ·
+  Presentation of PR #475 · branch <code>ticket/T0216</code>, stacked on <code>ticket/T0215</code> (#476) · twelve commits and the page's ·
   ticket <code>docs/tickets/2-review/T0216-a-part-has-its-own-session-identity.md</code> · issue #472.
 </footer>
 </div>
