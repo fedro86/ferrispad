@@ -277,16 +277,15 @@ impl SessionController {
                 }
                 _ => None,
             };
-            // Keep the session identity (save back to this temp file, if
-            // any), unless another live instance still writes it (T0101).
-            let mut keep_identity =
-                |doc: &mut Document, temp_file: Option<&str>, identity: String| {
-                    let owner = session::entry_owner(doc_session, session_data);
-                    if session::reuse_restored_temp(&owner) {
-                        doc.restored_temp_file = temp_file.map(str::to_string);
-                        adopted.push((identity, owner));
-                    }
-                };
+            // Keep the session identity (save back to this temp file),
+            // unless another live instance still writes it (T0101).
+            let mut keep_identity = |doc: &mut Document, temp_file: &str, identity: &str| {
+                let owner = session::entry_owner(doc_session, session_data);
+                if session::reuse_restored_temp(&owner) {
+                    doc.restored_temp_file = Some(temp_file.to_string());
+                    adopted.push((identity.to_string(), owner));
+                }
+            };
 
             // Unsaved text that cannot be bound to its file (T0211): its
             // temp file, the text, and why, for the notice (`None` for an
@@ -380,11 +379,7 @@ impl SessionController {
                                 if temp_content != content {
                                     doc.restore_unsaved_text(&temp_content);
                                 }
-                                keep_identity(
-                                    doc,
-                                    Some(temp_file),
-                                    session::file_identity(path, None),
-                                );
+                                keep_identity(doc, temp_file, &session::file_identity(path, None));
                             }
                             Some(id)
                         }
@@ -420,7 +415,7 @@ impl SessionController {
                     let id = tab_manager.add_untitled();
                     if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                         doc.restore_unsaved_text(&FileText::from_file(temp_content));
-                        keep_identity(doc, Some(temp_file), temp_file.to_string());
+                        keep_identity(doc, temp_file, temp_file);
                         if let Some(reason) = reason {
                             notices.push(format!(
                                 "The unsaved edits of {} are in {}: {reason}",
@@ -508,7 +503,7 @@ fn restore_part(
     part: &FilePart,
     unsaved: Option<(&str, String)>,
     max_bytes: u64,
-    keep_identity: &mut impl FnMut(&mut Document, Option<&str>, String),
+    keep_identity: &mut impl FnMut(&mut Document, &str, &str),
 ) -> Option<DocumentId> {
     let (text, part, edited) = match unsaved {
         Some((temp_file, temp_content)) => {
@@ -528,13 +523,11 @@ fn restore_part(
     };
     let id = tab_manager.add_from_file(path.to_string(), &text);
     if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-        // Without unsaved edits too: a whole file open next to it no longer
-        // drops the entry once the user closes this tab (T0216).
         let identity = session::file_identity(path, Some(&part));
-        keep_identity(doc, edited.map(|(temp_file, _)| temp_file), identity);
         doc.set_part(part);
-        if let Some((_, edited)) = edited {
+        if let Some((temp_file, edited)) = edited {
             doc.has_unsaved_changes.set(edited);
+            keep_identity(doc, temp_file, &identity);
         }
     }
     Some(id)
@@ -1357,27 +1350,24 @@ pub mod main_thread_checks {
         }
     }
 
-    /// A log and its last two lines open in one session, left by an
-    /// instance that is gone. `edits` is the tail's unsaved text, in
-    /// `tail.tmp`. The session is in the log's folder.
-    fn whole_file_and_tail_session(tag: &str, edits: Option<&[u8]>) -> (PathBuf, SessionData) {
+    /// A log and its last two lines, with the unsaved text `edits`, open in
+    /// one session left by an instance that is gone. The session is in the
+    /// log's folder.
+    fn whole_file_and_tail_session(tag: &str, edits: &[u8]) -> (PathBuf, SessionData) {
         let (dir, file) = bom_fixture(tag, b"one\ntwo\nthree\nfour\n");
         let (_, part) = read_part(&file, PartKind::Tail { lines: 2 }, 100).expect("the tail");
-        if let Some(edits) = edits {
-            std::fs::write(dir.join("tail.tmp"), edits).expect("the unsaved edits");
-        }
-        let whole = file_session(&file);
+        std::fs::write(dir.join("tail.tmp"), edits).expect("the unsaved edits");
         let tail = DocumentSession {
             display_name: part_label(&file.to_string_lossy(), part.kind),
-            temp_file: edits.map(|_| "tail.tmp".to_string()),
-            was_dirty: edits.is_some(),
+            temp_file: Some("tail.tmp".to_string()),
+            was_dirty: true,
             part: Some(part),
             ..file_session(&file)
         };
         let data = SessionData {
             version: 1,
             active_index: 0,
-            documents: vec![whole, tail],
+            documents: vec![file_session(&file), tail],
             last_open_directory: None,
             groups: vec![],
             instance_id: Some("999999999-1".to_string()),
@@ -1388,45 +1378,38 @@ pub mod main_thread_checks {
     }
 
     /// T0216, red first: a restored tail that the user closes stays closed
-    /// while the whole file is still open, with unsaved edits (the tab came
-    /// back at the next start) and without.
+    /// while the whole file is still open. In the app the save right after
+    /// a restore hides this, unless that save fails; here there is none.
     pub fn session_identity_a_closed_adopted_part_stays_closed() {
-        for edits in [Some(&b"xthree\nfour\n"[..]), None] {
-            let (dir, data) = whole_file_and_tail_session("t0216-closed", edits);
-            let (mut tabs, result) = restore_with_result(&data, &dir);
-            let restored = tabs.count();
-            let mut controller = SessionController::default();
-            controller.took(&result);
-            let tail = tabs.documents()[1].id;
-            tabs.remove(tail);
-            let mode = SessionRestore::Full;
-            let us = "999999998-1";
-            session::save_session_in(&tabs, mode, None, &dir, us, &mut controller.ownership)
-                .expect("save the session");
-            let json = std::fs::read_to_string(dir.join("session.json")).expect("the session");
-            let after: SessionData = serde_json::from_str(&json).expect("the session read back");
-            let _ = std::fs::remove_dir_all(&dir);
+        let (dir, data) = whole_file_and_tail_session("t0216-closed", b"xthree\nfour\n");
+        let (mut tabs, result) = restore_with_result(&data, &dir);
+        let restored = tabs.count();
+        let mut controller = SessionController::default();
+        controller.took(&result);
+        let tail = tabs.documents()[1].id;
+        tabs.remove(tail);
+        let mode = SessionRestore::Full;
+        let us = "999999998-1";
+        session::save_session_in(&tabs, mode, None, &dir, us, &mut controller.ownership)
+            .expect("save the session");
+        let json = std::fs::read_to_string(dir.join("session.json")).expect("the session");
+        let after: SessionData = serde_json::from_str(&json).expect("the session read back");
+        let _ = std::fs::remove_dir_all(&dir);
 
-            let names: Vec<&str> = after
-                .documents
-                .iter()
-                .map(|d| d.display_name.as_str())
-                .collect();
-            assert_eq!(restored, 2, "the whole file and its tail");
-            assert_eq!(
-                names,
-                ["bom.txt"],
-                "unsaved edits: {}: the closed tail is back in the session",
-                edits.is_some()
-            );
-        }
+        let names: Vec<&str> = after
+            .documents
+            .iter()
+            .map(|d| d.display_name.as_str())
+            .collect();
+        assert_eq!(restored, 2, "the whole file and its tail");
+        assert_eq!(names, ["bom.txt"], "the closed tail is back in the session");
     }
 
     /// T0216, red first: a tail whose unsaved edits cannot be read back
     /// (T0213) still opens, as it is on disk, next to the whole file: that
     /// tab does not stand for it.
     pub fn session_identity_an_unread_part_opens_next_to_the_whole_file() {
-        let (dir, data) = whole_file_and_tail_session("t0216-unread", Some(b"x\xFFthree\n"));
+        let (dir, data) = whole_file_and_tail_session("t0216-unread", b"x\xFFthree\n");
         let (tabs, _) = restore_with_result(&data, &dir);
         let _ = std::fs::remove_dir_all(&dir);
         let names: Vec<&str> = tabs

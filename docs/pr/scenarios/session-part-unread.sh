@@ -9,7 +9,8 @@ OPEN_FILES=()
 # shellcheck source=/dev/null
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_session-part-steps.sh"
 
-write_part_session 0 '\xff'
+write_session "$whole_entry" "$(tail_entry 00000000000f0216.tmp)"
+printf 'third \xff line\nlast line\n' > "$session_dir/00000000000f0216.tmp"
 
 scenario() {
   shot restored

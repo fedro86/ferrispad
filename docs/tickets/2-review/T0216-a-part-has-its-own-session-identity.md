@@ -1,12 +1,12 @@
 ---
 id: T0216
 title: A part of a file has its own identity in the session, apart from the whole file and other parts
-status: todo            # todo | review | done
+status: review            # todo | review | done
 created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
 release: 1.0.0          # the planned release, X.Y.Z (e.g. 0.9.11); new-pr's page folder
-depends-on: []          # other ticket IDs that must land first
+depends-on: [T0213]          # other ticket IDs that must land first
 issue: 472
 ---
 
@@ -77,10 +77,10 @@ nix develop -c cargo test session_identity   # Linux host
 
 ## Acceptance criteria
 
-- [ ] A whole file and its parts, and two different parts, are distinct
+- [x] A whole file and its parts, and two different parts, are distinct
       identities in the merge and in the ownership.
-- [ ] A session from before T0211 restores and merges exactly as before.
-- [ ] Each red test failed before the fix, for the bug's reason
+- [x] A session from before T0211 restores and merges exactly as before.
+- [x] Each red test failed before the fix, for the bug's reason
       (recorded here); the gates are green.
 
 ## Affected files
@@ -97,3 +97,81 @@ nix develop -c cargo test session_identity   # Linux host
 - Two instances with parts of the same file are rare, which is why the
   severity is minor; but the effect is a lost or returning tab, which
   T0101 treated as a bug.
+
+## What the base did when the work started (2026-12-27, T0213 at `c00196b`)
+
+Each point was checked with its red test:
+
+1. **Effect 1 (the merge drops another instance's part):** still there,
+   as described.
+2. **Effect 2 (a closed copy comes back):** the ownership and the merge do
+   what the ticket says, and the red test shows it. **A user does not see
+   it:** `AppState::restore_session` saves the session right after the
+   restore, so the entries are this instance's own before any tab can be
+   closed. Checked in the app, on the base: the tail closed (Ctrl+W,
+   Discard), FerrisPad quit and started again, only the whole file opened.
+   It could show only if that first save failed. The test and the identity
+   in `keep_identity` stay all the same: with the merge's new identity and
+   the old one there, a closed part would never match its entry.
+3. **New since the ticket was written:** T0213 lets one tab stand for a
+   file whose unsaved edits cannot be read back. It looked for that tab by
+   path, so with the whole file open, a tail with unreadable edits did not
+   open.
+4. T0221 (encodings) changed nothing here: an entry's `encoding` is not
+   part of its identity.
+
+## The red tests (before the fix)
+
+```
+session_identity_a_foreign_part_survives_our_whole_file
+  assertion `left == right` failed: A's save 1: B's tab left the session
+  left: [None]   right: [None, Some(Tail { lines: 100 })]
+session_identity_a_closed_adopted_part_stays_closed
+  the closed tail is back in the session
+  left: ["bom.txt", "bom.txt (tail)"]   right: ["bom.txt"]
+session_identity_an_unread_part_opens_next_to_the_whole_file
+  left: ["bom.txt"]   right: ["bom.txt", "bom.txt (tail)"]
+```
+
+## What was done
+
+- `session::file_identity(path, part)`: the path alone for a whole file;
+  for a part the path, a NUL (which no path holds) and the kind,
+  `tail <lines>` or `lines <first>-<last>`. `session_identity` uses it, so
+  the merge and the ownership tell parts apart.
+- The restore gives `keep_identity` the same identity.
+- Unreadable edits (T0213): the tab that stands for them is one on the same
+  part, no longer any tab with the same path.
+- The identity is only in memory. The session file's format is unchanged.
+
+## 0.9.11 and this version
+
+- `session_identity_sessions_go_both_ways_with_0_9_11` checks both
+  directions with session files: an entry without `part` keeps the bare
+  path and merges as before; a file written here reads with 0.9.11's own
+  fields, no entry lost.
+- Run in the app too: a session with `notes.log`, its tail with unsaved
+  edits and its lines 3-4 opened in a build of the tag 0.9.11 as three
+  tabs; the session 0.9.11 then wrote at its quit opened here as three
+  tabs. As before this ticket, 0.9.11 ignores `part` and opens each entry
+  as the whole file.
+
+## How to test (as run)
+
+1. `FERRISPAD_GATES_CMD='nix develop -c cargo test --lib --test fltk_main_thread session_identity' scripts/gates.sh`
+2. By hand: the page's end-to-end verification.
+
+## Runs (2026-12-27, Linux x86_64)
+
+- Screenshots (new-pr `compare.sh`, T0213's branch | this branch, light and
+  dark): `session-part-other-window.sh` (font 16), `session-part-unread.sh`
+  (font 18).
+  The first is effect 1 in the app: "notes.log" alone in the session after
+  the quit before the fix, "notes.log" and "notes.log (tail)" after it.
+- `scripts/gates.sh`: green.
+
+## Limit, on purpose
+
+- A part of another instance that can no longer be read (its file was
+  deleted) stays in the session file, as a whole file does. Before, a save
+  with the whole file open dropped it.
