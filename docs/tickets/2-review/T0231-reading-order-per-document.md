@@ -112,7 +112,8 @@ editor's handler. With two keyboard layouts that hook takes some
 Ctrl+Shift+letter keys before the editor sees them; the editor would then
 have taken the Shift for one pressed alone. It works in the editor and in
 the split view's panes, not in the terminal, the search fields or a dialog.
-A click, a wheel notch or leaving the window in between cancels it too.
+A click, a wheel notch or leaving the window in between cancels it too, until
+Shift comes up: Windows repeats a held Shift, and a repeat is not a new press.
 
 **The split view** follows the document it shows: the file a review names, or
 the tab that was active when a plugin opened it. Another tab does not change
@@ -126,7 +127,9 @@ then this is the first item to go: at 520 px `rtl-mixed.txt` becomes
 `....txt`. The words are proposed.
 
 **The session** writes `"reading_order": "right-to-left"`, and no field for
-the default. A missing field, an unknown name or another kind of value reads
+the default. FerrisPad writes a session only with Session Restore on, and
+that is off by default: without it the order is gone after a restart. The
+README says so. A missing field, an unknown name or another kind of value reads
 as the default.
 
 **Where shortcuts are listed:** Edit → Key Shortcuts shows both after the
@@ -143,7 +146,8 @@ the empty line starts at the right edge, not at -18245
 ```
 
 `bidi::set_paragraph_rtl` now goes back to the lines' start edge when the
-order changes, and keeps the top line.
+order changes, and keeps the top line. Back in the default order, a cursor
+further along a long line in view is scrolled to.
 
 ## Checks
 
@@ -154,16 +158,43 @@ order changes, and keeps the top line.
   `reading-order-restored.sh`. A document in the default order, and another
   tab next to a right-to-left one, are the same pixel by pixel.
 
+## Review of c21b1ab9
+
+- **A press that was cancelled could come back** (Windows): after a click or
+  a wheel notch, the next repeat of the held Shift armed it again, and the
+  release switched the document. Red, before the fix:
+
+  ```
+  a_cancelled_press_stays_cancelled_while_shift_is_held:
+    left: Some(RightToLeft)   right: None
+  tests/reading_order_ui.rs:229:9: a click in between
+    left: Some("Right to Left")   right: None
+  ```
+
+  `ShiftToggle` now has three states, and "cancelled" lasts until Shift comes
+  up. If it came up in another window, the next Ctrl starts afresh.
+- **The cursor stayed out of view** after going back to the default order.
+  Red: `tests/reading_order_ui.rs:312:5: the cursor is in view, not at 20035`.
+- New tests: a click, a wheel notch and another window in between, each with
+  a repeat after it; a lost release; the keyboard outside the text; the order
+  saved in "Saved files" mode; the order as soon as a buffer is bound; the
+  default chosen again does not scroll.
+
 ## What stays as it is
 
 - **A long right-to-left line with word wrap off cannot be scrolled to its
-  end:** T0230.
+  end:** T0230. Until then, after a switch to right to left, a cursor far
+  along such a line can be out of view.
 - Shift pressed before Ctrl does nothing, as in the spike.
+- If an input method or the desktop takes the letter of a Ctrl+Shift+letter
+  combination for itself, FerrisPad sees Shift alone and switches the order.
 - A split view on a file that is not open has no document: it keeps the
   default order, and the shortcut in its panes does nothing.
 - The fork has no `paragraph_rtl` call for a plain text display, which the
-  split view's left pane is. The editor's is used: it calls the same function
-  of the base class (`bidi::set_paragraph_rtl` says why that holds).
+  split view's left pane is. The editor's is used. In C++ that is formally
+  undefined; it works today because the function belongs to the base class
+  and is not virtual (`bidi::set_paragraph_rtl` says more). The proper call
+  goes in a later release of the fork.
 
 ## Not checked
 

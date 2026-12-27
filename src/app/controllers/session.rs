@@ -1164,8 +1164,18 @@ pub mod main_thread_checks {
             .iter()
             .map(|d| d.reading_order)
             .collect();
+        // The "Saved files" mode keeps the file's tab only, and its order.
+        for id in open.documents().iter().map(|d| d.id).collect::<Vec<_>>() {
+            open.doc_by_id_mut(id).expect("a tab").reading_order = ReadingOrder::RightToLeft;
+        }
+        let mode = SessionRestore::SavedFiles;
+        let (saved, _) =
+            crate::app::services::session::session_documents(&open, mode, &dir, "t0231")
+                .expect("build the session entries");
+        let saved: Vec<_> = saved.iter().map(|d| d.reading_order).collect();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(orders, [ReadingOrder::Automatic, ReadingOrder::RightToLeft]);
+        assert_eq!(saved, [ReadingOrder::RightToLeft], "Saved files");
     }
 
     /// Review round 2 of #455: read in the encoding the session recorded,

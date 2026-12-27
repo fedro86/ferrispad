@@ -26,10 +26,24 @@ struct XInputEvent {
     same_screen: c_int,
 }
 
+/// Xlib's `XFocusChangeEvent`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XFocusEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: c_ulong,
+    mode: c_int,
+    detail: c_int,
+}
+
 /// Xlib's `XEvent`: 24 longs.
 #[repr(C)]
 union XEvent {
     input: XInputEvent,
+    focus: XFocusEvent,
     pad: [c_long; 24],
 }
 
@@ -54,6 +68,8 @@ const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
+const FOCUS_IN: c_int = 9;
+const FOCUS_OUT: c_int = 10;
 
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
@@ -112,4 +128,24 @@ pub fn key_event(window: u64, keysym: u64, state: u32, press: bool) {
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
     let type_ = if press { KEY_PRESS } else { KEY_RELEASE };
     send(window, type_, 10, 10, state, u32::from(code));
+}
+
+/// `window` gets the keyboard, or loses it.
+pub fn focus(window: u64, gets_it: bool) {
+    let display = fltk::app::display();
+    // SAFETY: as in `send`.
+    unsafe {
+        let mut ev = XEvent { pad: [0; 24] };
+        ev.focus = XFocusEvent {
+            type_: if gets_it { FOCUS_IN } else { FOCUS_OUT },
+            serial: 0,
+            send_event: 1,
+            display,
+            window: window as c_ulong,
+            mode: 0,
+            detail: 0,
+        };
+        XSendEvent(display, window as c_ulong, 0, 0, &mut ev);
+        XFlush(display);
+    }
 }

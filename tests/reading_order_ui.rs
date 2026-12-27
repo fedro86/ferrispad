@@ -207,11 +207,37 @@ fn the_shortcuts(app: &mut App) {
     x11::key(app.xid, SHIFT_R, 0);
     x11::key(app.xid, SHIFT_R, x11::CONTROL_MASK | x11::ALT_MASK);
     assert_eq!(app.pump(), None);
-    // A wheel notch in between: Ctrl+Shift+wheel is not a Shift alone.
-    x11::key_event(app.xid, SHIFT_R, x11::CONTROL_MASK, true);
-    x11::wheel(app.xid, 300, 300, true, CTRL_SHIFT);
-    x11::key_event(app.xid, SHIFT_R, CTRL_SHIFT, false);
-    assert_eq!(app.pump(), None, "a wheel notch in between");
+    // Something else in between is not a Shift alone, also when Shift, still
+    // held, repeats after it, as on Windows.
+    let xid = app.xid;
+    let in_between: [(&str, &dyn Fn()); 3] = [
+        ("a click", &|| x11::click(xid, 300, 300)),
+        ("a wheel notch", &|| {
+            x11::wheel(xid, 300, 300, true, CTRL_SHIFT)
+        }),
+        ("another window", &|| {
+            x11::focus(xid, false);
+            x11::focus(xid, true);
+        }),
+    ];
+    for (what, happens) in in_between {
+        x11::key_event(xid, CONTROL_L, 0, true);
+        x11::key_event(xid, SHIFT_R, x11::CONTROL_MASK, true);
+        happens();
+        x11::key_event(xid, SHIFT_R, CTRL_SHIFT, true);
+        x11::key_event(xid, SHIFT_R, CTRL_SHIFT, false);
+        assert_eq!(app.pump(), None, "{what} in between");
+    }
+    // Shift came up in another window: the next press works all the same.
+    x11::key_event(xid, SHIFT_R, x11::CONTROL_MASK, true);
+    x11::focus(xid, false);
+    x11::focus(xid, true);
+    assert_eq!(app.ctrl_shift(SHIFT_R, &[]), RTL, "after a lost release");
+    assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None);
+    // The keyboard is not in the text.
+    fltk::app::set_focus(&app.state.menu);
+    assert_eq!(app.ctrl_shift(SHIFT_R, &[]), None, "not in the text");
+    let _ = app.state.editor.take_focus();
 }
 
 fn each_document_keeps_its_own(app: &mut App) {
@@ -229,6 +255,11 @@ fn each_document_keeps_its_own(app: &mut App) {
     assert!(!app.editor_is_rtl());
     assert_eq!(app.pump(), None);
     assert_eq!(app.checked(), [ReadingOrder::Automatic]);
+
+    // What a session restore does: another active document, then the bind.
+    app.state.tab_manager.set_active(first);
+    app.state.bind_active_buffer();
+    assert!(app.editor_is_rtl(), "as soon as it is bound");
 }
 
 fn the_menu(app: &mut App) {
@@ -270,6 +301,25 @@ fn a_long_line_scrolled_to_its_end(app: &mut App) {
         x > editor.x() + editor.w() / 2 && x <= editor.x() + editor.w(),
         "the empty line starts at the right edge, not at {x}"
     );
+
+    // Back to the default: the cursor, at the line's end, is in view.
+    assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None);
+    let cursor_x = |app: &App| {
+        let editor = &app.state.editor;
+        editor.position_to_xy(editor.insert_position()).0 - editor.x()
+    };
+    let x = cursor_x(app);
+    assert!(
+        x > 0 && x <= app.state.editor.w(),
+        "the cursor is in view, not at {x}"
+    );
+    // The default chosen again does not scroll, wherever the view is.
+    app.state.editor.scroll(1, 0);
+    app.pump();
+    let x = cursor_x(app);
+    assert!(x > app.state.editor.w(), "scrolled away from the cursor");
+    assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None);
+    assert_eq!(cursor_x(app), x, "no change, no scrolling");
 }
 
 /// A change of order keeps the lines in view, and a tab shows its cursor's

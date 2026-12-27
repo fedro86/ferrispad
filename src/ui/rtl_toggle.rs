@@ -18,10 +18,17 @@ use fltk::enums::{Event, Key, Shortcut};
 
 use crate::app::domain::reading_order::ReadingOrder;
 
-/// The Shift that went down with Ctrl held, until it comes up.
+/// What the Shift key is doing.
 #[derive(Debug, Clone, Copy, Default)]
-struct ShiftToggle {
-    pending: Option<ReadingOrder>,
+enum ShiftToggle {
+    #[default]
+    Up,
+    /// Down with Ctrl held, and nothing else happened: the order to set when
+    /// it comes up.
+    Waiting(ReadingOrder),
+    /// Down, and it will not set an order. Kept until it comes up: Windows
+    /// repeats a held Shift, and a repeat is not a new press.
+    Cancelled,
 }
 
 impl ShiftToggle {
@@ -30,51 +37,70 @@ impl ShiftToggle {
     fn key_down(&mut self, key: Key, right_shift: bool, state: Shortcut) {
         let ctrl_only =
             state.contains(Shortcut::Ctrl) && !state.intersects(Shortcut::Alt | Shortcut::Meta);
-        self.pending = match key {
-            Key::ShiftL | Key::ShiftR if ctrl_only => Some(if key == Key::ShiftR || right_shift {
-                ReadingOrder::RightToLeft
-            } else {
-                ReadingOrder::Automatic
-            }),
-            // Ctrl repeating while it is held: still the same press.
-            Key::ControlL | Key::ControlR => self.pending,
-            _ => None,
-        };
+        match key {
+            Key::ShiftL | Key::ShiftR if matches!(self, Self::Cancelled) => {}
+            Key::ShiftL | Key::ShiftR if ctrl_only => {
+                *self = Self::Waiting(if key == Key::ShiftR || right_shift {
+                    ReadingOrder::RightToLeft
+                } else {
+                    ReadingOrder::Automatic
+                });
+            }
+            Key::ShiftL | Key::ShiftR => *self = Self::Cancelled,
+            // Ctrl repeating while it is held: still the same press. With no
+            // Shift held, Shift came up in another window.
+            Key::ControlL | Key::ControlR => {
+                if !state.contains(Shortcut::Shift) {
+                    *self = Self::Up;
+                }
+            }
+            _ => self.cancel(),
+        }
+    }
+
+    /// Something else happened: a Shift that is down sets no order.
+    fn cancel(&mut self) {
+        if !matches!(self, Self::Up) {
+            *self = Self::Cancelled;
+        }
     }
 
     /// A key came up: the order to set, when it is the waiting Shift.
     fn key_up(&mut self, key: Key) -> Option<ReadingOrder> {
-        match key {
-            Key::ShiftL | Key::ShiftR => self.pending.take(),
-            _ => None,
+        if !matches!(key, Key::ShiftL | Key::ShiftR) {
+            return None;
+        }
+        match std::mem::take(self) {
+            Self::Waiting(order) => Some(order),
+            Self::Up | Self::Cancelled => None,
         }
     }
 }
 
 thread_local! {
-    static TOGGLE: Cell<ShiftToggle> = const { Cell::new(ShiftToggle { pending: None }) };
+    static TOGGLE: Cell<ShiftToggle> = const { Cell::new(ShiftToggle::Up) };
 }
 
 /// Follows `event`, which FLTK is about to dispatch: the reading order to
 /// set, when it ends a Ctrl + Shift press. `in_text`: the keyboard is in the
-/// editor or in a pane of the split view.
+/// editor or in a pane of the split view. It is not while another window has
+/// it, so leaving FerrisPad cancels the press too.
 pub(super) fn order_after(event: c_int, in_text: bool) -> Option<ReadingOrder> {
     let mut toggle = TOGGLE.get();
     let mut order = None;
-    if !in_text {
-        toggle.pending = None;
-    } else if event == Event::KeyDown.bits() {
+    if event == Event::KeyDown.bits() {
         let key = app::event_key();
         // `event_key()` names the left Shift for both on Windows, and
         // `event_key_down()` does not know them on macOS (T0222).
         toggle.key_down(key, app::event_key_down(Key::ShiftR), app::event_state());
     } else if event == Event::KeyUp.bits() {
         order = toggle.key_up(app::event_key());
-    } else if [Event::Push, Event::MouseWheel, Event::Unfocus]
-        .iter()
-        .any(|e| e.bits() == event)
-    {
-        toggle.pending = None;
+    } else if event == Event::Push.bits() || event == Event::MouseWheel.bits() {
+        toggle.cancel();
+    }
+    if !in_text {
+        toggle.cancel();
+        order = None;
     }
     TOGGLE.set(toggle);
     order
@@ -148,6 +174,21 @@ mod tests {
         t.key_down(Key::ShiftR, true, CTRL);
         t.key_down(Key::ShiftR, true, CTRL | Shortcut::Shift);
         t.key_down(Key::ControlL, true, CTRL | Shortcut::Shift);
+        assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
+    }
+
+    /// Windows repeats the key that is held: the repeat after a click must
+    /// not count as a new press.
+    #[test]
+    fn a_cancelled_press_stays_cancelled_while_shift_is_held() {
+        let held = CTRL | Shortcut::Shift;
+        let mut t = ShiftToggle::default();
+        t.key_down(Key::ShiftR, true, CTRL);
+        t.cancel();
+        t.key_down(Key::ShiftR, true, held);
+        assert_eq!(t.key_up(Key::ShiftR), None);
+        // The next press counts again.
+        t.key_down(Key::ShiftR, true, CTRL);
         assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
     }
 

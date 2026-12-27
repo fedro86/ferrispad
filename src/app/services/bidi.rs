@@ -143,14 +143,20 @@ pub fn install() {
 /// Lays the paragraphs of an editor or a text display out right to left,
 /// from the right edge (`true`), or each line in its own direction, from the
 /// left (`false`, the default). A change goes back to the lines' start edge:
-/// scrolled sideways, the view would show none of the text.
+/// scrolled sideways, the view would show none of the text. In the default
+/// order a cursor on a row in view, further along a long line, is then
+/// scrolled to; right to left the view cannot go there yet (T0230).
 pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
     let widget = display.as_widget_ptr().cast();
-    // SAFETY: `widget` is the live widget of `display`, an Fl_Text_Display or
-    // a class derived from it (`DisplayExt`). The two C functions are declared
-    // for Fl_Text_Editor, but only call the non-virtual
-    // Fl_Text_Display::paragraph_rtl(), a member of the base class that
-    // Fl_Text_Editor, with single inheritance, starts with.
+    // SAFETY: `widget` is the live widget of `display`. For an editor that is
+    // the Fl_Text_Editor these C functions take. For a plain Fl_Text_Display
+    // (the split view's left pane) the call is formally undefined behaviour
+    // in C++: a member call through a pointer to a class the object is not.
+    // It works today because paragraph_rtl() is a non-virtual member of
+    // Fl_Text_Display, the only base of Fl_Text_Editor, at offset 0: the call
+    // gets the right `this` and touches only members the object has. The
+    // proper fix is an Fl_Text_Display_set_paragraph_rtl in a later release
+    // of the fork.
     unsafe {
         if (fltk_sys::text::Fl_Text_Editor_paragraph_rtl(widget) != 0) == rtl {
             return;
@@ -158,6 +164,14 @@ pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
         fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(widget, c_int::from(rtl));
     }
     display.scroll(display.scroll_row(), 0);
+    if !rtl {
+        // (0, 0), above the display, for a row that is not in view.
+        let (x, y) = display.position_to_xy(display.insert_position());
+        let right = display.x() + display.w() - fltk::app::scrollbar_size();
+        if y >= display.y() && x > right {
+            display.show_insert_position();
+        }
+    }
 }
 
 #[cfg(test)]
