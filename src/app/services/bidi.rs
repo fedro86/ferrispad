@@ -13,8 +13,9 @@
 //! - right to left: every line is a right-to-left paragraph, laid out from
 //!   the right. Nothing in the app sets it yet.
 //!
-//! A line with no right-to-left character never gets here in the default mode
-//! (FLTK looks at its bytes first), or gets `None`: FLTK then draws it on its
+//! A line with no character of a right-to-left script never gets here in the
+//! default mode (FLTK looks at its bytes first). One that needs no layout
+//! after all gets `None`: FLTK then draws it on its
 //! own, unchanged path.
 
 use std::ffi::{c_char, c_int};

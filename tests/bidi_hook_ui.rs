@@ -22,6 +22,7 @@ use fltk::text::{PositionType, TextBuffer, TextEditor};
 use fltk::window::Window;
 use fltk_sys::text::Fl_Text_Display_set_bidi_hook;
 use support::ui_layout::display_available;
+use unicode_bidi::{BidiClass, bidi_class};
 
 type Run = [c_int; 3];
 
@@ -64,6 +65,14 @@ fn use_hook(runs: Vec<Run>, counts: [c_int; 2]) {
 fn no_hook() {
     // SAFETY: NULL turns the layout off.
     unsafe { Fl_Text_Display_set_bidi_hook(None) };
+}
+
+/// How often FLTK asks the hook to place the cursor at the start of `line`.
+fn calls_for(editor: &mut TextEditor, line: &str) -> usize {
+    editor.buffer().unwrap().set_text(line);
+    CALLS.set(0);
+    editor.position_to_xy(0);
+    CALLS.get()
 }
 
 /// Everything FLTK's layout answers about the line: the cursor's x at every
@@ -196,6 +205,31 @@ fn bad_runs_leave_the_line_to_fltk() {
             let found = editor.xy_to_position(x, 5, PositionType::Character);
             assert!((0..=n).contains(&found), "{found} at {x}");
         }
+    }
+
+    // Which lines get to the hook at all: every one with a character that can
+    // turn it right to left, and none in another script.
+    use_hook(Vec::new(), [0, 0]);
+    let turns = |c: &char| {
+        use BidiClass::{AL, R, RLE, RLI, RLO};
+        matches!(bidi_class(*c), R | AL | RLE | RLO | RLI)
+    };
+    let mut characters: Vec<char> = ('\0'..=char::MAX).filter(turns).collect();
+    // One of every four neighbors is enough, and takes a quarter of the time.
+    characters.dedup_by_key(|c| *c as u32 / 4);
+    assert!(characters.len() > 500, "{}", characters.len());
+    for c in characters {
+        let asked = calls_for(&mut editor, &format!("a {c}\n"));
+        assert!(asked > 0, "U+{:04X} never gets to the hook", c as u32);
+    }
+    for line in [
+        "日本語 — ★ ｱ",
+        "한국어",
+        "Ελληνικά, ру́сский",
+        "हिन्दी ไทย",
+        "😀 🦀 €",
+    ] {
+        assert_eq!(calls_for(&mut editor, line), 0, "{line}");
     }
     no_hook();
 }

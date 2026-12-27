@@ -142,7 +142,7 @@ pub fn report(label: &str, pages: i32, rounds: &[f64]) {
 }
 
 /// Rust source with no right-to-left character: code, numbers, comments
-/// with accented Latin (bytes under 0xD6: FLTK's fast check alone).
+/// with accented Latin.
 pub fn ltr_code(lines: usize) -> String {
     (0..lines)
         .map(|i| match i % 4 {
@@ -154,8 +154,8 @@ pub fn ltr_code(lines: usize) -> String {
         .collect()
 }
 
-/// Text with no right-to-left character but bytes over 0xD6 on every
-/// line (CJK, symbols): FLTK asks the hook, which says "today's path".
+/// Text with no right-to-left character but wide characters on every line
+/// (CJK, symbols), whose bytes FLTK looks at one step longer (T0226).
 pub fn ltr_cjk(lines: usize) -> String {
     (0..lines)
         .map(|i| format!("{i}: 日本語のノート — プレゼンテーション資料 ★ Ελληνικά\n"))
