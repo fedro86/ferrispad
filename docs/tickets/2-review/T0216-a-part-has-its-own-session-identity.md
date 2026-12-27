@@ -210,8 +210,15 @@ session_identity_a_renamed_part_replaces_its_entry
 ```
 
 The second one names the range in the session after the lines it holds, as
-T0215 will do at the restore. To be run again on T0215's own code once it is
-merged here.
+T0215 will do at the restore.
+
+**Left for the merge of T0215.** A trial merge of its branch (`7291d9d3`) has
+no conflict, and the test above passes there on T0215's own renaming too. One
+case fails there, and only there: a range past the end of the file whose
+unsaved edits cannot be read. Its tab is renamed to lines 1-4 while the entry
+of the edits, which must stay, still says 1-100, so `find_same_file` does not
+match them and the tab comes back once more at every start (2, 3, 4 tabs).
+That is a second cause, in the lookup and not in the record of entries.
 
 Three tests were green before the fix too, and guard its limits. Each was
 seen failing with the code it guards changed:
