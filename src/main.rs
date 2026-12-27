@@ -604,8 +604,9 @@ fn main() {
     }
 
     // Ctrl+letter shortcuts follow the typed letter when the keyboard layouts
-    // disagree (a non-first xkb layout active): see ui::layout_shortcut.
-    ui::layout_shortcut::install(sender, &w.wind, &state.editor);
+    // disagree (a non-first xkb layout active): see ui::layout_shortcut. The
+    // same hook reads Ctrl + a Shift key, for the reading order (T0231).
+    ui::layout_shortcut::install(sender, &w.wind, &state.editor, &w.split_panel);
 
     #[cfg(target_os = "windows")]
     set_windows_titlebar_theme(
@@ -780,7 +781,8 @@ fn main() {
                 | Message::Zoom(_)
                 | Message::SetFont(_)
                 | Message::SetFontSize(_)
-                | Message::OpenFontPicker => {
+                | Message::OpenFontPicker
+                | Message::SetReadingOrder(_) => {
                     dispatch::handle_view(msg, &mut state, &mut lw);
                     dispatch::DispatchResult::Continue
                 }
@@ -974,6 +976,8 @@ fn main() {
             .tab_manager
             .active_doc()
             .map(|d| d.disk_format().label());
+        // The reading order (T0231): the editor and the split view follow it.
+        let reading_order = state.reading_order_status(&mut lw.split_panel);
         let file_path = state
             .tab_manager
             .active_doc()
@@ -989,6 +993,7 @@ fn main() {
                 zoom_percent: state.view.zoom_percent,
                 line_ending,
                 encoding,
+                reading_order,
             },
         );
         editor_context.update(&state.editor, file_path);

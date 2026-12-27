@@ -91,12 +91,25 @@ pub fn wheel(window: u64, x: i32, y: i32, up: bool, state: u32) {
     send(window, BUTTON_RELEASE, x, y, state, button);
 }
 
+/// A click of the left button at (`x`, `y`) in `window`.
+pub fn click(window: u64, x: i32, y: i32) {
+    send(window, BUTTON_PRESS, x, y, 0, 1);
+    send(window, BUTTON_RELEASE, x, y, 0, 1);
+}
+
 /// A press and release of the key `keysym` with `state` held.
 pub fn key(window: u64, keysym: u64, state: u32) {
+    key_event(window, keysym, state, true);
+    key_event(window, keysym, state, false);
+}
+
+/// The key `keysym` going down (`press`) or coming up, with `state` held
+/// before it.
+pub fn key_event(window: u64, keysym: u64, state: u32, press: bool) {
     let display = fltk::app::display();
     // SAFETY: as in `send`.
     let code = unsafe { XKeysymToKeycode(display, keysym as c_ulong) };
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
-    send(window, KEY_PRESS, 10, 10, state, u32::from(code));
-    send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
+    let type_ = if press { KEY_PRESS } else { KEY_RELEASE };
+    send(window, type_, 10, 10, state, u32::from(code));
 }

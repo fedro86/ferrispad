@@ -11,7 +11,7 @@
 //! - the default: each line reads in its own direction, from its first strong
 //!   letter (rules P2 and P3), and is laid out from the left;
 //! - right to left: every line is a right-to-left paragraph, laid out from
-//!   the right. Nothing in the app sets it yet.
+//!   the right. The document's reading order sets it (T0231).
 //!
 //! A line with no character of a right-to-left script never gets here in the
 //! default mode (FLTK looks at its bytes first). One that needs no layout
@@ -22,7 +22,6 @@ use std::ffi::{c_char, c_int};
 use std::ops::Range;
 
 use fltk::prelude::*;
-use fltk::text::TextEditor;
 use unicode_bidi::{BidiInfo, Level};
 
 /// Bytes `start..end` of a logical line at one bidi embedding `level` (odd:
@@ -141,17 +140,24 @@ pub fn install() {
     unsafe { fltk_sys::text::Fl_Text_Display_set_bidi_hook(Some(bidi_hook)) };
 }
 
-/// Lays the editor's paragraphs out right to left, from the right edge
-/// (`true`), or each line in its own direction, from the left (`false`, the
-/// default).
-pub fn set_paragraph_rtl(editor: &mut TextEditor, rtl: bool) {
-    // SAFETY: `as_widget_ptr` is the live Fl_Text_Editor of `editor`.
+/// Lays the paragraphs of an editor or a text display out right to left,
+/// from the right edge (`true`), or each line in its own direction, from the
+/// left (`false`, the default). A change goes back to the lines' start edge:
+/// scrolled sideways, the view would show none of the text.
+pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
+    let widget = display.as_widget_ptr().cast();
+    // SAFETY: `widget` is the live widget of `display`, an Fl_Text_Display or
+    // a class derived from it (`DisplayExt`). The two C functions are declared
+    // for Fl_Text_Editor, but only call the non-virtual
+    // Fl_Text_Display::paragraph_rtl(), a member of the base class that
+    // Fl_Text_Editor, with single inheritance, starts with.
     unsafe {
-        fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(
-            editor.as_widget_ptr().cast(),
-            c_int::from(rtl),
-        );
+        if (fltk_sys::text::Fl_Text_Editor_paragraph_rtl(widget) != 0) == rtl {
+            return;
+        }
+        fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(widget, c_int::from(rtl));
     }
+    display.scroll(display.scroll_row(), 0);
 }
 
 #[cfg(test)]

@@ -81,6 +81,8 @@ pub enum Message {
     // Format
     /// Format → Line Endings (T0220): convert the document's line endings.
     SetLineEnding(crate::app::services::line_endings::LineEnding),
+    /// Format → Reading Order, or Ctrl + a Shift key (T0231).
+    SetReadingOrder(crate::app::domain::reading_order::ReadingOrder),
     SetFont(String),
     SetFontSize(i32),
     OpenFontPicker,

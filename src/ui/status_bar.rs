@@ -2,7 +2,8 @@
 //!
 //! Displays the relative file path on the left and `Ln X, Col Y` with
 //! optional selection info on the right, then the [`StatusInfo`] segments
-//! (the zoom, T0219, the line ending, T0220, and the encoding, T0221),
+//! (the zoom, T0219, the line ending, T0220, the encoding, T0221, and the
+//! reading order, T0231),
 //! composed into a single label.
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
@@ -48,6 +49,9 @@ pub struct StatusInfo {
     /// The document's encoding, "UTF-8 with BOM" (T0221); none shown when
     /// `None`.
     pub encoding: Option<&'static str>,
+    /// The document's reading order, "Right to Left" (T0231); none shown
+    /// when `None`, the default order.
+    pub reading_order: Option<&'static str>,
 }
 
 impl Default for StatusInfo {
@@ -56,6 +60,7 @@ impl Default for StatusInfo {
             zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
             line_ending: None,
             encoding: None,
+            reading_order: None,
         }
     }
 }
@@ -67,6 +72,7 @@ impl StatusInfo {
         let mut segments = vec![crate::app::domain::zoom::zoom_label(self.zoom_percent)];
         segments.extend(self.line_ending.map(str::to_string));
         segments.extend(self.encoding.map(str::to_string));
+        segments.extend(self.reading_order.map(str::to_string));
         segments
     }
 }
@@ -562,6 +568,7 @@ mod tests {
             zoom_percent: 100,
             line_ending: Some("Windows (CRLF)"),
             encoding: Some("UTF-8 (invalid bytes)"),
+            ..StatusInfo::default()
         };
         let segments = info.segments();
         assert_eq!(
@@ -594,6 +601,25 @@ mod tests {
             );
             assert!(drawn_columns(&label) <= total, "{total}: {label:?}");
         }
+    }
+
+    /// T0231: a right-to-left document's order is the last segment, left out
+    /// first at a narrow width; the default order has none.
+    #[test]
+    fn reading_order_shows_last_and_is_left_out_first() {
+        let info = StatusInfo {
+            line_ending: Some("Unix (LF)"),
+            encoding: Some("UTF-8"),
+            reading_order: Some("Right to Left"),
+            ..StatusInfo::default()
+        };
+        let all = "Ln 1, Col 1    100%    Unix (LF)    UTF-8    Right to Left";
+        let wide = columns(all) + 6;
+        assert_eq!(right_side("Ln 1, Col 1", &info.segments(), wide), all);
+        assert_eq!(
+            right_side("Ln 1, Col 1", &info.segments(), wide - 1),
+            "Ln 1, Col 1    100%    Unix (LF)    UTF-8"
+        );
     }
 
     /// T0221: a shortened path keeps a segment's gap (4 columns) from
