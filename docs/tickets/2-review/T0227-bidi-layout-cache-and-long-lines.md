@@ -185,13 +185,19 @@ its own, and the test then failed at these events:
 | the visual line's start and length | no word wrap |
 | direction and width | right-to-left paragraphs, a resize there, back to the default |
 | tab stops | tab distance |
-| style | another colour |
+| style | another style |
 | font | the same style in another font |
 | size | the same style in another size |
 
 Not seen failing: the screen's scale. FLTK measures at scale 1 on Linux, so
 it changes no width there. The font size alone does not fail either: it also
 changes the tab stops, which are compared too.
+
+The first CI run failed in this test, not in the code: DejaVu Sans Mono, CI's
+font, gives all Arabic letters one width, so two of its events moved nothing.
+They now use a vowel sign, which has no width, and a style with another font.
+The test passes with that font and with this machine's, and the table above
+is from a run after that, on the final tag.
 
 `tests/bidi_hook_ui.rs` counts the calls to the hook: one per line however
 often it is drawn, none for a line that moved, and the oldest of more than 256

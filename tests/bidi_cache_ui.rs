@@ -108,16 +108,17 @@ fn the_text(rig: &mut Rig) {
         let at = buffer.text().find("حبا").unwrap();
         buffer.insert(at as i32, "س");
     });
-    // As many bytes as before.
+    // As many bytes as before. A vowel sign has no width of its own, also in a
+    // font whose letters all have the same.
     check(rig, "one letter for another", true, |rig| {
-        replace(rig, "حبا w", "ابا w")
+        replace(rig, "حبا w", "ح\u{64E}ا w")
     });
     let edited = rig.state.editor.buffer().unwrap().text();
     check(rig, "undo", true, |rig| {
         rig.state.editor.buffer().unwrap().undo().unwrap();
     });
     let undone = rig.state.editor.buffer().unwrap().text();
-    assert_eq!(undone, edited.replace("ابا w", "حبا w"));
+    assert_eq!(undone, edited.replace("ح\u{64E}ا w", "حبا w"));
     // The wrapped line's first letter: its direction turns, on all its
     // visual lines, though the text of all but the first is the same.
     check(rig, "another first letter", true, |rig| {
@@ -133,8 +134,9 @@ fn the_text(rig: &mut Rig) {
 }
 
 fn the_styles(rig: &mut Rig) {
-    // As the highlighter does: another style buffer, with a color of its own
-    // that begins inside an Arabic word, whose letters no longer join there.
+    // As the highlighter does: another style buffer, with a style of its own
+    // that begins inside an Arabic word. It has another font as well, because
+    // a color alone moves nothing in a font whose letters all have one width.
     let text = rig.state.editor.buffer().unwrap().text();
     let mut colors = TextBuffer::default();
     colors.set_text(&"A".repeat(text.len()));
@@ -145,18 +147,18 @@ fn the_styles(rig: &mut Rig) {
     };
     let plain = vec![entry(Font::Courier, 16), entry(Font::Courier, 16)];
     let bold = vec![entry(Font::Courier, 16), entry(Font::HelveticaBold, 16)];
-    let large = vec![entry(Font::Courier, 16), entry(Font::HelveticaBold, 20)];
+    let large = vec![entry(Font::Courier, 16), entry(Font::Courier, 20)];
     let style = colors.clone();
-    let table = plain.clone();
+    let table = bold;
     rig.state.editor.set_highlight_data(style, table);
     let at = text.find("ا world").unwrap() as i32;
     let mut style = colors.clone();
-    check(rig, "another color", true, |rig| {
+    check(rig, "another style", true, |rig| {
         style.replace(at, at + 8, "BBBBBBBB");
         rig.state.editor.redraw();
     });
     check(rig, "the same style in another font", true, |rig| {
-        rig.state.editor.set_highlight_data(colors.clone(), bold);
+        rig.state.editor.set_highlight_data(colors.clone(), plain);
     });
     check(rig, "the same style in another size", true, |rig| {
         rig.state.editor.set_highlight_data(colors, large);
