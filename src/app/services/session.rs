@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::domain::document::PartialFileInfo;
+use crate::app::infrastructure::atomic_file::{Flush, write_atomic};
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::encoding::TextEncoding;
@@ -569,7 +570,11 @@ pub(crate) fn session_documents(
                     let hash_key = doc.file_path.as_deref().unwrap_or(&doc.display_name);
                     let filename = temp_file_name(hash_key, doc.id.0, &instance_id);
                     let temp_path = dir.join(&filename);
-                    fs::write(&temp_path, &content)?;
+                    // Not flushed: this runs on the UI thread, once for each
+                    // edited tab, and 100 flushes take most of a second. A
+                    // failed write still leaves the old text; only a power
+                    // cut or a system crash can lose the newest (T0216).
+                    write_atomic(&temp_path, content.as_bytes(), Flush::LeaveToSystem)?;
                     Some(filename)
                 } else {
                     None
@@ -704,7 +709,8 @@ fn merge_and_persist(
 
     let json = serde_json::to_string_pretty(&session_data)?;
 
-    fs::write(&session_file, json)?;
+    // One flush for each save: without this file no temp file is found.
+    write_atomic(&session_file, json.as_bytes(), Flush::ToDisk)?;
 
     // Only now, with our temp files and the session written, do the ones it
     // no longer lists go, such as those our tabs were restored from: until
@@ -798,7 +804,8 @@ pub(crate) fn discard_temp_file_in(dir: &Path, temp_file: &str) -> io::Result<()
 
 /// Read the temp file `temp_file` of the session directory `dir`. The name
 /// comes from session.json (untrusted): only a plain `*.tmp` name is read,
-/// as [`temp_file_name`] writes them; anything else is skipped with a log line, and the restore goes on without it (T0099).
+/// as [`temp_file_name`] writes them; anything else is skipped with a log
+/// line, and the restore goes on without it (T0099).
 ///
 /// `Ok(None)`: there is nothing to read. `Err`: the file is there but could
 /// not be read (T0213): not a regular file, longer than `max_bytes`, not
@@ -1452,24 +1459,46 @@ mod tests {
 
     /// T0216, red first: two instances started together save at the same
     /// moment. The temp file the other one has just written is not in the
-    /// session yet: our save must not delete it. What a crash left behind
-    /// is older, and goes.
+    /// session yet: our save must not delete it, nor a file dated in the
+    /// future (the clock was set back). What a crash left behind is older,
+    /// and goes.
     #[test]
     fn session_identity_clean_up_spares_a_temp_file_just_written() {
+        enum Age {
+            New,
+            HourOld,
+            HourAhead,
+        }
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         write_session(d, "100", vec![entry(None, Some("old.tmp"), "100")]);
-        for name in ["old.tmp", "ours.tmp", "theirs.tmp", "crashed.tmp"] {
+        // The name, how old it is, and whether it stays.
+        let files = [
+            ("old.tmp", Age::New, false),
+            ("ours.tmp", Age::New, true),
+            ("theirs.tmp", Age::New, true),
+            ("crashed.tmp", Age::HourOld, false),
+            // What `write_atomic` leaves when the app ends in the middle.
+            (".session.json.42.tmp", Age::HourOld, false),
+            ("future.tmp", Age::HourAhead, true),
+        ];
+        let hour = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now();
+        for (name, age, _) in &files {
             fs::write(d.join(name), "unsaved").unwrap();
+            let time = match age {
+                Age::New => now,
+                Age::HourOld => now - hour,
+                Age::HourAhead => now + hour,
+            };
+            let file = fs::File::options().write(true).open(d.join(name));
+            file.unwrap().set_modified(time).unwrap();
         }
-        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        let crashed = fs::File::options().write(true).open(d.join("crashed.tmp"));
-        crashed.unwrap().set_modified(hour_ago).unwrap();
         let ours = vec![entry(None, Some("ours.tmp"), "A")];
         save(d, "A", ours, &[("old.tmp", "100")]);
-        let left =
-            ["old.tmp", "ours.tmp", "theirs.tmp", "crashed.tmp"].map(|name| d.join(name).exists());
-        assert_eq!(left, [false, true, true, false]);
+        for (name, _, stays) in &files {
+            assert_eq!(d.join(name).exists(), *stays, "{name}");
+        }
     }
 
     /// A temp file name from session.json is read only when it is a plain

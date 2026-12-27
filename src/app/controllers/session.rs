@@ -1842,6 +1842,95 @@ pub mod main_thread_checks {
         }
     }
 
+    /// The most bytes this process can write to one file; `None`: no limit.
+    /// A write past it stops there, as on a full disk. It holds for the
+    /// whole process: only for a child process that runs one check.
+    #[cfg(unix)]
+    fn limit_file_size(bytes: Option<u64>) {
+        // SAFETY: plain calls on a local struct; ignoring SIGXFSZ makes the
+        // write return an error instead of ending the process.
+        unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let mut limit = std::mem::zeroed::<libc::rlimit>();
+            assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit), 0);
+            limit.rlim_cur = bytes.map_or(limit.rlim_max, |n| n as libc::rlim_t);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+        }
+    }
+
+    /// T0216, red first: a save whose write is cut short, as on a full disk,
+    /// leaves the session on disk and its unsaved edits as they were, and no
+    /// file of its own. Run in a child process: see [`limit_file_size`].
+    #[cfg(unix)]
+    pub fn session_identity_a_save_cut_short_keeps_the_session() {
+        const NAME: &str = "session_identity_a_save_cut_short_keeps_the_session";
+        const CHILD: &str = "FERRISPAD_TEST_CUT_SHORT";
+        if std::env::var_os(CHILD).is_none() {
+            let exe = std::env::current_exe().expect("the test program");
+            let mut child = std::process::Command::new(exe);
+            let child = child.args(["--exact", NAME]).env(CHILD, "1").output();
+            let child = child.expect("run the child");
+            let said = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && said.contains("1 passed"),
+                "{said}{}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+        for case in WholeAndTail::all(Some(b"edited\n")) {
+            let (dir, data) = whole_file_and_tail_session("t0216-cut", case);
+            let me = "999999991-1";
+            let (tabs, result) = restore_with_result(&data, &dir);
+            let mut controller = SessionController::default();
+            controller.took(&result);
+            let mut save = |limit| {
+                let mode = SessionRestore::Full;
+                limit_file_size(limit);
+                let saved = session::save_session_in(
+                    &tabs,
+                    mode,
+                    None,
+                    &dir,
+                    me,
+                    &mut controller.ownership,
+                );
+                limit_file_size(None);
+                saved
+            };
+            // What a restart now would bring back, by the session on disk.
+            let on_disk = || {
+                let json = std::fs::read(dir.join("session.json")).expect("the session file");
+                serde_json::from_slice::<SessionData>(&json)
+                    .map(|data| unsaved_texts(&data, &dir))
+                    .map_err(|e| e.to_string())
+            };
+            let typed = |text| edited_tab(&tabs).buffer.clone().insert(0, text);
+
+            // Room for the unsaved text, not for all of session.json.
+            typed("more ");
+            assert!(save(Some(300)).is_err(), "{case:?}: not cut short");
+            let after_session_cut = on_disk();
+            save(None).expect("save the session");
+            let saved = temp_files(&dir);
+            // Room for the first bytes of the unsaved text only.
+            typed("even ");
+            assert!(save(Some(8)).is_err(), "{case:?}: not cut short");
+            let after_text_cut = on_disk();
+            let left = temp_files(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let kept = |text: &str| Ok(vec![text.to_string()]);
+            assert_eq!(
+                [after_session_cut, after_text_cut],
+                [kept("edited\n"), kept("more edited\n")],
+                "{case:?}: session.json cut, the unsaved text cut"
+            );
+            assert_eq!(saved.len(), 1, "{case:?}: temp files");
+            assert_eq!(left, saved, "{case:?}: a file left over");
+        }
+    }
+
     /// The clean lines 1-100 of `bom.txt`, which has four, in a session of
     /// the instance `owner`, with the whole file before them.
     fn long_range_session(tag: &str, owner: &str) -> (PathBuf, SessionData) {

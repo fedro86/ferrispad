@@ -109,6 +109,8 @@ nix develop -c cargo test session_identity   # Linux host
   `SessionOwnership`'s callers.
 - `src/app/controllers/session.rs`: the identities passed to
   `keep_identity` (`path` today, for a part too).
+- Since the third review: `src/app/infrastructure/atomic_file.rs`
+  (`write_atomic`, from `src/app/domain/settings.rs`).
 
 ## Notes
 
@@ -278,10 +280,11 @@ this rare case only: the edits come back in two tabs, one from each window.
 When the old temp file goes:
 
 - A save writes the new temp files, then `session.json`, and only then
-  deletes. When either write fails, the session on disk and its temp file are
+  deletes. When a write is refused, the session on disk and its temp file are
   as they were (`session_identity_a_failed_save_keeps_the_restored_edits`,
   red before: the restored temp file itself was written over). One save later
-  there is one temp file, the new one.
+  there is one temp file, the new one. A write cut short half way was still
+  a loss here: see the third review.
 - With names of their own, two windows that save at the same moment could
   each delete the file the other has just written, whose entry is not in the
   session yet. The clean-up now deletes a file that no session listed only
@@ -302,6 +305,56 @@ on an old session follow the new names.
 In the app, two windows started 0, 0.1, 0.2 and 3 s apart on a tail with an
 unsaved edit, a word typed in each, both quit without saving. Before, at 0 s
 only the second word was left; now both are, at every distance.
+
+## The third review of #475 (2026-12-27, at `7e0834a4`)
+
+**A write cut short lost the session on disk.** `fs::write` empties the file
+first, so a full disk left a cut `session.json`, or a cut temp file, in place
+of the good one. This ticket and the page said the opposite. `master` does
+this too. Red before the fix, with the size of a file limited (`RLIMIT_FSIZE`)
+in a child process of its own, so no other test sees the limit:
+
+```
+session_identity_a_save_cut_short_keeps_the_session
+  left:  [Err("EOF while parsing an object at line 12 column 13"), Ok(["even mor"])]
+  right: [Ok(["edited\n"]), Ok(["more edited\n"])]
+```
+
+(First the session cut, then the unsaved text.) Both files now go through
+`write_atomic`, which writes next to the file and renames. It moved from the
+settings to `infrastructure/atomic_file.rs`, and each caller says whether the
+file is flushed to disk (`Flush`). Median time of 12 saves, the slowest in
+brackets; release build, 10 kB of unsaved text in each tab, btrfs on a Samsung
+970 EVO Plus, other builds running:
+
+| Edited tabs | Before (`fs::write`) | `session.json` flushed (chosen) | Every file flushed |
+|---|---|---|---|
+| 1 | 0.5 ms (0.7) | 7 ms (11) | 14 ms (15) |
+| 20 | 3.5 ms (4.0) | 12 ms (14) | 155 ms (191) |
+| 100 | 26 ms (31) | 90 ms (121) | 792 ms (968) |
+
+The save runs on the UI thread, at most every 30 seconds, so only
+`session.json` is flushed. A hard disk was not measured. The settings are
+flushed as before.
+
+What is true now:
+
+- A failed write, a full disk or a crash of FerrisPad loses nothing that was
+  saved.
+- A power cut or a system crash just after a save can still lose the newest
+  text of a document, as on `master`.
+
+Also checked:
+
+- A failed write leaves no file of its own
+  (`write_atomic_failed_leaves_nothing_behind`, and the cut-short test). What
+  a crash in the middle leaves, `.<name>.<pid>.tmp`, goes with the first
+  clean-up over a minute later.
+- Permissions: a replaced file keeps its own, a new one has those `fs::write`
+  gives (`write_atomic_permissions_are_not_looser`).
+- The cut-short test fails when the clean-up runs before `session.json` is
+  written. `session_identity_clean_up_spares_a_temp_file_just_written` now has
+  a file dated in the future too, which stays, and fails when it counts as old.
 
 ## 0.9.11 and this version
 
@@ -344,3 +397,13 @@ only the second word was left; now both are, at every distance.
   grows each time. The same with edits that can be read, when session restore
   is on "Saved Files", which does not restore them. No edits are lost. It
   stops when the edits are discarded or the file has all the lines.
+- Two windows that save at the same instant: the one that writes last puts
+  back the other's entries as they were when it read `session.json`. Edits
+  that an earlier save already listed are safe, since the temp file keeps its
+  name. Edits listed for the first time by the lost save have a temp file but
+  no entry: with no later save by that window they do not come back, and the
+  first save over a minute later deletes the file. It is very unlikely: the
+  gap is between reading and writing `session.json`, and what is left is one
+  window's quit meeting another's 30-second auto-save. `master` has it, and
+  deletes the unlisted file at once. The cure is a lock around read, merge
+  and write, on three platforms: a ticket of its own.

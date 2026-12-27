@@ -369,6 +369,11 @@ const CHECKS: &[(&str, fn())] = &[
     ),
     #[cfg(unix)]
     (
+        "session_identity_a_save_cut_short_keeps_the_session",
+        session::session_identity_a_save_cut_short_keeps_the_session,
+    ),
+    #[cfg(unix)]
+    (
         "session_identity_a_running_instances_part_is_not_taken",
         session::session_identity_a_running_instances_part_is_not_taken,
     ),
