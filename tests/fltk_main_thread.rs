@@ -344,8 +344,25 @@ const CHECKS: &[(&str, fn())] = &[
         session::unreadable_unsaved_edits_are_kept_and_announced,
     ),
     (
-        "session_identity_a_closed_adopted_part_stays_closed",
-        session::session_identity_a_closed_adopted_part_stays_closed,
+        "session_identity_a_closed_part_stays_closed",
+        session::session_identity_a_closed_part_stays_closed,
+    ),
+    (
+        "session_identity_an_undone_edit_does_not_multiply_its_tab",
+        session::session_identity_an_undone_edit_does_not_multiply_its_tab,
+    ),
+    (
+        "session_identity_a_renamed_part_replaces_its_entry",
+        session::session_identity_a_renamed_part_replaces_its_entry,
+    ),
+    #[cfg(unix)]
+    (
+        "session_identity_a_running_instances_part_is_not_taken",
+        session::session_identity_a_running_instances_part_is_not_taken,
+    ),
+    (
+        "session_identity_edits_not_restored_are_not_taken",
+        session::session_identity_edits_not_restored_are_not_taken,
     ),
     (
         "session_identity_an_unread_part_opens_next_to_the_whole_file",

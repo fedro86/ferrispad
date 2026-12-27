@@ -120,6 +120,13 @@ pub fn file_identity(path: &str, part: Option<&FilePart>) -> String {
     }
 }
 
+/// What names one entry of an instance: its temp file, or its identity
+/// when it has none. The same file can have an entry with unsaved edits
+/// next to a clean one (T0216).
+pub fn entry_key(doc: &DocumentSession) -> Option<String> {
+    doc.temp_file.clone().or_else(|| session_identity(doc))
+}
+
 /// The instance a session entry belongs to: its `owner`, or for entries
 /// from before T0101 the instance that wrote the file.
 pub fn entry_owner(doc: &DocumentSession, file: &SessionData) -> String {
@@ -190,28 +197,24 @@ pub fn reuse_restored_temp(owner: &str) -> bool {
     )
 }
 
-/// Who is saving (T0101): the instance and the copies it closed.
+/// Who is saving (T0101): the instance and the entries it took over.
 struct Saver<'a> {
     instance_id: &'a str,
-    closed: &'a HashSet<(String, String)>,
+    /// See [`Ownership::adopt`].
+    adopted: &'a HashSet<(String, String)>,
     /// See [`Ownership::keep_unread`].
     unread: &'a HashSet<String>,
     /// See [`Ownership::settle`].
     settled: &'a HashSet<String>,
 }
 
-/// What one instance has had in the session, so its saves can tell "another
-/// instance has this open" (keep) from "this instance closed it" (drop)
-/// (T0101). In memory only, for the life of the process.
+/// What one instance took over from the session, so its saves can tell
+/// "another instance has this open" (keep) from "this was ours to keep or
+/// close" (drop) (T0101). In memory only, for the life of the process.
 #[derive(Debug, Default)]
 pub struct Ownership {
-    /// Identities this instance wrote as its own in its last save.
-    owned: HashSet<String>,
-    /// Copies (identity, owner) it took over at restore from an instance
-    /// that is gone.
+    /// See [`Self::adopt`].
     adopted: HashSet<(String, String)>,
-    /// Copies (identity, owner) it had and closed (or renamed by Save As).
-    closed: HashSet<(String, String)>,
     /// Temp files of unsaved edits the restore could not read (T0213).
     unread: HashSet<String>,
     /// Temp files that were gone at the restore, or whose edits the user
@@ -234,32 +237,12 @@ impl Ownership {
         self.settled.insert(temp_file);
     }
 
-    /// Record a copy taken over at restore.
-    pub fn adopt(&mut self, identity: String, owner: String) {
-        self.adopted.insert((identity, owner));
-    }
-
-    /// This instance now has exactly `current` (identities) open, and is
-    /// `us`: whatever it had and no longer has was closed by it; whatever
-    /// it has again is no longer closed.
-    pub fn update(&mut self, current: &HashSet<String>, us: &str) {
-        for id in self.owned.difference(current) {
-            self.closed.insert((id.clone(), us.to_string()));
-        }
-        let (still, gone): (HashSet<_>, HashSet<_>) = std::mem::take(&mut self.adopted)
-            .into_iter()
-            .partition(|(id, _)| current.contains(id));
-        self.closed.extend(gone);
-        self.adopted = still;
-        for id in current {
-            self.closed.remove(&(id.clone(), us.to_string()));
-        }
-        self.owned = current.clone();
-    }
-
-    /// The copies this instance closed.
-    pub fn closed(&self) -> &HashSet<(String, String)> {
-        &self.closed
+    /// The entry `key` ([`entry_key`]) of `owner`, an instance that is gone,
+    /// came back as one of our tabs. From now on that tab stands for it,
+    /// whatever its identity, with unsaved edits or without: every save
+    /// drops the entry and writes the tab, if it is still open (T0216).
+    pub fn adopt(&mut self, key: String, owner: String) {
+        self.adopted.insert((key, owner));
     }
 }
 
@@ -504,8 +487,6 @@ pub(crate) fn save_session_in(
 
     let (doc_sessions, active_index) = session_documents(tab_manager, mode, dir, instance_id)?;
 
-    let current: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
-    ownership.update(&current, instance_id);
     merge_and_persist(
         doc_sessions,
         active_index,
@@ -514,7 +495,7 @@ pub(crate) fn save_session_in(
         dir,
         Saver {
             instance_id,
-            closed: ownership.closed(),
+            adopted: &ownership.adopted,
             unread: &ownership.unread,
             settled: &ownership.settled,
         },
@@ -651,15 +632,15 @@ fn merge_and_persist(
 ) -> Result<(), AppError> {
     let Saver {
         instance_id,
-        closed,
+        adopted,
         unread,
         settled,
     } = saver;
     let session_file = dir.join("session.json");
 
     // Merge with the session on disk (T0101): our current documents replace
-    // every entry we own; another instance's entry stays unless we closed
-    // that copy. No liveness check: an entry nobody closed is kept (a
+    // every entry we own; another instance's entry stays unless we took it
+    // over. No liveness check: an entry nobody closed is kept (a
     // crashed instance's unsaved text survives), and our own earlier file is
     // merged too (it may hold another running instance's documents). This
     // also keeps an instance with nothing open from clobbering a foreign
@@ -699,8 +680,8 @@ fn merge_and_persist(
             let Some(id) = session_identity(&doc) else {
                 continue;
             };
-            if closed.contains(&(id.clone(), owner.clone())) {
-                continue; // we closed this copy
+            if entry_key(&doc).is_some_and(|key| adopted.contains(&(key, owner.clone()))) {
+                continue; // one of our tabs stood for it, open or closed
             }
             let keep = match (&doc.file_path, &doc.temp_file) {
                 // Unsaved text of another instance: keep it, in any mode
@@ -1115,8 +1096,8 @@ mod tests {
         .unwrap();
     }
 
-    fn save(dir: &Path, us: &str, ours: Vec<DocumentSession>, closed: &[(&str, &str)]) {
-        let closed: HashSet<(String, String)> = closed
+    fn save(dir: &Path, us: &str, ours: Vec<DocumentSession>, adopted: &[(&str, &str)]) {
+        let adopted: HashSet<(String, String)> = adopted
             .iter()
             .map(|(id, o)| (id.to_string(), o.to_string()))
             .collect();
@@ -1128,7 +1109,7 @@ mod tests {
             dir,
             Saver {
                 instance_id: us,
-                closed: &closed,
+                adopted: &adopted,
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
@@ -1311,19 +1292,21 @@ mod tests {
     /// Close and reopen in the same instance; a restored copy closed later.
     #[test]
     fn session_closed_ownership_close_and_reopen() {
-        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        let mut o = Ownership::default();
-        o.update(&set(&["x"]), "A");
-        o.update(&set(&[]), "A");
-        assert!(o.closed().contains(&("x".into(), "A".into())));
-        o.update(&set(&["x"]), "A");
-        assert!(!o.closed().contains(&("x".into(), "A".into())), "reopened");
-        o.adopt("y".into(), "100".into());
-        o.update(&set(&["x", "y"]), "A");
-        assert!(!o.closed().contains(&("y".into(), "100".into())));
-        o.update(&set(&["x"]), "A");
-        assert!(o.closed().contains(&("y".into(), "100".into())));
-        assert!(o.closed().contains(&("y".into(), "A".into())));
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (x, y) = (Some("/w/x.rs"), Some("/w/y.rs"));
+        write_session(d, "100", vec![entry(y, None, "100")]);
+        let ours = |paths: &[Option<&str>]| paths.iter().map(|p| entry(*p, None, "A")).collect();
+        let restored = [("/w/y.rs", "100")];
+        for (open, left) in [
+            (vec![x, y], vec!["/w/x.rs", "/w/y.rs"]),
+            (vec![y], vec!["/w/y.rs"]),
+            (vec![x, y], vec!["/w/x.rs", "/w/y.rs"]),
+            (vec![x], vec!["/w/x.rs"]),
+        ] {
+            save(d, "A", ours(&open), &restored);
+            assert_eq!(ids(d), left);
+        }
     }
 
     /// Adoption at restore: take over a temp file only from an instance that
@@ -1432,7 +1415,7 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
@@ -1505,7 +1488,7 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "333",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
@@ -1624,7 +1607,7 @@ mod tests {
                 dir_path,
                 Saver {
                     instance_id: instance,
-                    closed: &HashSet::new(),
+                    adopted: &HashSet::new(),
                     unread: &HashSet::new(),
                     settled: &HashSet::new(),
                 },
@@ -1761,7 +1744,7 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "777",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
@@ -1833,6 +1816,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// T0216: each kind and each number in it counts, and no path reads as
+    /// the identity of a part.
+    #[test]
+    fn session_identity_differs_for_each_part_and_path() {
+        let of = |path: &str, kind: Option<PartKind>| {
+            let part = kind.map(|kind| FilePart::new(0, b"text", kind));
+            file_identity(path, part.as_ref())
+        };
+        let tail = |lines| Some(PartKind::Tail { lines });
+        let lines = |first, last| Some(PartKind::Lines { first, last });
+        let mut all = vec![
+            of("/x/app.log", None),
+            of("/x/app.log", tail(1)),
+            of("/x/app.log", tail(10)),
+            of("/x/app.log", lines(1, 5)),
+            of("/x/app.log", lines(1, 10)),
+            of("/x/app.log", lines(6, 10)),
+        ];
+        for sep in ["", " ", "#", ":", "/"] {
+            all.push(of(&format!("/x/app.log{sep}tail 10"), None));
+            all.push(of(&format!("/x/app.log{sep}lines 1-5"), None));
+        }
+        let distinct: HashSet<&String> = all.iter().collect();
+        assert_eq!(distinct.len(), all.len(), "{all:?}");
     }
 
     /// T0216: the same part in two instances is once in the session, as a
@@ -1953,7 +1962,7 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
@@ -2020,7 +2029,7 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
                 unread: &HashSet::new(),
                 settled: &HashSet::new(),
             },
