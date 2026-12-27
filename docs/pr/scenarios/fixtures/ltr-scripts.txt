@@ -1,0 +1,7 @@
+Latin: Größenänderung, naïve café, résumé
+Greek: Ελληνικά κείμενα
+Cyrillic: Русский текст
+CJK: 日本語のノート プレゼンテーション資料
+Symbols: ★ → ✓ — “quotes” 🦀
+	tab	separated	columns
+fn main() { println!("no right-to-left text"); }
