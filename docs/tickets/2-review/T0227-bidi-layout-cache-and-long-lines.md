@@ -72,7 +72,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test bidi_cache_ui --test bidi_
 - [x] A left-to-right file draws pixel-identically to `master`
       (`ltr-unchanged.sh`, `AE 0`), and no slower beyond noise
       (`tests/draw_timing.rs`, numbers in the ticket).
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -140,6 +140,15 @@ piece's own text, in the piece's font. Text, font and size are in the key.
 These places are measured when they are asked for, and are not kept. This
 ticket's commit sits on top of that tag.
 
+**Places inside a piece are not kept.** Since that tag a place takes one to
+four measurements. Keeping them would help only a click, which looks for its
+letter from the piece's start: 12 ms in a 4 KB Arabic line without word wrap,
+59 ms at 16 KB, under 1 ms with word wrap. The first click in a line would
+cost the same, since it is what measures the places, and each edit drops them.
+The price is 8 bytes per letter: about 16 KB for that 4 KB line, four times
+its text. The other uses, a cursor move and a selection's edges, ask for few
+places: 4 ms or less.
+
 **There are two limits.** Above either one FLTK draws the line itself, as
 before T0226.
 
@@ -198,6 +207,14 @@ font, gives all Arabic letters one width, so two of its events moved nothing.
 They now use a vowel sign, which has no width, and a style with another font.
 The test passes with that font and with this machine's, and the table above
 is from a run after that, on the final tag.
+
+**A random check, cache on against cache emptied before every question.**
+`tests/rtl_random_ui.rs`, with 1500 lines and the seeds 1, 2 and 3, was run
+twice each in a changed copy that is not in the repository. It wrote down
+every answer (the x of a position, the position of a click) and also made four
+random edits in each line, asking everything again after each one. All
+5,593,125 answers were the same in both runs, and the test's own checks found
+no problem.
 
 `tests/bidi_hook_ui.rs` counts the calls to the hook: one per line however
 often it is drawn, none for a line that moved, and the oldest of more than 256
@@ -269,11 +286,11 @@ one of them. On or off makes no steady difference: the line is over the
 limit, and what is left is FLTK's own time and memory.
 
 **Pixels.** `ltr-unchanged.sh` and `editor.sh` against `master`: `AE 0` for
-every shot. `rtl-today.sh`, `rtl-today-sans-arabic.sh`, `rtl-code.sh` and
-`rtl-override.sh` against T0226: no difference in the text. Seven shots of 48
-differ in 10 to 14 pixels, all at the rounded corners of the editor's frame,
-which get a little darker each time the frame is drawn. Two runs of T0226's
-own build differ in the same pixels.
+every shot. `rtl-today.sh`, `rtl-today-sans-arabic.sh`, `rtl-code.sh`,
+`rtl-override.sh` and `rtl-signs.sh` against T0226: no difference in the text.
+A few shots differ in 10 to 14 pixels, all at the rounded corners of the
+editor's frame, which get a little darker each time the frame is drawn. Two
+runs of T0226's own build differ in the same pixels.
 
 ## What stays as it was
 
