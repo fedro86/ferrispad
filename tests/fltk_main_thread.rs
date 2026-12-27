@@ -321,8 +321,21 @@ const CHECKS: &[(&str, fn())] = &[
         session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
     ),
     (
-        "a_chunk_past_the_last_line_appends_what_is_typed",
-        file::a_chunk_past_the_last_line_appends_what_is_typed,
+        "open_lines_past_the_end_is_refused_with_the_line_count",
+        file::open_lines_past_the_end_is_refused_with_the_line_count,
+    ),
+    (
+        "open_lines_partly_past_the_end_names_the_last_line",
+        file::open_lines_partly_past_the_end_names_the_last_line,
+    ),
+    (
+        "reload_of_lines_past_the_end_names_only_lines_that_exist",
+        file::reload_of_lines_past_the_end_names_only_lines_that_exist,
+    ),
+    #[cfg(unix)]
+    (
+        "save_as_of_a_part_over_a_file_it_cannot_compare_says_so",
+        file::save_as_of_a_part_over_a_file_it_cannot_compare_says_so,
     ),
     (
         "a_chunk_after_a_byte_that_is_not_utf8_opens",
@@ -459,6 +472,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "restored_part_recorded_over_the_limit_is_never_bound_to_the_file",
         file::restored_part_recorded_over_the_limit_is_never_bound_to_the_file,
+    ),
+    (
+        "restored_part_recorded_at_exactly_the_limit_stays_the_part",
+        file::restored_part_recorded_at_exactly_the_limit_stays_the_part,
     ),
     (
         "a_restored_bom_file_saves_its_bom_once",
