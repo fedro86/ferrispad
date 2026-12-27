@@ -79,18 +79,18 @@
 <body>
 <div class="wrap">
 <header class="top">
-  <div class="kicker">Pull request #475 · ticket/T0216 → ticket/T0213 · robustness</div>
+  <div class="kicker">Pull request #475 · ticket/T0216 → ticket/T0215 · robustness</div>
   <h1>A tail or a line range is no longer taken for the whole file in the session</h1>
   <div class="flow">
     <div><strong>Before</strong> · The session took a file and its tail for one document: with the whole file in one window and its tail in another, the last window to quit dropped the other's tab. And a tab whose edit was typed and undone came back once more at every start.</div>
     <div><strong>After</strong> · The whole file, its tail and each line range are separate documents. Every open tab comes back at the next start, once, and a closed one does not.</div>
   </div>
   <p>This is a follow-up from T0211, which gave a session entry its part of the file. The rule that tells two entries apart still looked at the path only.</p>
-  <p><strong>Stacked on #469 (T0213), which is not merged yet.</strong> The base of this PR is <code>ticket/T0213</code>, and the sizes and commits below count from there.</p>
+  <p><strong>Stacked on #476 (T0215), itself stacked on #469 (T0213); neither is merged yet.</strong> The base of this PR is <code>ticket/T0215</code>, and the sizes and commits below count from there.</p>
   <div class="meta">
     <span class="chip"><strong>T0216</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>9</strong> files · +1118 / −126</span>
-    <span class="chip warn">stacked on #469</span>
+    <span class="chip"><strong>9</strong> files · +1194 / −126</span>
+    <span class="chip warn">stacked on #476 and #469</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/475">PR #475 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/472">issue #472</a></span>
@@ -114,6 +114,10 @@
       <td>After this PR's review: a restored tab replaces its entry, with edits or without.</td></tr>
     <tr><td><code class="sha">7864ff91</code></td>
       <td>The ticket corrected, and the scenario of the undone edit.</td></tr>
+    <tr><td><code class="sha">81c782cf</code></td>
+      <td>The merge of #476 (<code>7291d9d3</code>).</td></tr>
+    <tr><td><code class="sha">c29dfb34</code></td>
+      <td>A line range past the end of its file, whose edits cannot be read, opens once.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own, the last one after them.</p>
@@ -131,6 +135,7 @@
     <li><strong>A closed part stays closed</strong> while the whole file is still open. Before: open a file and its tail, type a letter in the tail, undo it, quit without saving, start, close the tail, quit and start. The tail was back.</li>
     <li><strong>A restored tab replaces its entry</strong>, with unsaved edits or without, also when it comes back under another name. Before, a tab whose edit was undone came back once more at every start, for a tail and for a whole file. The entries of a FerrisPad that is still running are left alone, and so are those whose unsaved edits were not restored.</li>
     <li><strong>A part whose edits are not restored opens.</strong> T0213 lets one tab stand for a file whose edits cannot be read back, or whose temp file is gone. The whole file's tab no longer stands for its tail, nor the reverse.</li>
+    <li><strong>A shortened range is found again.</strong> T0215 opens lines 1-100 of a file of four lines as lines 1-4. When its unsaved edits cannot be read back, their entry still says 1-100: the restore looks for the part as the session names it, then as it opens now. Checked in the app over five starts, with the range clean, edited, and with edits that cannot be read, with and without the whole file open: one tab for the range each time.</li>
     <li><strong>Closing asks about the right edits.</strong> T0213 asks, when such a tab closes, whether to discard its edits. Closing the whole file does not ask about its tail's, nor the reverse; discarding them leaves the other tab in the session.</li>
     <li><strong>A tail that grows is the same tail:</strong> the bytes do not count, only the kind.</li>
   </ul>
@@ -175,6 +180,9 @@ session_identity_a_renamed_part_replaces_its_entry
   tabs at each start, closed after the third
   left: [2, 3, 4, 4]
   right: [2, 2, 2, 1]
+session_identity_an_unread_long_range_opens_once (restart 2)
+  left: [("bom.txt", 0), ("bom.txt (lines 1-4)", 0), ("bom.txt (lines 1-4)", 1)]
+  right: [("bom.txt", 0), ("bom.txt (lines 1-4)", 1)]
 session_identity_an_unread_part_opens_next_to_the_whole_file
   left: [("bom.txt", 1)]
   right: [("bom.txt", 0), ("bom.txt (tail)", 1)]
@@ -183,9 +191,9 @@ session_identity_a_part_whose_edits_are_gone_keeps_its_tab
   right: [("bom.txt", 0), ("bom.txt (tail)", 0)]
 session_identity_discarding_a_parts_edits_keeps_the_whole_file
   closing bom.txt asked: The unsaved edits of 'bom.txt (tail)' ...</pre>
-    <p>The undone edit and the renamed part ran on this branch before the review's fix. The last three ran with T0213's lookup by path put back. The number is how many unreadable edits a tab stands for. Each one tries the edits on the file and on its tail, in either order.</p></div>
+    <p>The undone edit and the renamed part ran on this branch before the review's fix. The range opened once more on the merge with T0215, before its fix. The last three ran with T0213's lookup by path put back. The number is how many unreadable edits a tab stands for. Each one tries the edits on the file and on its tail, in either order.</p></div>
   <div class="why"><strong>Correction.</strong> An earlier version of this page said that the second effect does not reach a user. It does, with the undone edit above: that edit leaves an entry with a temp file, and its tab comes back without unsaved changes.</div>
-  <div class="why"><strong>Wider than the ticket at first.</strong> The restore remembered an entry only when its tab came back with edits; any other entry of a FerrisPad that is gone was replaced and closed by nobody. <code>master</code> does this too. It is fixed here because it is the same record, and because T0215 will shorten a line range that goes past the end of its file, which gives the restored tab another name than its entry. The record of closed tabs that this replaces is removed.</div>
+  <div class="why"><strong>Wider than the ticket at first.</strong> The restore remembered an entry only when its tab came back with edits; any other entry of a FerrisPad that is gone was replaced and closed by nobody. <code>master</code> does this too. It is fixed here because it is the same record, and because T0215 shortens a line range that goes past the end of its file, which gives the restored tab another name than its entry. The record of closed tabs that this replaces is removed.</div>
   <div class="followup"><strong class="tag">Choice of the executor.</strong> The third effect is not in the ticket, which is older than T0213. It is the same mistake, a part taken for its file, in the same restore, so it is fixed here: one lookup, in the place where T0213 looks the tab up.</div>
   <h3>How to test T0216</h3>
   <ol class="steps">
@@ -201,7 +209,7 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
   <ul>
     <li><strong>CHANGELOG:</strong> "When a file is open whole in one window and its tail or some of its lines in another, the session keeps both tabs. Before, the last window to quit could drop the other's tab. A tab whose edit was typed and undone no longer comes back once more at every start, nor after it is closed."</li>
     <li><strong>Session files:</strong> the format is unchanged. An entry without a part, from an older version, behaves as before.</li>
-    <li><strong>0.9.11:</strong> checked both ways with builds of both versions. A session with a file, its tail and a line range opens there as three tabs, and the session it writes back opens here as three tabs. As before this PR, 0.9.11 ignores parts and opens each entry as the whole file.</li>
+    <li><strong>0.9.11:</strong> checked both ways with builds of both versions. A session with a file, its tail and a line range opens there as three tabs, and the session it writes back opens here as three tabs. As before this PR, 0.9.11 ignores parts and opens each entry as the whole file. Run again after the last fix, one session opened in turn by both versions, five starts: three tabs each time, the unsaved edits still there.</li>
     <li><strong>Settings, plugins, themes:</strong> unchanged.</li>
   </ul>
 </section>
@@ -210,7 +218,7 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
   <h2>What remains open</h2>
   <ul>
     <li><strong>A part that cannot be read any more</strong> (its file was deleted) stays in the session file until it can be read again, as a whole file does. Before, a save with the whole file open removed it.</li>
-    <li><strong>The merge of T0215.</strong> It lands first. One case then needs a change here: a line range past the end of its file, whose unsaved edits cannot be read back, comes back once more at every start in a trial merge of the two branches. It does not happen on this branch alone.</li>
+    <li><strong>A shortened range whose edits cannot be read, in a file that gains lines between two starts,</strong> still opens once more: lines 1-4 and lines 1-5 are two parts. No edits are lost. It needs all of this at once.</li>
   </ul>
 </section>
 
@@ -245,7 +253,7 @@ session_identity_discarding_a_parts_edits_keeps_the_whole_file
 </section>
 
 <footer>
-  Presentation of PR #475 · branch <code>ticket/T0216</code>, stacked on <code>ticket/T0213</code> (#469) · six commits and the page's ·
+  Presentation of PR #475 · branch <code>ticket/T0216</code>, stacked on <code>ticket/T0215</code> (#476) · eight commits and the page's ·
   ticket <code>docs/tickets/2-review/T0216-a-part-has-its-own-session-identity.md</code> · issue #472.
 </footer>
 </div>
