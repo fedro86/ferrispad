@@ -214,5 +214,5 @@ these three tests run):
   is checked by the test; the popup is the same Error dialog.
 - T0213's review fixes (`98e8f904`) merged in afterwards; the conflicts
   were two tests and two table rows side by side, and both are kept.
-- `scripts/gates.sh`: green (the library's 1013 tests, the 140 main-thread
+- `scripts/gates.sh`: green (the library's 1015 tests, the 145 main-thread
   checks).
