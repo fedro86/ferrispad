@@ -214,6 +214,13 @@ In the fork, `fedro86/fltk-sys-ferrispad`: `Fl_Text_Display.H`,
    PR) for implementation tickets 1 and 2; `ticket/T0224` removes the
    `[patch.crates-io]` pin, the Rust hook, the toggle and everything that
    needs the patched FLTK, in new commits.
+6. **The override defect** (2026-12-27; *What does not work*, explicit
+   overrides): confirmed as a normal correctness bug, not a security
+   defect. Ticket 2 fixes it.
+7. **Visible bidi controls** (2026-12-27): ticket 2 also gives the
+   editor a way to show the bidi control characters, which are invisible
+   today and can make a source file read differently from what it says
+   ("Trojan Source").
 
 Open question 4 (upstreaming) stays open.
 
@@ -423,9 +430,8 @@ setup, fastest / median ms per page, two runs:
   follow the levels, so they are mirrored against glyphs that are not:
   selecting W and X highlights the glyphs `YZ`. The bytes are shown in
   logical order, which hides less than `master` does, so the reviewer
-  triaged it as a correctness bug, not a security defect; it touches
-  bidi control characters (the "Trojan Source" family), so the user may
-  want to confirm that triage. Ticket 2 draws each piece inside an
+  triaged it as a correctness bug, not a security defect, and the user
+  confirmed that on 2026-12-27 (decision 6). Ticket 2 draws each piece inside an
   override (RLO or LRO … PDF) instead of a mark: a piece is one resolved
   level, so an override gives exactly the algorithm's order.
 - **Long lines are slow, and their memory grows with the line** (found
@@ -529,6 +535,16 @@ which has the pin, the hook, the toggle and their tests.
    return one, but the C side takes the runs as untrusted); C++ cleanup
    and FLTK-style comments; unit tests of the C++ layout through the C
    API. The default mode is each line in its own direction (decision 2).
+   Also **a way to show the bidi control characters** (decision 7): the
+   embeddings, overrides and isolates with their ends (U+202A–U+202E,
+   U+2066–U+2069) and the marks (U+200E, U+200F, U+061C) get a visible
+   sign in the editor's text. It is drawing only: the file's bytes, a
+   copy and a save stay as they are, and the caret and the selection
+   step over the sign as one character. To settle in ticket 2, with
+   shots for the user's OK: the look of the sign, and whether it is
+   always on or a View item (the marks are ordinary in Arabic and Hebrew
+   text; overrides are rare). A test line for each character, and one in
+   the "Trojan Source" style.
 3. **Caret and keys** (L, was M: decision 3 makes Left/Right visual):
    Left/Right move the caret to the visually adjacent position, across
    run boundaries and through an embedded English word (Left always goes
@@ -567,7 +583,9 @@ Total for full right-to-left support on the three platforms, by these
 sizes: about 6–9 weeks of work (5–8 before ticket 3 grew), with 2, 3 and
 6 the largest risks; ticket 2 is at the top of L with the review's
 findings (one baseline, overrides, long lines, run checks), and is the
-first to split if it does not fit two weeks.
+first to split if it does not fit two weeks. The visible bidi controls
+(decision 7) came after that estimate and are not in it; they are the
+natural part to split off.
 
 ## Open questions for the user
 
