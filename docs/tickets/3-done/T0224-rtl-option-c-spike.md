@@ -1,7 +1,7 @@
 ---
 id: T0224
 title: Spike right-to-left paragraphs in a patched FLTK text display, with the bidi levels from Rust
-status: review
+status: done
 created: 2026-12-20
 severity: ~
 area: ui
@@ -223,6 +223,8 @@ In the fork, `fedro86/fltk-sys-ferrispad`: `Fl_Text_Display.H`,
    ("Trojan Source").
 
 Open question 4 (upstreaming) stays open.
+
+The user approved the PR and its merge on 2026-12-27.
 
 ## What was done
 
