@@ -75,6 +75,17 @@ fn calls_for(editor: &mut TextEditor, line: &str) -> usize {
     CALLS.get()
 }
 
+/// The window with `text` in the editor, and no cursor.
+fn pixels(window: &mut Window, editor: &mut TextEditor, text: &str) -> Vec<u8> {
+    editor.buffer().unwrap().set_text(text);
+    editor.show_cursor(false);
+    editor.redraw();
+    fltk::app::flush();
+    window.make_current();
+    let image = fltk::draw::capture_window(window).expect("the window's pixels");
+    image.to_rgb_data()
+}
+
 /// Everything FLTK's layout answers about the line: the cursor's x at every
 /// character, and the position a click finds every 3 pixels. Draws it too,
 /// with a selection inside.
@@ -182,6 +193,18 @@ fn bad_runs_leave_the_line_to_fltk() {
     use_hook(every_character, [many, many]);
     let (xs, _) = answers(&mut editor, &line);
     assert_ne!(xs, plain.0, "many runs are laid out");
+
+    // The text's own controls are left out of the drawn copy: this PDF would
+    // end the override the piece is drawn in, and "cd" would read forwards.
+    // (The Hebrew letter gets the line to the hook.)
+    use_hook(vec![[0, 6, 1]], [1, 1]);
+    let reversed = pixels(&mut window, &mut editor, "אabcd");
+    use_hook(vec![[0, 9, 1]], [1, 1]);
+    let with_control = pixels(&mut window, &mut editor, "אab\u{202c}cd");
+    assert!(reversed == with_control, "a PDF inside");
+    use_hook(vec![[0, 6, 0]], [1, 1]);
+    let forwards = pixels(&mut window, &mut editor, "אabcd");
+    assert!(reversed != forwards, "the letters show on screen");
 
     // Bytes that are no UTF-8 (stray continuation bytes, a cut letter at the
     // end), which the hook claims to have laid out.

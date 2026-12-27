@@ -41,8 +41,11 @@ fn right_to_left_lines_follow_the_letters() {
     }
     let mut rig = rig();
     an_arabic_line(&mut rig);
-    every_line_of_the_fixture(&mut rig);
+    every_line_of_the_fixtures(&mut rig);
     an_override_shows_reversed(&mut rig);
+    a_selection_colours_its_letters(&mut rig);
+    the_far_edge_is_the_last_letters(&mut rig);
+    a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
     a_right_to_left_paragraph(&mut rig);
     a_wrapped_line(&mut rig);
@@ -93,11 +96,21 @@ fn an_arabic_line(rig: &mut Rig) {
 /// Every line of the fixture the shots use. Inside a run, the cursor moves the
 /// way the run reads, and a click near one of two neighbors lands on it. The
 /// runs follow each other with the spaces one layout puts between them.
-fn every_line_of_the_fixture(rig: &mut Rig) {
-    let text = include_str!("../docs/pr/scenarios/fixtures/rtl-mixed.txt");
-    rig.load("rtl-mixed.txt", text);
+///
+/// The lines of rtl-signs.txt have signs and digits before, between and after
+/// their letters: alone, a sign can take another font than next to an Arabic
+/// letter, and another width.
+fn every_line_of_the_fixtures(rig: &mut Rig) {
+    let mixed = include_str!("../docs/pr/scenarios/fixtures/rtl-mixed.txt");
+    every_line_of(rig, mixed, 7);
+    let signs = include_str!("../docs/pr/scenarios/fixtures/rtl-signs.txt");
+    every_line_of(rig, signs, 5);
+}
+
+fn every_line_of(rig: &mut Rig, text: &str, right_to_left: usize) {
+    rig.load("rtl.txt", text);
     let editor = &rig.state.editor;
-    let margin = x(editor, 0);
+    let margin = x(editor, text.len()); // on the empty last line
     let mut line_start = 0;
     let mut laid_out = 0;
     for line in text.lines() {
@@ -128,7 +141,9 @@ fn every_line_of_the_fixture(rig: &mut Rig) {
                 }
             }
         }
-        if let Some(first) = runs.first() {
+        // The cursor never stands at the right edge of a line that begins with
+        // a number in right-to-left text (level 2).
+        if let Some(first) = runs.first().filter(|run| run.level < 2) {
             let edge = if first.level % 2 == 1 {
                 x(editor, line_start)
             } else {
@@ -157,7 +172,7 @@ fn every_line_of_the_fixture(rig: &mut Rig) {
         }
         line_start += line.len() + 1;
     }
-    assert_eq!(laid_out, 7, "the fixture's lines with right-to-left text");
+    assert_eq!(laid_out, right_to_left, "lines with right-to-left text");
 }
 
 /// "left ZYXW right": the letters inside an override are drawn, and so
@@ -191,6 +206,81 @@ fn an_override_shows_reversed(rig: &mut Rig) {
                 "\"ZYXW\" drawn from an override, at {px},{dy}"
             );
         }
+    }
+}
+
+/// On screen, the background of a selection is under the letters it holds and
+/// under no other one: a click there finds a selected letter.
+fn a_selection_colours_its_letters(rig: &mut Rig) {
+    for (line, selected) in [
+        (ARABIC, "رحبا با"),
+        ("// تعليق بالعربية", "تعليق بالعربية"),
+        ("1. مرحبا بالعالم", "مرحبا"),
+        ("البند (1) مرحبا", "بند (1) م"),
+        ("Hello مرحبا world 42", "llo مرح"),
+        ("שלום FerrisPad עולם", "ום Ferr"),
+    ] {
+        rig.load("selection.txt", &format!("{line}\nend\n"));
+        let start = line.find(selected).unwrap();
+        let end = start + selected.len();
+        rig.state.editor.set_insert_position(line.len() as i32 + 2);
+        let plain = Pixels::of_window(rig);
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.select(start as i32, end as i32);
+        let image = Pixels::of_window(rig);
+        let editor = &rig.state.editor;
+        let y = editor.position_to_xy(0).1 + 1; // over the letters
+        let find = |px| editor.xy_to_position(px, y, PositionType::Character) as usize;
+        let left = x(editor, line.len() + 1); // the next line's start
+        let mut coloured = 0;
+        for px in left + 1..editor.x() + editor.w() - 40 {
+            let at = find(px);
+            if find(px - 1) != at || find(px + 1) != at {
+                continue; // a pixel shared by two letters
+            }
+            let is = image.at(px, y) != plain.at(px, y);
+            coloured += i32::from(is);
+            assert_eq!(is, (start..end).contains(&at), "{line}: {at} at {px}");
+        }
+        assert!(coloured > 20, "{line}: {coloured}");
+        buffer.unselect();
+    }
+}
+
+/// The leftmost pixel of a right-to-left run is its last letter's, not that
+/// of what follows the run in the text.
+fn the_far_edge_is_the_last_letters(rig: &mut Rig) {
+    let line = "Hello مرحبا world";
+    rig.load("edge.txt", &format!("{ARABIC}\n{line}\n"));
+    let editor = &rig.state.editor;
+    let find = |row: usize, px| {
+        let y = editor.position_to_xy(row as i32).1 + 2;
+        editor.xy_to_position(px, y, PositionType::Character) as usize
+    };
+    let last = after(ARABIC, 12);
+    assert_eq!(find(0, x(editor, ARABIC.len())), last, "a whole line");
+    let row = ARABIC.len() + 1;
+    let (space, word) = (row + 5, row + 6);
+    let end = word + "مرحبا".len();
+    let mut found = Vec::new();
+    for px in x(editor, space)..x(editor, word) {
+        found.push(find(row, px));
+    }
+    found.dedup();
+    assert_eq!(found.first(), Some(&space));
+    assert_eq!(found.get(1), Some(&(end - 2)), "{found:?}, not {end}");
+    assert_eq!(found.last(), Some(&word));
+}
+
+/// The CR of a CRLF line end is not part of the line: nothing of it is drawn,
+/// and a click past the end of the line puts the cursor before it.
+fn a_carriage_return_is_no_letter(rig: &mut Rig) {
+    rig.load("crlf.txt", &format!("{ARABIC}\r\n{ARABIC}\n"));
+    let editor = &rig.state.editor;
+    let second = ARABIC.len() + 2;
+    assert_eq!(click(editor, 0, 0), ARABIC.len(), "before the CR");
+    for (i, _) in ARABIC.char_indices().chain([(ARABIC.len(), ' ')]) {
+        assert_eq!(x(editor, i), x(editor, second + i), "at {i}");
     }
 }
 
