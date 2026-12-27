@@ -178,6 +178,7 @@ Coordinates are relative to the main window.
 | `ltr-unchanged.sh` | `fixtures/ltr-scripts.txt`, Latin with accents, Greek, Cyrillic, CJK, symbols, tabs: as opened, the cursor in the CJK line, a selection over three lines. Shot on `master` and a branch, the pairs must be pixel-identical (T0224) | a check that a change leaves a look alone (`magick compare -metric AE` on `before/` and `after/`) |
 | `rtl-override.sh` | `fixtures/rtl-override.txt`: "left ZYXW right" written with an explicit override (U+202E), then typed as it shows, and a Hebrew line with the opposite override: as opened, the cursor and a selection inside the override (T0226) | invisible control characters in a fixture |
 | `rtl-code.sh` | `fixtures/rtl-code.rs`, Rust with an Arabic comment and string, and `fixtures/rtl-wrap.txt`, a long wrapped Arabic line: as opened and with a selection (T0226) | `_rtl-arabic-font.sh`: Noto Sans Arabic as the Arabic font of the run |
+| `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

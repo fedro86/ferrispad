@@ -469,7 +469,7 @@ dependencies = [
 [[package]]
 name = "fltk-sys"
 version = "1.5.24"
-source = "git+https://github.com/fedro86/fltk-sys-ferrispad?rev=7423fac67840e384df74524f8cdb2c7f29add6bc#7423fac67840e384df74524f8cdb2c7f29add6bc"
+source = "git+https://github.com/fedro86/fltk-sys-ferrispad?rev=3b754788a72b91172e01d6d8f8b2dcb10dd45129#3b754788a72b91172e01d6d8f8b2dcb10dd45129"
 dependencies = [
  "cmake",
  "cmk",

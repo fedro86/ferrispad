@@ -1,0 +1,197 @@
+//! T0227: the bidi layouts that FLTK keeps (`Fl_Text_Display_bidi.cxx` in our
+//! fork) are never stale. After each event that changes a layout, on the real
+//! main window, the cursor's x at every character is the one a new layout
+//! gives, and the layout did change.
+//!
+//! The events and the part of the cache's key that each one covers are listed
+//! in the ticket. `tests/bidi_hook_ui.rs` checks that the cache is used at all
+//! and that it is bounded.
+//!
+//! Needs a display, as `tests/rtl_layout_ui.rs`; X11 only. One test function
+//! on purpose: fltk-rs pins its "UI thread" to the first thread that creates a
+//! window.
+
+#![cfg(target_os = "linux")]
+
+mod support;
+
+use ferris_pad::app::domain::zoom::ZoomStep;
+use ferris_pad::app::services::bidi;
+use fltk::enums::Font;
+use fltk::prelude::*;
+use fltk::text::{StyleTableEntry, TextBuffer, WrapMode};
+use support::draw_timing::{Rig, rig};
+use support::ui_layout::display_available;
+
+/// Mixed lines, one with tabs, and one that wraps in the main window.
+fn text() -> String {
+    format!(
+        "Hello مرحبا world 42\nsay \"שלום עולם\"\tab\tגד\nهذا FerrisPad الإصدار 1.0.0\n{}\n",
+        "abc אבגד, (דהו) xyz 12 ".repeat(20)
+    )
+}
+
+/// Every character position of `rig`'s buffer that is on screen, and its x
+/// and y. The window is drawn first, so the cache holds its lines.
+fn places(rig: &mut Rig) -> Vec<(i32, i32)> {
+    rig.state.editor.redraw();
+    rig.pump();
+    let editor = &rig.state.editor;
+    let text = editor.buffer().unwrap().text();
+    text.char_indices()
+        .map(|(i, _)| editor.position_to_xy(i as i32))
+        .collect()
+}
+
+/// Runs `event` and checks that the cached layouts give what new ones do.
+/// `changes` says whether some place has to be another one after it.
+#[track_caller]
+fn check(rig: &mut Rig, what: &str, changes: bool, event: impl FnOnce(&mut Rig)) {
+    let before = places(rig);
+    event(rig);
+    let cached = places(rig);
+    bidi::install(); // empties the cache
+    let new = places(rig);
+    // No assert_eq!: it would print every place.
+    let stale = cached.iter().zip(&new).position(|(a, b)| a != b);
+    assert_eq!(stale, None, "{what}: an old layout at this character");
+    assert_eq!(cached.len(), new.len(), "{what}");
+    assert!(
+        !changes || before != new,
+        "{what}: has to change the layout"
+    );
+}
+
+fn replace(rig: &mut Rig, from: &str, to: &str) {
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let at = buffer.text().find(from).expect("the text to replace");
+    buffer.replace(at as i32, (at + from.len()) as i32, to);
+}
+
+#[test]
+fn a_kept_layout_is_never_stale() {
+    let root = tempfile::tempdir().unwrap();
+    // SAFETY: set before this test creates any thread or reads the
+    // environment elsewhere; this binary has a single test function.
+    unsafe {
+        std::env::set_var("XDG_CONFIG_HOME", root.path().join("config"));
+        std::env::set_var("XDG_DATA_HOME", root.path().join("data"));
+    }
+    if !display_available() {
+        return;
+    }
+    let mut rig = rig();
+    let rig = &mut rig;
+    rig.load("cache.txt", &text());
+    rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+
+    the_text(rig);
+    the_styles(rig);
+    the_font(rig);
+    the_width_and_the_direction(rig);
+
+    check(rig, "tab distance", true, |rig| {
+        rig.state.editor.buffer().unwrap().set_tab_distance(9);
+    });
+    // FLTK measures at scale 1 on X11, so only Windows has other widths.
+    check(rig, "screen scale", false, |rig| {
+        fltk::app::set_screen_scale(0, 1.5);
+        rig.pump();
+    });
+    fltk::app::set_screen_scale(0, 1.0);
+}
+
+fn the_text(rig: &mut Rig) {
+    // Arabic letters, of different widths.
+    check(rig, "typing", true, |rig| {
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        let at = buffer.text().find("حبا").unwrap();
+        buffer.insert(at as i32, "س");
+    });
+    // As many bytes as before.
+    check(rig, "one letter for another", true, |rig| {
+        replace(rig, "حبا w", "ابا w")
+    });
+    let edited = rig.state.editor.buffer().unwrap().text();
+    check(rig, "undo", true, |rig| {
+        rig.state.editor.buffer().unwrap().undo().unwrap();
+    });
+    let undone = rig.state.editor.buffer().unwrap().text();
+    assert_eq!(undone, edited.replace("ابا w", "حبا w"));
+    // The wrapped line's first letter: its direction turns, on all its
+    // visual lines, though the text of all but the first is the same.
+    check(rig, "another first letter", true, |rig| {
+        replace(rig, "abc א", "אabcx")
+    });
+    // Lines that only move.
+    check(rig, "a line above", true, |rig| {
+        rig.state.editor.buffer().unwrap().insert(0, "x\n");
+    });
+    check(rig, "a line deleted above", true, |rig| {
+        replace(rig, "x\n", "")
+    });
+}
+
+fn the_styles(rig: &mut Rig) {
+    // As the highlighter does: another style buffer, with a color of its own
+    // that begins inside an Arabic word, whose letters no longer join there.
+    let text = rig.state.editor.buffer().unwrap().text();
+    let mut colors = TextBuffer::default();
+    colors.set_text(&"A".repeat(text.len()));
+    let entry = |font, size| StyleTableEntry {
+        color: fltk::enums::Color::Red,
+        font,
+        size,
+    };
+    let plain = vec![entry(Font::Courier, 16), entry(Font::Courier, 16)];
+    let bold = vec![entry(Font::Courier, 16), entry(Font::HelveticaBold, 16)];
+    let large = vec![entry(Font::Courier, 16), entry(Font::HelveticaBold, 20)];
+    let style = colors.clone();
+    let table = plain.clone();
+    rig.state.editor.set_highlight_data(style, table);
+    let at = text.find("ا world").unwrap() as i32;
+    let mut style = colors.clone();
+    check(rig, "another color", true, |rig| {
+        style.replace(at, at + 8, "BBBBBBBB");
+        rig.state.editor.redraw();
+    });
+    check(rig, "the same style in another font", true, |rig| {
+        rig.state.editor.set_highlight_data(colors.clone(), bold);
+    });
+    check(rig, "the same style in another size", true, |rig| {
+        rig.state.editor.set_highlight_data(colors, large);
+    });
+    check(rig, "FerrisPad's own styles again", true, |rig| {
+        rig.state.bind_active_buffer();
+    });
+}
+
+fn the_font(rig: &mut Rig) {
+    check(rig, "zoom", true, |rig| {
+        assert!(rig.state.zoom(ZoomStep::In, &mut rig.split_panel));
+    });
+    check(rig, "font size", true, |rig| rig.state.set_font_size(24));
+    check(rig, "font", true, |rig| {
+        rig.state.editor.set_text_font(Font::Times);
+        rig.state.highlight.set_font(Font::Times, 24);
+        rig.state.bind_active_buffer();
+    });
+}
+
+fn the_width_and_the_direction(rig: &mut Rig) {
+    let resize = |rig: &mut Rig, w: i32| {
+        rig.state.window.resize(0, 0, w, 740);
+        rig.pump();
+    };
+    check(rig, "resize, with word wrap", true, |rig| resize(rig, 800));
+    check(rig, "no word wrap", true, |rig| {
+        rig.state.editor.wrap_mode(WrapMode::None, 0);
+    });
+    check(rig, "right-to-left paragraphs", true, |rig| {
+        bidi::set_paragraph_rtl(&mut rig.state.editor, true);
+    });
+    check(rig, "resize, right to left", true, |rig| resize(rig, 900));
+    check(rig, "each line's own direction", true, |rig| {
+        bidi::set_paragraph_rtl(&mut rig.state.editor, false);
+    });
+}

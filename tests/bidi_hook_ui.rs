@@ -231,5 +231,51 @@ fn bad_runs_leave_the_line_to_fltk() {
     ] {
         assert_eq!(calls_for(&mut editor, line), 0, "{line}");
     }
+    layouts_are_kept_but_not_all(&mut editor);
     no_hook();
+}
+
+/// T0227: a line is laid out once for its draws, cursor moves and clicks, also
+/// when it moves; a file with more lines than the cache holds does not fill
+/// the memory. What makes a kept layout wrong is in `tests/bidi_cache_ui.rs`.
+fn layouts_are_kept_but_not_all(editor: &mut TextEditor) {
+    const LETTERS: [&str; 20] = [
+        "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ", "ס", "ע", "פ", "צ",
+        "ק", "ר",
+    ];
+    let line = |i: usize| [LETTERS[i % 20], LETTERS[i / 20 % 20]].concat();
+    let mut buffer = editor.buffer().unwrap();
+    // Asks for the layout of each of these lines, alone in the text.
+    let mut asked = |lines: std::ops::Range<usize>| {
+        CALLS.set(0);
+        for i in lines {
+            buffer.set_text(&line(i));
+            editor.position_to_xy(2);
+        }
+        CALLS.get()
+    };
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(0..1), 1, "a new line");
+    assert_eq!(asked(0..1), 0, "the same line again");
+    assert_eq!(asked(0..100), 99, "99 more");
+    assert_eq!(asked(0..100), 0, "all of them are kept");
+    // BIDI_CACHE_LINES is 256.
+    assert_eq!(asked(0..356), 256, "the first 100 were kept");
+    assert_eq!(asked(100..356), 0, "the last 256 are kept");
+    assert_eq!(asked(0..1), 1, "the least recently used one is not");
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(355..356), 1, "a new hook gets every line again");
+    use_hook(Vec::new(), [0, 0]);
+    assert_eq!(asked(0..1), 1, "a line that the hook leaves to FLTK");
+    assert_eq!(asked(0..1), 0, "is not asked for again");
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+
+    buffer.set_text(&format!("{}\n", line(355)));
+    fltk::app::flush();
+    CALLS.set(0);
+    buffer.insert(0, "a line above\n");
+    editor.redraw();
+    fltk::app::flush();
+    editor.position_to_xy(15);
+    assert_eq!(CALLS.get(), 0, "a line that only moved");
 }

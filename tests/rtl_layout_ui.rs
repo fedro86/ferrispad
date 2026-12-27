@@ -47,6 +47,7 @@ fn right_to_left_lines_follow_the_letters() {
     a_right_to_left_paragraph(&mut rig);
     a_wrapped_line(&mut rig);
     a_very_long_line_is_fltks(&mut rig);
+    prose_is_laid_out_and_a_patchwork_is_not(&mut rig);
 }
 
 fn x(editor: &TextEditor, pos: usize) -> i32 {
@@ -284,6 +285,26 @@ fn a_very_long_line_is_fltks(rig: &mut Rig) {
     assert!(x(editor, 6) > x(editor, 0), "FLTK's own path");
     let next = long.len() + 1;
     assert!(x(editor, next + 6) < x(editor, next), "the next line");
+}
+
+/// T0227: a line that changes direction too often keeps FLTK's own layout,
+/// since each piece costs time. Prose just under the byte limit, with a Latin
+/// word in every short sentence, never does.
+fn prose_is_laid_out_and_a_patchwork_is_not(rig: &mut Rig) {
+    let prose = "كتبت هذا في FerrisPad اليوم. ".repeat(370);
+    assert!((15_000..16_384).contains(&prose.len()), "{}", prose.len());
+    let patchwork = "ب a ".repeat(200);
+    rig.load("bound.txt", &format!("{prose}\n{patchwork}\n"));
+    let editor = &rig.state.editor;
+    assert!(x(editor, 6) < x(editor, 0), "prose is laid out");
+    let start = prose.len() + 1;
+    assert!(x(editor, start + 3) > x(editor, start), "FLTK's own path");
+    // The same text, wrapped: each row has few enough pieces.
+    rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+    rig.load("bound.txt", &patchwork);
+    let editor = &rig.state.editor;
+    assert!(x(editor, 3) < x(editor, 0), "a wrapped patchwork");
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
 }
 
 /// The main window's pixels.
