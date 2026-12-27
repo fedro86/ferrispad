@@ -570,11 +570,15 @@ pub(crate) fn session_documents(
                     let hash_key = doc.file_path.as_deref().unwrap_or(&doc.display_name);
                     let filename = temp_file_name(hash_key, doc.id.0, &instance_id);
                     let temp_path = dir.join(&filename);
-                    // Not flushed: this runs on the UI thread, once for each
-                    // edited tab, and 100 flushes take most of a second. A
-                    // failed write still leaves the old text; only a power
-                    // cut or a system crash can lose the newest (T0216).
-                    write_atomic(&temp_path, content.as_bytes(), Flush::LeaveToSystem)?;
+                    // Flushed when the name is new, as at the first save after
+                    // a start: the temp file the tab was restored from is
+                    // deleted once session.json is written, and a power cut
+                    // must find one of the two. Later saves are not: this
+                    // runs on the UI thread, once for each edited tab, and a
+                    // flush takes milliseconds. There a power cut can lose
+                    // the newest text only (T0216).
+                    let flush = Flush::if_new(&temp_path);
+                    write_atomic(&temp_path, content.as_bytes(), flush)?;
                     Some(filename)
                 } else {
                     None

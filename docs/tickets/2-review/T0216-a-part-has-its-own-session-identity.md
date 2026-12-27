@@ -323,26 +323,38 @@ session_identity_a_save_cut_short_keeps_the_session
 (First the session cut, then the unsaved text.) Both files now go through
 `write_atomic`, which writes next to the file and renames. It moved from the
 settings to `infrastructure/atomic_file.rs`, and each caller says whether the
-file is flushed to disk (`Flush`). Median time of 12 saves, the slowest in
-brackets; release build, 10 kB of unsaved text in each tab, btrfs on a Samsung
-970 EVO Plus, other builds running:
+file is flushed to disk (`Flush`):
 
-| Edited tabs | Before (`fs::write`) | `session.json` flushed (chosen) | Every file flushed |
-|---|---|---|---|
-| 1 | 0.5 ms (0.7) | 7 ms (11) | 14 ms (15) |
-| 20 | 3.5 ms (4.0) | 12 ms (14) | 155 ms (191) |
-| 100 | 26 ms (31) | 90 ms (121) | 792 ms (968) |
+- `session.json`: at every save, as the settings are.
+- A document's temp file: only when its name is new. At the first save after a
+  start, the file the tab was restored from is deleted once `session.json` is
+  written, so the new one has to be on the disk by then
+  (`write_atomic_flushes_a_new_name_only`). Later saves write the same name
+  again and are not flushed, because the save runs on the UI thread. The
+  auto-save runs at most every 30 seconds; a save also runs right after the
+  restore, at quit, and when the session is switched or saved under a new name.
 
-The save runs on the UI thread, at most every 30 seconds, so only
-`session.json` is flushed. A hard disk was not measured. The settings are
-flushed as before.
+Time of one save with the final code: median of 12, the slowest in brackets;
+release build, 10 kB of unsaved text in each tab, btrfs on a Samsung 970 EVO
+Plus, other builds running. "Before" is the same code with `fs::write`.
+
+| Edited tabs | First save, before | First save, now | Later save, before | Later save, now |
+|---|---|---|---|---|
+| 1 | 0.7 ms (0.8) | 14 ms (15) | 0.8 ms (1.0) | 7 ms (11) |
+| 20 | 3 ms (4) | 148 ms (159) | 5 ms (66) | 12 ms (17) |
+| 100 | 19 ms (26) | 757 ms (953) | 35 ms (84) | 39 ms (48) |
+
+Over 100 first saves with 20 tabs: median 158 ms, 2 of them over 0.3 s, the
+slowest 0.84 s. A hard disk was not measured.
 
 What is true now:
 
 - A failed write, a full disk or a crash of FerrisPad loses nothing that was
   saved.
-- A power cut or a system crash just after a save can still lose the newest
-  text of a document, as on `master`.
+- A power cut or a system crash just after a later save can still lose the
+  newest text of a document, as on `master`. At the first save after a start
+  the restored edits are on the disk under the new name before the old file is
+  deleted. No power cut was tried.
 
 Also checked:
 

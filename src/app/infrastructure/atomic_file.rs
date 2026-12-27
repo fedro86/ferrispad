@@ -18,6 +18,19 @@ pub enum Flush {
     LeaveToSystem,
 }
 
+impl Flush {
+    /// Wait only when `path` is not there yet. A new file has no old text to
+    /// fall back on, and what it replaces under another name may be deleted
+    /// next. One that is there is only brought up to date.
+    pub fn if_new(path: &Path) -> Self {
+        if path.exists() {
+            Self::LeaveToSystem
+        } else {
+            Self::ToDisk
+        }
+    }
+}
+
 /// Write `contents` to `path` atomically: a temp file in the same directory,
 /// flushed to disk if `flush` says so, then renamed over the target. A write
 /// that fails, or a crash in the middle, leaves the old file, never a
@@ -65,6 +78,18 @@ mod tests {
         entries
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect()
+    }
+
+    /// T0216: a file is flushed at its first write under a name, not at the
+    /// later ones.
+    #[test]
+    fn write_atomic_flushes_a_new_name_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.tmp"), dir.path().join("b.tmp"));
+        assert_eq!(Flush::if_new(&a), Flush::ToDisk);
+        write_atomic(&a, b"one", Flush::if_new(&a)).unwrap();
+        assert_eq!(Flush::if_new(&a), Flush::LeaveToSystem);
+        assert_eq!(Flush::if_new(&b), Flush::ToDisk, "another name");
     }
 
     /// T0216: a write that fails leaves the target and no temp file.
