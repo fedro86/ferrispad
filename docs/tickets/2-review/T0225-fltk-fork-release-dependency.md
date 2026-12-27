@@ -52,8 +52,9 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test third_party_notices' scrip
 - `compare.sh`, `master` against the branch, light and dark:
   `ltr-unchanged.sh`, `rtl-today.sh` and `rtl-today-sans-arabic.sh`.
   Every pair is identical (`magick compare -metric AE` gives 0), except
-  that the light theme can differ in the editor frame's four rounded
-  corners, where `master` also differs from itself (see *Measurements*).
+  that a pair can differ, light or dark, in the editor frame's four
+  rounded corners, where `master` also differs from itself (see
+  *Measurements*).
 - `cargo build` in a fresh clone with an empty cargo home finds the pinned
   commit.
 
@@ -130,12 +131,15 @@ fork's first commit lacks (the build reads none of them).
 
 - **Gates:** 1313 passed, 0 failed, 5 ignored, no warning.
 - **Screenshots:** `compare.sh`, `master` `463c7bff` against `c543b762`,
-  font 18: 38 pairs. 34 give AE 0. Four, all light
+  font 18: 38 pairs. 34 give AE 0. Four, in this run all light
   (`ltr-cursor-cjk`, and `cursor-ar-3`, `cursor-ar-end`, `select-ar-word`
   of `rtl-today-sans-arabic`), differ in 10 to 14 pixels, all in the four
   rounded corners of the editor's frame. With those corners masked, all
   38 give AE 0.
-- **The corners are not this change:** `master` shot again several times
+- **The corners are not this change, and not the light theme's alone:** in
+  the review, two `master` runs differed from each other in dark too
+  (`cursor-ar-3-dark`, `cursor-ar-end-dark`: the same corner pixels, very
+  small values). In light, `master` shot again several times
   differs from itself in the same four shots and pixels, with values that
   vary with the machine's load. The likely cause is the number of full
   redraws before the shot, each blending the frame's soft corner over
@@ -151,7 +155,18 @@ fork's first commit lacks (the build reads none of them).
 - **Not measured:** binary size and drawing time (T0224 has them for the
   hook installed). With no hook, Up/Down also look up the end of the
   cursor's visual line, which stock FLTK does not do; T0226 reworks that
-  code.
+  code. The review timed it, word wrap off: the first Up after a click takes
+  16 ms on a 1 MB line and about 0.2 s on a 10 MB line (stock: under
+  0.1 ms). With word wrap on, a 1 MB line stays under 0.1 ms.
+
+## Review (PR #467, at `eb319f72`)
+
+One blocking point, in the guide: trying an uncommitted change through a
+path patch loses it at the first Windows build, because fltk-sys's build
+script ends with `git reset --hard` in the clone. The guide now says to
+commit there first, and why. It also names the address the fork's commits
+use, and this ticket and the page say that the frame corners vary in both
+themes. The fork and the pin did not change.
 
 ## Notes
 

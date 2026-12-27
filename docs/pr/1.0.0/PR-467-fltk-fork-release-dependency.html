@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0225</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>9</strong> files · +368 / −24</span>
+    <span class="chip"><strong>9</strong> files · +392 / −24</span>
     <span class="chip green">gates green: 1313 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/467">PR #467 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/464">issue #464</a></span>
@@ -110,8 +110,10 @@
       <td>The pin, the lock, the test, the notices, the guide.</td></tr>
     <tr><td><code class="sha">2adbf686</code></td>
       <td>Docs only: the ticket records what was done, with the numbers.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">eb319f72</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td>this commit</td>
+      <td>Review fix, docs only: the guide says to commit in the fork's clone before a Windows build, and which address to commit with. The ticket and this page say that the frame corners vary in both themes.</td></tr>
   </table>
   </div>
   <p>In the fork: one commit, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/2fbcb1cac5be77821e50f04f7efeb40dff222265"><code class="sha">2fbcb1ca</code></a>, tag <code>1.5.24-ferrispad.1</code>, on the new branch <code>T0225-licence-notices</code>. It changes comments and the README only. The fork's <code>main</code> was not touched.</p>
@@ -146,19 +148,20 @@
     <figcaption>The same file, dark, with Noto Sans Arabic. The dots cut below the Arabic letters are on master too (T0234).</figcaption>
   </figure>
 
-  <div class="why"><strong class="tag">38 pairs, and four that need a word.</strong> <code>ltr-unchanged.sh</code>, <code>rtl-today.sh</code> and <code>rtl-today-sans-arabic.sh</code>, light and dark, font 18. In 34 pairs <code>magick compare -metric AE</code> gives 0. Four light pairs differ in 10 to 14 pixels, all in the four rounded corners of the editor's frame. <strong><code>master</code> differs from itself there too</strong>: shot several times, the same corners of the same four shots change from run to run. With the corners masked, all 38 pairs give 0. With the extra <code>master</code> runs, each of the 82 branch shots taken has a <code>master</code> shot identical over the whole picture.</div>
+  <div class="why"><strong class="tag">38 pairs, and four that need a word.</strong> <code>ltr-unchanged.sh</code>, <code>rtl-today.sh</code> and <code>rtl-today-sans-arabic.sh</code>, light and dark, font 18. In 34 pairs <code>magick compare -metric AE</code> gives 0. Four pairs, all light in this run, differ in 10 to 14 pixels, all in the four rounded corners of the editor's frame. <strong><code>master</code> differs from itself there too, in light and in dark</strong>: shot several times, the same corners change from run to run. With the corners masked, all 38 pairs give 0. With the extra <code>master</code> runs, each of the 82 branch shots taken has a <code>master</code> shot identical over the whole picture.</div>
   <div class="bad"><strong class="tag">The red test.</strong> <code>fltk_sys_comes_from_the_pinned_fork</code>, before the pin:
   <div class="scroll"><pre>Cargo.lock takes fltk-sys from ["\"registry+https://github.com/rust-lang/crates.io-index\""],
 not from "git+https://github.com/fedro86/fltk-sys-ferrispad?rev=&lt;full commit&gt;
 test result: FAILED. 5 passed; 1 failed</pre></div>
   An <code>fltk</code> update that needs another <code>fltk-sys</code> version makes cargo drop the patch with only a warning. This test then stops it.</div>
   <div class="followup"><strong class="tag">Found on the way: a fourth changed file.</strong> The ticket named three FLTK files. The fork also holds <code>src/Fl_win32.cxx</code> with fltk-sys's own Windows patch applied, so it got the notice too. It has to stay that way. fltk-sys's build script applies that patch with <code>git apply</code>, which works in a crates.io copy but, inside cargo's git checkout of a fork, skips the file and still reports success. A fork holding the untouched file would lose the Windows patch in silence. The guide and the fork's README now say so.</div>
+  <div class="bad"><strong class="tag">Found in review: the guide could cost you your work.</strong> It said to try an uncommitted change by pointing FerrisPad at your clone of the fork. A Windows build ends with <code>git reset --hard</code> in that clone (fltk-sys's own build script, undoing its patch), so the change would be gone with no message. The guide now says to commit there first, and why.</div>
   <h3>How to test T0225</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test third_party_notices' scripts/gates.sh</code> (macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test --test third_party_notices</code>)
       <span class="expect">6 passed. On <code>master</code>'s <code>Cargo.toml</code> and <code>Cargo.lock</code>, the new test fails as above.</span></li>
     <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/ltr-unchanged.sh ~/.cache/ferrispad-uitest-T0225/ltr-unchanged --font 18</code>, and the same for <code>rtl-today.sh</code> and <code>rtl-today-sans-arabic.sh</code>
-      <span class="expect">before and after look the same; <code>magick compare -metric AE</code> gives 0, or a few pixels in the frame's corners in the light theme.</span></li>
+      <span class="expect">before and after look the same; <code>magick compare -metric AE</code> gives 0, or a few pixels in the frame's four corners, light or dark.</span></li>
     <li>Open <a href="https://github.com/fedro86/fltk-sys-ferrispad/blob/1.5.24-ferrispad.1/fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx"><code>Fl_Text_Display.cxx</code> at the tag</a>
       <span class="expect">the notice "THIS FILE IS CHANGED", with FerrisPad's name and the date, under FLTK's own header.</span></li>
   </ol>
@@ -174,7 +177,7 @@ test result: FAILED. 5 passed; 1 failed</pre></div>
     <tr><td>Fresh clone, empty <code>CARGO_HOME</code>, <code>cargo build --locked</code></td><td>the Linux host</td><td>fetched <code class="sha">2fbcb1ca</code>, done in 2 min 31 s</td></tr>
   </table>
   </div>
-  <p>Binary size and drawing time were not measured here. T0224 measured both with the hook installed.</p>
+  <p>Binary size and drawing time were not measured here. T0224 measured both with the hook installed. The review timed one small cost: with word wrap off, the first Up after a click takes 16 ms on a 1 MB line and about 0.2 s on a 10 MB line (stock FLTK: under 0.1 ms). T0226 reworks that code.</p>
 </section>
 
 <section class="card">
@@ -222,7 +225,7 @@ test result: FAILED. 5 passed; 1 failed</pre></div>
 </section>
 
 <footer>
-  Presentation of PR #467 · branch <code>ticket/T0225</code> · commits <code>c543b762</code> → <code>2adbf686</code> and this page ·
+  Presentation of PR #467 · branch <code>ticket/T0225</code> · commits <code>c543b762</code> → <code>eb319f72</code> and the review fix ·
   ticket <code>docs/tickets/2-review/T0225-fltk-fork-release-dependency.md</code> · issue #464.
 </footer>
 </div>

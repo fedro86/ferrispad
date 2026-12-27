@@ -418,15 +418,23 @@ The rules:
 ### Change the fork
 
 1. Clone it outside this repository, and branch from the tag of the commit
-   that `Cargo.toml` pins. Check that `git config user.email` is the one
-   FerrisPad's commits use:
+   that `Cargo.toml` pins. Commit with the GitHub noreply address that all
+   the fork's commits have, and no other: the fork is public.
    ```bash
    git clone https://github.com/fedro86/fltk-sys-ferrispad && cd fltk-sys-ferrispad
+   git config user.email 7689227+fedro86@users.noreply.github.com
    git switch -c T<NNNN>-<slug> <the pinned tag>
    ```
 2. Make the change. To try it before it is pushed, point the patch in
    FerrisPad's `Cargo.toml` at the clone, and never commit that line:
    `fltk-sys = { path = "<clone>/fltk-sys" }`.
+
+   **Commit in the clone before any build for Windows**, on Windows or
+   cross-built (the `winvm` skill's `--target x86_64-pc-windows-gnu`).
+   After such a build, fltk-sys's build script (the end of
+   `fltk-sys/build/source.rs`) runs `git reset --hard` to undo its patch.
+   With a path patch that resets your whole clone, and every change you
+   have not committed is lost, with no message.
 3. In each FLTK file you change, add the change and its date to the notice
    at the top. A file changed for the first time gets the whole notice (copy
    it from `src/Fl_Text_Display.cxx`), a `cargo:rerun-if-changed` line in
@@ -465,6 +473,7 @@ NEW=<new fltk-sys version>
 OLD_BASE=dcb760a               # the fork's commit that holds the old crate
 OLD_TAG=1.5.24-ferrispad.1     # the tag FerrisPad pins now
 git clone https://github.com/fedro86/fltk-sys-ferrispad && cd fltk-sys-ferrispad
+git config user.email 7689227+fedro86@users.noreply.github.com
 
 # 1. The new crate, checked against the checksum crates.io publishes
 curl -sSL -o ../fltk-sys-$NEW.crate https://static.crates.io/crates/fltk-sys/fltk-sys-$NEW.crate
