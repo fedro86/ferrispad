@@ -109,8 +109,7 @@ nix develop -c cargo test viewer_lines
 - [x] The viewer's lines, spans and labels are unchanged
       (`viewer_lines_match_the_byte_by_byte_count`).
 - [x] `Cargo.lock` gains no new package.
-- [x] The gates are green (1314 passed, 0 failed, 5 ignored; CI green at
-      fa2c31e).
+- [x] The gates are green (1317 passed, 0 failed, 5 ignored, at 4c64f18).
 
 ## Affected files
 
@@ -145,7 +144,7 @@ Branch `ticket/T0214` from `master` 463c7bff, issue #465.
   file.
 - **Go to Line** with a range searches its last line from its first one,
   not from the file's start again. The arithmetic saturates: a range up to
-  the largest number overflowed before, and closed FerrisPad (see
+  the largest number overflowed before, and panicked (see
   *Review*).
 - **The text is replaced unwrapped, then wrapped once** (`show_text`).
   This is not in the scope list: the measurement showed it. With the

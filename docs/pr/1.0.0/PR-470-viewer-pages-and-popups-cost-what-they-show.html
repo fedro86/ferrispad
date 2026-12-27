@@ -93,9 +93,9 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0214</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>10</strong> files · +647 / −122</span>
+    <span class="chip"><strong>10</strong> files · +783 / −137</span>
     <span class="chip warn">no visible change but the speed</span>
-    <span class="chip green">gates green: 1314 passed</span>
+    <span class="chip green">gates green: 1317 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/470">PR #470 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/465">issue #465</a></span>
   </div>
@@ -108,8 +108,12 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">fa2c31e</code></td>
       <td>The viewer, the popup, their tests, two screenshot scenarios and the ticket.</td></tr>
-    <tr><td>this commit</td>
+    <tr><td><code class="sha">a6188b3</code></td>
       <td>Docs only: this page, and the shots' result in the ticket.</td></tr>
+    <tr><td><code class="sha">4c64f18</code></td>
+      <td>Review: three new tests and a stricter one. The part of <code>load_current_page</code> without widgets becomes <code>select_current_page</code>, with the same behaviour.</td></tr>
+    <tr><td>this commit</td>
+      <td>Docs only: this page and the ticket, after the review.</td></tr>
   </table>
   </div>
 </section>
@@ -124,16 +128,20 @@
     <li><strong>Line searches:</strong> <code>src/app/services/viewer_lines.rs</code> holds four pure functions over bytes. <code>memchr</code> was already in <code>Cargo.lock</code> at 2.7.6, and no package is added.</li>
     <li><strong>Counting:</strong> <code>memchr</code> alone still needs about 0.3 s for 4 GiB, so the count starts from the page shown, or from the file's start when that is nearer.</li>
     <li><strong>Whole lines:</strong> only the Open button needs them, so they are searched when it is clicked.</li>
-    <li><strong>Go to Line:</strong> a range is searched once. A range up to the largest number no longer overflows.</li>
+    <li><strong>Go to Line:</strong> a range is searched once. A range up to the largest number no longer panics (below).</li>
     <li><strong>Popup:</strong> the wrapping takes a line limit, and a long word is measured 64 characters at first, then doubled, then bisected.</li>
   </ul>
   <div class="bad"><strong class="tag">The red test.</strong> <code>popup_message_lines_measures_only_what_it_shows</code> counts the measures of a 1 MB message. On master's code:
   <div class="scroll"><pre>words: 3687 measures, at most 1296 expected</pre></div>
   The bound is one measure for each character shown: 24 lines × 54 characters.</div>
+  <div class="bad"><strong class="tag">A panic in Go to Line, fixed on the way.</strong> On master, the range <code>2-18446744073709551615</code> overflows the line count and FerrisPad panics. The review of this PR asked for its test, <code>the_viewers_lines_up_to_the_largest_number_end_at_the_last_line</code>. Its red run on master's viewer:
+  <div class="scroll"><pre>debug:   attempt to add with overflow
+release: left: Some(1), right: Some(3)</pre></div></div>
+  <div class="why"><strong>Tests added after the review.</strong> One turns the pages of a real viewer state, forward, back, far and after a range, and compares the line numbers with a full count. One wraps words around the 64 characters measured first. The refusal's test now checks the size it names. Each was checked with a mutant of the code, which it catches.</div>
   <div class="followup"><strong class="tag">One change beyond the ticket's list.</strong> With the search gone, a page turn still took 250 to 400 ms: when a wrapped text is replaced, FLTK wraps the old and the new one to count their lines. The viewer now replaces the text unwrapped and wraps it once (<code>show_text</code>). The executor added it to reach the ticket's 100 ms.</div>
   <div class="followup"><strong class="tag">Not met: a file without newlines.</strong> The ticket asks for less than 100 ms there too. The search is gone, but FLTK wraps the page's single 1 MiB line again at each layout. A 64 MiB file costs the same. Going lower means showing such a page in another way, which changes what the user sees.</div>
   <h3>The look</h3>
-  <p><strong>No visible change.</strong> All the popup shots are identical pixel by pixel, light and dark. So are the viewer's, except three light ones: they differ by at most 76 faint pixels (10 levels of 255) inside the Prev Page and Next Page buttons, which were just clicked. Two runs of the same build differ there too.</p>
+  <p>The shots are of <code>fa2c31e</code>; the later code change only moves lines into a function of its own. <strong>No visible change.</strong> All the popup shots are identical pixel by pixel, light and dark. So are the viewer's, except three light ones: they differ by at most 76 faint pixels (10 levels of 255) inside the Prev Page and Next Page buttons, which were just clicked. Two runs of the same build differ there too.</p>
   <figure>
     <img alt="Large File Warning, light, before and after" src="data:image/png;base64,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">
     <figcaption>Large File Warning, light: the long name wraps at the same character (master 463c7bf, branch fa2c31e).</figcaption>
@@ -161,6 +169,8 @@
       <span class="expect">3 passed. On master's code the new one fails as above.</span></li>
     <li><code>nix develop -c cargo test --lib viewer_lines</code>
       <span class="expect">1 passed: the new functions give the results of the old byte-by-byte code, for every range of nine samples.</span></li>
+    <li><code>nix develop -c cargo test --lib -- the_viewers_ wrap_lines</code>
+      <span class="expect">12 passed, with the tests added after the review.</span></li>
   </ol>
 </section>
 
@@ -238,18 +248,20 @@
       <span class="expect">after about half a second, "Lines 134184961-134217728".</span></li>
     <li>Click Prev Page a few times.
       <span class="expect">each page appears at once, the first one with "Lines 134152193-134184960". On master each click takes 2 seconds or more.</span></li>
+    <li>Type <code>134217720-18446744073709551615</code> in the second field and click Go to Line.
+      <span class="expect">"Lines 134217720-134217728", the file's last lines. On master the viewer panics (a message in the terminal) and shows no such lines.</span></li>
     <li>Close FerrisPad, then <code>rm ~/short-lines.txt</code>.
       <span class="expect">the disk space is back.</span></li>
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code>
-      <span class="expect">all green, zero warnings: 1314 passed, 0 failed, 5 ignored.</span></li>
+      <span class="expect">all green, zero warnings: 1317 passed, 0 failed, 5 ignored.</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #470 · branch <code>ticket/T0214</code> · commits <code>fa2c31e</code> → this commit ·
+  Presentation of PR #470 · branch <code>ticket/T0214</code> · commits <code>fa2c31e</code> → <code>a6188b3</code> → <code>4c64f18</code> → this commit ·
   ticket <code>docs/tickets/2-review/T0214-viewer-pages-and-popups-cost-what-they-show.md</code> · issue #465.
 </footer>
 </div>
