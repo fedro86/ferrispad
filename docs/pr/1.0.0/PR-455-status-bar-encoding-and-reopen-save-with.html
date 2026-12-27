@@ -94,7 +94,7 @@
     <li>The session remembers a file's encoding, so a restored Windows-1252 tab is still saved in Windows-1252.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0221</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0221</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>25</strong> files · +3035 / −218</span>
     <span class="chip warn">non-UTF-8 files now open</span>
     <span class="chip">binary +275 440 bytes</span>
@@ -117,6 +117,8 @@
       <td>The independent review's fixes: a save that would write a character as another is refused; a file whose text is more than the editable limit is refused before it reaches the buffer; a format character is named by its code point only; two doc comments back on their tests. With the red test and three new tests.</td></tr>
     <tr><td><code class="sha">500f4817</code></td>
       <td>The second review's fixes: a Reload refused over the editable limit takes the file's mtime, so its error shows once per change on disk and not at every focus (red test first); a test of the session restore's limit check.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>No merge of master: the branch starts at <code class="sha">e13693fb</code>, master's head.</p>
@@ -274,7 +276,6 @@
   <ul>
     <li><strong>Parts of a file:</strong> Open Tail, Open Lines and the viewer stay UTF-8 only (the ticket's Out of scope); a UTF-16 file over the editable limit cannot be read in parts.</li>
     <li><strong>Plugins and the MCP server</strong> that read a file from disk by themselves still read it as UTF-8.</li>
-    <li><strong>Your verification</strong> of the PR, on Linux and on Windows if you like (the recipe below).</li>
   </ul>
 </section>
 
@@ -311,8 +312,8 @@
 </section>
 
 <footer>
-  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>500f4817</code> ·
-  ticket <code>docs/tickets/2-review/T0221-status-bar-encoding-and-reopen-save-with.md</code> · issue #454.
+  Presentation of PR #455 · branch <code>ticket/T0221</code> · commits <code>ad641c3b</code> → <code>500f4817</code> and the last commit ·
+  ticket <code>docs/tickets/3-done/T0221-status-bar-encoding-and-reopen-save-with.md</code> · issue #454.
 </footer>
 </div>
 </body>

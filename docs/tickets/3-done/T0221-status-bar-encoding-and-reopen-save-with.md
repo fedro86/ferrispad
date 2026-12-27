@@ -1,7 +1,7 @@
 ---
 id: T0221
 title: Show the encoding in the status bar, and reopen or save a file with another encoding
-status: review
+status: done
 created: 2026-12-19
 severity: ~
 area: ui
@@ -334,3 +334,7 @@ read or written correctly.
   new shots.
 - Round 2: `scripts/gates.sh` green (the library's 1008 tests and the 131
   main-thread checks).
+
+## Approved (2026-12-27)
+
+The user approved the PR and its merge on 2026-12-27.
