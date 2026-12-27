@@ -184,6 +184,9 @@ Coordinates are relative to the main window.
 | `session-part-undone-edit.sh` | a letter typed in the tail of `notes.log` and undone, then three restarts: before T0216 one more tail at every start; after it always two tabs (T0216) | as `session-part-other-window.sh`, restarted more than once |
 | `session-unread-discard.sh` | closing a tab whose unsaved edits could not be read back: the question, answered Keep Edits, then Discard Edits, with the temp files left in the log (T0213) | a session file's effect checked in the log |
 | `save-to-a-fifo.sh` | File → Save when a FIFO took the file's place: refused with a message (T0213) | a special file put in place of a fixture |
+| `lines-past-end.sh`, `lines-partly-past-end.sh` | Open Lines wholly and partly past the end of a 200,000-line log: the refusal with the line count, and the tab named up to the last line (T0215) | the File Too Large dialog's two fields filled in; shared steps in `_lines-past-end-steps.sh` |
+| `lines-reversed.sh`, `lines-from-zero.sh` | Open Lines 10-5 and 0-5 of the same log: the refusals (T0215) | as `lines-past-end.sh` |
+| `lines-past-end-reload.sh` | the last lines of the same log open, then the log cut to 5,000 lines and the focus back: the refusal, and the tab that keeps its lines (T0215) | as `reload-over-limit.sh` |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

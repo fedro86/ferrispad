@@ -206,13 +206,13 @@ fn read_tail_from(
 ///
 /// Reads lines from `start_line` to `end_line` (1-indexed, inclusive).
 ///
-/// Returns `(content, start_byte, end_byte)`: `content` is the text of the
-/// file's bytes `[start_byte, end_byte)`, line endings and the last line's
-/// newline included (T0208). A range past the file's last line is the
-/// empty range at its end, so saving it adds to the file and changes
-/// nothing before it. A range whose bytes are not UTF-8 is refused
-/// (`InvalidData`); a byte that is not UTF-8 before it does not matter. A
-/// range longer than `max_bytes` is refused (`FileTooLarge`, T0211) once
+/// Returns `(content, start_byte, end_byte, last_line)`: `content` is the
+/// text of the file's bytes `[start_byte, end_byte)`, line endings and the
+/// last line's newline included (T0208). `last_line` is `end_line`, or the
+/// file's last line when the range goes past it (T0215). A range wholly
+/// past it is the empty range at the end of the file. A range whose bytes
+/// are not UTF-8 is refused (`InvalidData`); a byte that is not UTF-8
+/// before it does not matter. A range longer than `max_bytes` is refused (`FileTooLarge`, T0211) once
 /// one byte past it is read, and a line before the range is skipped in
 /// blocks: no line is ever held whole on the way.
 pub fn read_chunk(
@@ -220,9 +220,9 @@ pub fn read_chunk(
     start_line: usize,
     end_line: usize,
     max_bytes: u64,
-) -> io::Result<(String, u64, u64)> {
+) -> io::Result<(String, u64, u64, usize)> {
     if start_line == 0 || end_line < start_line {
-        return Ok((String::new(), 0, 0));
+        return Ok((String::new(), 0, 0, end_line));
     }
 
     let (file, _) = open_regular(path)?;
@@ -270,7 +270,7 @@ pub fn read_chunk(
     }
 
     let start_byte = start_byte.unwrap_or(byte_pos);
-    Ok((range_text(range)?, start_byte, byte_pos))
+    Ok((range_text(range)?, start_byte, byte_pos, current_line))
 }
 
 /// How a part of a file is opened again (Reload): the same lines (T0209).
@@ -328,17 +328,56 @@ impl FilePart {
 /// restore of a part without unsaved edits (T0211). One longer than
 /// `max_bytes`, the editable limit, is refused (`FileTooLarge`): the
 /// session file, which is untrusted, cannot make FerrisPad read more.
+/// Lines that go past the file's end are named up to its last line; line
+/// numbers that name no line are refused ([`NoSuchLines`], T0215).
 pub fn read_part(path: &Path, kind: PartKind, max_bytes: u64) -> io::Result<(String, FilePart)> {
-    let (content, start) = match kind {
-        PartKind::Tail { lines } => read_tail(path, lines, max_bytes)?,
+    let (content, start, kind) = match kind {
+        PartKind::Tail { lines } => {
+            let (content, start) = read_tail(path, lines, max_bytes)?;
+            (content, start, kind)
+        }
         PartKind::Lines { first, last } => {
-            let (content, start, _) = read_chunk(path, first, last, max_bytes)?;
-            (content, start)
+            let refused = |why: NoSuchLines| Err(io::Error::other(why));
+            if first == 0 {
+                return refused(NoSuchLines::FromZero);
+            }
+            if last < first {
+                return refused(NoSuchLines::Reversed);
+            }
+            let (content, start, _, last) = read_chunk(path, first, last, max_bytes)?;
+            if last < first {
+                return refused(NoSuchLines::PastTheEnd { lines: last });
+            }
+            (content, start, PartKind::Lines { first, last })
         }
     };
     let part = FilePart::new(start, content.as_bytes(), kind);
     Ok((content, part))
 }
+
+/// Why [`read_part`] refuses line numbers that name no line of the file
+/// (T0215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSuchLines {
+    /// All of them are past the last one: the file has only `lines` lines.
+    PastTheEnd { lines: usize },
+    /// The first is after the last.
+    Reversed,
+    /// The first is line 0.
+    FromZero,
+}
+
+impl std::fmt::Display for NoSuchLines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PastTheEnd { lines } => write!(f, "the file ends at line {lines}"),
+            Self::Reversed => write!(f, "the first line is after the last"),
+            Self::FromZero => write!(f, "line numbers start at 1"),
+        }
+    }
+}
+
+impl std::error::Error for NoSuchLines {}
 
 /// The refusal of a part longer than `max_bytes` (T0211).
 fn part_too_large(max_bytes: u64) -> io::Error {
@@ -410,20 +449,22 @@ pub fn part_on_disk(path: &Path, part: &FilePart) -> io::Result<bool> {
 /// spelling, a link or a hard link: `same_file::is_same_file` compares the
 /// device and inode on Unix, the volume serial and file index on Windows.
 ///
-/// - `false` when either does not exist, or is not a regular file: a part
-///   is read from a regular file, and opening a FIFO would block.
-/// - `true` when the two cannot be compared (a file that cannot be opened
-///   for reading): the caller refuses to write over its own file, so a
-///   doubt fails closed.
-pub fn same_file(a: &Path, b: &Path) -> bool {
-    let regular = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file());
-    if !regular(a) || !regular(b) {
-        return false;
+/// - `Ok(false)` when either does not exist, or is not a regular file: a
+///   part is read from a regular file, and opening a FIFO would block.
+/// - `Err` when the two cannot be compared (one of them cannot be opened
+///   for reading, or its folder cannot be entered): the caller must not
+///   take a doubt for another file (T0215).
+pub fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
+    let missing_is_false = |answer: io::Result<bool>| match answer {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        answer => answer,
+    };
+    let regular = |p: &Path| missing_is_false(std::fs::metadata(p).map(|m| m.is_file()));
+    // `b` first: a new name is another file, whatever became of `a`.
+    if !regular(b)? || !regular(a)? {
+        return Ok(false);
     }
-    match same_file::is_same_file(a, b) {
-        Ok(same) => same,
-        Err(e) => e.kind() != io::ErrorKind::NotFound,
-    }
+    missing_is_false(same_file::is_same_file(a, b))
 }
 
 /// Copies the next `len` bytes of `src` to `dst`, a block at a time.
@@ -598,6 +639,45 @@ mod tests {
         std::fs::write(&path, format!("{long}\nab\n")).unwrap();
         let (text, part) = read_part(&path, lines(2, 2), 3).unwrap();
         assert_eq!((text.as_str(), part.start), ("ab\n", long.len() as u64 + 1));
+    }
+
+    /// Whether `kind`'s part, `len` bytes of a file of two lines (`x`, then
+    /// `long` bytes with no line end), is read with a limit of exactly
+    /// `len` bytes, and refused with one byte less.
+    fn check_exactly_the_limit(kind: PartKind, long: usize, len: usize) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut bytes = b"x\n".to_vec();
+        bytes.resize(2 + long, b'y');
+        std::fs::write(file.path(), &bytes).unwrap();
+        let read = |max: usize| {
+            read_part(file.path(), kind, max as u64)
+                .map(|(text, _)| text.len())
+                .map_err(|e| e.kind())
+        };
+        let what = format!("{kind:?}, {len} bytes");
+        assert_eq!(read(len), Ok(len), "{what}: at the limit");
+        assert_eq!(
+            read(len - 1),
+            Err(io::ErrorKind::FileTooLarge),
+            "{what}: one byte over"
+        );
+    }
+
+    /// T0215: lines of exactly the editable limit are read, one byte more
+    /// is refused.
+    #[test]
+    fn read_chunk_takes_exactly_the_limit() {
+        check_exactly_the_limit(PartKind::Lines { first: 2, last: 2 }, 10, 10);
+    }
+
+    /// T0215: the same for a tail that starts inside the first block read,
+    /// one that starts just where that block does (the line end before it
+    /// is not read yet), and one that is a whole file longer than it.
+    #[test]
+    fn read_tail_takes_exactly_the_limit() {
+        for (lines, long, len) in [(1, 10, 10), (1, BLOCK, BLOCK), (9, BLOCK, BLOCK + 2)] {
+            check_exactly_the_limit(PartKind::Tail { lines }, long, len);
+        }
     }
 
     /// A file of `giant` bytes `a`, then `suffix`, made as it is read (never
@@ -851,7 +931,7 @@ mod tests {
         }
         file.flush().unwrap();
 
-        let (chunk, start_byte, end_byte) = read_chunk(file.path(), 3, 5, u64::MAX).unwrap();
+        let (chunk, start_byte, end_byte, _) = read_chunk(file.path(), 3, 5, u64::MAX).unwrap();
         assert!(chunk.contains("line 3"));
         assert!(chunk.contains("line 4"));
         assert!(chunk.contains("line 5"));
@@ -873,7 +953,7 @@ mod tests {
         }
         file.flush().unwrap();
 
-        let (chunk, start_byte, _) = read_chunk(file.path(), 1, 2, u64::MAX).unwrap();
+        let (chunk, start_byte, ..) = read_chunk(file.path(), 1, 2, u64::MAX).unwrap();
         assert!(chunk.contains("line 1"));
         assert!(chunk.contains("line 2"));
         assert!(!chunk.contains("line 3"));
@@ -890,7 +970,7 @@ mod tests {
         writeln!(file, "line 2").unwrap();
         file.flush().unwrap();
 
-        let (chunk, _, _) = read_chunk(file.path(), 1, 100, u64::MAX).unwrap();
+        let (chunk, ..) = read_chunk(file.path(), 1, 100, u64::MAX).unwrap();
         assert!(chunk.contains("line 1"));
         assert!(chunk.contains("line 2"));
     }
@@ -904,10 +984,10 @@ mod tests {
         writeln!(file, "line 1").unwrap();
         file.flush().unwrap();
 
-        let (chunk, _, _) = read_chunk(file.path(), 5, 2, u64::MAX).unwrap();
+        let (chunk, ..) = read_chunk(file.path(), 5, 2, u64::MAX).unwrap();
         assert!(chunk.is_empty());
 
-        let (chunk, _, _) = read_chunk(file.path(), 0, 2, u64::MAX).unwrap();
+        let (chunk, ..) = read_chunk(file.path(), 0, 2, u64::MAX).unwrap();
         assert!(chunk.is_empty());
     }
 
@@ -1136,7 +1216,7 @@ mod tests {
                 );
             }
             for &(first, last) in chunks {
-                let (text, start, end) = read_chunk(file.path(), first, last, u64::MAX).unwrap();
+                let (text, start, end, _) = read_chunk(file.path(), first, last, u64::MAX).unwrap();
                 let (s, e) = chunk_bounds(bytes, first, last);
                 assert_eq!(
                     (start, end),
@@ -1210,7 +1290,7 @@ mod tests {
                     check_save(&format!("{what}, tail {n}"), &bytes, &text, start, end);
                 }
                 for (first, last) in [(1, 1), (1, 2), (2, 2), (2, lines), (1, lines)] {
-                    let (text, start, end) =
+                    let (text, start, end, _) =
                         read_chunk(file.path(), first, last, u64::MAX).unwrap();
                     let what = format!("{what}, lines {first}-{last}");
                     check_save(&what, &bytes, &text, start, end);
@@ -1224,7 +1304,7 @@ mod tests {
         fn a_chunk_past_the_last_line_saves_nothing_over_the_file() {
             let bytes = b"one\r\ntwo\r\n";
             let file = write(bytes);
-            let (text, start, end) = read_chunk(file.path(), 5, 9, u64::MAX).unwrap();
+            let (text, start, end, _) = read_chunk(file.path(), 5, 9, u64::MAX).unwrap();
             assert_eq!(text, "");
             check_save("lines 5-9 of 2", bytes, &text, start, end);
         }
@@ -1237,7 +1317,7 @@ mod tests {
             let file = write(bytes);
             let (text, start) = read_tail(file.path(), 2, u64::MAX).expect("the tail opens");
             assert_eq!((text.as_str(), start), ("two\r\nthree\r\n", 6));
-            let (text, start, end) =
+            let (text, start, end, _) =
                 read_chunk(file.path(), 2, 2, u64::MAX).expect("the chunk opens");
             assert_eq!((text.as_str(), start, end), ("two\r\n", 6, 11));
         }
@@ -1297,7 +1377,7 @@ mod tests {
 
         /// Lines 3-4 of SIX, as Open Lines reads them.
         fn lines_3_4(path: &Path) -> (String, FilePart) {
-            let (text, start, end) = read_chunk(path, 3, 4, u64::MAX).unwrap();
+            let (text, start, end, _) = read_chunk(path, 3, 4, u64::MAX).unwrap();
             let part = FilePart::new(
                 start,
                 text.as_bytes(),
@@ -1482,14 +1562,17 @@ mod tests {
             let b = dir.path().join("b.log");
             std::fs::write(&a, SIX).unwrap();
             std::fs::write(&b, SIX).unwrap();
-            assert!(same_file(&a, &a));
-            assert!(same_file(&a, &dir.path().join(".").join("a.log")));
-            assert!(!same_file(&a, &b), "another file with the same bytes");
-            assert!(!same_file(&a, &dir.path().join("missing.log")));
-            assert!(!same_file(&dir.path().join("missing.log"), &a));
+            assert!(same_file(&a, &a).unwrap());
+            assert!(same_file(&a, &dir.path().join(".").join("a.log")).unwrap());
+            assert!(
+                !same_file(&a, &b).unwrap(),
+                "another file with the same bytes"
+            );
+            assert!(!same_file(&a, &dir.path().join("missing.log")).unwrap());
+            assert!(!same_file(&dir.path().join("missing.log"), &a).unwrap());
             let link = dir.path().join("link.log");
             std::fs::hard_link(&a, &link).unwrap();
-            assert!(same_file(&a, &link), "a hard link");
+            assert!(same_file(&a, &link).unwrap(), "a hard link");
         }
 
         /// A FIFO is never a part's file, and is not opened: opening it
@@ -1505,10 +1588,10 @@ mod tests {
             assert!(made.is_ok_and(|s| s.success()), "mkfifo");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(same_file(&a, &fifo));
+                let _ = tx.send(same_file(&a, &fifo).ok());
             });
             let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
-            assert_eq!(answer, Ok(false), "the FIFO was opened and blocked");
+            assert_eq!(answer, Ok(Some(false)), "the FIFO was opened and blocked");
         }
 
         /// Review of #469 (N1), red first: a part is never read from a
@@ -1553,11 +1636,11 @@ mod tests {
             );
         }
 
-        /// A file that cannot be opened for reading cannot be compared:
-        /// it counts as the same file, so Save As refuses it.
+        /// A file that cannot be opened for reading cannot be compared: the
+        /// answer is neither yes nor no (T0215), and Save As refuses it.
         #[cfg(unix)]
         #[test]
-        fn same_file_fails_closed_when_it_cannot_compare() {
+        fn same_file_says_when_it_cannot_compare() {
             use std::os::unix::fs::PermissionsExt;
             let dir = tempfile::tempdir().unwrap();
             let a = dir.path().join("a.log");
@@ -1569,7 +1652,21 @@ mod tests {
                 // Root reads it anyway: the doubt this test needs never arises.
                 return;
             }
-            assert!(same_file(&a, &locked));
+            let answer = same_file(&a, &locked).map_err(|e| e.kind());
+            assert_eq!(answer, Err(io::ErrorKind::PermissionDenied));
+
+            // Its folder cannot be entered: a new name is still another file.
+            let folder = dir.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            let own = folder.join("a.log");
+            std::fs::write(&own, SIX).unwrap();
+            let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m));
+            mode(0).unwrap();
+            let existing = same_file(&own, &a).map_err(|e| e.kind());
+            let new = same_file(&own, &dir.path().join("new.log")).map_err(|e| e.kind());
+            mode(0o700).unwrap();
+            assert_eq!(existing, Err(io::ErrorKind::PermissionDenied));
+            assert_eq!(new, Ok(false));
         }
 
         /// A shorter edit cuts the file at the end of what follows the
