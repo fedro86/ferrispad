@@ -65,23 +65,29 @@ pub fn check_file_size(
     })
 }
 
-/// The bytes of a whole file, at most `max_bytes` (T0213). Not a regular
-/// file (a FIFO would block, a device may never end) is refused before it
-/// is opened. A longer file is refused (`FileTooLarge`) by its size, or
-/// after `max_bytes` when it grows while it is read.
-pub fn read_whole(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
-    let meta = std::fs::metadata(path)?;
-    if !meta.is_file() {
+/// Opens a regular file for reading, and its size. Anything else is refused
+/// before it is opened: a FIFO would block, a device may never end (T0213).
+fn open_regular(path: &Path) -> io::Result<(std::fs::File, u64)> {
+    if !std::fs::metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "it is not a regular file",
         ));
     }
+    let file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    Ok((file, size))
+}
+
+/// The bytes of a whole file, at most `max_bytes` (T0213). A longer file is
+/// refused (`FileTooLarge`) by its size, or after `max_bytes` when it grows
+/// while it is read.
+pub fn read_whole(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let (file, size) = open_regular(path)?;
     let mut bytes = Vec::new();
-    if meta.len() <= max_bytes {
-        bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX))?;
-        std::fs::File::open(path)?
-            .take(max_bytes.saturating_add(1))
+    if size <= max_bytes {
+        bytes.try_reserve_exact(usize::try_from(size).unwrap_or(usize::MAX))?;
+        file.take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 <= max_bytes {
             return Ok(bytes);
@@ -137,8 +143,7 @@ fn tail_start(bytes: &[u8], lines: usize) -> usize {
 /// longer than `max_bytes` too (`FileTooLarge`, T0211), before more than a
 /// block past `max_bytes` is read.
 pub fn read_tail(path: &Path, lines: usize, max_bytes: u64) -> io::Result<(String, u64)> {
-    let mut file = std::fs::File::open(path)?;
-    let file_size = file.metadata()?.len();
+    let (mut file, file_size) = open_regular(path)?;
     read_tail_from(&mut file, file_size, lines, max_bytes)
 }
 
@@ -220,7 +225,7 @@ pub fn read_chunk(
         return Ok((String::new(), 0, 0));
     }
 
-    let file = std::fs::File::open(path)?;
+    let (file, _) = open_regular(path)?;
     let mut reader = io::BufReader::new(file);
 
     use std::io::BufRead;
@@ -397,8 +402,7 @@ fn holds_part(file: &mut std::fs::File, file_size: u64, part: &FilePart) -> io::
 /// read (T0209): then saving the part loses nothing, whatever changed
 /// after it.
 pub fn part_on_disk(path: &Path, part: &FilePart) -> io::Result<bool> {
-    let mut file = std::fs::File::open(path)?;
-    let file_size = file.metadata()?.len();
+    let (mut file, file_size) = open_regular(path)?;
     holds_part(&mut file, file_size, part)
 }
 
@@ -1505,6 +1509,48 @@ mod tests {
             });
             let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
             assert_eq!(answer, Ok(false), "the FIFO was opened and blocked");
+        }
+
+        /// Review of #469 (N1), red first: a part is never read from a
+        /// FIFO that took its file's place: opening it would block.
+        #[cfg(unix)]
+        #[test]
+        fn a_part_does_not_open_a_fifo() {
+            let dir = tempfile::tempdir().unwrap();
+            let fifo = dir.path().join("pipe");
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+            let part = FilePart::new(0, b"x", PartKind::Tail { lines: 1 });
+            type Read = fn(&Path, &FilePart) -> bool;
+            let reads: [(&str, Read); 3] = [
+                ("part_on_disk", |p, part| part_on_disk(p, part).is_err()),
+                ("read_tail", |p, _| read_tail(p, 1, 10).is_err()),
+                ("read_chunk", |p, _| read_chunk(p, 1, 1, 10).is_err()),
+            ];
+            let blocked: Vec<&str> = reads
+                .into_iter()
+                .filter(|(_, read)| {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let (fifo, part, read) = (fifo.clone(), part.clone(), *read);
+                    std::thread::spawn(move || tx.send(read(&fifo, &part)));
+                    rx.recv_timeout(std::time::Duration::from_secs(2)) != Ok(true)
+                })
+                .map(|(name, _)| name)
+                .collect();
+            assert!(blocked.is_empty(), "{blocked:?} opened the FIFO");
+        }
+
+        /// Review of #469 (N4): a file that is longer than its size says
+        /// (one that grows while it is read; here `/proc`, whose files say
+        /// 0) is refused, never cut at the limit.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn read_whole_refuses_a_file_longer_than_its_size() {
+            let refused = read_whole(Path::new("/proc/self/status"), 10);
+            assert_eq!(
+                refused.map_err(|e| e.kind()),
+                Err(io::ErrorKind::FileTooLarge)
+            );
         }
 
         /// A file that cannot be opened for reading cannot be compared:
