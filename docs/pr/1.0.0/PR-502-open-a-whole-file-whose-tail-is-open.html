@@ -88,7 +88,7 @@
   <p>Found while reviewing T0216 (PR #475), which gave a part of a file its own identity in the session. Opening a file did not use that identity yet: it looked at the path only.</p>
   <div class="meta">
     <span class="chip"><strong>T0241</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +292 / −35</span>
+    <span class="chip"><strong>9</strong> files · +309 / −37</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/502">PR #502 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/500">issue #500</a></span>
@@ -102,9 +102,13 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">0cde164d</code></td>
       <td>The fix, its two tests, the screenshot scenario and the ticket.</td></tr>
+    <tr><td><code class="sha">93398d41</code></td>
+      <td>Review fix: MCP's reply says when only a part is open; a test for a reload by path with only a part open.</td></tr>
+    <tr><td><code class="sha">1222dc8f</code></td>
+      <td>Merge of master: PR #492, no conflict.</td></tr>
   </table>
   </div>
-  <p>This page is in a commit of its own, after it.</p>
+  <p>This page is in commits of its own.</p>
 </section>
 
 <section class="card ticket">
@@ -115,7 +119,7 @@
   </div>
   <ul>
     <li><strong>Every way of opening:</strong> File &gt; Open, Open Recent, the tree, a drop, the command line and a plugin share one function, fixed once. MCP's <code>open_file</code> had a check of its own, fixed too.</li>
-    <li><strong>The same part twice is one tab.</strong> Open Tail and Open Lines always added a tab. Other lines of the same file still open in a tab of their own.</li>
+    <li><strong>The same part twice is one tab.</strong> Open Tail and Open Lines always added a tab. Other lines of the same file still open in a tab of their own. Opening the same tail again shows the tab that is open; if it has unsaved edits, lines added to the file since are not shown.</li>
     <li><strong>Saving one is noticed by the other</strong> when the window gets the focus, as for any change on disk.</li>
     <li><strong>MCP's reload and diff, which name a path,</strong> take the whole file's tab when both are open. With only a part open they act on it, as before.</li>
     <li><strong>With tabs off</strong> nothing changes: an open replaces the one document.</li>
@@ -139,7 +143,7 @@ a_part_opened_twice_is_one_tab
   left: 3
   right: 2</pre></div>
   <div class="why"><strong>One lookup.</strong> The session restore already found a tab by its part, with code of its own. That code is now <code>TabManager::find_file</code>, and the restore and every open call it.</div>
-  <div class="followup"><strong class="tag">Choice of the executor.</strong> MCP's <code>open_file</code> now answers <code>"opened": true</code> only when the whole file is shown. If the file is over the size limit and the user answers the dialog with Open Tail, the agent gets <code>false</code>; before it got <code>true</code>, and could take the tail for the file. No test covers these lines, which need the whole application: they were read, not run.</div>
+  <div class="followup"><strong class="tag">Choice of the executor.</strong> MCP's <code>open_file</code> now answers <code>"opened": true</code> only when the whole file is shown. If the file is over the size limit and the user answers the dialog with Open Tail, the agent gets <code>false</code> with the reason "only a part of the file is open"; before it got <code>true</code>, and could take the tail for the file. No test covers these lines, which need the whole application: they were read, not run.</div>
   <h3>How to test T0241</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread part' scripts/gates.sh</code>
@@ -184,7 +188,7 @@ a_part_opened_twice_is_one_tab
 </section>
 
 <footer>
-  Presentation of PR #502 · branch <code>ticket/T0241</code> · commit <code>0cde164d</code> and the page's ·
+  Presentation of PR #502 · branch <code>ticket/T0241</code> · commits <code>0cde164d</code> → <code>1222dc8f</code> and the page's ·
   ticket <code>docs/tickets/2-review/T0241-open-a-whole-file-whose-tail-is-open.md</code> · issue #500.
 </footer>
 </div>
