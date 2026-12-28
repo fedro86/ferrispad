@@ -88,7 +88,8 @@ types: the text must be what was proposed.
   pane keeps the order it had.
 - `key_edits_text` names what is refused: text (`Fl::compose`, the question
   FLTK's editor itself asks, so an input method and dead keys too), Enter,
-  Tab, Backspace, Delete, Insert, and Ctrl or Cmd with X, V, Z, Y, `/`, `?`.
+  Tab, Backspace, Delete, Insert, and Ctrl or Cmd with X, V, Z, Y, `/`, `?`;
+  with Shift too, only Z and `?`, as FLTK binds them.
   A refused key ends there: Ctrl+Z does not undo in the document behind.
 - Everything else goes on: moving, selecting, Ctrl+C, Ctrl+A, and the
   menu's shortcuts. Ctrl+F opens Find, which searches the document, as from
@@ -136,6 +137,31 @@ while the real app still took the letters: the screenshots found cause 2.
 The same test then checks the arrows, Shift+Right, Ctrl+C, Ctrl+A, the wheel
 (the same step over either pane), Ctrl+F, the accepted text, an editable pane
 (typing, Enter, paste, accept), and a read-only one after it.
+
+## Review of ae6fa9bd
+
+- **Ctrl+Shift+Y, V and X were refused too**, though FLTK binds Shift with Z
+  alone: a plugin's menu shortcut on them did nothing in the pane. Red, with a
+  menu item on Ctrl+Shift+Y:
+
+  ```
+  panicked at tests/split_read_only_pane.rs:323:5: Ctrl+Shift+Y
+  ```
+- The right button is read with `app::event_button()`, as in `tree_panel.rs`:
+  the enum has no value for a button FLTK does not know.
+- The test also checks Ctrl+Insert, Ctrl+Tab, and the wheel over an editable
+  pane after a read-only one: without its handler order back it scrolls 3
+  lines, not 6. It now waits for the events instead of a fixed time: 0.7 s,
+  was 12.9 s.
+- No guide lists the split view's fields, so the CHANGELOG line is where a
+  plugin author reads about the default.
+
+## Known limits
+
+- Undo bound to another key (Ctrl+U, say) and pressed in the pane undoes in
+  the document behind: only FLTK's own editing keys stop in the pane.
+- `line_numbers` has the same wrong default as `read_only` had: documented
+  true, false when left out. Left alone, as it changes a look.
 
 ## Not checked
 

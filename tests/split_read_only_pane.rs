@@ -24,8 +24,10 @@ use ferris_pad::app::state::AppState;
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::menu::build_menu;
 use ferris_pad::ui::split_panel::SplitPanel;
+use fltk::enums::Shortcut;
+use fltk::menu::MenuFlag;
 use fltk::prelude::*;
-use fltk::text::TextEditor;
+use fltk::text::{TextDisplay, TextEditor};
 use support::ui_layout::display_available;
 use support::x11::{self, ALT_MASK, CONTROL_MASK, SHIFT_MASK};
 
@@ -79,6 +81,24 @@ fn right_pane(panel: &SplitPanel) -> TextEditor {
     unsafe { TextEditor::from_widget_ptr(pane.as_widget_ptr()) }
 }
 
+/// One wheel notch down over the right pane, then over the left one: the
+/// top lines [left, right] after each.
+fn wheel_steps(panel: &SplitPanel, xid: u64, pump: &dyn Fn() -> Vec<Message>) -> [[i32; 2]; 2] {
+    let mut right = right_pane(panel);
+    let row = right.parent().unwrap();
+    let left = row.child(row.children() - 2).unwrap();
+    // SAFETY: `SplitPanel::new` builds the left pane as a `TextDisplay`.
+    let mut left = unsafe { TextDisplay::from_widget_ptr(left.as_widget_ptr()) };
+    [right.x() + 50, left.x() + 50].map(|x| {
+        left.scroll(1, 0);
+        right.scroll(1, 0);
+        pump(); // a redraw brings the scrollbars back to the top too
+        x11::wheel(xid, x, right.y() + 30, false, 0);
+        pump();
+        [left.scroll_row(), right.scroll_row()]
+    })
+}
+
 fn run() {
     let settings = AppSettings {
         tabs_enabled: true,
@@ -94,6 +114,13 @@ fn run() {
     );
     let registry = ShortcutRegistry::from_settings(&settings.shortcut_overrides);
     build_menu(&mut w.menu, &sender, &settings, false, true, &registry);
+    // A shortcut on Ctrl+Shift+Y, as a plugin's menu item can have.
+    w.menu.add(
+        "Plugins/Test",
+        Shortcut::Ctrl | Shortcut::Shift | 'y',
+        MenuFlag::Normal,
+        move |_| sender.send(Message::ShowReplace),
+    );
     let mut state = AppState::new(
         w.editor_container,
         w.wind.clone(),
@@ -112,6 +139,10 @@ fn run() {
     state.bind_active_buffer();
     w.wind.end();
     w.wind.show();
+    // The window's own first events, which no `x11::sync` waits for.
+    for _ in 0..20 {
+        fltk::app::wait_for(0.02).unwrap();
+    }
     let mut parent = w.right_col.clone().unwrap_or_else(|| w.flex.clone());
     let xid = w.wind.raw_handle() as u64;
 
@@ -145,11 +176,12 @@ fn run() {
         );
         session
     };
-    // Pump FLTK until the X events sent are read; the Messages they send.
+    // Let FLTK handle the X events sent so far; the Messages they send.
     let pump = || {
         let mut messages = Vec::new();
-        for _ in 0..12 {
-            fltk::app::wait_for(0.02).unwrap();
+        x11::sync();
+        for _ in 0..3 {
+            fltk::app::wait_for(0.0).unwrap();
             while let Some(message) = receiver.recv() {
                 messages.push(message);
             }
@@ -256,7 +288,18 @@ fn run() {
     x11::key(xid, RIGHT, SHIFT_MASK);
     pump();
     assert_eq!(buffer.selection_text(), "ro", "Shift+Right selects");
-    x11::key(xid, 0x63, CONTROL_MASK);
+    // Both copy keys, read back by a paste in the document's editor.
+    for (name, key) in [("Ctrl+Insert", INSERT), ("Ctrl+C", 0x63)] {
+        fltk::app::copy("PASTED");
+        x11::key(xid, key, CONTROL_MASK);
+        pump();
+        let mut document = state.editor.buffer().unwrap();
+        document.set_text("");
+        fltk::app::paste_text(&state.editor);
+        pump();
+        assert_eq!(document.text(), "ro", "{name} copies");
+        document.set_text("");
+    }
     pump();
     x11::key(xid, 0x61, CONTROL_MASK);
     pump();
@@ -264,41 +307,23 @@ fn run() {
     buffer.unselect();
 
     // The wheel scrolls both panes to the same line, as in the left pane.
-    let top = |panel: &SplitPanel| {
-        let rows = panel.widget();
-        let row = rows.child(rows.children() - 1).unwrap();
-        let row = row.as_group().unwrap();
-        [0, 1].map(|i| {
-            let pane = row.child(row.children() - 2 + i).unwrap();
-            // SAFETY: both panes are at least a `TextDisplay`.
-            let pane = unsafe { fltk::text::TextDisplay::from_widget_ptr(pane.as_widget_ptr()) };
-            pane.scroll_row()
-        })
-    };
-    let mut steps = Vec::new();
-    for px in [x, x - pane.w()] {
-        pane.scroll(1, 0);
-        x11::wheel(xid, px, y, false, 0);
-        pump();
-        steps.push(top(&w.split_panel));
-        x11::wheel(xid, px, y, true, 0);
-        x11::wheel(xid, px, y, true, 0);
-        pump();
-    }
-    assert_eq!(steps[0][0], steps[0][1], "both panes: {steps:?}");
-    assert_eq!(steps[0], steps[1], "the same step over either pane");
-    assert!(steps[0][0] > 1, "scrolled: {steps:?}");
+    let step = wheel_steps(&w.split_panel, xid, &pump);
+    assert_eq!(step[0][0], step[0][1], "both panes: {step:?}");
+    assert_eq!(step[0], step[1], "the same step over either pane");
+    assert!(step[0][0] > 1, "scrolled: {step:?}");
 
-    // The menu's Find is reached.
+    // The menu's shortcuts are reached.
     x11::click_button(xid, x, y, 1);
     pump();
     x11::key(xid, 0x66, CONTROL_MASK);
     let sent = pump();
-    assert!(
-        matches!(sent[..], [Message::ShowFind]),
-        "Ctrl+F: {} message(s)",
-        sent.len()
-    );
+    assert!(matches!(sent[..], [Message::ShowFind]), "Ctrl+F");
+    x11::key(xid, 0x79, ctrl_shift);
+    let sent = pump();
+    assert!(matches!(sent[..], [Message::ShowReplace]), "Ctrl+Shift+Y");
+    x11::key(xid, TAB, CONTROL_MASK);
+    let sent = pump();
+    assert!(matches!(sent[..], [Message::TabNext]), "Ctrl+Tab");
 
     // Accepting hands on the proposed text.
     x11::key(xid, 0x71, 0);
@@ -318,6 +343,11 @@ fn run() {
     // An editable pane: typed text, Enter, undo and paste, and accepted.
     let session = show(&mut state, &mut w.split_panel, false);
     pump();
+    assert_eq!(
+        wheel_steps(&w.split_panel, xid, &pump),
+        step,
+        "FLTK's handler is first again"
+    );
     x11::click_button(xid, x, y, 1);
     pump();
     pane.set_insert_position(0);

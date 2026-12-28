@@ -98,13 +98,20 @@ fn key_edits_text() -> bool {
         Key::Enter | Key::KPEnter | Key::BackSpace | Key::Delete => true,
         Key::Insert => !ctrl, // Ctrl+Insert copies
         Key::Tab => !command && !state.contains(Shortcut::Alt),
-        key => {
-            command
-                && (['x', 'v', 'z', 'y', '/', '?']
-                    .into_iter()
-                    .any(|c| key == Key::from_char(c))
-                    || matches!(app::event_text().as_bytes(), [0x16 | 0x18..=0x1a]))
+        // FLTK binds Shift with Z alone: Ctrl+Shift+Y is free for the menu.
+        key if command => {
+            let keys: &[char] = if state.contains(Shortcut::Shift) {
+                &['z', '?']
+            } else {
+                &['z', 'x', 'v', 'y', '/', '?']
+            };
+            let text = app::event_text();
+            keys.iter().any(|&c| {
+                key == Key::from_char(c)
+                    || (c.is_ascii_lowercase() && text.as_bytes() == [c as u8 & 0x1f])
+            })
         }
+        _ => false,
     }
 }
 
@@ -125,7 +132,7 @@ fn guard_read_only(pane: &mut TextEditor, in_fltk: &Cell<bool>, event: Event) ->
         Event::Paste => true,
         // FLTK's right-click menu has Cut and Paste, and both remove the
         // selection at once: put it back.
-        Event::Push if app::event_mouse_button() == app::MouseButton::Right => {
+        Event::Push if app::event_button() == 3 => {
             if in_fltk.get() {
                 return false;
             }

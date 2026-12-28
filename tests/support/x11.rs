@@ -42,6 +42,7 @@ unsafe extern "C" {
         event: *mut XEvent,
     ) -> c_int;
     fn XFlush(display: *mut c_void) -> c_int;
+    fn XSync(display: *mut c_void, discard: c_int) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
@@ -106,4 +107,11 @@ pub fn key(window: u64, keysym: u64, state: u32) {
 pub fn click_button(window: u64, x: i32, y: i32, button: u32) {
     send(window, BUTTON_PRESS, x, y, 0, button);
     send(window, BUTTON_RELEASE, x, y, 0, button);
+}
+
+/// Wait until the X server has delivered every event sent so far: they are
+/// then in FLTK's queue, and its next `wait_for(0.0)` handles them.
+pub fn sync() {
+    // SAFETY: as in `send`; 0 keeps the queued events.
+    unsafe { XSync(fltk::app::display(), 0) };
 }
