@@ -60,7 +60,7 @@ the two opens (Settings, "Max editable size (MB)").
 - [x] Whole file and part open side by side, by every way of opening.
 - [x] Saving one is noticed by the other as today (T0216's rules).
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -110,12 +110,17 @@ a_part_opened_twice_is_one_tab
 - MCP's `open_file` answers `"opened": true` only when the whole file is
   what is shown. Without this, cancelling the size dialog with a part active
   would have been reported as opened. It also means that a user who answers
-  that dialog with a part gives `false` (it was `true`). Executor's choice.
+  that dialog with a part gives `false` (it was `true`), with the reason
+  "only a part of the file is open" (added after the review), which a
+  cancelled dialog does not have unless a part is what is shown. Executor's
+  choice.
 - Going to a part's tab does not read the file again, as for a whole file: a
-  change on disk is noticed when the window gets the focus.
+  change on disk is noticed when the window gets the focus. So opening the
+  same tail again shows the tab that is open; if it has unsaved edits, lines
+  added to the file since are not shown.
 - With tabs off nothing changes: an open replaces the one document.
 
 ## Not covered by a test
 
 MCP's `open_file` needs the whole application state, which no test builds:
-its two lines were read, not run.
+its lines were read, not run.

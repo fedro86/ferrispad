@@ -5205,6 +5205,11 @@ pub mod main_thread_checks {
     pub fn whole_file_opens_next_to_its_part() {
         for way in ["open", "streamed", "command line"] {
             let mut o = open_part("t0241-whole", SIX, Part::Tail(2));
+            assert_eq!(
+                o.tabs.find_by_path(&o.path),
+                o.tabs.active_id(),
+                "{way}: a reload by path misses a part open alone"
+            );
             for time in ["first", "second"] {
                 let path = o.path.clone();
                 let actions = match way {

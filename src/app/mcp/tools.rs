@@ -284,7 +284,12 @@ fn tool_open_file(state: &mut AppState, args: &Value) -> Result<String, String> 
     // report whether the file is what is shown now.
     let shown = state.tab_manager.find_file(path, None);
     let opened = shown.is_some() && shown == state.tab_manager.active_id();
-    Ok(json!({"opened": opened, "path": path, "already_open": false}).to_string())
+    let mut reply = json!({"opened": opened, "path": path, "already_open": false});
+    let active = state.tab_manager.active_doc();
+    if !opened && active.is_some_and(|d| d.file_path.as_deref() == Some(path)) {
+        reply["reason"] = json!("only a part of the file is open");
+    }
+    Ok(reply.to_string())
 }
 
 fn tool_goto_line(state: &mut AppState, args: &Value) -> Result<String, String> {
