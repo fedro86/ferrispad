@@ -87,6 +87,14 @@ impl Rig {
         }
     }
 
+    /// Handles the events the X server has already sent.
+    pub fn wait(&mut self) {
+        // SAFETY: FLTK's open X connection.
+        unsafe { XSync(fltk::app::display(), 0) };
+        fltk::app::check();
+        while self.receiver.recv().is_some() {}
+    }
+
     /// Loads `text` as the file `name` and highlights it from the top.
     pub fn load(&mut self, name: &str, text: &str) {
         let state = &mut self.state;

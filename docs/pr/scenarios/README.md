@@ -153,6 +153,7 @@ Coordinates are relative to the main window.
 | `nul-bytes-alt.sh` | `fixtures/nul-bytes-alt.txt`, a NUL byte and a real U+FFFD: the NUL shown as ¤, the same steps (T0205) | as `nul-bytes.sh` |
 | `nul-bytes-unsafe.sh` | `fixtures/nul-bytes-unsafe.txt`, a NUL byte with a real U+FFFD and a real U+00A4: the save is refused (T0205) | as `nul-bytes.sh` |
 | `bom.sh` | `fixtures/bom.txt`, UTF-8 with a byte order mark as Windows PowerShell writes it: the status bar's column at the end of line 1, then one character typed at the start, File → Save and File → Reload (T0206) | the BOM is zero-width: the column shows whether it is in the buffer; menu items as in `_nul-bytes-steps.sh` |
+| `split-read-only.sh` | "typed" in the read-only right pane of a diff tab, then a selection with Shift+Right (T0238) | a click, typed text and a keyboard selection in a pane; the fixture plugin `plugins/diff-demo` |
 | `split-char.sh` | a generated file over a 1 MB warning, loaded by the streaming load, whose 1 MiB block boundary falls inside an `è`: Open in the Large File Warning, then Ctrl+End to the lines with `è`, `€`, `à` and an emoji (T0207) | `generated-split-char.txt`, built and checked in the scenario; `large_file_warning_mb: 1` |
 | `latin1-lines.sh` | a generated CRLF file over a 1 MB editable limit, with a Latin-1 `é` on line 1: Open Lines 2–10000 in the File Too Large dialog (refused before T0208 for the `é` before the range; opens after it) | `generated-latin1-lines.txt`, built and checked in the scenario; `max_editable_size_mb: 1` |
 | `not-utf8-open.sh` | a generated file over a 1 MB warning, with a Latin-1 `é` (byte `E9`) on line 1, loaded by the streaming load: the open (a toast after T0210), then `x` typed and File → Save (the question after T0210, shot, then cancelled) | `generated-not-utf8.txt`, built in `_not-utf8-steps.sh`; `large_file_warning_mb: 1` |
@@ -182,6 +183,9 @@ Coordinates are relative to the main window.
 | `rtl-code.sh` | `fixtures/rtl-code.rs`, Rust with an Arabic comment and string, and `fixtures/rtl-wrap.txt`, a long wrapped Arabic line: as opened and with a selection (T0226) | `_rtl-arabic-font.sh`: Noto Sans Arabic as the Arabic font of the run |
 | `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
 | `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
+| `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |
+| `rtl-nowrap.sh` | `fixtures/rtl-wrap.txt` with word wrap off, right to left: a line wider than the window at its start, scrolled with Shift + wheel, at its end, selected and typed in there, and back (T0230) | `_rtl-arabic-font.sh`; Shift + wheel with `xdotool`; needs a build with T0231's shortcut |
+| `ltr-nowrap.sh` | `fixtures/ltr-long.txt` with word wrap off, left to right: the same steps, which must be pixel-identical to `master` (T0230) | Shift + wheel with `xdotool` |
 | `reload-failed-save.sh` | a file that grew past the editable limit while open: the refused Reload, then File → Save, which asks before it replaces the file (T0213) | a file changed on disk behind the app, a question shot only where it exists, a file's size in the log |
 | `save-changed-on-disk.sh` | a file another program changes while the window keeps the focus, then File → Save: the question, Cancel, Save Anyway, and a save that asks nothing (T0236) | the file after each save in the log |
 | `save-changed-while-closed.sh` | unsaved edits restored on a file that changed while FerrisPad was closed, then File → Save (T0236) | a session entry with the file's recorded state |
@@ -196,6 +200,10 @@ Coordinates are relative to the main window.
 | `lines-reversed.sh`, `lines-from-zero.sh` | Open Lines 10-5 and 0-5 of the same log: the refusals (T0215) | as `lines-past-end.sh` |
 | `lines-with-commas.sh`, `lines-not-numbers.sh` | Open Lines 199,990-200,000 and 199.990-200.000 of the same log: the lines asked for, and the refusal (T0215) | as `lines-past-end.sh` |
 | `lines-past-end-reload.sh` | the last lines of the same log open, then the log cut to 5,000 lines and the focus back: the refusal, and the tab that keeps its lines (T0215) | as `reload-over-limit.sh` |
+
+Since T0229 Left and Right go by the screen in right-to-left lines. The older
+`rtl-*` scenarios count presses of Right in the file's order, so they stop at
+other places there now than on the pages of T0222 to T0227.
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
