@@ -222,8 +222,25 @@ What it showed, and is not from this ticket (the same in the build without it):
   when zooming in, and when word wrap is switched on and off again;
 - Edit → Redo leaves the cursor before the text it brings back.
 
+## Third review, of 88bd33d1
+
+Approved. Two parts of the code could be taken out with every test still green.
+Each now has a check, which fails without it:
+
+```
+without the sideways scroll in bidi::set_paragraph_rtl:
+  tests/reading_order_ui.rs:375:9: the empty line is at 3883
+  tests/reading_order_ui.rs:475:9: the panes' columns, left: (500, 500)  right: (0, 0)
+without "the cursor's row is in view" in AppState::apply_reading_order:
+  tests/reading_order_ui.rs:373:9: not to the cursor, left: 282  right: 1
+```
+
 ## What stays as it is
 
+- **A press beside a line can start a text drag: T0243.** With the first
+  Arabic word of a line selected, a press in the empty space right of the line
+  counts as one on the word, and dragging moves it. In "Right to Left" the same
+  happens left of a Latin line. Undo brings the text back. It came with T0226.
 - Shift pressed before Ctrl does nothing, as in the spike.
 - If an input method or the desktop takes the letter of a Ctrl+Shift+letter
   combination for itself, FerrisPad sees Shift alone and switches the order.

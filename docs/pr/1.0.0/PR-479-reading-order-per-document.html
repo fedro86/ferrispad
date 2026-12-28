@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0231</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>37</strong> files · +1650 / −75</span>
+    <span class="chip"><strong>37</strong> files · +1700 / −75</span>
     <span class="chip green">words chosen by the user</span>
     <span class="chip green">gates green: 1383 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/479">PR #479 on GitHub</a></span>
@@ -117,10 +117,10 @@
       <td>The cursor comes into view after a switch to right to left too.</td></tr>
     <tr><td><code class="sha">be4fe25f</code></td>
       <td>The two panes of a split view stay side by side after a switch.</td></tr>
-    <tr><td><code class="sha">80401804</code></td>
+    <tr><td><code class="sha">80401808</code></td>
       <td>The default is called "Left to Right".</td></tr>
     <tr><td>the others</td>
-      <td>Docs only: this page and the ticket's record.</td></tr>
+      <td>This page and the ticket's record, and the checks the third review asked for, for two parts of the code no test covered.</td></tr>
   </table>
   </div>
 </section>
@@ -230,6 +230,7 @@ left: (1, 2)  right: (50, 50)</pre></div>
 <section class="card">
   <h2>What remains open</h2>
   <ul>
+    <li><strong>A press beside a line:</strong> with the first Arabic word of a line selected, a press in the empty space right of the line starts a text drag, and can move the word. In Right to Left the same happens left of a Latin line. Undo brings the text back. It came with T0226, and T0243 fixes it.</li>
     <li><strong>Zoom and word wrap:</strong> with word wrap off, the cursor at the end of a long line goes out of view when you zoom in, or switch word wrap on and off again. It does the same without this change.</li>
     <li><strong>Letters taken by another program:</strong> if an input method or the desktop uses a Ctrl+Shift+letter combination itself, FerrisPad sees only the Shift and switches the order.</li>
     <li><strong>Files that are not open:</strong> a split view on such a file stays Left to Right, and the keys do nothing in it.</li>
@@ -274,7 +275,7 @@ left: (1, 2)  right: (50, 50)</pre></div>
 </section>
 
 <footer>
-  Presentation of PR #479 · branch <code>ticket/T0231</code> · head of the code <code>80401804</code> ·
+  Presentation of PR #479 · branch <code>ticket/T0231</code> · head of the code <code>80401808</code> ·
   ticket <code>docs/tickets/2-review/T0231-reading-order-per-document.md</code> · issue #478.
 </footer>
 </div>

@@ -60,6 +60,7 @@ fn the_reading_order_follows_each_document() {
     the_menu(&mut app);
     a_long_line_scrolled_to_its_end(&mut app);
     the_cursor_comes_into_view(&mut app);
+    the_cursors_row_is_out_of_view(&mut app);
     the_place_in_the_text_stays(&mut app);
     the_split_view(&mut app);
 }
@@ -347,6 +348,34 @@ fn the_cursor_comes_into_view(app: &mut App) {
     assert!(wrong.is_empty(), "not in view: {wrong:#?}");
 }
 
+/// Word wrap off, the view scrolled sideways and the cursor on a row out of
+/// view: a change of order goes to the lines' start, and stays on its rows.
+fn the_cursors_row_is_out_of_view(app: &mut App) {
+    let long = "word ".repeat(400);
+    app.open(
+        "/t0231/far.txt",
+        &format!("\n{long}\n{}", "line\n".repeat(300)),
+    );
+    let end = app.state.editor.buffer().unwrap().length();
+    app.state.editor.set_insert_position(end);
+    for (shift, status) in [(SHIFT_R, RTL), (SHIFT_L, None)] {
+        // The long line has to be on screen before the view can go along it.
+        for sideways in [0, 3000] {
+            app.state.editor.scroll(1, sideways);
+            app.pump();
+        }
+        let editor = &app.state.editor;
+        let width = editor.x()..=editor.x() + editor.w();
+        let x = editor.position_to_xy(0).0;
+        assert!(!width.contains(&x), "scrolled sideways: {x}");
+        assert_eq!(app.ctrl_shift(shift, &[]), status);
+        let editor = &app.state.editor;
+        assert_eq!(editor.scroll_row(), 1, "{status:?}: not to the cursor");
+        let x = editor.position_to_xy(0).0;
+        assert!(width.contains(&x), "{status:?}: the empty line is at {x}");
+    }
+}
+
 /// A change of order keeps the lines in view, and a tab shows its cursor's
 /// line again whatever the order of the tab before it.
 fn the_place_in_the_text_stays(app: &mut App) {
@@ -438,6 +467,10 @@ fn the_panes_stay_side_by_side(
     x11::click(app.xid, right.x() + 100, right.y() + 30, 0);
     app.pump();
     for shift in [SHIFT_L, SHIFT_R] {
+        left.scroll(1, 500);
+        right.scroll(1, 500);
+        app.pump();
+        assert_eq!((left.scroll_col(), right.scroll_col()), (500, 500));
         app.ctrl_shift(shift, &[]);
         assert_eq!((left.scroll_col(), right.scroll_col()), (0, 0));
     }
