@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0239</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +430 / −10</span>
+    <span class="chip"><strong>5</strong> files · +475 / −10</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/495">PR #495 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/494">issue #494</a></span>
@@ -108,12 +108,20 @@
     <tr><td><code class="sha">2e641b1c</code></td>
       <td>The fix, its red test <code>tests/tab_cursor.rs</code>, the scenario <code>tab-cursor.sh</code>, the ticket.</td></tr>
     <tr><td><code class="sha">56b13a45</code></td>
-      <td>Merge of master.</td></tr>
-    <tr><td>the last commit</td>
+      <td>Merge of master (PRs #469, #476 and #474).</td></tr>
+    <tr><td><code class="sha">14a60426</code></td>
       <td>Docs only: this page, and the gates' result in the ticket.</td></tr>
+    <tr><td><code class="sha">55c17241</code></td>
+      <td>Merge of master (PRs #475 and #480).</td></tr>
+    <tr><td><code class="sha">134f9111</code></td>
+      <td>After the review: the test also covers switching session and Quit; the ticket says that the cursor is kept, not the scroll position.</td></tr>
+    <tr><td><code class="sha">9e1e7aea</code></td>
+      <td>Merge of master (PR #492).</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: this page brought up to date.</td></tr>
   </table>
   </div>
-  <p>The merge brought PRs #469, #476 and #474, with no conflict.</p>
+  <p>The three merges were without conflict.</p>
 </section>
 
 <section class="card ticket">
@@ -138,6 +146,7 @@
   </figure>
   <p>The shots are from Linux (Xvfb). The code is the same on Windows and macOS; it was not looked at there.</p>
   <div class="bad"><strong class="tag">The defect.</strong> The red test opens a tab in six ways, then closes one. Before the fix all of them failed, among them: <code>New File, back in the first tab: 0, not 1293</code>; <code>New File, the view's row: 1, not 129</code>; <code>a file (dialog, tree, plugin), the new tab: 20, not 0</code>; <code>closing the tab beside it: 0, not 1293</code>.</div>
+  <div class="why"><strong>Session switch and Quit.</strong> The same test switches to another session and back, then quits and reads the saved session. With the call removed from <code>switch_session</code> it fails: <code>another session and back: 0, not 1293</code>. Removed from <code>file_quit</code>: <code>Quit, the saved cursor: 0, not 1293</code>.</div>
   <div class="why"><strong>Why not store it before adding the tab.</strong> Each caller would have to do it, and the next one could forget. Closing a tab would also still be wrong: the neighbour becomes active first, too.</div>
   <div class="followup"><strong class="tag">Not driven by the test.</strong> The tail, a range of lines and a large streamed file open from modal dialogs. They return the same <code>SwitchToDocument</code> action as the ways tested.</div>
   <h3>How to test T0239</h3>
@@ -192,7 +201,7 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
-      <span class="expect">all green, zero warnings (1382 tests passed on this branch).</span></li>
+      <span class="expect">all green, zero warnings (1416 tests passed on this branch).</span></li>
   </ol>
 </section>
 

@@ -103,7 +103,7 @@ where it is now, not where it was at the last tab switch. Without the call in
 `switch_session` it fails with `another session and back: 0, not 1293`;
 without the one in `file_quit`, with `Quit, the saved cursor: 0, not 1293`.
 
-After the fix: `test result: ok`; the full gates, with master merged in: 1411 passed, 0
+After the fix: `test result: ok`; the full gates, with master merged in: 1416 passed, 0
 failed. The tail, line-range and streamed opens are not
 driven by the test, since they start in modal dialogs; they return the same
 `SwitchToDocument` action. Session restore sets each cursor itself, after the
