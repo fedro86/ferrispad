@@ -26,9 +26,12 @@ use super::divider::{self, DockEdge, DragAxis};
 use super::scrollbar::{style_scrollbars, text_display_vscroll_value};
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
+use crate::app::domain::DocumentId;
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::plugins::widgets::{
     HighlightColor, LineHighlight, SplitDisplayMode, SplitPane, SplitViewAction, SplitViewRequest,
 };
+use crate::app::services::bidi::set_paragraph_rtl;
 
 /// The scroll-sync half of a pane's event handler (FLTK's `handle()`
 /// replaces rather than stacks, so each pane installs one combined handler).
@@ -681,6 +684,8 @@ pub struct SplitPanel {
     sender: Sender<Message>,
     /// Current session ID
     session_id: Option<u32>,
+    /// The document whose text it shows, if one is open (T0231).
+    document: Option<DocumentId>,
     /// Whether panel is currently visible
     visible: bool,
     /// Dark mode flag
@@ -717,6 +722,39 @@ pub struct SplitPanel {
 }
 
 impl SplitPanel {
+    /// The document whose text the next request shows (T0231), and its
+    /// reading order, the panes' too. Before the request: showing it scrolls
+    /// the panes to its first change.
+    pub fn set_document(&mut self, document: Option<DocumentId>, order: ReadingOrder) {
+        self.document = document;
+        self.set_reading_order(order);
+    }
+
+    /// The document whose text it shows, if one is open.
+    pub fn document(&self) -> Option<DocumentId> {
+        self.document
+    }
+
+    /// Lay both panes out in `order` (T0231). They are read side by side: a
+    /// change shows the lines' start in both, and follows no cursor.
+    pub fn set_reading_order(&mut self, order: ReadingOrder) {
+        set_paragraph_rtl(&mut self.left.display, order.is_rtl());
+        set_paragraph_rtl(&mut self.right.display, order.is_rtl());
+    }
+
+    /// The panes' widgets, to compare with the focus only.
+    pub(super) fn pane_ptrs(&self) -> [usize; 2] {
+        [
+            self.left.display.as_widget_ptr() as usize,
+            self.right.display.as_widget_ptr() as usize,
+        ]
+    }
+
+    /// Whether the keyboard is in one of the panes.
+    pub fn has_focus(&self) -> bool {
+        app::focus().is_some_and(|w| self.pane_ptrs().contains(&(w.as_widget_ptr() as usize)))
+    }
+
     /// Update the editor font + size used by both panes.
     /// Picked up by `update_display_fonts()` on the next mode toggle and applied
     /// directly to the panes here for the current view.
@@ -846,6 +884,7 @@ impl SplitPanel {
             action_bar,
             sender,
             session_id: None,
+            document: None,
             visible: false,
             is_dark: true,
             theme_bg: (30, 30, 30),

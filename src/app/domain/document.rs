@@ -6,6 +6,7 @@ use fltk::app::Sender;
 use fltk::text::TextBuffer;
 
 use super::messages::Message;
+use super::reading_order::ReadingOrder;
 use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
@@ -439,6 +440,9 @@ pub struct Document {
     pub checkpoints: SparseCheckpoints,
     pub syntax_name: Option<String>,
     pub group_id: Option<GroupId>,
+    /// How the editor lays out its lines (T0231). A choice about the view:
+    /// setting it changes neither the text nor the file.
+    pub reading_order: ReadingOrder,
     /// Diagnostics from the last lint run (persisted across tab switches)
     pub diagnostics: Vec<Diagnostic>,
     /// Whether this document has been linted at least once
@@ -570,6 +574,7 @@ impl Document {
             checkpoints: SparseCheckpoints::new(),
             syntax_name: None,
             group_id: None,
+            reading_order: ReadingOrder::default(),
             diagnostics: Vec::new(),
             has_been_linted: false,
             cached_tree: None,
@@ -792,6 +797,7 @@ impl Document {
             checkpoints: SparseCheckpoints::new(),
             syntax_name: None,
             group_id: None,
+            reading_order: ReadingOrder::default(),
             diagnostics: Vec::new(),
             has_been_linted: false,
             cached_tree: None,

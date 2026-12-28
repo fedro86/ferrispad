@@ -25,6 +25,7 @@ use super::controllers::view::ViewController;
 use super::controllers::widget::WidgetController;
 use super::domain::document::DocumentId;
 use super::domain::messages::Message;
+use super::domain::reading_order::ReadingOrder;
 use super::domain::settings::{self, AppSettings, ThemeRef, default_syntax_theme};
 use super::infrastructure::buffer::{
     buffer_text_no_leak, text_range_bytes_no_leak, text_range_no_leak,
@@ -123,7 +124,9 @@ pub struct AppState {
     /// [`AppState::line_ending_status`].
     pub new_line_ending: Rc<Cell<LineEnding>>,
     /// Format → Line Endings' checked item (T0220).
-    pub line_ending_menu: crate::ui::menu::LineEndingMenu,
+    pub line_ending_menu: crate::ui::menu::CheckedItem<LineEnding>,
+    /// Format → Reading Order's checked item (T0231).
+    pub reading_order_menu: crate::ui::menu::CheckedItem<ReadingOrder>,
 }
 
 impl AppState {
@@ -250,7 +253,8 @@ impl AppState {
             #[cfg(any(unix, windows))]
             single_instance: None,
             new_line_ending: Rc::new(Cell::new(LineEnding::platform())),
-            line_ending_menu: crate::ui::menu::LineEndingMenu::default(),
+            line_ending_menu: Default::default(),
+            reading_order_menu: Default::default(),
         }
     }
 
@@ -270,8 +274,12 @@ impl AppState {
         let style = doc.map(|d| d.line_ending_style());
         self.new_line_ending
             .set(style.map_or(new, |s| s.for_new_lines(new)));
-        self.line_ending_menu
-            .sync(&mut self.menu, style.and_then(|s| s.checked(new)));
+        self.line_ending_menu.sync(
+            &mut self.menu,
+            &LineEnding::ALL,
+            crate::ui::menu::line_ending_path,
+            style.and_then(|s| s.checked(new)),
+        );
         style.map(|s| s.label(new))
     }
 
@@ -293,6 +301,72 @@ impl AppState {
         } else if let Some(why) = result.refusal() {
             let theme_bg = self.highlight.highlighter().theme_background();
             show_themed_message(theme_bg, "Line Endings", why);
+        }
+    }
+
+    // ===== Reading order (T0231) =====
+
+    /// The reading order of document `id`: the default without one.
+    pub fn reading_order_of(&self, id: Option<DocumentId>) -> ReadingOrder {
+        id.and_then(|id| self.tab_manager.doc_by_id(id))
+            .map_or_else(ReadingOrder::default, |doc| doc.reading_order)
+    }
+
+    /// Lay the editor out in the active document's reading order. A tab
+    /// switch does it before the new text is in the editor and its cursor
+    /// scrolled into view: a change of order scrolls the view too, to the
+    /// lines' start, and to the cursor when its row is in view.
+    fn apply_reading_order(&mut self) {
+        let order = self.reading_order_of(self.tab_manager.active_id());
+        let editor = &mut self.editor;
+        // (0, 0), above the editor, is a row that is not in view.
+        if bidi::set_paragraph_rtl(editor, order.is_rtl())
+            && editor.position_to_xy(editor.insert_position()).1 >= editor.y()
+        {
+            editor.show_insert_position();
+        }
+    }
+
+    /// The status bar's name for the active document's reading order, `None`
+    /// for the default. Also what the editor, the split view and the menu's
+    /// checked item follow, kept up to date here: called on every loop
+    /// iteration, it does nothing while nothing changed.
+    pub fn reading_order_status(
+        &mut self,
+        split: &mut crate::ui::split_panel::SplitPanel,
+    ) -> Option<&'static str> {
+        self.apply_reading_order();
+        split.set_reading_order(self.reading_order_of(split.document()));
+        let order = self.tab_manager.active_doc().map(|doc| doc.reading_order);
+        self.reading_order_menu.sync(
+            &mut self.menu,
+            &ReadingOrder::ALL,
+            crate::ui::menu::reading_order_path,
+            order,
+        );
+        order
+            .filter(|order| order.is_rtl())
+            .map(ReadingOrder::label)
+    }
+
+    /// Format → Reading Order, Ctrl + a Shift key: the order of the document
+    /// the keyboard is in, the split view's or the active one. The next
+    /// [`AppState::reading_order_status`] shows it.
+    pub fn set_reading_order(
+        &mut self,
+        order: ReadingOrder,
+        split: &crate::ui::split_panel::SplitPanel,
+    ) {
+        // FLTK checked the clicked item, whatever becomes of it here.
+        self.reading_order_menu.invalidate();
+        let id = if split.has_focus() {
+            split.document()
+        } else {
+            self.tab_manager.active_id()
+        };
+        if let Some(doc) = id.and_then(|id| self.tab_manager.doc_by_id_mut(id)) {
+            doc.reading_order = order;
+            self.session.mark_dirty();
         }
     }
 
@@ -366,6 +440,7 @@ impl AppState {
 
     /// Bind the active document's buffer to the editor
     pub fn bind_active_buffer(&mut self) {
+        self.apply_reading_order();
         if let Some(doc) = self.tab_manager.active_doc() {
             // Save dirty state before rebinding (set_buffer may trigger modify callback)
             let was_dirty = doc.is_dirty();
@@ -419,6 +494,7 @@ impl AppState {
         // Set new active and expand collapsed group if needed
         self.tab_manager.set_active(id);
         self.tab_manager.expand_group_of(id);
+        self.apply_reading_order();
 
         // Bind new buffer and restore state
         if let Some(doc) = self.tab_manager.active_doc_mut() {

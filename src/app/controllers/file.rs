@@ -111,12 +111,15 @@ pub fn replace_needs_consent(tab_manager: &TabManager, tabs_enabled: bool) -> bo
     !tabs_enabled && tab_manager.active_doc().is_some_and(|doc| doc.is_dirty())
 }
 
-/// The active document, for a tabs-off New or open to overwrite.
+/// The active document, for a tabs-off New or open to overwrite. The
+/// reading order was the replaced document's (T0231): it does not stay.
 fn replace_active<'a>(
     tab_manager: &'a mut TabManager,
     _cleared: &Cleared,
 ) -> Option<&'a mut crate::app::domain::document::Document> {
-    tab_manager.active_doc_mut()
+    let doc = tab_manager.active_doc_mut()?;
+    doc.reading_order = Default::default();
+    Some(doc)
 }
 
 /// The active document's text as it goes to the file (T0205): each NUL
@@ -1978,6 +1981,19 @@ pub mod main_thread_checks {
         let doc = tabs.active_doc().expect("the document");
         assert_eq!(buffer_text_no_leak(&doc.buffer), "");
         assert!(!doc.is_dirty());
+    }
+
+    /// T0231: with tabs off, New reuses the one document, but not its
+    /// reading order.
+    pub fn reading_order_does_not_pass_to_a_new_document() {
+        use crate::app::domain::reading_order::ReadingOrder;
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        tabs.active_doc_mut().expect("a document").reading_order = ReadingOrder::RightToLeft;
+        FileController::default().file_new(&mut tabs, false);
+        let order = tabs.active_doc().expect("a document").reading_order;
+        assert_eq!(order, ReadingOrder::LeftToRight);
     }
 
     /// With tabs on nothing is replaced: New adds a tab without asking.
