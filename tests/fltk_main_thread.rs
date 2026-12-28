@@ -345,6 +345,56 @@ const CHECKS: &[(&str, fn())] = &[
         session::unreadable_unsaved_edits_are_kept_and_announced,
     ),
     (
+        "session_identity_a_closed_part_stays_closed",
+        session::session_identity_a_closed_part_stays_closed,
+    ),
+    (
+        "session_identity_an_undone_edit_does_not_multiply_its_tab",
+        session::session_identity_an_undone_edit_does_not_multiply_its_tab,
+    ),
+    (
+        "session_identity_a_renamed_part_replaces_its_entry",
+        session::session_identity_a_renamed_part_replaces_its_entry,
+    ),
+    (
+        "session_identity_an_unread_long_range_opens_once",
+        session::session_identity_an_unread_long_range_opens_once,
+    ),
+    (
+        "session_identity_two_started_together_keep_both_edits",
+        session::session_identity_two_started_together_keep_both_edits,
+    ),
+    (
+        "session_identity_a_failed_save_keeps_the_restored_edits",
+        session::session_identity_a_failed_save_keeps_the_restored_edits,
+    ),
+    #[cfg(unix)]
+    (
+        "session_identity_a_save_cut_short_keeps_the_session",
+        session::session_identity_a_save_cut_short_keeps_the_session,
+    ),
+    #[cfg(unix)]
+    (
+        "session_identity_a_running_instances_part_is_not_taken",
+        session::session_identity_a_running_instances_part_is_not_taken,
+    ),
+    (
+        "session_identity_edits_not_restored_are_not_taken",
+        session::session_identity_edits_not_restored_are_not_taken,
+    ),
+    (
+        "session_identity_an_unread_part_opens_next_to_the_whole_file",
+        session::session_identity_an_unread_part_opens_next_to_the_whole_file,
+    ),
+    (
+        "session_identity_a_part_whose_edits_are_gone_keeps_its_tab",
+        session::session_identity_a_part_whose_edits_are_gone_keeps_its_tab,
+    ),
+    (
+        "session_identity_discarding_a_parts_edits_keeps_the_whole_file",
+        session::session_identity_discarding_a_parts_edits_keeps_the_whole_file,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),

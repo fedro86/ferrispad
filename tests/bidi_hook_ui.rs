@@ -15,8 +15,10 @@
 mod support;
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor};
 use fltk::window::Window;
@@ -53,6 +55,25 @@ unsafe extern "C" fn stand_in(
     });
     // The first call of a layout has room for 32 runs.
     COUNTS.get()[usize::from(max_runs != 32)]
+}
+
+/// While it is set, there is no memory for `NO_ROOM` bytes.
+static NO_MEMORY: AtomicBool = AtomicBool::new(false);
+/// The room for a line of 8193 to 16384 pieces, of 32 bytes each.
+const NO_ROOM: usize = 32 * 16_384;
+
+unsafe extern "C" {
+    fn __libc_realloc(old: *mut c_void, size: usize) -> *mut c_void;
+}
+
+/// The C library's own, for this whole program, but for `NO_MEMORY`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn realloc(old: *mut c_void, size: usize) -> *mut c_void {
+    if size == NO_ROOM && NO_MEMORY.load(Ordering::Relaxed) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the caller keeps realloc's contract.
+    unsafe { __libc_realloc(old, size) }
 }
 
 fn use_hook(runs: Vec<Run>, counts: [c_int; 2]) {
@@ -254,5 +275,124 @@ fn bad_runs_leave_the_line_to_fltk() {
     ] {
         assert_eq!(calls_for(&mut editor, line), 0, "{line}");
     }
+    layouts_are_kept_but_not_all(&mut editor);
+    no_memory_is_no_answer(&mut editor);
+    window.begin();
+    let mut narrow = TextEditor::new(450, 0, 440, 200, "");
+    window.end();
+    a_direction_is_not_a_width(&mut editor, &mut narrow);
     no_hook();
+}
+
+/// A line that could not be laid out for lack of memory is FLTK's this once,
+/// and is asked for again.
+fn no_memory_is_no_answer(editor: &mut TextEditor) {
+    let line = format!("אב{}", "\t".repeat(10_000));
+    use_hook(vec![[0, line.len() as c_int, 1]], [1, 1]);
+    NO_MEMORY.store(true, Ordering::Relaxed);
+    let asked = calls_for(editor, &line);
+    let without = editor.position_to_xy(0).0;
+    NO_MEMORY.store(false, Ordering::Relaxed);
+    assert!(asked > 0, "the hook was asked");
+    CALLS.set(0);
+    let with = editor.position_to_xy(0).0;
+    assert_eq!(CALLS.get(), 1, "asked again");
+    assert!(with > without, "{with}: laid out, not {without}");
+}
+
+/// A right-to-left display whose text area is -1 wide, and a left-to-right
+/// one with the same text: neither uses the other's layout.
+fn a_direction_is_not_a_width(editor: &mut TextEditor, narrow: &mut TextEditor) {
+    const LINE: &str = "אבגד הוז";
+    let hook = || use_hook(vec![[0, LINE.len() as c_int, 1]], [1, 1]);
+    editor.buffer().unwrap().set_text(LINE);
+    let mut same = TextBuffer::default();
+    same.set_text(LINE);
+    narrow.set_buffer(same);
+    set_paragraph_rtl(narrow, true);
+    for width in 0..40 {
+        narrow.resize(450, 0, width, 200);
+        narrow.redraw();
+        fltk::app::flush(); // which works its text area out
+        hook();
+        let alone = editor.position_to_xy(4);
+        hook();
+        let narrow_alone = narrow.position_to_xy(4);
+        assert_eq!(editor.position_to_xy(4), alone, "after one {width} wide");
+        assert_eq!(narrow.position_to_xy(4), narrow_alone, "{width} wide");
+        hook();
+        editor.position_to_xy(4);
+        assert_eq!(narrow.position_to_xy(4), narrow_alone, "{width} wide, last");
+    }
+}
+
+/// T0227: a line is laid out once for its draws, cursor moves and clicks, also
+/// when it moves; a file with more lines than the cache holds does not fill
+/// the memory. What makes a kept layout wrong is in `tests/bidi_cache_ui.rs`.
+fn layouts_are_kept_but_not_all(editor: &mut TextEditor) {
+    const LETTERS: [&str; 20] = [
+        "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ", "ס", "ע", "פ", "צ",
+        "ק", "ר",
+    ];
+    let line = |i: usize| [LETTERS[i % 20], LETTERS[i / 20 % 20]].concat();
+    let mut buffer = editor.buffer().unwrap();
+    // Asks for the layout of each of these lines, alone in the text.
+    let mut asked = |lines: std::ops::Range<usize>| {
+        CALLS.set(0);
+        for i in lines {
+            buffer.set_text(&line(i));
+            editor.position_to_xy(2);
+        }
+        CALLS.get()
+    };
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(0..1), 1, "a new line");
+    assert_eq!(asked(0..1), 0, "the same line again");
+    assert_eq!(asked(0..100), 99, "99 more");
+    assert_eq!(asked(0..100), 0, "all of them are kept");
+    // BIDI_CACHE_LINES is 256.
+    assert_eq!(asked(0..356), 256, "the first 100 were kept");
+    assert_eq!(asked(100..356), 0, "the last 256 are kept");
+    assert_eq!(asked(0..1), 1, "the least recently used one is not");
+    // Used again, the oldest one stays, and the next oldest one goes.
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(0..256), 256, "the cache is full");
+    assert_eq!(asked(0..1), 0, "the oldest one, used again");
+    assert_eq!(asked(256..257), 1, "one more than it holds");
+    assert_eq!(asked(0..1), 0, "the one used last is kept");
+    assert_eq!(asked(1..2), 1, "the one used longest ago is not");
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(355..356), 1, "a new hook gets every line again");
+    use_hook(Vec::new(), [0, 0]);
+    assert_eq!(asked(0..1), 1, "a line that the hook leaves to FLTK");
+    assert_eq!(asked(0..1), 0, "is not asked for again");
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+
+    buffer.set_text(&format!("{}\n", line(355)));
+    fltk::app::flush();
+    CALLS.set(0);
+    buffer.insert(0, "a line above\n");
+    editor.redraw();
+    fltk::app::flush();
+    editor.position_to_xy(15);
+    assert_eq!(CALLS.get(), 0, "a line that only moved");
+    the_bytes_are_bounded(editor);
+}
+
+/// BIDI_CACHE_BYTES is 16 MB. Each tab is a piece of 32 bytes, so a line of
+/// 15000 tabs takes about 0.5 MB: 33 of them fit, not 45.
+fn the_bytes_are_bounded(editor: &mut TextEditor) {
+    let mut buffer = editor.buffer().unwrap();
+    let mut asked = |lines: std::ops::Range<usize>| {
+        CALLS.set(0);
+        for i in lines {
+            buffer.set_text(&format!("א{}{}", "\t".repeat(15_000), 10 + i));
+            editor.position_to_xy(2);
+        }
+        CALLS.get()
+    };
+    use_hook(vec![[0, 15_004, 1]], [1, 1]);
+    assert_eq!(asked(0..45), 45, "large lines");
+    assert_eq!(asked(15..45), 0, "the last 30 are kept: a page of them");
+    assert_eq!(asked(0..10), 10, "the first ones are not");
 }
