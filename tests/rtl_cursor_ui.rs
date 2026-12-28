@@ -70,6 +70,7 @@ fn the_cursor_remembers_its_side() {
     a_click_inside_a_selection(rig);
     a_border_scrolled_sideways(rig);
     up_and_down_scrolled_sideways(rig);
+    the_column_over_other_lines(rig);
     typing_and_deleting(rig);
     correcting_a_word(rig);
     deleting_keeps_the_place(rig);
@@ -434,6 +435,67 @@ fn up_and_down_scrolled_sideways(rig: &mut Rig) {
             assert_eq!(cursor(rig), place);
         }
     }
+    not_scrolled(rig);
+}
+
+/// Up and Down, alone, with Shift and by pages, keep the column over a short
+/// line, an empty one and a left-to-right one, in both kinds of paragraph, also
+/// when the view is scrolled between two presses.
+fn the_column_over_other_lines(rig: &mut Rig) {
+    let long = format!("{ARABIC} ").repeat(40);
+    let text = format!("{long}\nهذا\n{long}\n\n{long}\nabc\n").repeat(20);
+    let mut wrong = Vec::new();
+    for rtl in [true, false] {
+        rig.load("side.txt", &text);
+        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        rig.state.editor.wrap_mode(WrapMode::None, 0);
+        rig.state.editor.scroll(1, 1500);
+        rig.pump();
+        set(rig, long.len() as i32);
+        let middle = rig.state.editor.w() / 2;
+        // Inside a Latin word, where no position has two places.
+        let at = (0..40)
+            .map(|k| k * (ARABIC.len() as i32 + 1) + LATIN + 3)
+            .min_by_key(|at| (x(rig, *at) - middle).abs())
+            .unwrap();
+        // The cursor's line: how far into it the cursor is, or `None` when it is
+        // not a long one.
+        let column = |rig: &Rig| {
+            let pos = rig.state.editor.insert_position() as usize;
+            let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+            text[start..].starts_with(&long).then_some(pos - start)
+        };
+        for shift in [0, SHIFT_MASK] {
+            for (down, up) in [(DOWN, UP), (PAGE_DOWN, PAGE_UP)] {
+                for scroll in [None, Some(0), Some(700)] {
+                    set(rig, 0);
+                    rig.state.editor.buffer().unwrap().unselect();
+                    set(rig, at);
+                    let (mut seen, mut others) = (0, 0);
+                    for key in [[down; 7], [up; 7]].concat() {
+                        press(rig, key, shift);
+                        if let Some(offset) = scroll {
+                            let top = rig.state.editor.scroll_row();
+                            rig.state.editor.scroll(top, offset);
+                            rig.pump();
+                        }
+                        match column(rig) {
+                            Some(column) if column != at as usize => {
+                                wrong.push((rtl, shift, key, scroll, column));
+                                break;
+                            }
+                            Some(_) => seen += 1,
+                            None => others += 1,
+                        }
+                    }
+                    let broke = wrong.last().is_some_and(|w| w.3 == scroll);
+                    assert!(broke || (seen > 1 && others > 1), "{seen}, {others}");
+                }
+            }
+        }
+        rig.state.editor.buffer().unwrap().unselect();
+    }
+    assert!(wrong.is_empty(), "not at the column: {wrong:x?}");
     not_scrolled(rig);
 }
 

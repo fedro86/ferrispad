@@ -102,8 +102,8 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_c
 Nearly all the code is in the fork, on the branch
 `T0229-cursor-by-screen-order`: the tag `1.5.24-ferrispad.6`, on top of T0227's
 tag `1.5.24-ferrispad.5`, one commit with what the review asked for, and the
-merge of T0230's tag `1.5.24-ferrispad.12`. FerrisPad pins that merge, the tag
-`1.5.24-ferrispad.13`. In FerrisPad only the Tab key changed
+merge of T0230's tag `1.5.24-ferrispad.12` (the tag `1.5.24-ferrispad.13`), and
+the kept column below. FerrisPad pins the tag `1.5.24-ferrispad.14`. In FerrisPad only the Tab key changed
 (`editor_container.rs`).
 
 **One thing is remembered:** whether the cursor stands at the end of the
@@ -194,6 +194,30 @@ T0230's random lines are longer and have emoji and flags. They showed:
   flag are one step, a row can be cut between a letter and its marks, and a walk
   does not start inside an emoji.
 
+### The column of Up and Down in a scrolled paragraph
+
+In a right-to-left paragraph scrolled sideways, Down through a short line, an
+empty one or a left-to-right one lost the column: the cursor went on near the
+start of the lines. FLTK keeps an x for Up and Down and takes -1 for "none". An
+x left of the text area is negative there, so it was never kept. "None" is
+`INT_MIN` now (`NO_PREFERRED_X`), in all five places that set it: the
+constructor, `insert_position()`, any edit (so also another buffer),
+`paragraph_rtl()`, and `place_cursor()` when only the side changes. `move_up()`
+and `move_down()` are the only two that read it, also for Page Up, Page Down and
+Shift.
+
+It came with T0230, which made such paragraphs scroll: its tag
+`1.5.24-ferrispad.12` shows it too. The default mode never did, since an x is
+never negative there.
+
+**Scrolled between two presses** (the wheel, the scrollbar, Ctrl+Up): the column
+is kept as a place in the line and not on screen, so the next press goes to the
+same letter and scrolls the view to it, as in FLTK.
+
+Not changed, from reading the code: in a right-to-left paragraph the x is
+counted from the left of the text area, so when the window is resized between
+two presses, the column moves by the difference.
+
 ### The cache's key
 
 Nothing was added: a step reads the layout and changes nothing in it.
@@ -244,6 +268,13 @@ a click in a selection at 891, of 893..983: the cursor is at 983
 And `undo_and_redo` without its rule: after Ctrl+Z at the end of `FerrisPad` the
 cursor is at x 99, not 189; after Redo at 99, not 199.
 
+And `the_column_over_other_lines`, on the tags `.12` and `.13`: in the
+right-to-left paragraph the cursor came back from the short line at byte 4 of the
+long one on `.12` and 6 on `.13`, and not where it was, in the middle of the
+view. All 12 cases of that paragraph failed (Up and Down or by pages, with and
+without Shift, not scrolled in between, or to 0, or to 700), and none of the 12
+of the default mode.
+
 ### Tests
 
 - `tests/support/caret.rs`: `arrow_problem`, the rule "Left always goes left
@@ -286,6 +317,11 @@ on the tag `1.5.24-ferrispad.6` and now: the same but for two cases. After a
 joiner and a newline at the text's end the cursor is now on its own row. And from
 inside an emoji sequence, where only a program or a selection can put the cursor,
 Left goes to the sequence's start and not to its middle.
+
+Again with the tag `.14`, against `master` itself (plain FLTK 1.4.5) and T0230's
+tag `.12`: 6 seeds, 54,360 lines of state. The two are the same as each other.
+This build differs from them in 11 lines, all from the two cases above; the
+column of Up, Down and the pages is the same everywhere.
 
 ### Measurements
 
@@ -331,6 +367,20 @@ each line):
 | 100,000 of ten dashes, from the first one on | 30 s | 0.13 s |
 
 The other keys were measured again and are not slower.
+
+After the merge and the kept column, T0230's tag `.12` and `.14` in turn, 3 runs
+each; the fastest median of the three, in ms, as other builds were running:
+
+| Text | Left, .12 | Left, .14 | Down, .12 | Down, .14 |
+|---|---|---|---|---|
+| code | 3.1 | 3.0 | 3.6 | 3.4 |
+| right-to-left lines | 2.6 | 2.6 | 2.7 | 2.5 |
+| Latin, 16 KB lines | 21 | 23 | 31 | 31 |
+| Arabic, 16 KB lines | 17 | 16 | 19 | 19 |
+| Arabic and Latin, 16 KB lines | 25 | 25 | 28 | 28 |
+| Arabic and Latin, 32 KB lines | 49 | 49 | 55 | 52 |
+| Latin, one 1 MB line | 282 | 202 | 218 | 232 |
+| Arabic and Latin, one 1 MB line | 199 | 202 | 198 | 201 |
 
 ### Not checked
 
