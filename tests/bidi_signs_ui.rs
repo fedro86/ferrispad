@@ -14,7 +14,7 @@ mod support;
 
 use std::ops::Range;
 
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
+use ferris_pad::app::services::bidi::{free_layouts, set_paragraph_rtl};
 use fltk::draw;
 use fltk::enums::Font;
 use fltk::prelude::*;
@@ -65,10 +65,14 @@ fn the_bidi_controls_have_signs() {
     every_control_in_every_line(rig);
     the_neighbors_have_none(rig);
     each_sign_looks_different(rig);
+    a_name_has_room_in_its_box(rig);
+    a_sign_in_a_comment_has_the_text_color(rig);
     the_text_around_it_stays(rig);
     the_two_signs_stand_outside(rig);
     the_keys_step_over_it(rig);
     a_line_that_fltk_draws(rig);
+    fltk_draws_the_names_in_order(rig);
+    a_click_in_a_line_that_fltk_draws(rig);
     wrapped_rows_fit(rig);
     a_joiner_before_a_space(rig);
     the_places_inside_an_override_are_in_order(rig);
@@ -206,6 +210,110 @@ fn each_sign_looks_different(rig: &mut Rig) {
     }
 }
 
+/// Between the name and its box there is a free pixel on every side, and the box is
+/// inside its row, at every font size, and next to fonts of other shapes. In a row too low for that the name has only
+/// the box's left and right sides.
+fn a_name_has_room_in_its_box(rig: &mut Rig) {
+    let own = rig.state.editor.text_font();
+    for (font, sizes) in [
+        (own, 6..=24),
+        (Font::Helvetica, 6..=12),
+        (Font::Times, 6..=12),
+    ] {
+        for size in sizes {
+            rig.state.set_font_size(size);
+            use_font(rig, font);
+            names_have_room(rig, size);
+        }
+    }
+    rig.state.set_font_size(16);
+    use_font(rig, own);
+}
+
+fn use_font(rig: &mut Rig, font: Font) {
+    let size = rig.state.editor.text_size();
+    rig.state.editor.set_text_font(font);
+    rig.state.highlight.set_font(font, size);
+    rig.state.bind_active_buffer();
+}
+
+fn names_have_room(rig: &mut Rig, size: i32) {
+    let names = &CONTROLS[..9];
+    let text: String = names.iter().map(|(_, c)| format!("\n{c}\n")).collect();
+    rig.load("a.txt", &format!("{text}\n\n"));
+    hide_cursor(rig);
+    let image = Pixels::of_window(&mut rig.state.window);
+    let editor = &rig.state.editor;
+    let mut from = 1;
+    for (name, control) in names {
+        let what = format!("{name} next to {:?} {size}", editor.text_font());
+        let (a, y) = editor.position_to_xy(from);
+        let b = x(editor, from as usize + control.len());
+        let row = editor.position_to_xy(from + control.len() as i32 + 1).1 - y;
+        let (left, right) = (a.min(b), a.max(b));
+        from += control.len() as i32 + 2;
+        // The row above it and the one below are empty.
+        let paper = image.at(right + 20, y);
+        let drawn = |px, py| image.at(px, py) != paper;
+        let rows: Vec<i32> = (y - row / 2..y + row + row / 2)
+            .filter(|&py| (left..right).any(|px| drawn(px, py)))
+            .collect();
+        let columns: Vec<i32> = (left - 1..=right)
+            .filter(|&px| rows.iter().any(|&py| drawn(px, py)))
+            .collect();
+        let (top, bottom) = (rows[0], rows[rows.len() - 1]);
+        assert!(
+            top >= y && bottom < y + row,
+            "{what}: {rows:?} in {y}+{row}"
+        );
+        let (first, last) = (columns[0], columns[columns.len() - 1]);
+        assert!(first > left && last < right - 1, "{what}: room beside it");
+        // The two sides, whole; and top and bottom, whole or none.
+        assert!(
+            (top..=bottom).all(|py| drawn(first, py) && drawn(last, py)),
+            "{what}"
+        );
+        let whole = |py| (first..=last).all(|px| drawn(px, py));
+        let boxed = whole(top);
+        assert_eq!(boxed, whole(bottom), "{what}: a border with one end");
+        assert!(boxed || size < 10, "{what}: no box");
+        let inside: Vec<(i32, i32)> = (top + i32::from(boxed)..=bottom - i32::from(boxed))
+            .flat_map(|py| (first + 1..last).map(move |px| (px, py)))
+            .filter(|&(px, py)| drawn(px, py))
+            .collect();
+        assert!(inside.len() > 15, "{what}: the name");
+        for (px, py) in inside {
+            assert!(
+                px > first + 1 && px < last - 1,
+                "{what}: a side at {px} {py}"
+            );
+            assert!(
+                !boxed || (py > top + 1 && py < bottom - 1),
+                "{what}: the name at {py}, the box {top}..{bottom}"
+            );
+        }
+    }
+}
+
+/// A sign in a pale comment has the color of plain text.
+fn a_sign_in_a_comment_has_the_text_color(rig: &mut Rig) {
+    let line = "// \u{202e}\u{202c}\u{200e}";
+    rig.load("a.rs", &format!("{line}\n"));
+    hide_cursor(rig);
+    let image = Pixels::of_window(&mut rig.state.window);
+    let editor = &rig.state.editor;
+    let (r, g, b) = editor.text_color().to_rgb();
+    let y = editor.position_to_xy(0).1;
+    let has = |xs: Range<i32>| cell(&image, xs, y).contains(&[r, g, b]);
+    assert!(
+        !has(x(editor, 0)..x(editor, 3)),
+        "a comment has its own color"
+    );
+    for (from, to) in [(3, 6), (6, 9), (9, 12)] {
+        assert!(has(x(editor, from)..x(editor, to)), "the sign at {from}");
+    }
+}
+
 /// In a line of code the text before a sign stays where it is, and the text after
 /// it moves by the sign's width, all of it.
 fn the_text_around_it_stays(rig: &mut Rig) {
@@ -289,7 +397,8 @@ fn the_keys_step_over_it(rig: &mut Rig) {
 }
 
 /// Above the limit on a line's length FLTK draws it itself: the sign is in the
-/// text there, and it too has room and a cursor on each side.
+/// text there, and it too has room and a cursor on each side. Also in a file with an
+/// Arabic letter somewhere else.
 fn a_line_that_fltk_draws(rig: &mut Rig) {
     // Each control has its end behind it, so that the rest does not turn.
     let line: String = CONTROLS
@@ -297,22 +406,83 @@ fn a_line_that_fltk_draws(rig: &mut Rig) {
         .map(|(_, c)| format!("a{c}\u{202c}\u{2069}b "))
         .chain([" x".repeat(MAX_LINE / 2)])
         .collect();
-    for wrap in [WrapMode::None, WrapMode::AtBounds] {
+    for (wrap, other) in [
+        (WrapMode::None, ""),
+        (WrapMode::AtBounds, ""),
+        (WrapMode::None, "س\n"),
+        (WrapMode::AtBounds, "س\n"),
+    ] {
         rig.state.editor.wrap_mode(wrap, 0);
-        rig.load("a.txt", &format!("{line}\n"));
+        rig.load("a.txt", &format!("{line}\n{other}"));
         hide_cursor(rig);
         rig.state.editor.scroll(1, 0);
         let image = Pixels::of_window(&mut rig.state.window);
         let editor = &rig.state.editor;
         let mut from = 1;
+        let mut seen = 0;
         for (name, control) in CONTROLS {
             let (a, y) = editor.position_to_xy(from);
             let (b, y2) = editor.position_to_xy(from + control.len() as i32);
             if y == y2 && b < editor.w() {
                 assert!(b >= a + 5, "{name}: from {a} to {b}");
                 assert!(ink(&image, a..b, y), "{name}: something is drawn");
+                seen += 1;
             }
             from += control.len() as i32 + 9;
+        }
+        assert!(seen > 3, "{seen} signs on screen");
+    }
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+}
+
+/// There the signs of a control and of its end stand outside the text between them:
+/// the line looks like one with the names and the turned text written out.
+fn fltk_draws_the_names_in_order(rig: &mut Rig) {
+    let rest = "x".repeat(MAX_LINE);
+    let mut picture = |line: &str| {
+        rig.load("a.txt", &format!("{line}{rest}\n"));
+        hide_cursor(rig);
+        rig.state.editor.scroll(1, 0);
+        let image = Pixels::of_window(&mut rig.state.window);
+        let (left, y) = rig.state.editor.position_to_xy(0);
+        cell(&image, left..left + 500, y)
+    };
+    for (line, looks) in [
+        ("a \u{202e}WXYZ\u{202c} b ", "a «RLO»ZYXW«PDF» b "),
+        (
+            "a \u{202e}W\u{2066}12\u{2069}YZ\u{202c} b ",
+            "a «RLO»ZY«PDI»12«LRI»W«PDF» b ",
+        ),
+    ] {
+        let same = picture(line) == picture(looks);
+        assert!(same, "{line:?} does not look like {looks:?}");
+    }
+}
+
+/// There a click after some signs finds the place the cursor has, also where the
+/// selection cuts the text.
+fn a_click_in_a_line_that_fltk_draws(rig: &mut Rig) {
+    let line = "ab\u{200e} \u{2066}\u{2069}cd ".repeat(MAX_LINE / 13);
+    for wrap in [WrapMode::None, WrapMode::AtBounds] {
+        rig.state.editor.wrap_mode(wrap, 0);
+        rig.load("a.txt", &format!("{line}\n"));
+        for selected in [None, Some((20, 45))] {
+            if let Some((from, to)) = selected {
+                rig.state.editor.buffer().unwrap().select(from, to);
+            }
+            let editor = &rig.state.editor;
+            let edge = editor.x() + editor.w() - 30;
+            let mut tried = 0;
+            for (i, c) in line.char_indices().take(250) {
+                let (px, py) = editor.position_to_xy(i as i32);
+                if !matches!(c, 'a' | 'd') || px >= edge || py == 0 {
+                    continue;
+                }
+                let found = editor.xy_to_position(px + 2, py + 2, PositionType::Character);
+                assert_eq!(found, i as i32, "{wrap:?}, selected: {selected:?}");
+                tried += 1;
+            }
+            assert!(tried > 10, "{tried}");
         }
     }
     rig.state.editor.wrap_mode(WrapMode::None, 0);
@@ -343,6 +513,7 @@ fn wrapped_rows_fit(rig: &mut Rig) {
         );
     }
     rows_begin_where_the_cursor_says(rig);
+    another_font_counts_its_own_widths(rig);
     rig.state.editor.wrap_mode(WrapMode::None, 0);
 }
 
@@ -362,6 +533,8 @@ fn rows_begin_where_the_cursor_says(rig: &mut Rig) {
     for width in (130..190).step_by(3) {
         let editor = &mut rig.state.editor;
         editor.resize(x0, editor.y(), width, editor.h());
+        editor.redraw(); // FLTK counts the rows when it draws
+        fltk::app::flush();
         let y = |i| editor.position_to_xy(i as i32).1;
         let places: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
         let shown: Vec<usize> = places
@@ -378,6 +551,33 @@ fn rows_begin_where_the_cursor_says(rig: &mut Rig) {
         assert_eq!(starts[1..=shown.len()], shown, "{width} pixels wide");
     }
     rig.pump();
+}
+
+/// The widths that word wrap keeps for the signs are for one font: after a change of
+/// font the rows are those that nothing kept gives.
+fn another_font_counts_its_own_widths(rig: &mut Rig) {
+    let line: String = (0..100)
+        .map(|i| format!("ab{} ", CONTROLS[i % 12].1))
+        .collect();
+    let own = rig.state.editor.text_font();
+    let mut rows = |font, forget| {
+        use_font(rig, font);
+        if forget {
+            free_layouts();
+        }
+        rig.load("a.txt", &format!("{line}\n"));
+        let editor = &rig.state.editor;
+        let y = |(i, _)| editor.position_to_xy(i as i32).1;
+        line.char_indices().map(y).collect::<Vec<i32>>()
+    };
+    let before = rows(own, true);
+    let after = rows(Font::Helvetica, false);
+    assert_ne!(before, after, "another font, other rows");
+    assert!(
+        after == rows(Font::Helvetica, true),
+        "widths of the font before"
+    );
+    use_font(rig, own);
 }
 
 /// "ه" and a zero-width joiner, the usual sign for a Hijri year: the joiner gives

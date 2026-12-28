@@ -58,7 +58,7 @@ After this ticket the user can see where they are.
 
 - [x] Every listed character is visible, in light and dark themes.
 - [x] Copy and save keep the bytes.
-- [ ] The user has approved the look and the default from the shots.
+- [x] The user has approved the look and the default from the shots.
 - [x] A left-to-right file draws pixel-identically to `master`
       (`ltr-unchanged.sh`, `AE 0`), and no slower beyond noise
       (`tests/draw_timing.rs`, numbers in the ticket).
@@ -90,8 +90,8 @@ After this ticket the user can see where they are.
 
 ## What was done
 
-The drawing is in the fork, on the branch `T0228-show-bidi-controls`: one commit
-on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.18`, which
+The drawing is in the fork, on the branch `T0228-show-bidi-controls`: two commits
+on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.22`, which
 FerrisPad pins. In FerrisPad only `src/app/services/bidi.rs` changed.
 
 Each of the 12 characters is shown as a sign:
@@ -104,12 +104,16 @@ Each of the 12 characters is shown as a sign:
 
 A sign has the color of plain text, not of the comment or string it is in: in a
 pale comment it was hard to see. In a selection it has the selection's color. The
-name is at least 8 pixels high, for small fonts.
+name's font is at least 8 pixels, for small text. Between the name and the box there is
+at least one free pixel on every side, and the box is never higher than its row. Where the
+row is too low for both (text of size 8 or less, with the tests' font), only the box's left
+and right sides are drawn.
 
 **No View item.** With the marks as flags, an Arabic or Hebrew line reads as
 before, and the other nine are rare in ordinary documents. So the signs are always
 on. The shots on the PR page show two other looks, and the marks as boxes or not
-shown.
+shown. The user approved this look: boxes with the name, flags for the marks, always
+on.
 
 ### Where the signs show
 
@@ -164,14 +168,21 @@ Nothing was added: a sign's width comes from the text and the font's size, and
 both are compared already. `bidi_cache_ui.rs` has a line with controls now, so all its
 events (zoom, font, styles, edits, width) are checked with signs.
 
+### The widths that are kept
+
+Word wrap asks for the width of every sign of a row, at every key. The widths are kept
+for the last eight pairs of font and size (and graphics driver and scale), and forgotten
+when the hook is set, as the layouts are.
+
 ### Functions of the fork that changed
 
 - `Fl_Text_Display.cxx`: `handle_vline`, `draw_string`, `string_width`,
   `measure_proportional_character`, `wrapped_line_counter`.
 - `Fl_Text_Display_bidi.cxx`, new: `bidi_control`, `bidi_is_direction_mark`,
-  `bidi_name_size`, `bidi_flag_width`, `bidi_sign_width`, `bidi_draw_sign`,
+  `bidi_name_size`, `bidi_flag_width`, `bidi_measured_signs`, `bidi_forget_signs`,
+  `bidi_number`, `bidi_sign_width`, `bidi_draw_sign`,
   `bidi_named`, `bidi_named_width`, `bidi_draw_named`, `bidi_wrap_width`.
-- The same file, changed: `bidi_may_be_rtl` (now `bidi_may_need_layout`),
+- The same file, changed: `bidi_hook`, `bidi_may_be_rtl` (now `bidi_may_need_layout`),
   `bidi_add_pieces`, `bidi_measure_pieces`, `bidi_is_invisible`, `bidi_override`,
   `bidi_advance`, `bidi_find`, `bidi_draw`. `bidi_is_control` and `bidi_copy` are gone.
 
@@ -186,7 +197,15 @@ so on, up to 123, 119.
 
 - `bidi_signs_ui.rs` (new): every control in every kind of line above, the
   neighbors without a sign, each sign another picture at sizes 12 and 16, the
-  text around it, the keys, copy, wrapped rows, the two defects.
+  text around it, the keys, copy, wrapped rows, the two defects. The free pixels around a
+  name are counted at sizes 6 to 24, and at 6 to 12 next to two other fonts. In a line that
+  FLTK draws: the order of the signs, a click after some of them, and the same in a file
+  that has an Arabic letter elsewhere.
+- Each of these changes to the fork makes `bidi_signs_ui.rs` fail: less room in the
+  box; no new count of the row after a sign; no second look at whether the rest fits in a
+  row; a sign in the comment's color; no signs in each of the four `find_x()` calls; the
+  sign of an end before it; signs drawn as other text when the file has an Arabic letter;
+  kept widths used for another font, or for another size.
 - `bidi.rs`: which characters have a sign, and the order.
 - `rtl_random_ui.rs` has all 12 controls in its lines. 900 lines each with seeds 1 to
   9, 21, 22, 31, 32 and 102: what is left is a row that FLTK cuts in two ways, in
@@ -209,8 +228,27 @@ so on, up to 123, 119.
 
 The same runs took 313.0 billion instructions before and 315.0 now, 0.6 % more.
 No new pass over the text was added: the characters are looked for where a line
-is already read. The arrow keys (`draw_timing_keys.rs`) were measured 3 times each while
-other builds ran, and the differences are within that noise.
+is already read.
+
+**Keys**, in wrapped text: billions of processor instructions per key press with its redraw,
+release build, the median of the presses that the counter saw whole.
+
+| Text | Key | T0229 | T0228 | |
+|---|---|---|---|---|
+| code | Right | 0.0340 | 0.0344 | +1.2 % |
+| right-to-left lines | Right | 0.0224 | 0.0226 | +0.9 % |
+| Latin, a 16 KB line | Right | 0.1997 | 0.2064 | +3.4 % |
+| Arabic and Latin, a 16 KB line | Right | 0.2314 | 0.2371 | +2.5 % |
+| Arabic and Latin, a 200 KB line | Right | 0.8243 | 0.8569 | +4.0 % |
+| Latin, a 16 KB line | a letter | 0.2302 | 0.2387 | +3.7 % |
+| a mark in each word, a 16 KB line | a letter | 0.2661 | 0.3802 | +43 % |
+| a `PDI` in each word, a 16 KB line | a letter | 0.2771 | 0.3345 | +21 % |
+| a mark in each word, a 1 MB line | a letter | 4.37 | 4.78 | +9 % |
+
+The review counted the first version: +1.0 % in code and right-to-left lines, +3.5 to 4.4 %
+in wrapped 16 KB lines, +5.4 % in a wrapped 200 KB line. With a mark in each word a
+letter took 1.24 there in a 16 KB line and, by the review's count, 51 in a 1 MB line, before the
+widths were kept.
 
 ### Known limits
 
