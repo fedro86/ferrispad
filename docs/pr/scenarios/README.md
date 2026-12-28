@@ -181,6 +181,11 @@ Coordinates are relative to the main window.
 | `rtl-override.sh` | `fixtures/rtl-override.txt`: "left ZYXW right" written with an explicit override (U+202E), then typed as it shows, and a Hebrew line with the opposite override: as opened, the cursor and a selection inside the override (T0226) | invisible control characters in a fixture |
 | `rtl-code.sh` | `fixtures/rtl-code.rs`, Rust with an Arabic comment and string, and `fixtures/rtl-wrap.txt`, a long wrapped Arabic line: as opened and with a selection (T0226) | `_rtl-arabic-font.sh`: Noto Sans Arabic as the Arabic font of the run |
 | `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
+| `reload-failed-save.sh` | a file that grew past the editable limit while open: the refused Reload, then File → Save, which asks before it replaces the file (T0213) | a file changed on disk behind the app, a question shot only where it exists, a file's size in the log |
+| `reload-failed-once.sh` | a file changed on disk that cannot be read any more: the whole screen at the third focus, with the error again or not (T0213) | a result counted in the log |
+| `session-unread-edits.sh`, `session-unread-edits-many.sh` | a restored session whose unsaved edits cannot be read back, alone and with edits that come back as Untitled: the toast (T0213) | a scenario that reuses another and replaces its session |
+| `session-unread-discard.sh` | closing a tab whose unsaved edits could not be read back: the question, answered Keep Edits, then Discard Edits, with the temp files left in the log (T0213) | a session file's effect checked in the log |
+| `save-to-a-fifo.sh` | File → Save when a FIFO took the file's place: refused with a message (T0213) | a special file put in place of a fixture |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

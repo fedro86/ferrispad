@@ -12,8 +12,8 @@ use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::file_size::{
     FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
-    format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, same_file,
-    save_partial,
+    format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, read_whole,
+    same_file, save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -214,6 +214,17 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
     }
 }
 
+/// What the user is told when `path` is now larger on disk than the
+/// `max_bytes` FerrisPad edits at once, so it was not read again (T0213).
+/// `verb`: "reloaded" or "reopened".
+fn file_too_large_message(path: &str, max_bytes: u64, verb: &str) -> String {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let max = format_size(max_bytes);
+    format!(
+        "'{name}' is now larger than the {max} FerrisPad edits at once, so it was not {verb}: the tab keeps the text it had."
+    )
+}
+
 /// What the user is told when the text of `path`, read in `encoding`, is
 /// more than the `max_bytes` FerrisPad edits at once (review of #455): a
 /// file can be larger as text than on disk. `again` is `None` for an open,
@@ -260,28 +271,62 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
     ))
 }
 
-/// Ask the user, in the themed popup, whether to save a text whose bytes
-/// that were not UTF-8 are written as U+FFFD (T0210): `true` to save.
-fn ask_not_utf8(theme_bg: (u8, u8, u8), message: &str) -> bool {
-    let (b0, b1, b2) = NOT_UTF8_BUTTONS;
-    save_anyway(crate::ui::dialogs::show_themed_choice(
-        theme_bg,
-        "Bytes That Are Not UTF-8",
-        message,
-        b0,
-        b1,
-        b2,
+/// The question a save puts before it replaces a file that changed on disk
+/// and could not be reloaded (T0213), or `None` when there is nothing to
+/// ask. Not for a part, whose save writes only while the file still holds
+/// its bytes (T0209), nor for a file that is gone.
+fn failed_reload_question(doc: &Document) -> Option<String> {
+    let path = doc.file_path.as_deref()?;
+    if matches!(doc.partial_info, PartialFileInfo::Part(_)) {
+        return None;
+    }
+    let now = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    // The file could not be looked at, and changed since.
+    let changed_unseen = doc.unreachable_told.get() && doc.disk_mtime != Some(now);
+    if !doc.reload_failed && !changed_unseen {
+        return None;
+    }
+    let name = crate::app::services::text_ops::extract_filename(path);
+    Some(format!(
+        "'{name}' was changed on disk and could not be reloaded: this tab holds the text from before the change. Saving replaces what the file holds now.\n\nSave anyway?"
     ))
 }
 
-/// The buttons of the not-UTF-8 question, as `show_themed_choice`'s
-/// `b0`, `b1`, `b2`.
+/// The refusal of a save to `path` when it is there but is not a regular
+/// file (T0213): a FIFO blocks the window until somebody reads it.
+fn not_a_file_refusal(path: &str) -> Option<FileAction> {
+    if fs::metadata(path).map_or(true, |m| m.is_file()) {
+        return None;
+    }
+    let name = crate::app::services::text_ops::extract_filename(path);
+    Some(FileAction::ShowError(format!(
+        "'{name}' is not a regular file, so nothing was saved.\n\nUse Save As to keep your text in another file."
+    )))
+}
+
+/// The title of [`not_utf8_question`]'s popup.
+const NOT_UTF8_TITLE: &str = "Bytes That Are Not UTF-8";
+/// The title of [`failed_reload_question`]'s popup, the one the focus check
+/// uses for a changed file.
+const CHANGED_TITLE: &str = "File Changed on Disk";
+
+/// Ask the user, in the themed popup, a question whose yes loses bytes of
+/// the file (T0210, T0213): `true` to save.
+fn ask_to_save(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
+    let (b0, b1, b2) = SAVE_ANYWAY_BUTTONS;
+    save_anyway(crate::ui::dialogs::show_themed_choice(
+        theme_bg, title, message, b0, b1, b2,
+    ))
+}
+
+/// The buttons of a save's questions, as `show_themed_choice`'s `b0`,
+/// `b1`, `b2`.
 /// `b1`, Cancel, is the default: Enter does not lose the original bytes,
 /// only the "Save Anyway" button does (the user's review). Delete Theme
 /// and the Large File Warning use the same layout.
-const NOT_UTF8_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
+const SAVE_ANYWAY_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
 
-/// Whether the not-UTF-8 question's answer is to save.
+/// Whether the answer to a save's question is to save.
 fn save_anyway(choice: Option<usize>) -> bool {
     choice == Some(0)
 }
@@ -779,23 +824,24 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |message| ask_not_utf8(theme_bg, message),
+            |title, message| ask_to_save(theme_bg, title, message),
             native_save_dialog,
         )
     }
 
-    /// Save, with `ask` putting a question to the user and `pick` asking
-    /// Save As for a path (a document without one): the themed popup and
-    /// the native dialog in the app, stand-ins in the checks (T0210).
+    /// Save, with `ask` putting a question to the user (the popup's title,
+    /// the question) and `pick` asking Save As for a path (a document
+    /// without one): the themed popup and the native dialog in the app,
+    /// stand-ins in the checks (T0210).
     pub(crate) fn save_with(
         &mut self,
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        ask: impl FnOnce(&str) -> bool,
+        mut ask: impl FnMut(&str, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (file_path, text, format, doc_id, partial_info, display_name) = {
+        let (file_path, text, format, doc_id, partial_info, display_name, failed_reload) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -808,6 +854,7 @@ impl FileController {
                     doc.id.0,
                     doc.partial_info.clone(),
                     doc.display_name.clone(),
+                    failed_reload_question(doc),
                 )
             } else {
                 return vec![];
@@ -815,10 +862,19 @@ impl FileController {
         };
 
         if let Some(ref path) = file_path {
+            if let Some(refusal) = not_a_file_refusal(path) {
+                return vec![refusal];
+            }
+            // The file holds a change this tab could not load (T0213).
+            if let Some(question) = failed_reload
+                && !ask(CHANGED_TITLE, &question)
+            {
+                return vec![];
+            }
             // Bytes shown as U+FFFD are written as U+FFFD only if the user
             // says so, before the plugins see the text (T0210).
             if let Some(question) = not_utf8_question(format, &text, path, false)
-                && !ask(&question)
+                && !ask(NOT_UTF8_TITLE, &question)
             {
                 return vec![];
             }
@@ -901,7 +957,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |message| ask_not_utf8(theme_bg, message),
+            |title, message| ask_to_save(theme_bg, title, message),
             native_save_dialog,
         )
     }
@@ -914,7 +970,7 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        ask: impl FnOnce(&str) -> bool,
+        mut ask: impl FnMut(&str, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let (text, format, suggested_name, start_dir, part_of, question) = {
@@ -952,7 +1008,7 @@ impl FileController {
 
         // Asked before the dialog: a cancelled question opens none (T0210).
         if let Some(question) = question
-            && !ask(&question)
+            && !ask(NOT_UTF8_TITLE, &question)
         {
             return vec![];
         }
@@ -967,6 +1023,9 @@ impl FileController {
         // `.txt` is only prefilled (T0202; Windows' Text filter: see
         // `native_save_dialog`).
         if let Some(path) = pick(start_dir.as_deref(), &suggested_name, theme_bg) {
+            if let Some(refusal) = not_a_file_refusal(&path) {
+                return vec![refusal];
+            }
             // A part saved as the file it was read from would replace the
             // whole file with its lines: refused, nothing written (T0209).
             if let Some(own) = part_of
@@ -1098,7 +1157,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |message| ask_not_utf8(theme_bg, message),
+            |title, message| ask_to_save(theme_bg, title, message),
             native_save_dialog,
         )
     }
@@ -1111,7 +1170,7 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        ask: impl FnOnce(&str) -> bool,
+        mut ask: impl FnMut(&str, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let Some(doc) = tab_manager.active_doc_mut() else {
@@ -1119,6 +1178,13 @@ impl FileController {
         };
         if let PartialFileInfo::Part(_) = doc.partial_info {
             return vec![FileAction::ShowError(PART_ENCODING_REFUSAL.to_string())];
+        }
+        // The save below asks nothing: its questions are put here, the
+        // failed reload's (T0213) first, as Save does.
+        if let Some(question) = failed_reload_question(doc)
+            && !ask(CHANGED_TITLE, &question)
+        {
+            return vec![];
         }
         let before = doc.disk_format();
         // Its U+FFFD stand for bytes that were not valid in the encoding it
@@ -1133,12 +1199,12 @@ impl FileController {
             Err(refusal) => return vec![refusal],
         };
         if let Some(question) = question
-            && !ask(&question)
+            && !ask(NOT_UTF8_TITLE, &question)
         {
             return vec![];
         }
         doc.set_encoding(target.encoding, target.bom);
-        let actions = self.save_with(tab_manager, plugins, theme_bg, |_| true, pick);
+        let actions = self.save_with(tab_manager, plugins, theme_bg, |_, _| true, pick);
         let saved = actions
             .iter()
             .any(|a| matches!(a, FileAction::UpdateWindowTitle))
@@ -1181,31 +1247,42 @@ impl FileController {
             Some(encoding) => FileText::decoded_as(bytes, encoding),
             None => FileText::from_bytes(bytes, own),
         };
+        // A refused or failed Reload takes the file's mtime: it is told once
+        // per change on disk, not at every focus (T0209, T0213). When the
+        // file did change, the tab remembers it holds the text from before.
+        // (A failed Reopen with Encoding, the user's own, leaves both: a
+        // change on disk it did not load is still noticed.)
+        let not_reloaded = |tab_manager: &mut TabManager| {
+            if encoding.is_none()
+                && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
+            {
+                doc.reload_failed |= doc.change_told();
+            }
+        };
+        let verb = if encoding.is_some() {
+            "reopened"
+        } else {
+            "reloaded"
+        };
         let read =
             match part {
-                None => fs::read(&path).map(|bytes| (decode(bytes), None)),
+                None => read_whole(std::path::Path::new(&path), max_bytes)
+                    .map(|bytes| (decode(bytes), None)),
                 Some(kind) => read_part(std::path::Path::new(&path), kind, max_bytes).map(
                     |(content, part)| (FileText::from_range(content, part.start == 0), Some(part)),
                 ),
             };
-        let is_part = part.is_some();
         let (text, part) = match read {
             Ok(read) => read,
             Err(e) => {
-                // A part that cannot be read again (its newest lines are
-                // not UTF-8) keeps the file's mtime: the error shows once
-                // per change, not again at every focus (T0209).
-                if is_part && let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
-                    doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
-                }
-                // A part whose lines are now over the editable limit keeps
-                // the lines it had (T0211).
-                if let Some(kind) = part
-                    && e.kind() == std::io::ErrorKind::FileTooLarge
-                {
-                    return vec![FileAction::ShowError(part_too_large_message(
-                        &path, kind, max_bytes, true,
-                    ))];
+                not_reloaded(tab_manager);
+                // More than the editable limit: the tab keeps the text it
+                // had, a part (T0211) or a whole file (T0213).
+                if e.kind() == std::io::ErrorKind::FileTooLarge {
+                    return vec![FileAction::ShowError(match part {
+                        Some(kind) => part_too_large_message(&path, kind, max_bytes, true),
+                        None => file_too_large_message(&path, max_bytes, verb),
+                    })];
                 }
                 return vec![FileAction::ShowError(format!(
                     "Error reloading file: {}",
@@ -1215,21 +1292,8 @@ impl FileController {
         };
         // Read in another encoding, a whole file can be more text than
         // FerrisPad edits at once (review of #455). (A part was read capped.)
-        // A refused Reload takes the file's mtime, as a part's does
-        // (T0209): the refusal shows once per change on disk, not at every
-        // focus. (A refused Reopen with Encoding, the user's own, leaves it:
-        // a change on disk it did not load is still noticed.)
         if part.is_none() && text.exceeds(max_bytes) {
-            if encoding.is_none()
-                && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
-            {
-                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
-            }
-            let verb = if encoding.is_some() {
-                "reopened"
-            } else {
-                "reloaded"
-            };
+            not_reloaded(tab_manager);
             return vec![FileAction::ShowError(text_too_large_message(
                 &path,
                 text.format.encoding,
@@ -1302,7 +1366,16 @@ impl FileController {
                 Some(m) => m,
                 None => continue,
             };
-            match fs::metadata(path).and_then(|m| m.modified()) {
+            let current = fs::metadata(path).and_then(|m| m.modified());
+            // Still out of reach: told already, until it is back (T0213).
+            let out_of_reach =
+                matches!(&current, Err(e) if e.kind() != std::io::ErrorKind::NotFound);
+            if !out_of_reach {
+                doc.unreachable_told.set(false);
+            } else if doc.unreachable_told.get() {
+                continue;
+            }
+            match current {
                 Ok(current_mtime) if current_mtime != stored_mtime => {
                     if let PartialFileInfo::Part(part) = &doc.partial_info
                         && doc.is_dirty()
@@ -1384,17 +1457,7 @@ impl FileController {
                 ];
             }
             // Close empty Untitled tab if it's the only one
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
@@ -1465,17 +1528,7 @@ impl FileController {
                 ];
             }
             // Close empty Untitled tab if it's the only one
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_buffer(path.clone(), buffer, true, format);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
@@ -1521,17 +1574,7 @@ impl FileController {
         let disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         let mut actions = if tabs_enabled {
-            let empty_untitled = if tab_manager.count() == 1 {
-                tab_manager.active_doc().and_then(|doc| {
-                    if doc.file_path.is_none() && !doc.is_dirty() && doc.buffer.length() == 0 {
-                        Some(doc.id)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
+            let empty_untitled = tab_manager.lone_empty_untitled();
 
             let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(untitled_id) = empty_untitled {
@@ -1689,7 +1732,7 @@ pub mod main_thread_checks {
 
     /// The question a save of a file that was all UTF-8 must never put
     /// (T0210): it fails the check that reaches it.
-    pub(crate) fn never_asked(message: &str) -> bool {
+    pub(crate) fn never_asked(_title: &str, message: &str) -> bool {
         panic!("a save asked when it had no reason to: {message}")
     }
 
@@ -3090,7 +3133,7 @@ pub mod main_thread_checks {
             tabs,
             &PluginManager::new(false),
             (0, 0, 0),
-            |message| {
+            |_, message| {
                 asked.borrow_mut().push(message.to_string());
                 answer
             },
@@ -3251,7 +3294,7 @@ pub mod main_thread_checks {
         let picked = Cell::new(0);
         let ask = |answer: bool| {
             let asked = &asked;
-            move |m: &str| {
+            move |_: &str, m: &str| {
                 asked.borrow_mut().push(m.to_string());
                 answer
             }
@@ -3335,7 +3378,7 @@ pub mod main_thread_checks {
             &mut tabs,
             &PluginManager::new(false),
             (0, 0, 0),
-            |_| true,
+            |_, _| true,
             |_, _, _| Some(target.clone()),
         );
         let failed_as = save_as
@@ -3859,6 +3902,356 @@ pub mod main_thread_checks {
             "the same change was reported again at the next focus"
         );
         assert_eq!(changed, vec![id], "a new change on disk was not noticed");
+    }
+
+    // ===== T0213: Reload reads what fits, and a failed one is safe =====
+
+    /// Bytes this process has read from files so far.
+    #[cfg(target_os = "linux")]
+    fn bytes_read() -> u64 {
+        let io = std::fs::read_to_string("/proc/self/io").expect("/proc/self/io");
+        io.lines()
+            .find_map(|l| l.strip_prefix("rchar: "))
+            .and_then(|n| n.parse().ok())
+            .expect("rchar")
+    }
+
+    /// T0213, red first: a whole file that grew past the editable limit is
+    /// not reloaded, the tab keeps its text and says why, and (measured on
+    /// Linux) the file is not read. (T0221 refused its text, but only
+    /// after it had read all of it.)
+    pub fn reload_of_a_whole_file_over_the_limit_keeps_the_tab() {
+        const GROWN: usize = 4 * 1024 * 1024;
+        let (dir, path, mut tabs, files, _) = open_bytes("t0213-over", b"small\n");
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, vec![b'y'; GROWN]).expect("grow the file");
+        #[cfg(target_os = "linux")]
+        let before = bytes_read();
+        let refused = files.reload_file(id, &mut tabs, 1024 * 1024);
+        #[cfg(target_os = "linux")]
+        let read = bytes_read() - before;
+        let text = active_text(&tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(text, "small\n", "the tab lost its text");
+        #[cfg(target_os = "linux")]
+        assert!(
+            read < GROWN as u64 / 2,
+            "the refused reload read {read} bytes of a {GROWN}-byte file"
+        );
+        assert_eq!(
+            errors(&refused),
+            [
+                "'test_file.txt' is now larger than the 1.0 MB FerrisPad edits at once, so it was not reloaded: the tab keeps the text it had."
+            ]
+        );
+    }
+
+    /// T0213 guard (T0221 made it so): a large file, over the warning
+    /// size, reloads as it opens: a byte that is not UTF-8 is shown as
+    /// U+FFFD and marked; and a tab read in Windows-1252 stays in it.
+    pub fn reload_of_a_whole_large_file_reads_it_as_open_does() {
+        const LATIN: &[u8] = b"caf\xE9 1\n";
+        let (dir, path, mut tabs, files, _) = open_streamed("t0213-large", b"ok\n", true);
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, LATIN).expect("change the file");
+        let reload = files.reload_file(id, &mut tabs, 1024);
+        let marked = (active_text(&tabs), encoding_label(&tabs));
+        reopen_answering(&files, &mut tabs, TextEncoding::Windows1252, false);
+        std::fs::write(&path, b"caf\xE9 2\n").expect("change the file");
+        files.reload_file(id, &mut tabs, 1024);
+        let latin = (active_text(&tabs), encoding_label(&tabs));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(errors(&reload).is_empty(), "{:?}", errors(&reload));
+        assert_eq!(
+            marked,
+            ("caf\u{FFFD} 1\n".to_string(), "UTF-8 (invalid bytes)")
+        );
+        assert_eq!(latin, ("café 2\n".to_string(), "Windows-1252"));
+    }
+
+    /// T0213, red first: a whole file that cannot be read again (a folder
+    /// is in its place, which fails for root too) is reported once per
+    /// change on disk, not at every focus.
+    pub fn a_failed_reload_of_a_whole_file_is_reported_once() {
+        let (dir, path, mut tabs, files, _) = open_bytes("t0213-once", b"text\n");
+        let id = tabs.active_id().expect("the tab");
+        // An mtime no folder made now has.
+        tabs.active_doc_mut().expect("the tab").disk_mtime = Some(std::time::UNIX_EPOCH);
+        std::fs::remove_file(&path).expect("remove the file");
+        std::fs::create_dir(&path).expect("a folder in its place");
+        let first = reported(&mut tabs);
+        let failed = files.reload_file(id, &mut tabs, u64::MAX);
+        let again = reported(&mut tabs);
+        let text = active_text(&tabs);
+        // Gone: the failed Reload leaves it to the focus check, which marks
+        // the text unsaved.
+        std::fs::remove_dir(&path).expect("remove the folder");
+        files.reload_file(id, &mut tabs, u64::MAX);
+        let gone = FileController::check_external_modifications(&mut tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            matches!(gone[..], [(_, _, _, ExternalChange::Deleted)]),
+            "a Reload of a deleted file hid that it is gone"
+        );
+        assert_eq!(first, vec![id], "the change was not noticed");
+        assert_eq!(errors(&failed).len(), 1, "{:?}", errors(&failed));
+        assert_eq!(text, "text\n", "the tab lost its text");
+        assert_eq!(again, [], "the next focus reloads and fails again");
+    }
+
+    /// T0213, red first: after a Reload that failed, the tab holds the
+    /// text from before the change. Save, and Save with Encoding, ask
+    /// before they replace the changed file; Cancel writes nothing. Once
+    /// saved, or once a Reload works, nothing is left to ask. A Reload
+    /// refused for a file that did not change asks nothing.
+    pub fn a_save_after_a_failed_reload_asks() {
+        const CHANGED: &[u8] = b"longer than the limit\n";
+        let failed_reload = |name: &str| {
+            let (dir, path, mut tabs, files, _) = open_bytes(name, b"old\n");
+            let id = tabs.active_id().expect("the tab");
+            std::fs::write(&path, CHANGED).expect("change the file");
+            set_mtime(&path, 1_000);
+            let refused = files.reload_file(id, &mut tabs, 10);
+            assert_eq!(errors(&refused).len(), 1, "{:?}", errors(&refused));
+            type_x(&tabs);
+            (dir, path, tabs, files, id)
+        };
+        let on_disk = |path: &str| std::fs::read(path).expect("the file");
+
+        let (dir, path, mut tabs, mut files, _) = failed_reload("t0213-save");
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        assert_bytes(&on_disk(&path), CHANGED, "Save replaced the changed file");
+        let [question] = &asked[..] else {
+            panic!("Save asked {asked:?}");
+        };
+        assert!(
+            question.starts_with("'test_file.txt' was changed on disk and could not be reloaded"),
+            "{question}"
+        );
+        assert!(tabs.active_doc().expect("the tab").is_dirty());
+        let (asked, _) = save_answering(&mut files, &mut tabs, true);
+        assert_eq!(asked.len(), 1, "the second Save: {asked:?}");
+        assert_bytes(&on_disk(&path), b"xold\n", "Save Anyway");
+        type_x(&tabs);
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        assert_eq!(asked, Vec::<String>::new(), "asked after it was saved");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Save with Encoding.
+        let (dir, path, mut tabs, mut files, _) = failed_reload("t0213-save-enc");
+        let asked = Cell::new(0);
+        files.save_with_encoding_with(
+            SaveEncoding {
+                encoding: TextEncoding::Utf16Le,
+                bom: true,
+            },
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            |_, _| {
+                asked.set(asked.get() + 1);
+                false
+            },
+            never_picked,
+        );
+        assert_bytes(&on_disk(&path), CHANGED, "Save with Encoding replaced it");
+        assert_eq!((asked.get(), encoding_label(&tabs)), (1, "UTF-8"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A Reload that works.
+        let (dir, _path, mut tabs, mut files, id) = failed_reload("t0213-save-ok");
+        files.reload_file(id, &mut tabs, u64::MAX);
+        type_x(&tabs);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // The file did not change: only the limit is lower.
+        let (dir, _path, mut tabs, mut files, _) = open_bytes("t0213-save-same", CHANGED);
+        let id = tabs.active_id().expect("the tab");
+        let refused = files.reload_file(id, &mut tabs, 10);
+        assert_eq!(errors(&refused).len(), 1);
+        type_x(&tabs);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T0213, review of #469 (B1), red first: a folder that cannot be read
+    /// for a moment is told once, and the tab goes on following its file:
+    /// a later change and the deletion are noticed. A Save that finds the
+    /// file changed meanwhile asks; one that finds it as it was does not.
+    #[cfg(unix)]
+    pub fn a_folder_unreadable_for_a_moment_does_not_lose_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-folder", b"text\n");
+        let id = tabs.active_id().expect("the tab");
+        let mode = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("chmod")
+        };
+        let close_folder = |tabs: &mut TabManager| {
+            mode(0o000);
+            let first = reported(tabs);
+            let failed = files.reload_file(id, tabs, u64::MAX);
+            let again = reported(tabs);
+            mode(0o755);
+            (first, errors(&failed).len(), again)
+        };
+        mode(0o000);
+        let root = std::fs::metadata(&path).is_ok();
+        mode(0o755);
+        if root {
+            // Root reads it anyway: the failure never arises.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let told = close_folder(&mut tabs);
+        let back = reported(&mut tabs);
+        set_mtime(&path, 1_000);
+        let changed = reported(&mut tabs);
+        assert_eq!(told, (vec![id], 1, vec![]), "told once");
+        assert_eq!(back, [], "the file did not change");
+        assert_eq!(changed, [id], "a later change was not noticed");
+        files.reload_file(id, &mut tabs, u64::MAX);
+        let told_again = close_folder(&mut tabs);
+        // Changed before any focus: Save finds out.
+        set_mtime(&path, 2_000);
+        type_x(&tabs);
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+        set_mtime(&path, 1_000);
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        std::fs::remove_file(&path).expect("delete the file");
+        let gone = FileController::check_external_modifications(&mut tabs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(told_again, (vec![id], 1, vec![]), "told once each time");
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(
+            matches!(gone[..], [(_, _, _, ExternalChange::Deleted)]),
+            "the deletion was not noticed"
+        );
+    }
+
+    /// T0213, review of #469 (N1), red first: Save and Save As refuse a
+    /// path that is not a regular file. A FIFO blocked the window until
+    /// somebody read it (here a thread does, so that the check fails
+    /// instead of hanging).
+    #[cfg(unix)]
+    pub fn a_save_never_opens_a_fifo() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-fifo", b"text\n");
+        std::fs::remove_file(&path).expect("remove the file");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        std::thread::spawn(move || {
+            while let Ok(bytes) = std::fs::read(&fifo) {
+                let _ = tx.send(bytes);
+            }
+        });
+        type_x(&tabs);
+        let save = save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let target = path.clone();
+        let save_as = files.save_as_with(
+            &mut tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            |_, _, _| Some(target),
+        );
+        let written = rx.recv_timeout(std::time::Duration::from_millis(300)).ok();
+        let dirty = tabs.active_doc().expect("the tab").is_dirty();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(written, None, "the FIFO was written");
+        for (what, actions) in [("Save", save), ("Save As", save_as)] {
+            let [message] = errors(&actions)[..] else {
+                panic!("{what} was not refused: {:?}", errors(&actions));
+            };
+            assert!(message.contains("not a regular file"), "{what}: {message}");
+        }
+        assert!(dirty, "the text shows as saved");
+    }
+
+    /// T0213, second review of #469 (N5), red first: a file opened next to
+    /// the empty tab that stands for unreadable edits does not replace it:
+    /// closing it is how they are discarded. An ordinary one is replaced.
+    pub fn an_opened_file_does_not_replace_the_tab_of_unread_edits() {
+        let dir = scratch_dir("t0213-replace");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one\ntwo\n").expect("fixture");
+        let path = file.to_string_lossy().into_owned();
+        let mut wrong = Vec::new();
+        for unread in [false, true] {
+            for way in ["whole", "large", "part"] {
+                let (sender, _receiver) = fltk::app::channel::<Message>();
+                let mut tabs = TabManager::new(sender);
+                let id = tabs.add_untitled();
+                if unread {
+                    let doc = tabs.doc_by_id_mut(id).expect("the empty tab");
+                    doc.unread_edits
+                        .push(crate::app::domain::document::UnreadEdits {
+                            temp_file: "0.tmp".to_string(),
+                            tab: "Untitled".to_string(),
+                        });
+                }
+                let mut files = FileController::default();
+                match way {
+                    "whole" => {
+                        files.open_file(path.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+                    }
+                    "large" => {
+                        let mut buffer = fltk::text::TextBuffer::default();
+                        buffer.set_text("one\ntwo\n");
+                        files.open_large_file_buffer(
+                            path.clone(),
+                            buffer,
+                            DiskFormat::default(),
+                            &mut tabs,
+                            true,
+                            &Cleared(()),
+                        );
+                    }
+                    _ => {
+                        let tail = PartKind::Tail { lines: 1 };
+                        open_kind(&mut files, &mut tabs, &path, tail, true);
+                    }
+                }
+                if tabs.doc_by_id(id).is_some() != unread || tabs.count() != 1 + usize::from(unread)
+                {
+                    wrong.push((way, unread));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(wrong, [], "(way, unread edits): the empty tab");
+    }
+
+    /// T0213, review of #469 (N4): after a failed Reload, a Save does not
+    /// ask about a file that is gone (there is nothing to replace), nor
+    /// about a part, whose save checks its own bytes and refuses.
+    pub fn a_save_after_a_failed_reload_asks_only_when_it_would_replace() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0213-ask-gone", b"old\n");
+        let id = tabs.active_id().expect("the tab");
+        std::fs::write(&path, b"longer than the limit\n").expect("change the file");
+        set_mtime(&path, 1_000);
+        files.reload_file(id, &mut tabs, 10);
+        assert!(tabs.active_doc().expect("the tab").reload_failed);
+        std::fs::remove_file(&path).expect("delete the file");
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        let written = std::fs::read(&path).expect("the file");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(&written, b"old\n", "the save of a deleted file");
+
+        let mut o = open_part("t0213-ask-part", SIX, Part::Tail(2));
+        o.append(b"caf\xe9 7\n");
+        set_mtime(&o.path, 1_000);
+        let id = o.tabs.active_id().expect("the part");
+        o.files.reload_file(id, &mut o.tabs, u64::MAX);
+        assert!(o.tabs.active_doc().expect("the part").reload_failed);
+        type_x(&o.tabs);
+        let saved = save_unasked(&mut o.files, &mut o.tabs, &PluginManager::new(false));
+        assert!(!shows_error(&saved), "{:?}", errors(&saved));
     }
 
     /// T0221: Reopen with Encoding asks before it discards unsaved
@@ -4733,7 +5126,7 @@ pub mod main_thread_checks {
             }));
             let result =
                 SessionController::restore_data(&mut tabs, &settings, mode, &data, |temp| {
-                    std::fs::read_to_string(sessions.join(temp)).ok()
+                    std::fs::read_to_string(sessions.join(temp)).map(Some)
                 });
             self.tabs = tabs;
             result.notice
@@ -5338,7 +5731,7 @@ mod tests {
     /// saves.
     #[test]
     fn enter_on_the_not_utf8_question_does_not_save() {
-        let (b0, b1, b2) = NOT_UTF8_BUTTONS;
+        let (b0, b1, b2) = SAVE_ANYWAY_BUTTONS;
         let layout = crate::ui::dialogs::choice_layout(b0, b1, b2);
         let label = |index| {
             layout
