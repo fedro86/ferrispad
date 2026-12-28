@@ -50,7 +50,7 @@ After this ticket the user can see where they are.
 - `FERRISPAD_GATES_CMD='nix develop -c cargo test --test bidi_signs_ui' scripts/gates.sh`,
   then the same with `--test rtl_random_ui` and `--lib bidi`.
 - `compare.sh` on `bidi-controls.sh`, `bidi-controls-lines.sh` and
-  `bidi-controls-viewer.sh`, with `--before 983a1adc` (T0229).
+  `bidi-controls-viewer.sh`.
 - By hand: open a copy of `docs/pr/scenarios/fixtures/bidi-controls.txt`, type a
   letter, save, and check with `od -c` that only that letter was added.
 
@@ -195,7 +195,8 @@ The two defects failed there too: "ه" with its joiner was 7 pixels wide and is
 drawn 11 wide, and inside the override the places were 45, 50, 63, 59, 69, 72, 92 and
 so on, up to 123, 119.
 
-- `bidi_signs_ui.rs` (new): every control in every kind of line above, the
+- `bidi_signs_ui.rs` (new): every control in lines of code, Arabic and
+  Hebrew, and in a line over 16 KB; wrapped lines with all of them; the
   neighbors without a sign, each sign another picture at sizes 12 and 16, the
   text around it, the keys, copy, wrapped rows, the two defects. The free pixels around a
   name are counted at sizes 6 to 24, and at 6 to 12 next to two other fonts. In a line that
@@ -208,15 +209,16 @@ so on, up to 123, 119.
   kept widths used for another font, or for another size.
 - `bidi.rs`: which characters have a sign, and the order.
 - `rtl_random_ui.rs` has all 12 controls in its lines. 900 lines each with seeds 1 to
-  9, 21, 22, 31, 32 and 102: what is left is a row that FLTK cuts in two ways, in
+  9, 21, 22, 31, 32 and 102, on the first version: what is left is a row that FLTK cuts in two ways, in
   text without controls (seeds 1, 8 and 22), and a loose joiner before a flag, T0229's
   known limit (seed 7).
 
 ### Measurements
 
-- **Pixels.** `ltr-unchanged.sh`, `ltr-nowrap.sh` and `editor.sh`, light and dark, 24
-  shots: `AE 0` against `master` (463c7bf). `rtl-code.sh`, `rtl-nowrap.sh` and `rtl-long.sh`,
-  text without controls, 14 shots: `AE 0` against T0229.
+- **Pixels.** `ltr-unchanged.sh`, `ltr-nowrap.sh` and `editor.sh`, light and dark, 24 shots, and
+  `rtl-code.sh`, `rtl-nowrap.sh` and `rtl-long.sh`, text without controls, 14 shots, against
+  `master` (34d23641): no pixel of the text differs. The corners of the window's frame vary by
+  a shade in two shots, and also between two runs of `master`.
 - **Time.** `tests/draw_timing.rs`, release build on one fast core, median ms per
   page, two runs each:
 

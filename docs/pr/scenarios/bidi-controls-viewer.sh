@@ -2,7 +2,7 @@
 # viewer of large files: a generated 3 MB file over a 2 MB editable limit.
 #
 #   .agents/skills/new-pr/compare.sh docs/pr/scenarios/bidi-controls-viewer.sh \
-#       <outdir> --before 983a1adc
+#       <outdir>
 #
 # Shot: signs-viewer, the viewer with bidi-controls.txt at the file's start.
 # Helpers: _dialog-helpers.sh.
