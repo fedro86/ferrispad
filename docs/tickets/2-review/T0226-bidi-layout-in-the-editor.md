@@ -171,9 +171,11 @@ piece:
 - never between a letter and its marks, so that a joined letter keeps its
   shape. A bidi control inside a word does not cut it either.
 
-This compares widths of texts that hold the same letters, so it does not
-depend on which font a platform chooses, only on that choice being the same
-for the same letters. It was not run on screen on Windows and macOS.
+This assumes that a sign takes the font of the letters before it, or, at
+the start of a piece, of the first letter after it. Pango does so on Linux,
+where it was run with six font set-ups. For Windows and macOS it was only
+read in the code, not run: a platform that chooses the font of a sign in
+another way can still put the cursor some pixels off there (T0232, T0233).
 
 **The leftmost pixel** of a right-to-left run gave the byte after the run to
 `xy_to_position()` for a character. It now gives the run's last letter.
@@ -230,6 +232,13 @@ space's place holds no ink. The gates run 150 lines.
 against the letter there; a PDF character in the drawn copy; the CR of a
 CRLF line. Each fails when its code is taken out.
 
+**Two spaces in a row**, between two Arabic words and between "//" and a
+word: each takes half of the empty place between the ink on its two sides,
+on screen, for the cursor, a click and a selection of one of them. It
+passes on the tag `.4`, with this machine's fonts and with the five Arabic
+fonts above. It fails when all the spaces around the cursor are counted as
+before it, which no test noticed until then.
+
 **The right-to-left paragraph** (`bidi::set_paragraph_rtl`) works and is
 tested, but nothing in the app sets it (T0231).
 
@@ -283,6 +292,21 @@ stat` counted the program's own instructions too:
   right-to-left lines too: FLTK's convention.
 - Where two directions meet, one text position has two places on screen.
   The cursor shows one of them (T0229).
+
+## Known limits
+
+Found in the review, all in the place of the cursor inside a word; the text
+itself is drawn right.
+
+- **A zero-width joiner (U+200D) next to a space** is taken out together
+  with the spaces when their width is measured, so the letter before it is
+  measured in another form. "ه", U+200D, space, the usual sign for a Hijri
+  year, is 4 to 5 pixels off. To be fixed in a later change of the fork
+  (T0228 or T0234).
+- **"الله"**: the place before its last letter is 2 to 7 pixels off, by font
+  and size, and so is the edge of a selection there.
+- **Lam-alef in the font PakType Naskh**: the place between the two letters
+  is 9 pixels off at size 16. Only inside that pair.
 
 ## Not checked
 
