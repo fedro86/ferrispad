@@ -85,7 +85,7 @@
     <div><strong>Before</strong> · Left always went back in the file. In an Arabic line that is to the right on screen, and in a line that also holds a Latin word the cursor turned around in the middle.</div>
     <div><strong>After</strong> · hold Left and the cursor crosses the whole line from right to left, through every word, one visible letter at a time. Shift selects the same way, and Ctrl goes by words.</div>
   </div>
-  <p>The user chose this in T0224 (decision 3): the arrows go by the screen, as in browsers and GTK. Backspace and Delete keep the file's order. Nothing runs while FerrisPad is idle.</p>
+  <p>The user chose this in T0224 (decision 3): the arrows go by the screen, as in browsers and GTK. Which character Backspace and Delete take does not change. Nothing runs while FerrisPad is idle.</p>
   <ul>
     <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/480">#480</a></strong> (T0227): its base is <code>ticket/T0227</code>, and #474 and #480 have to land first;</li>
     <li>a double click selects the whole word whose letter is under the pointer, and Up, Down, Page Up and Page Down keep the cursor's column in right-to-left text;</li>
@@ -94,7 +94,7 @@
   <div class="meta">
     <span class="chip"><strong>T0229</strong> in <code>2-review/</code></span>
     <span class="chip warn">the arrow keys change: user's OK</span>
-    <span class="chip green">gates green: 1354 passed</span>
+    <span class="chip green">gates green: 1356 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/484">PR #484 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/482">issue #482</a></span>
   </div>
@@ -111,11 +111,15 @@
       <td>Docs only: the scenario's keys corrected.</td></tr>
     <tr><td><code class="sha">cbc4f705</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">2302684f</code></td>
+      <td>The wrapped-row test compares rows instead of pixels: with CI's font the last row is short.</td></tr>
+    <tr><td><code class="sha">0d151bf4</code></td>
+      <td>What the review asked for: a joiner at a line end, the cursor after Backspace, Delete, Cut and Tab, a click inside a selection, the column of Up and Down, and the time of Ctrl+arrow over many empty lines.</td></tr>
     <tr><td>the last one</td>
-      <td>The wrapped-row test compares rows instead of pixels: with CI's font the last row is short. And this table.</td></tr>
+      <td>Docs only: this page.</td></tr>
   </table>
   </div>
-  <p>In the fork: one commit on the new branch <code>T0229-cursor-by-screen-order</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.5...1.5.24-ferrispad.6">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.6</code> (<code class="sha">b1107ade</code>). The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: two commits on the new branch <code>T0229-cursor-by-screen-order</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.5...1.5.24-ferrispad.6">the first one compared with T0227's tag here</a>. FerrisPad pins the second one (<code class="sha">dee375f9</code>); it gets its tag when T0230's tag is merged into that branch. The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -159,17 +163,17 @@
   </figure>
 
   <p><strong>Nothing else changes in what is drawn.</strong> <code>ltr-unchanged.sh</code> and <code>editor.sh</code> are pixel by pixel the same as <code>master</code>. The shots of <code>rtl-today.sh</code> and <code>rtl-code.sh</code> taken before any key are the same as T0227.</p>
-  <p><strong>Pending user on native Wayland, Windows and macOS:</strong> the shots are Linux, X11. Hold Left through a mixed line there. On macOS, Cmd+Left and Cmd+Right should go to the left and right end of the line, as before.</p>
-  <div class="bad"><strong class="tag">The red test.</strong> <code>rtl_layout_ui</code> presses Left with real key events, on T0227's build: <code>مرحبا بالعالم: Left ends the line at Caret { pos: 0, x: 125, row: 0 }, before position 2</code>. The first press of Left left the line instead of crossing it.</div>
-  <div class="why"><strong class="tag">One small thing is remembered.</strong> The position in the file is as before, so the status bar, the line highlight, brackets, sessions and MCP do not change. Beside it, one flag says whether the cursor stands at the end of the letter before it. An edit clears it, so it cannot be out of date.</div>
-  <div class="why"><strong class="tag">One step is one visible letter.</strong> Marks go with their letter, and لا is one step, as it is one shape. Characters that show nothing do not hold the cursor up.</div>
-  <div class="why"><strong class="tag">Checked on random text.</strong> 3500 random lines of mixed scripts, 414,000 key presses: Left never went right, and never stopped before the end of the line. In Latin text each press landed where FLTK's own functions go. And each rule of the code was taken out once: a test failed for 19 of 20. The last one, a redraw, cannot fail, because every key draws the text again anyway.</div>
+  <p><strong>Pending user on native Wayland, Windows and macOS:</strong> the shots are Linux, X11. Hold Left through a mixed line there. On macOS, Cmd+Left and Cmd+Right are Home and End, as before: in a line that reads right to left, Cmd+Left goes to its right end.</p>
+  <div class="bad"><strong class="tag">The red test.</strong> <code>rtl_layout_ui</code> presses the arrows with real key events, on T0227's build: <code>مرحبا بالعالم: Right goes from Caret { pos: 0, x: 125, row: 0 } to Caret { pos: 2, x: 116, row: 0 }</code>. Right went to the left.</div>
+  <div class="why"><strong class="tag">One small thing is remembered.</strong> The position in the file is as before, so the status bar, the line highlight, brackets, sessions and MCP do not change. Beside it, one flag says whether the cursor stands at the end of the letter before it. An edit elsewhere clears it, so it cannot be out of date; typing, Tab and Backspace set it to the character before the cursor, and Delete and Cut keep the cursor where it is on screen.</div>
+  <div class="why"><strong class="tag">One step is one visible letter.</strong> Marks go with their letter, and لا is one step, as it is one shape. Characters that show nothing do not hold the cursor up. FLTK took a zero-width joiner and the newline after it as one character, and put both lines in one row; "ه" with that joiner at a line's end is ordinary Persian. The fork now never ties a line end to its neighbours, and if a step still does not leave its row, FLTK's own move takes over. An emoji made of several characters is one step, as before.</div>
+  <div class="why"><strong class="tag">Checked on random text.</strong> 15 seeds of random lines of mixed scripts, 1.6 million key presses: Left never went right, and never stopped before the end of the line. In Latin text each press landed where FLTK's own functions go. And each rule of the code was taken out once, to see a test fail. Two cannot: a redraw, because every key draws the text again anyway, and the cursor after an input method takes back unfinished text, which needs an input method.</div>
   <div class="followup"><strong class="tag">To confirm: from one line to the next.</strong> An Arabic line ends on its left, so Left goes on from there to the next line. In a Latin line Left goes back to the line before, as always. Where an Arabic line is followed by a Latin one, both rules meet: Left goes from the end of the Arabic line to the start of the Latin one, and Left again goes back. The executor chose this; an alternative is to let Left at a line's edge always go back.</div>
-  <div class="followup"><strong class="tag">To confirm: smaller choices of the executor.</strong> After typing, the cursor stays next to the letter just typed. Ctrl stops where a word begins, in both directions. A double click looks at the letter under the pointer only in a line with right-to-left text; in Latin text it is as before.</div>
+  <div class="followup"><strong class="tag">To confirm: smaller choices of the executor.</strong> After typing and after Backspace, the cursor stays next to the letter before it; after Delete it stays where it is on screen. Ctrl stops where a word begins, in both directions. A double click looks at the letter under the pointer only in a line with right-to-left text; in Latin text it is as before.</div>
   <div class="followup"><strong class="tag">Above the limits of #480.</strong> In a line over 16384 bytes, or a row that changes direction at nearly every letter, the old drawing stays and its places on screen are not reliable. There the arrows keep the file's order, as on <code>master</code>, and a test checks that no line is a trap.</div>
   <h3>How to test T0229</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_cursor_ui --test rtl_random_ui' scripts/gates.sh</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_cursor_ui --test rtl_random_ui --test composed_characters' scripts/gates.sh</code>
       <span class="expect">all pass. Before the change the first one fails as shown above.</span></li>
     <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/rtl-keys.sh ~/.cache/ferrispad-uitest-T0229 --before origin/ticket/T0227 --font 18</code>
       <span class="expect">the pictures above.</span></li>
@@ -194,6 +198,16 @@
   </table>
   </div>
   <p>Nearly all of it is drawing the window, and the differences go both ways: they are noise. For the 32 KB lines the fastest runs were 64 and 71 ms. The Latin 16 KB lines looked slower at first, so they were measured again, 8 times each: the fastest runs are 38 and 32 ms.</p>
+  <p>Ctrl+Left or Ctrl+Right over lines with no letter, between two right-to-left lines: one press, before the review and now.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Lines</th><th class="n">before</th><th class="n">now</th></tr>
+    <tr><td>1,000 empty</td><td class="n">23 ms</td><td class="n">1 ms</td></tr>
+    <tr><td>10,000 empty</td><td class="n">2.5 s</td><td class="n">2.3 ms</td></tr>
+    <tr><td>100,000 empty, from the first one on</td><td class="n">43 s</td><td class="n">13 ms</td></tr>
+    <tr><td>1,000 of ten dashes</td><td class="n">0.21 s</td><td class="n">3.7 ms</td></tr>
+  </table>
+  </div>
 </section>
 
 <section class="card">
@@ -229,7 +243,7 @@
     <li>Press Left once more at the left end, then Right
       <span class="expect">it goes to the right end of line 4, then back to where it was.</span></li>
     <li>In line 3, walk with Right until the cursor is after "FerrisPad", and type <code>x</code>, then press Backspace
-      <span class="expect">the x appears where the cursor was, and goes away again.</span></li>
+      <span class="expect">the x appears where the cursor was, and goes away again; the cursor is back at the right end of "FerrisPad".</span></li>
     <li>Hold Shift and press Left over "FerrisPad" and into the Arabic word on its left
       <span class="expect">the cursor goes left at each press. The coloured part can be in two pieces.</span></li>
     <li>Double-click an Arabic word, also on its last letter at the left
@@ -245,7 +259,7 @@
 </section>
 
 <footer>
-  Presentation of PR #484 · branch <code>ticket/T0229</code> · commits <code>c8cb4066</code> → <code>cbc4f705</code> and the last test fix ·
+  Presentation of PR #484 · branch <code>ticket/T0229</code> · commits <code>c8cb4066</code> → <code>0d151bf4</code> and this page ·
   ticket <code>docs/tickets/2-review/T0229-rtl-caret-and-keys.md</code> · issue #482.
 </footer>
 </div>
