@@ -51,7 +51,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test arabic_rows_ui -- --nocapt
   own, so it does not meet T0229's changes in `rtl_layout_ui.rs`.
 - The test starts itself again for each font, and says which ones the machine
   does not have ("T0234: no Vazirmatn on this machine, not checked with it").
-- Shots, light and dark, with `compare.sh --before origin/ticket/T0230`:
+- Shots, light and dark, with `compare.sh --before 28c70e02` (T0230):
   `arabic-rows.sh` and `rtl-today.sh` at sizes 12, 18 and 32,
   `rtl-today-sans-arabic.sh`, `arabic-marks.sh`, `arabic-nastaliq.sh`,
   `arabic-diff.sh` and `fallback-fonts.sh` at 18.
@@ -181,9 +181,14 @@ words as شكرًا, محمّد, أيضًا, إنَّ / the highest of five voca
 | Noto Nastaliq Urdu | 17/39/39 | 22/49/49 | 25/56/56 | 44/96/96 |
 | DejaVu Sans Mono | 14/18/24 | 19/22/29 | 21/25/33 | 38/43/56 |
 
-The samples with Noto Sans Arabic at size 18: كلّ مثلًا 31, أُمّ كُلٌّ 35, بِسْمِ ٱللَّٰهِ
-37, وَلَدٌ صَغِيرٌ فِي بَيْتٍ 29, إِيَّاكَ نَعْبُدُ 30. The first version gave 42 to all of
-them, and to the everyday words.
+The samples with Noto Sans Arabic at size 18. The first version gave 42 px to all
+of them, and to the everyday words.
+
+- 31 px: كلّ مثلًا
+- 35 px: أُمّ كُلٌّ
+- 37 px: بِسْمِ ٱللَّٰهِ
+- 29 px: وَلَدٌ صَغِيرٌ فِي بَيْتٍ
+- 30 px: إِيَّاكَ نَعْبُدُ
 
 **Everyday letters of other languages** follow from the same rule, and cost
 nothing to the files that do not have them. At size 18 with Noto Sans Arabic: ې
