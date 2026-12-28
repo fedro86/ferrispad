@@ -34,6 +34,7 @@ use super::infrastructure::platform::detect_system_dark_mode;
 use super::mcp::McpResponses;
 use super::plugins::HookResult;
 use super::plugins::{PluginHook, PluginManager, get_plugin_dir};
+use super::services::bidi;
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
 use super::services::line_endings::LineEnding;
@@ -568,10 +569,35 @@ impl AppState {
         }
     }
 
+    /// The tab `id` is closing: when it stands for unsaved edits that could
+    /// not be read back, ask whether to discard them for good (T0213).
+    /// Anything but the "Discard Edits" button keeps them.
+    fn keep_or_discard_unread(&mut self, id: DocumentId) {
+        let Some(doc) = self.tab_manager.doc_by_id(id) else {
+            return;
+        };
+        let edits = doc.unread_edits.clone();
+        let theme_bg = self.highlight.highlighter().theme_background();
+        let failed = self.session.close_unread(&edits, |question| {
+            show_themed_choice(
+                theme_bg,
+                "Unsaved Edits",
+                question,
+                "Discard Edits",
+                "Keep Edits",
+                "",
+            ) == Some(0)
+        });
+        if let Some(message) = failed {
+            self.dispatch_file_actions(vec![FileAction::ShowError(message)]);
+        }
+    }
+
     pub fn close_tab(&mut self, id: DocumentId) -> bool {
         if !self.save_or_discard(id) {
             return false;
         }
+        self.keep_or_discard_unread(id);
 
         // Call plugin hook before closing
         let close_path = self
@@ -582,6 +608,8 @@ impl AppState {
             .call_hook(PluginHook::OnDocumentClose { path: close_path });
 
         self.tab_manager.remove(id);
+        // The closed text's lines too, before the trim below.
+        bidi::free_layouts();
 
         if self.tab_manager.count() == 0 {
             // No document left: nothing to preview (T0103), and the title
@@ -809,9 +837,7 @@ impl AppState {
                     } else {
                         // User chose to keep their version — update mtime to avoid re-prompting
                         if let Some(doc) = self.tab_manager.doc_by_id_mut(doc_id) {
-                            doc.disk_mtime = std::fs::metadata(&path)
-                                .ok()
-                                .and_then(|m| m.modified().ok());
+                            doc.change_told();
                         }
                     }
                 }
@@ -854,8 +880,8 @@ impl AppState {
             None => return,
         };
 
+        self.session.took(&result);
         self.file.last_open_directory = result.last_open_directory;
-        self.session.adopt(result.adopted);
 
         // Apply syntax highlighting for each restored document
         for (id, path) in &result.highlight_docs {

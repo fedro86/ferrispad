@@ -767,14 +767,7 @@ pub fn handle_deferred(
 
             // If session restore left only the default empty untitled doc,
             // remove it so sync_start_page shows the start page instead.
-            if tabs_enabled
-                && state.tab_manager.count() == 1
-                && let Some(doc) = state.tab_manager.active_doc()
-                && doc.file_path.is_none()
-                && !doc.is_dirty()
-                && crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer).is_empty()
-            {
-                let id = doc.id;
+            if tabs_enabled && let Some(id) = state.tab_manager.lone_empty_untitled() {
                 state.tab_manager.remove(id);
                 // No document now: the title drops "Untitled" (T0093).
                 state.update_window_title();
