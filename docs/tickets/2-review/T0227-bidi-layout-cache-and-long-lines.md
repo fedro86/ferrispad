@@ -76,6 +76,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test bidi_cache_ui --test bidi_
 
 ## Affected files
 
+- `src/app/services/bidi.rs`, `src/app/state.rs` (a closed tab)
 - The fork: `Fl_Text_Display_bidi.cxx`, `Fl_Text_Display.H`, `README.md`
 - `Cargo.toml` (the rev), `Cargo.lock`, `THIRD-PARTY-NOTICES.md`,
   `scripts/notices/components.md`, `docs/guides/BUILD_GUIDE.md` (the tag)
@@ -103,8 +104,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test bidi_cache_ui --test bidi_
 ## What was done
 
 All the code is in the fork, in `src/Fl_Text_Display_bidi.cxx`; its head
-explains the cache. FerrisPad pins the tag `1.5.24-ferrispad.8`, on the
-fork's branch `T0227-bidi-layout-cache`. `services/bidi.rs` did not change.
+explains the cache. FerrisPad pins the tag `1.5.24-ferrispad.10`, on the
+fork's branch `T0227-bidi-layout-cache`. In FerrisPad itself, closing a tab
+gives the cache back (below). `.10` changes no layout and no limit of `.8`, on
+which the measurements below were made.
 
 **The key is the content.** Nothing tells the cache that something changed.
 Each time FLTK asks for a line, the kept layout is compared with what a new
@@ -130,6 +133,15 @@ that is in use (`Fl::set_font()`): nothing in FerrisPad's
 source does that. Another graphics driver at the same address: it would need the same
 scale too.
 
+*The direction is a field of its own* since tag `.10`. Before, the key held
+only the width, with -1 for "not right to left", and a display 9 or 10 pixels
+wide has a text area of width -1. Its layout was then used for a
+left-to-right display with the same text (x -13 instead of 41). Nothing in the
+app sets right-to-left paragraphs yet, so it could not be seen.
+
+*A line that could not be laid out for lack of memory* is not kept, also since
+`.10`: FLTK draws it this once, and it is asked for again.
+
 **The answer "FLTK draws this line" is kept too, and is compared with less:**
 the text, and the key without the pieces. That is enough only because the
 styles have no part in the answer. In the first version (tag
@@ -151,6 +163,12 @@ each draw, and a page of highlighted source in lines of 16 KB no longer fits:
 each redraw took 5.6 s, against 1.4 s for FLTK's own drawing. With 16 MB it
 takes 0.08 s. A line of 100 letters takes less than 1 KB, so 256 of them stay
 far below either number; only long lines on screen use more.
+
+**Closing a tab gives it all back**, the last tab too: `close_tab()` calls
+`bidi::free_layouts()`, which sets the hook again, before the heap is trimmed.
+Until then a closed file's layouts, with a copy of its text, stayed until other
+lines pushed them out. The price is one new layout of the lines still on
+screen.
 
 **The memory of a layout** is the line's text and 32 bytes per piece.
 
@@ -184,14 +202,14 @@ before T0226.
 
 *What is over the first limit, without word wrap.* Text that changes direction
 at nearly every letter: "a ب " repeated, from about 850 bytes on. A list of
-one-letter words, `"ب": 1, `, from about 2500 bytes on. Not over it, at any
+one-letter words, `("ب", 1), `, from about 2500 bytes on. Not over it, at any
 length up to 16384 bytes:
 
 - Arabic and Latin word by word, "كلمة word ": two changes in 14 bytes;
 - prose with a Latin word in each sentence of five short words: two in 43
   bytes;
 - highlighted JSON, Python and Rust with short Arabic strings, such as
-  `"مدينة": 12, `: three in 18 bytes.
+  `"مدينة": 12, `, two in 18 bytes, or `("محمد", 42), `, three in 18.
 
 Tests hold lines of the last two kinds, and "a ب ".
 
@@ -267,7 +285,22 @@ down to every letter, four style tables, widths, word wrap, tab stops, the
 paragraph's direction and scrolling. The answers are cursor places, clicks and the drawn pixels, once
 with the cache kept and once emptied before every question. The gates run 100
 steps. Three longer runs (seeds 1, 2 and 3, 1200 steps, 176,400 answers): no
-difference. The review's own check of the main window also finds none now.
+difference. The review's own check of the main window also finds none now. On
+`.10`, seed 4 with 1200 steps: 58,800 answers, no difference.
+
+**After the second review**, red first, on the tag `1.5.24-ferrispad.8`:
+
+| Test | On `.8` |
+|---|---|
+| closing one of two tabs, then the last one, frees the layouts of a page of 20 lines of 15,000 tabs, 0.5 MB each (`bidi_cache_ui`) | red: 0.6 MB freed, the text alone |
+| a right-to-left display 0 to 39 pixels wide and a left-to-right one, same text (`bidi_hook_ui`) | red: at 9 pixels, x -13 instead of 41 |
+| no memory for the pieces once, then asked again (`bidi_hook_ui`) | red: the hook is not asked again |
+| the last sentence of a 15 KB line, letter by letter, as when it stands alone (`rtl_layout_ui`) | green; red with piece starts wrapped at 4096 |
+| a list with three changes of direction in 18 bytes, 4500 bytes long (`rtl_layout_ui`) | green; red with a limit of one for each 8 bytes |
+
+All green on `.10`. The first one is also red when only the last tab keeps its
+layouts. Not tested: no memory for the runs, the other place that sets the same
+flag.
 
 **An earlier random check changed only the text.** It did not find the error
 above, because it changed no styles.
@@ -372,7 +405,7 @@ off. The machine was busy during the rows with one Arabic word: the 51 s is
 one of them. On or off makes no steady difference: the line is over the
 limit, and what is left is FLTK's own time and memory.
 
-**Pixels.** On `.8`, `ltr-unchanged.sh` against `master` and `rtl-code.sh` against
+**Pixels.** On `.8`, and again on `.10`, `ltr-unchanged.sh` against `master` and `rtl-code.sh` against
 T0226: `AE 0` for every shot. The other scenarios were compared on `.5`. `ltr-unchanged.sh` and `editor.sh` against `master`: `AE 0` for
 every shot. `rtl-today.sh`, `rtl-today-sans-arabic.sh`, `rtl-code.sh`,
 `rtl-override.sh` and `rtl-signs.sh` against T0226: no difference in the text.
