@@ -3,7 +3,7 @@
 # and the two panes of a split view.
 #
 #   .agents/skills/new-pr/compare.sh docs/pr/scenarios/bidi-controls-lines.sh \
-#       <outdir> --before origin/ticket/T0229 --font 18
+#       <outdir> --before 983a1adc --font 18
 #
 # Shots:
 #   signs-split    a split view, a control in each pane (plugins/diff-demo with

@@ -50,7 +50,7 @@ After this ticket the user can see where they are.
 - `FERRISPAD_GATES_CMD='nix develop -c cargo test --test bidi_signs_ui' scripts/gates.sh`,
   then the same with `--test rtl_random_ui` and `--lib bidi`.
 - `compare.sh` on `bidi-controls.sh`, `bidi-controls-lines.sh` and
-  `bidi-controls-viewer.sh`, with `--before origin/ticket/T0229`.
+  `bidi-controls-viewer.sh`, with `--before 983a1adc` (T0229).
 - By hand: open a copy of `docs/pr/scenarios/fixtures/bidi-controls.txt`, type a
   letter, save, and check with `od -c` that only that letter was added.
 
