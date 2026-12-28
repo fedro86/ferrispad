@@ -85,15 +85,15 @@
     <div><strong>Before</strong> · with word wrap off, a right-to-left line wider than the window ran off the left edge. The rest could not be reached: not with the cursor, the scrollbar or the wheel. What you typed there was out of sight.</div>
     <div><strong>After</strong> · the scrollbar starts at its right end and goes left. The view follows the cursor, and every part of the line can be reached.</div>
   </div>
-  <p>Left-to-right paragraphs scroll as before. Nothing runs while FerrisPad is idle, and it stays one binary.</p>
+  <p>Left-to-right paragraphs scroll as before, and there too a right-to-left word typed at a long line's end now stays in view. Nothing runs while FerrisPad is idle, and it stays one binary.</p>
   <ul>
     <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/480">#480</a></strong> (T0227), itself on <a href="https://github.com/fedro86/ferrispad/pull/474">#474</a> (T0226): its base is <code>ticket/T0227</code>, and both have to land first;</li>
     <li><strong>not visible in this build alone:</strong> the shortcut that makes a document right to left is T0231 (<a href="https://github.com/fedro86/ferrispad/pull/479">#479</a>). The pictures come from a trial merge of the two;</li>
     <li>files with left-to-right text look the same as on <code>master</code>.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>15</strong> files · +999 / −10</span>
-    <span class="chip green">gates green: 1351 passed</span>
+    <span class="chip"><strong>15</strong> files · +1242 / −10</span>
+    <span class="chip green">gates green: 1355 passed</span>
     <span class="chip warn">needs T0231 to be seen</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/483">PR #483 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/481">issue #481</a></span>
@@ -107,11 +107,19 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">4b96630c</code></td>
       <td>The fork's new tag, the tests, the timing test and two screenshot scenarios.</td></tr>
+    <tr><td><code class="sha">bb9cb0e6</code></td>
+      <td>This page's first version.</td></tr>
+    <tr><td><code class="sha">85cc4f4f</code></td>
+      <td>Merge of <code>ticket/T0227</code>, with its new limit, and the fork's new tag.</td></tr>
+    <tr><td><code class="sha">cca07351</code></td>
+      <td>The tests for what the review found.</td></tr>
+    <tr><td><code class="sha">3455fdb1</code></td>
+      <td>Merge of <code>ticket/T0227</code> again (what a kept line is compared with), and the fork's last tag.</td></tr>
     <tr><td>the last ones</td>
       <td>Docs only: the ticket's record and this page.</td></tr>
   </table>
   </div>
-  <p>In the fork: one commit on the new branch <code>T0230-rtl-horizontal-scroll</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.5...1.5.24-ferrispad.7">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.7</code> (<code class="sha">424b9a18</code>). The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: two commits and two merges of T0227's tags, on the new branch <code>T0230-rtl-horizontal-scroll</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.10...1.5.24-ferrispad.11">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.11</code> (<code class="sha">5395dc9b</code>). The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -191,16 +199,19 @@
     <tr><td>delete the longest line while its end is in view</td><td>the view goes back, with no empty space</td></tr>
   </table>
   </div>
-  <p><strong>Left-to-right text:</strong> 24 pairs of pictures against <code>master</code>, light and dark. 22 are identical. Two differ in 9 pixels each, by 3 or 4 levels of 255, at the round corners of the editor's frame, as two runs of one build also do.</p>
-  <p><strong>CI on <code class="sha">4b96630c</code>:</strong> green on Linux x64 and arm64, Windows x64 and macOS. The macOS job runs by itself only on pull requests to <code>master</code>, so it was <a href="https://github.com/fedro86/ferrispad/actions/runs/52208336372">started on this branch</a>.</p>
+  <p><strong>Left-to-right text:</strong> 24 pairs of pictures against <code>master</code>, light and dark. 22 are identical. Two differ in 9 pixels at the round corners of the editor's frame; those pixels change between two runs of one build too. And 2400 random actions (keys, clicks, wheel, edits, resize, zoom) gave the same scrollbar, cursor and selection as T0227's build after every one.</p>
+  <p><strong>CI on <code class="sha">3455fdb1</code>:</strong> green on Linux x64 and arm64, and Windows x64. The macOS job runs by itself only on pull requests to <code>master</code>, so it was <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0230">started on this branch</a>.</p>
   <p><strong>Pending user on native Wayland, Windows and macOS, and with a real touchpad:</strong> the shots and the tests on screen are Linux, X11.</p>
   <div class="why"><strong class="tag">Why it is a small change.</strong> The offset keeps its meaning: how far the view is from the edge where the lines start. So its limits did not change. Only three things differ: where zero is on screen, the scrollbar's value, and the sign when the view moves by an amount on screen.</div>
   <div class="bad"><strong class="tag">The red test.</strong> The cursor at the end of the long line, on T0227's code: <code>the cursor at the line's end (-493) must be in the text area (40..1095)</code>.</div>
   <div class="bad"><strong class="tag">Found in the screenshots.</strong> A Latin word typed at the end grows to the left of the cursor. The cursor was in view and the word was not. Now the word is scrolled into view too, when it fits.</div>
   <div class="bad"><strong class="tag">Found by timing.</strong> In a line over T0227's limit (16384 bytes), a click at the right edge took about a minute: FLTK measured the line letter by letter from its far end. The place is now found by halving: 0.1 s.</div>
-  <div class="why"><strong class="tag">Each part was taken out once, to see a test fail.</strong> Two could not fail: the roundings to a whole pixel, since all widths are whole pixels with this machine's fonts. The random test scrolls every second line too: 3150 lines, no problem.</div>
+  <div class="bad"><strong class="tag">Found by the review: beside the line.</strong> A line over the limit can begin in the middle of the window, when a longer one is scrolled. A click in the empty space left of it, or Down to there, put the cursor inside the line or at its far end. Now it goes to the line's first letter, the nearest end. The test before the fix: <code>45, left of 145 left: 11 right: 0</code>.</div>
+  <div class="bad"><strong class="tag">Found by the review: lines of signs.</strong> The halving gave up on box-drawing signs, some Arabic letter forms and emoji: 4 to 8 seconds for a click in 20 KB. Now 23 to 35 ms, and never in the middle of an emoji.</div>
+  <div class="bad"><strong class="tag">Found by the review: tabs.</strong> Up or Down to a line over the limit with tabs lost the cursor's column. Now it keeps it.</div>
+  <div class="why"><strong class="tag">Each part was taken out once, to see a test fail.</strong> The review found three parts that no test saw; each has one now. Two still cannot fail: the roundings to a whole pixel, since all widths are whole pixels with this machine's fonts. The random test scrolls every second line too: 3150 lines, no problem.</div>
   <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> Shift + wheel up goes to the left, as in left-to-right text: the direction is the one on screen, not of reading. A line over T0227's limits now ends at the right edge when it is wider than the window; a narrower or a wrapped one still starts at the left.</div>
-  <div class="followup"><strong class="tag">The default mode did not change.</strong> There every line starts from the left. A long Arabic line begins at its right end, which comes into view when the cursor goes there, as it does when the file opens. End, the scrollbar or the wheel then go left to the line's end.</div>
+  <div class="followup"><strong class="tag">The default mode.</strong> There every line starts from the left, as before. A long Arabic line begins at its right end, which comes into view when the cursor goes there, as it does when the file opens. End, the scrollbar or the wheel then go left to the line's end. One thing is new, proposed by the reviewer: an Arabic word typed at the end of a long left-to-right line stays in view. Before, it grew to the right of the cursor, out of sight.</div>
   <div class="followup"><strong class="tag">For T0231.</strong> Its test passes on the trial merge as it is. It can now show the cursor after switching the direction in both modes; the ticket lists the lines to change there.</div>
   <h3>How to test T0230</h3>
   <ol class="steps">
@@ -236,13 +247,24 @@
     <tr><td></td><td>type a letter</td><td class="n">74–119</td><td class="n">103</td></tr>
   </table>
   </div>
-  <p>Over the limit a cursor move and a click cost more, since the line is measured first. The click is not the same one either: before, it could only land near the line's first letters.</p>
+  <p>Over the limit a cursor move and a click cost more, since the line is measured first. The click is not the same one either: before, it could only land near the line's first letters. These two tables are from this PR's first version.</p>
+  <p>A click in a line of 20 KB in a right-to-left paragraph, in ms:</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Line</th><th class="n">first version</th><th class="n">now</th></tr>
+    <tr><td>box-drawing signs</td><td class="n">5839</td><td class="n">33</td></tr>
+    <tr><td>Arabic letter forms</td><td class="n">7755</td><td class="n">35</td></tr>
+    <tr><td>emoji</td><td class="n">3939</td><td class="n">23</td></tr>
+    <tr><td>Arabic</td><td class="n">47</td><td class="n">61</td></tr>
+    <tr><td>Latin</td><td class="n">51</td><td class="n">57</td></tr>
+  </table>
+  </div>
 </section>
 
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG (proposed):</strong> one sentence in T0231's entry: "With word wrap off, a long right-to-left line scrolls from the right edge, and the view follows the cursor." It is not in this PR: the release-prep ticket writes the 1.0.0 entry.</li>
+    <li><strong>CHANGELOG (proposed):</strong> one sentence in T0231's entry: "With word wrap off, a long right-to-left line scrolls from the right edge, and the view follows the cursor." And one in T0226's: "An Arabic word typed at the end of a long left-to-right line stays in view." They are not in this PR: the release-prep ticket writes the 1.0.0 entry.</li>
     <li><strong>Existing files:</strong> no file, setting, session, plugin or theme changes. FerrisPad never stores the horizontal position.</li>
   </ul>
 </section>
@@ -250,7 +272,6 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li>In the default mode, an Arabic word typed at the end of a long left-to-right line grows to the right of the cursor, out of view.</li>
     <li>The scrollbar's range comes from the lines in view, as always in FLTK: scrolling to shorter lines brings the view back.</li>
     <li>A line over T0227's limits keeps the wrong cursor inside right-to-left words.</li>
   </ul>
@@ -262,7 +283,9 @@
   <h3>Starting state</h3>
   <ol class="steps">
     <li><code>git clone --branch ticket/T0231 https://github.com/fedro86/ferrispad /tmp/ferrispad-T0230 &amp;&amp; cd /tmp/ferrispad-T0230 &amp;&amp; git merge --no-commit origin/ticket/T0230</code>
-      <span class="expect">one conflict, in <code>docs/pr/scenarios/README.md</code>, a list of scenarios. It does not matter for the build.</span></li>
+      <span class="expect">two conflicts: in <code>docs/pr/scenarios/README.md</code>, a list, which does not matter for the build, and in <code>src/app/services/bidi.rs</code>.</span></li>
+    <li><code>perl -0pi -e 's/&lt;&lt;&lt;&lt;&lt;&lt;&lt; .*?\n(.*?)=======\n.*?&gt;&gt;&gt;&gt;&gt;&gt;&gt; .*?\n/$1/s; s/\z/pub fn free_layouts() { install(); }\n/' src/app/services/bidi.rs</code>
+      <span class="expect">nothing printed. In <code>bidi.rs</code> it keeps T0231's side and T0227's new function.</span></li>
     <li>Linux: <code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)</code>, then <code>nix develop -c cargo run --release -- docs/pr/scenarios/fixtures/rtl-wrap.txt</code>. macOS: <code>cargo build --release &amp;&amp; HOME=$(mktemp -d) target/release/FerrisPad docs/pr/scenarios/fixtures/rtl-wrap.txt</code>
       <span class="expect">a long Arabic paragraph and a short Hebrew line.</span></li>
   </ol>
@@ -278,6 +301,8 @@
       <span class="expect">the text moves the way the bar or the fingers go, to both ends of the line.</span></li>
     <li>Press Ctrl + Left Shift and End
       <span class="expect">the lines are back in the default order, and the view follows the cursor.</span></li>
+    <li>Open a new tab, type a Latin line longer than the window, and paste an Arabic word from the first tab at its end
+      <span class="expect">the whole word is in view, at the right.</span></li>
     <li>Close without saving. Repeat once in a Wayland session and once in X11
       <span class="expect">the same in both.</span></li>
   </ol>
@@ -289,7 +314,7 @@
 </section>
 
 <footer>
-  Presentation of PR #483 · branch <code>ticket/T0230</code> · commit <code>4b96630c</code> and the docs ·
+  Presentation of PR #483 · branch <code>ticket/T0230</code> · commits <code>4b96630c</code> → <code>3455fdb1</code> and the docs ·
   ticket <code>docs/tickets/2-review/T0230-rtl-horizontal-scroll.md</code> · issue #481.
 </footer>
 </div>

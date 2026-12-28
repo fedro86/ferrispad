@@ -224,7 +224,8 @@ No problem in 150, 1500 and 1500 lines (seeds 1, 2, 3).
 ## With T0231 (PR #479)
 
 A throwaway merge of `ticket/T0231`, T0227 and this branch, never pushed. The
-conflict is the list of scenarios. Its `tests/reading_order_ui.rs` passes as
+conflict is the list of scenarios; since T0227's last change also
+`bidi.rs`, where both add lines before `set_paragraph_rtl` and both stay. Its `tests/reading_order_ui.rs` passes as
 it is. What has to change there:
 
 - `bidi::set_paragraph_rtl` shows the cursor only in the default order. With
@@ -280,13 +281,14 @@ right-to-left paragraph, release build, ms:
 | Latin | 51 | 57 |
 
 **Left-to-right text, against T0227's tag** (`1.5.24-ferrispad.8`), release
-builds, by the review's probe: 2400 random actions (keys, clicks, wheel,
-touchpad, scrollbar, edits, resize, wrap, zoom; four seeds of 600), with the scrollbar, the
-cursor, the selection and six clicks written down after each: no difference.
-Drawing a page of code took 4.8–9.8 ms here and 5.4–6.2 ms there; bringing the
-cursor into view, which now also looks for a word before it, 0.54–1.0 ms and
-0.68–0.94 ms in a line of 80 bytes, 71–118 ms and 100–102 ms in one of 15 KB.
-That is noise on this machine.
+builds of the tag `.9` (`.11` only adds T0227's `.10`), by the review's probe:
+2400 random actions (keys, clicks, wheel, touchpad, scrollbar, edits, resize,
+wrap, zoom; four seeds of 600), with the scrollbar, the cursor, the selection
+and six clicks written down after each: no difference. Drawing a page of code
+took 4.8–9.8 ms here and 5.4–6.2 ms there; bringing the cursor into view, which
+now also looks for a word before it, 0.54–1.0 ms and 0.68–0.94 ms in a line of
+80 bytes, 71–118 ms and 100–102 ms in one of 15 KB. That is noise on this
+machine.
 
 **Pixels**, `compare.sh` against `master` (`463c7bff`), font 18, light and
 dark, 24 pairs: `ltr-nowrap.sh` (long left-to-right lines with tabs, scrolled
@@ -310,8 +312,8 @@ from the first version; the left-to-right check above is from the last one.
 
 ## Gates and CI
 
-- `scripts/gates.sh`: green, 1351 tests passed, 7 ignored (the timing tests).
-- CI on `4b96630c` (PR #483): all jobs green: gates on Linux x64 and arm64,
-  Windows x64 build, build dependencies, harness links. `macos-gates.yml`,
-  which runs by itself only for pull requests to `master`, was started on the
-  branch: green (run 52208336372).
+- `scripts/gates.sh`: green, 1355 tests passed, 7 ignored (the timing tests).
+- CI on `3455fdb1` (PR #483): all jobs green: gates on Linux x64 and arm64,
+  Windows x64 build, build dependencies, harness links. `macos-gates.yml`
+  runs by itself only for pull requests to `master`, so it is started on the
+  branch by hand.
