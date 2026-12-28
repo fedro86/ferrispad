@@ -122,7 +122,9 @@ No plugin call and no MCP tool saves a tab, so no question can hang one.
 - The state is taken before a read and holds the bytes that were read, so a
   write during the load counts as a change. After a save it is the bytes
   written. "Save Anyway" writes, so the tab knows the file as its own again.
-  Cancel changes nothing: the next Save asks again.
+  Cancel writes nothing: the next
+  Save asks again. The focus check, which runs as soon as the question closes,
+  does not ask about the same change a second time (found in the screenshots).
 - It replaces T0213's `reload_failed`: a failed Reload leaves the state
   alone, so the save asks. That now also holds after a restart, which T0213
   listed as a limit.
@@ -149,7 +151,8 @@ No plugin call and no MCP tool saves a tab, so no question can hang one.
   that writes a file it did not read replaces it, as its documentation says.
   No official plugin uses `write_file` (checked in `ferrispad-plugins`:
   file-explorer uses `create_file`, `create_dir`, `rename` and `remove`; the
-  others write no file).
+  others write no file). All five were also run with this change
+  (`official-plugins.sh`): they load, and their panels work.
 
 ## The red tests (on `fb561a47`, before the fix)
 
@@ -165,6 +168,14 @@ a_save_as_onto_its_own_changed_file_asks
   left: "xold\n"   right: "other text\n"
 write_file_refuses_a_change_made_since_the_plugin_read_the_file
   left: "four\n"   right: "theirs\n"
+```
+
+Found in the screenshots of the first version, red on it (`862f9ce7`):
+
+```
+a_cancelled_save_is_not_asked_about_again_at_the_focus
+  assertion `left == right` failed: at the focus, edited: true
+  left: [DocumentId(1)]   right: []
 ```
 
 Two older tests changed with the behaviour: `a_save_after_a_failed_reload_asks`

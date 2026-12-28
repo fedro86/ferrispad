@@ -22,7 +22,14 @@ save() {
     asked=yes
     if [ "$1" = first ]; then shot save-question '^File Changed on Disk$'; fi
     focus '^File Changed on Disk$'
-    if [ "$2" = anyway ]; then key Tab; key space; else key Return; fi
+    if [ "$2" = anyway ]; then
+      # Save Anyway is the rightmost button, 30 px from the bottom.
+      local WIDTH HEIGHT
+      eval "$(xdotool getwindowgeometry --shell "$(window_of '^File Changed on Disk$')" | grep -E '^(WIDTH|HEIGHT)=')"
+      click_in '^File Changed on Disk$' $((WIDTH - 57)) $((HEIGHT - 30))
+    else
+      key Return
+    fi
     editor
   fi
   echo "$1 save: asked $asked, the file: $(tr '\n' '|' < "$file")" >> "$log"

@@ -356,6 +356,17 @@ fn may_replace(
     }
 }
 
+/// The user was just told that the active document's file changed, and did
+/// not save: the focus check, which runs when the question closes, does not
+/// ask about the same change (T0236). A tab without edits stays its to load.
+fn not_replaced(tab_manager: &mut TabManager) {
+    if let Some(doc) = tab_manager.active_doc_mut()
+        && doc.is_dirty()
+    {
+        doc.change_told();
+    }
+}
+
 /// The refusal of a save to `path` when it is there but is not a regular
 /// file (T0213): a FIFO blocks the window until somebody reads it.
 fn not_a_file_refusal(path: &str) -> Option<FileAction> {
@@ -942,6 +953,7 @@ impl FileController {
                 PartialFileInfo::Full => match disk_bytes(format, &text_to_save, &display_name) {
                     Ok(bytes) => {
                         if let Err(refused) = may_replace(path, &disk, &mut ask) {
+                            not_replaced(tab_manager);
                             return refused;
                         }
                         fs::write(path, &bytes)
@@ -1117,6 +1129,7 @@ impl FileController {
                         .unwrap_or(false))
                 && let Err(refused) = may_replace(&path, &disk, &mut ask)
             {
+                not_replaced(tab_manager);
                 return refused;
             }
             match fs::write(&path, &bytes) {
@@ -4280,6 +4293,34 @@ pub mod main_thread_checks {
                 type_x_and_save(&mut tabs, &mut files, &path);
             }
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// T0236, red first (seen in the app): the window gets the focus back
+    /// when the question closes, and after Cancel the focus check asked
+    /// about the same change again. The next Save still does, and a later
+    /// change is a new one. A tab without edits is left to the focus check,
+    /// which loads the change.
+    pub fn a_cancelled_save_is_not_asked_about_again_at_the_focus() {
+        for edited in [true, false] {
+            let (dir, path, mut tabs, mut files, _) = open_bytes("t0236-focus", b"old\n");
+            let id = tabs.active_id().expect("the tab");
+            if edited {
+                type_x(&tabs);
+            }
+            std::fs::write(&path, b"other text\n").expect("the other program");
+            set_mtime(&path, 1_000);
+            let (first, _) = save_answering(&mut files, &mut tabs, false);
+            let focus = reported(&mut tabs);
+            let (again, _) = save_answering(&mut files, &mut tabs, false);
+            std::fs::write(&path, b"later text\n").expect("the other program");
+            set_mtime(&path, 2_000);
+            let later = reported(&mut tabs);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((first.len(), again.len()), (1, 1), "edited: {edited}");
+            let expected = if edited { vec![] } else { vec![id] };
+            assert_eq!(focus, expected, "at the focus, edited: {edited}");
+            assert_eq!(later, [id], "a later change, edited: {edited}");
         }
     }
 

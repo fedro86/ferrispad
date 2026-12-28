@@ -314,6 +314,10 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_save_asks_before_it_replaces_an_unseen_change,
     ),
     (
+        "a_cancelled_save_is_not_asked_about_again_at_the_focus",
+        file::a_cancelled_save_is_not_asked_about_again_at_the_focus,
+    ),
+    (
         "a_save_as_onto_its_own_changed_file_asks",
         file::a_save_as_onto_its_own_changed_file_asks,
     ),

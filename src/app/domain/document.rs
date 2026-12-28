@@ -666,7 +666,7 @@ impl Document {
     }
 
     /// The user was told of a change on disk that this text does not have
-    /// (a Reload that failed): take the file's mtime, so the change is told
+    /// (a Reload that failed, a save cancelled): take the file's mtime, so the change is told
     /// once. A save still asks (T0236). A deleted file, and one that cannot
     /// be looked at, keep the old mtime: the focus check skips a tab
     /// without one (T0213).
