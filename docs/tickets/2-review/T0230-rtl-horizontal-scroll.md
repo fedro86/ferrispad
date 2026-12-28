@@ -180,7 +180,7 @@ cursor, and the view follows it. The split view sets the horizontal offset to
 - new there: `x_of_zero`, `fltk_line_zero`, `bidi_find_near`,
   `bidi_typed_word`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.9` (`9ee7a8f6`), on its
+FerrisPad pins the fork's tag `1.5.24-ferrispad.11` (`5395dc9b`), on its
 branch `T0230-rtl-horizontal-scroll`.
 
 **The red test**, on T0227's code:
