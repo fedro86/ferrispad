@@ -8,7 +8,7 @@ use fltk::{
     group::Flex,
     menu::MenuBar,
     prelude::*,
-    text::{TextBuffer, TextEditor, WrapMode},
+    text::{TextBuffer, TextEditor},
     window::Window,
 };
 
@@ -318,12 +318,8 @@ impl AppState {
     /// lines' start, and to the cursor when its row is in view.
     fn apply_reading_order(&mut self) {
         let order = self.reading_order_of(self.tab_manager.active_id());
-        let editor = &mut self.editor;
-        // (0, 0), above the editor, is a row that is not in view.
-        if bidi::set_paragraph_rtl(editor, order.is_rtl())
-            && editor.position_to_xy(editor.insert_position()).1 >= editor.y()
-        {
-            editor.show_insert_position();
+        if bidi::set_paragraph_rtl(&mut self.editor, order.is_rtl()) {
+            self.view.keep_cursor_in_view();
         }
     }
 
@@ -1595,7 +1591,13 @@ impl AppState {
             return false;
         }
         self.view.zoom_percent = next;
+        self.view.keep_cursor_in_view();
         self.apply_editor_text_size();
+        // Rows of another length: keep the same text at the top. The first row
+        // stays the first, with nothing to count again.
+        if self.view.word_wrap && self.editor.scroll_row() > 1 {
+            self.view.set_word_wrap(true);
+        }
         split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
         true
     }
@@ -1635,12 +1637,7 @@ impl AppState {
         self.view.apply_zoom_to_linenumbers(&self.tab_manager);
         self.update_menu_checkbox("View/Toggle Line Numbers", self.view.show_linenumbers);
 
-        self.view.word_wrap = new_settings.word_wrap_enabled;
-        if self.view.word_wrap {
-            self.editor.wrap_mode(WrapMode::AtBounds, 0);
-        } else {
-            self.editor.wrap_mode(WrapMode::None, 0);
-        }
+        self.view.set_word_wrap(new_settings.word_wrap_enabled);
         self.update_menu_checkbox("View/Toggle Word Wrap", self.view.word_wrap);
         self.update_menu_checkbox(
             "View/Toggle Current Line Highlight",
