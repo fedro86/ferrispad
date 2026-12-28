@@ -165,6 +165,21 @@ a joined character:
   the piece had been halved;
 - the cursor never lands inside letters tied by a zero-width joiner.
 
+Letters tied by joiners are one character to FLTK, of any length. When one was
+longer than half of what was being halved, the halving gave up and the rest
+was measured letter by letter. (The second review found this.) It now goes on
+from that character's end.
+
+**The space before a flag** was measured with half of the flag, and after
+another emoji it came out too wide. In an Arabic line with "word 😀 🇮🇹" the
+cursor before the flag stood inside the flag, and a click there found the
+space. `bidi_skip_letter()` now goes past the whole emoji. This came with
+T0227's code (PR #480) and is fixed here, in one go: that branch does not
+change. The function's other two calls ask for the first character that is not
+a sign. An emoji is a sign, so there only letters tied by a joiner are now
+taken together. Keycaps, skin tones and joined emoji after a space were in the
+right place already; the test now has them too.
+
 **The cache's key did not change.** A layout's places count from zero, before
 scrolling, so scrolling changes no layout.
 
@@ -190,11 +205,12 @@ cursor, and the view follows it. The split view sets the horizontal offset to
 - `Fl_Text_Display_bidi.cxx`: one line each in `bidi_draw`,
   `bidi_handle_vline` (two) and `bidi_x`, and the last lines of
   `cursor_x_from_zero`;
-- and in it `bidi_find`: the halving. `bidi_starts_character` is gone;
+- and in it `bidi_find`: the halving, and `bidi_skip_letter`: a whole emoji.
+  `bidi_starts_character` is gone;
 - new there: `x_of_zero`, `fltk_line_zero`, `bidi_find_near`,
   `bidi_typed_word`, `bidi_halfway`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.12` (`343a0e29`), on its
+FerrisPad pins the fork's tag `1.5.24-ferrispad.15` (`d7522b9f`), on its
 branch `T0230-rtl-horizontal-scroll`.
 
 **The red test**, on T0227's code:
@@ -232,6 +248,15 @@ a click on each edge of 150 Hebrew letters:
 The same test also checks that a click never lands inside letters tied by a
 joiner. That part passed on the old code too: it guards, it was not red.
 
+**The red tests after the second review**, on the tag `.12`, debug build:
+
+```
+one click past a character of 8 KB, tests/rtl_scroll_ui.rs:
+  16002 bytes, 0..8002 is one, at 32564: 18.373395065s
+the cursor before and after a flag, tests/rtl_layout_ui.rs:
+  مرحبا word 😀 🇮🇹, rtl false: 135 to 145, 20 wide
+```
+
 **Each part was taken out once**, in a build of its own, and a test failed:
 the background left of a line that FLTK draws, the signs of the two scrolls,
 the scrollbar's value and its callback, a click's place, where FLTK's lines
@@ -247,9 +272,9 @@ line, in both modes, in a narrow window: each cursor place and a click move
 by the offset, nothing is out of reach, and the cursor is scrolled into view.
 It now has lines of box-drawing signs, emoji and presentation forms too, and
 long runs of one direction. No problem in 1500 lines each of the seeds 1 to 5.
-Lines with emoji are left out of one check, that nothing is drawn in a space:
-with seed 2 an emoji reached a little over the space next to it, on the old
-code as well.
+With seed 2 it once found ink in the space before a flag. The emoji was in its
+place: the space was measured too wide (see above). With that fixed, lines with
+emoji are in every check, and the five seeds have no problem.
 
 **Old and new clicks compared**, `.11` and `.12`: 40 long mixed lines, in both
 directions of paragraph, 304,000 answers (the cursor and the letter at each
@@ -329,12 +354,43 @@ right-to-left paragraph, release build, median, ms:
 | highlighted Rust code | 0.75 | 0.76 |
 | prose with a Latin word | 0.71 | 0.69 |
 
+The same click past one very long character, 8 KB of Arabic letters tied by
+joiners, ms:
+
+| The other 8 KB | `.12` | `.15` |
+|---|---|---|
+| plain Arabic letters | 7176 | 31 |
+| box-drawing signs | 4039 | 29 |
+
+**The space before a whole emoji costs nothing that can be measured.** Release
+builds of `.12` and `.15` by turns. Pages of 100 long lines (200, 1000 and 4000
+bytes a line; code, prose, words and single letters of both directions; with
+and without word wrap), drawn for the first time, drawn again, scrolled and
+typed in: over 184 figures, the fastest of four rounds, `.15` takes 1.00 times
+`.12` in the median and at most 1.06 times. With the layout turned off, where
+none of this code runs, the same comparison gives 1.00 and 1.08. Fastest
+round, ms:
+
+| | `.12` | `.15` |
+|---|---|---|
+| a page of left-to-right code | 4.6 | 4.6 |
+| a page of Chinese and Japanese | 7.5 | 7.9 |
+| a page of 4 KB lines, Arabic words, first draw | 30.5 | 29.8 |
+| the same, a flag and an emoji by turns | 70.9 | 71.3 |
+| a click in such a line of emoji | 51.5 | 54.0 |
+| a click past 4 KB of Arabic words, a space and 8 KB of tied letters | 4.3 | 5.9 |
+| the same, default mode | 4.1 | 7.6 |
+
+The last text is the only one of these that got slower: it takes a character of
+8 KB, which is now measured whole.
+
 **Left-to-right text, against T0227's tag** (`1.5.24-ferrispad.8`), release
 builds of the tag `.9` (before T0227's `.10` and the click in a laid-out
 line), by the review's probe:
 2400 random actions (keys, clicks, wheel, touchpad, scrollbar, edits, resize,
 wrap, zoom; four seeds of 600), with the scrollbar, the cursor, the selection
-and six clicks written down after each: no difference. Drawing a page of code
+and six clicks written down after each: no difference. `.12` and `.15` give the
+same 2400 answers too. Drawing a page of code
 took 4.8–9.8 ms here and 5.4–6.2 ms there; bringing the cursor into view, which
 now also looks for a word before it, 0.54–1.0 ms and 0.68–0.94 ms in a line of
 80 bytes, 71–118 ms and 100–102 ms in one of 15 KB. That is noise on this
