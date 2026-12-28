@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::app::infrastructure::atomic_file::{Flush, write_atomic};
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::session::SessionRestore;
 use crate::app::services::updater::UpdateChannel;
@@ -522,41 +522,6 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
-/// Write `contents` to `path` atomically: a temp file in the same directory,
-/// flushed to disk, then renamed over the target. A crash mid-write leaves
-/// either the old file or the new one, never a truncated one.
-///
-/// A symlinked `settings.json` (dotfiles repo, stow, home-manager) is
-/// followed: the temp file is renamed onto the link's *target*, so the link
-/// survives. The existing file's permissions are carried over.
-fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), AppError> {
-    // canonicalize() fails when the file does not exist yet: write `path`.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "settings.json".to_string());
-    // The pid keeps two instances closing at once from sharing a temp file.
-    let tmp = dir.join(format!(".{}.{}.tmp", file_name, std::process::id()));
-    let permissions = fs::metadata(&target).ok().map(|m| m.permissions());
-
-    let result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
-        file.write_all(contents)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, &target)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.map_err(AppError::from)
-}
-
 /// Give a replaced settings file the owner's read and write rights only
 /// (T0144): the atomic write keeps the old file's mode, which may be one
 /// that made it unreadable.
@@ -886,7 +851,7 @@ impl AppSettings {
         }
 
         let json = serde_json::to_string_pretty(self)?;
-        write_atomic(path, json.as_bytes())
+        write_atomic(path, json.as_bytes(), Flush::ToDisk)
     }
 
     /// Close-time save of the window geometry to the real config file.
@@ -925,7 +890,7 @@ impl AppSettings {
         };
         object.insert("window".to_string(), serde_json::to_value(geometry)?);
         let json = serde_json::to_string_pretty(&value)?;
-        write_atomic(path, json.as_bytes())
+        write_atomic(path, json.as_bytes(), Flush::ToDisk)
     }
 
     /// Get config file path (cross-platform)

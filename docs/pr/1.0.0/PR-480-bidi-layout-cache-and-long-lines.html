@@ -87,13 +87,13 @@
   </div>
   <p>A kept line is used again only when its text, colours, fonts and width are the same as when it was made. Nothing runs while FerrisPad is idle, and it stays one binary.</p>
   <ul>
-    <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/474">#474</a></strong> (T0226, the layout itself): its base is <code>ticket/T0226</code>, and #474 has to land first;</li>
+    <li><strong>Reviewed on top of <a href="https://github.com/fedro86/ferrispad/pull/474">#474</a></strong> (T0226, the layout itself), which landed first;</li>
     <li>files with no right-to-left text look exactly the same, pixel by pixel;</li>
     <li>on a 10 MB line, FLTK itself still needs seconds, or tens of seconds without word wrap. That is the same in Latin only, and not part of this ticket.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>18</strong> files · +1480 / −58</span>
-    <span class="chip warn">long lines look different: user's OK</span>
+    <span class="chip green">long lines look different: approved by the user</span>
     <span class="chip green">gates green: 1351 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/480">PR #480 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/477">issue #477</a></span>
@@ -121,6 +121,8 @@
       <td>After its second review: closing a tab gives the memory back, and two rare cases of a wrong kept answer. The fork's last tag.</td></tr>
     <tr><td>the others</td>
       <td>Docs only: the ticket's record and this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: three commits on the new branch <code>T0227-bidi-layout-cache</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.4...1.5.24-ferrispad.10">compared with T0226's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.10</code> (<code class="sha">e50a4f78</code>). The fork's <code>main</code> was not touched.</p>
@@ -261,7 +263,7 @@
 
 <footer>
   Presentation of PR #480 · branch <code>ticket/T0227</code> · commits <code>19157950</code> → <code>e73864c0</code> and the docs ·
-  ticket <code>docs/tickets/2-review/T0227-bidi-layout-cache-and-long-lines.md</code> · issue #477.
+  ticket <code>docs/tickets/3-done/T0227-bidi-layout-cache-and-long-lines.md</code> · issue #477.
 </footer>
 </div>
 </body>

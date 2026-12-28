@@ -3,14 +3,16 @@ use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::domain::document::PartialFileInfo;
+use crate::app::infrastructure::atomic_file::{Flush, write_atomic};
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::encoding::TextEncoding;
-use crate::app::services::file_size::FilePart;
+use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes, read_whole};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SessionRestore {
@@ -99,9 +101,31 @@ mod encoding_field {
 }
 
 /// A session document's identity (T0099/T0101): the file path of a file,
-/// the temp file of an unsaved untitled document.
+/// with the part it holds (see [`file_identity`]), or the temp file of an
+/// unsaved untitled document. Only kept in memory, never written.
 pub fn session_identity(doc: &DocumentSession) -> Option<String> {
-    doc.file_path.clone().or_else(|| doc.temp_file.clone())
+    match &doc.file_path {
+        Some(path) => Some(file_identity(path, doc.part.as_ref())),
+        None => doc.temp_file.clone(),
+    }
+}
+
+/// The identity of the file at `path`, or of its `part` (T0216): the path
+/// alone for a whole file, then for a part a NUL, which no path holds, and
+/// the part's kind. Not its bytes: a tail that grew is the same tail.
+pub fn file_identity(path: &str, part: Option<&FilePart>) -> String {
+    match part.map(|p| p.kind) {
+        None => path.to_string(),
+        Some(PartKind::Tail { lines }) => format!("{path}\0tail {lines}"),
+        Some(PartKind::Lines { first, last }) => format!("{path}\0lines {first}-{last}"),
+    }
+}
+
+/// What names one entry of an instance: its temp file, or its identity
+/// when it has none. The same file can have an entry with unsaved edits
+/// next to a clean one (T0216).
+pub fn entry_key(doc: &DocumentSession) -> Option<String> {
+    doc.temp_file.clone().or_else(|| session_identity(doc))
 }
 
 /// The instance a session entry belongs to: its `owner`, or for entries
@@ -162,65 +186,63 @@ fn instance_pid(id: &str) -> Option<u32> {
     id.split('-').next()?.parse().ok()
 }
 
-/// Whether a restore may take over a restored entry's temp file (T0101):
-/// only from an instance that is gone. If another instance still runs (or
-/// the owner cannot be told), the restored copy gets a temp file of its
-/// own, so no temp file ever has two writers; a duplicate tab on a later
-/// restore is acceptable, a lost text is not.
-pub fn reuse_restored_temp(owner: &str) -> bool {
+/// Whether a restored tab may stand for the entry of `owner` (T0101): only
+/// when that instance is gone. If it still runs (or cannot be told), its
+/// entry stays next to our tab's: a duplicate tab on a later restore is
+/// acceptable, a lost text is not.
+pub fn can_take_over(owner: &str) -> bool {
     matches!(
         instance_state(owner),
         InstanceState::Us | InstanceState::Gone
     )
 }
 
-/// Who is saving (T0101): the instance and the copies it closed.
+/// Who is saving (T0101): the instance and the entries it took over.
 struct Saver<'a> {
     instance_id: &'a str,
-    closed: &'a HashSet<(String, String)>,
+    /// See [`Ownership::adopt`].
+    adopted: &'a HashSet<(String, String)>,
+    /// See [`Ownership::keep_unread`].
+    unread: &'a HashSet<String>,
+    /// See [`Ownership::settle`].
+    settled: &'a HashSet<String>,
 }
 
-/// What one instance has had in the session, so its saves can tell "another
-/// instance has this open" (keep) from "this instance closed it" (drop)
-/// (T0101). In memory only, for the life of the process.
+/// What one instance took over from the session, so its saves can tell
+/// "another instance has this open" (keep) from "this was ours to keep or
+/// close" (drop) (T0101). In memory only, for the life of the process.
 #[derive(Debug, Default)]
 pub struct Ownership {
-    /// Identities this instance wrote as its own in its last save.
-    owned: HashSet<String>,
-    /// Copies (identity, owner) it took over at restore from an instance
-    /// that is gone.
+    /// See [`Self::adopt`].
     adopted: HashSet<(String, String)>,
-    /// Copies (identity, owner) it had and closed (or renamed by Save As).
-    closed: HashSet<(String, String)>,
+    /// Temp files of unsaved edits the restore could not read (T0213).
+    unread: HashSet<String>,
+    /// Temp files that were gone at the restore, or whose edits the user
+    /// discarded (T0213).
+    settled: HashSet<String>,
 }
 
 impl Ownership {
-    /// Record a copy taken over at restore.
-    pub fn adopt(&mut self, identity: String, owner: String) {
-        self.adopted.insert((identity, owner));
+    /// Keep `temp_file`, whose unsaved edits the restore could not read
+    /// (T0213): every save writes its entry back, whoever owns it, so the
+    /// clean-up does not delete it.
+    pub fn keep_unread(&mut self, temp_file: String) {
+        self.unread.insert(temp_file);
     }
 
-    /// This instance now has exactly `current` (identities) open, and is
-    /// `us`: whatever it had and no longer has was closed by it; whatever
-    /// it has again is no longer closed.
-    pub fn update(&mut self, current: &HashSet<String>, us: &str) {
-        for id in self.owned.difference(current) {
-            self.closed.insert((id.clone(), us.to_string()));
-        }
-        let (still, gone): (HashSet<_>, HashSet<_>) = std::mem::take(&mut self.adopted)
-            .into_iter()
-            .partition(|(id, _)| current.contains(id));
-        self.closed.extend(gone);
-        self.adopted = still;
-        for id in current {
-            self.closed.remove(&(id.clone(), us.to_string()));
-        }
-        self.owned = current.clone();
+    /// No edits are left in `temp_file` (T0213): the next save drops its
+    /// entry, unless another instance has written the file again.
+    pub fn settle(&mut self, temp_file: String) {
+        self.unread.remove(&temp_file);
+        self.settled.insert(temp_file);
     }
 
-    /// The copies this instance closed.
-    pub fn closed(&self) -> &HashSet<(String, String)> {
-        &self.closed
+    /// The entry `key` ([`entry_key`]) of `owner`, an instance that is gone,
+    /// came back as one of our tabs. From now on that tab stands for it,
+    /// whatever its identity, with unsaved edits or without: every save
+    /// drops the entry and writes the tab, if it is still open (T0216).
+    pub fn adopt(&mut self, key: String, owner: String) {
+        self.adopted.insert((key, owner));
     }
 }
 
@@ -410,6 +432,27 @@ pub fn save_session(
     session_name: &str,
     ownership: &mut Ownership,
 ) -> Result<(), AppError> {
+    let dir = session_dir(session_name);
+    save_session_in(
+        tab_manager,
+        mode,
+        last_open_directory,
+        &dir,
+        instance_id(),
+        ownership,
+    )
+}
+
+/// [`save_session`] for the instance `instance_id`, in the session
+/// directory `dir`: split out so the checks can name both (T0213).
+pub(crate) fn save_session_in(
+    tab_manager: &TabManager,
+    mode: SessionRestore,
+    last_open_directory: Option<&str>,
+    dir: &Path,
+    instance_id: &str,
+    ownership: &mut Ownership,
+) -> Result<(), AppError> {
     if mode == SessionRestore::Off {
         return Ok(());
     }
@@ -417,16 +460,19 @@ pub fn save_session(
     let docs = tab_manager.documents();
 
     // Don't overwrite an existing session if this instance has nothing meaningful
-    // (e.g. a single empty untitled doc from a second app instance)
+    // (e.g. a single empty untitled doc from a second app instance). One
+    // that restored unreadable edits, or discarded some, has: its closed
+    // files must leave the session (T0213).
     let is_trivial = docs.len() == 1
         && docs[0].file_path.is_none()
-        && buffer_text_no_leak(&docs[0].buffer).is_empty();
+        && buffer_text_no_leak(&docs[0].buffer).is_empty()
+        && ownership.unread.is_empty()
+        && ownership.settled.is_empty();
     if is_trivial {
         return Ok(());
     }
 
-    let dir = session_dir(session_name);
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
 
     // Build group sessions (documents refer to them by index)
     let group_sessions: Vec<GroupSession> = tab_manager
@@ -439,20 +485,19 @@ pub fn save_session(
         })
         .collect();
 
-    let instance_id = instance_id().to_string();
-    let (doc_sessions, active_index) = session_documents(tab_manager, mode, &dir, &instance_id)?;
+    let (doc_sessions, active_index) = session_documents(tab_manager, mode, dir, instance_id)?;
 
-    let current: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
-    ownership.update(&current, &instance_id);
     merge_and_persist(
         doc_sessions,
         active_index,
         last_open_directory.map(|s| s.to_string()),
         group_sessions,
-        &dir,
+        dir,
         Saver {
-            instance_id: &instance_id,
-            closed: ownership.closed(),
+            instance_id,
+            adopted: &ownership.adopted,
+            unread: &ownership.unread,
+            settled: &ownership.settled,
         },
     )
 }
@@ -523,14 +568,17 @@ pub(crate) fn session_documents(
 
                 let temp_file = if is_dirty || !has_path {
                     let hash_key = doc.file_path.as_deref().unwrap_or(&doc.display_name);
-                    let filename = temp_file_name(
-                        hash_key,
-                        doc.id.0,
-                        &instance_id,
-                        doc.restored_temp_file.as_deref(),
-                    );
+                    let filename = temp_file_name(hash_key, doc.id.0, &instance_id);
                     let temp_path = dir.join(&filename);
-                    fs::write(&temp_path, &content)?;
+                    // Flushed when the name is new, as at the first save after
+                    // a start: the temp file the tab was restored from is
+                    // deleted once session.json is written, and a power cut
+                    // must find one of the two. Later saves are not: this
+                    // runs on the UI thread, once for each edited tab, and a
+                    // flush takes milliseconds. There a power cut can lose
+                    // the newest text only (T0216).
+                    let flush = Flush::if_new(&temp_path);
+                    write_atomic(&temp_path, content.as_bytes(), flush)?;
                     Some(filename)
                 } else {
                     None
@@ -587,49 +635,63 @@ fn merge_and_persist(
 ) -> Result<(), AppError> {
     let Saver {
         instance_id,
-        closed,
+        adopted,
+        unread,
+        settled,
     } = saver;
     let session_file = dir.join("session.json");
 
     // Merge with the session on disk (T0101): our current documents replace
-    // every entry we own; another instance's entry stays unless we closed
-    // that copy. No liveness check: an entry nobody closed is kept (a
+    // every entry we own; another instance's entry stays unless we took it
+    // over. No liveness check: an entry nobody closed is kept (a
     // crashed instance's unsaved text survives), and our own earlier file is
     // merged too (it may hold another running instance's documents). This
     // also keeps an instance with nothing open from clobbering a foreign
     // session (audit M6): it writes the foreign entries back.
+    let mut listed = HashSet::new();
     if let Ok(existing_json) = fs::read_to_string(&session_file)
         && let Ok(existing) = serde_json::from_str::<SessionData>(&existing_json)
     {
         let our_ids: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
-        let our_temp_files: HashSet<String> = doc_sessions
-            .iter()
-            .filter_map(|d| d.temp_file.clone())
-            .collect();
         let file_owner = existing.instance_id.clone();
         for mut doc in existing.documents {
+            listed.extend(doc.temp_file.clone());
             let owner = doc
                 .owner
                 .clone()
                 .or_else(|| file_owner.clone())
                 .unwrap_or_default();
+            // Our tab, or its closing, stands for an entry whose edits are
+            // gone (T0213).
+            if doc.temp_file.as_ref().is_some_and(|t| {
+                settled.contains(t) && !(is_plain_temp_name(t) && dir.join(t).exists())
+            }) {
+                continue;
+            }
+            // Edits we could not read back are in none of our documents:
+            // their entry stays, even one of ours (T0213).
+            if doc.temp_file.as_ref().is_some_and(|t| unread.contains(t)) {
+                doc.owner = Some(owner);
+                doc_sessions.push(doc);
+                continue;
+            }
             if owner == instance_id {
                 continue; // ours: replaced by our current documents
             }
             let Some(id) = session_identity(&doc) else {
                 continue;
             };
-            if closed.contains(&(id.clone(), owner.clone())) {
-                continue; // we closed this copy
+            if entry_key(&doc).is_some_and(|key| adopted.contains(&(key, owner.clone()))) {
+                continue; // one of our tabs stood for it, open or closed
             }
             let keep = match (&doc.file_path, &doc.temp_file) {
                 // Unsaved text of another instance: keep it, in any mode
                 // (we never drop what we did not close; a SavedFiles restore
-                // skips it anyway), even for a file we also have open (its
-                // edits are its own), unless it is the very temp file we
-                // write.
-                (_, Some(temp)) => !our_temp_files.contains(temp),
-                // A clean file: once in the session is enough.
+                // skips it anyway), even for a file we also have open: its
+                // edits are its own.
+                (_, Some(_)) => true,
+                // A clean file, or the same part of it (T0216): once in
+                // the session is enough.
                 (Some(_), None) => !our_ids.contains(&id),
                 (None, None) => false,
             };
@@ -651,16 +713,33 @@ fn merge_and_persist(
 
     let json = serde_json::to_string_pretty(&session_data)?;
 
-    fs::write(&session_file, json)?;
+    // One flush for each save: without this file no temp file is found.
+    write_atomic(&session_file, json.as_bytes(), Flush::ToDisk)?;
 
-    // Clean up orphaned temp files (not referenced in current session)
-    cleanup_orphaned_temp_files(&session_data, dir);
+    // Only now, with our temp files and the session written, do the ones it
+    // no longer lists go, such as those our tabs were restored from: until
+    // here the session on disk could still bring them back (T0216).
+    cleanup_orphaned_temp_files(&session_data, &listed, dir);
 
     Ok(())
 }
 
-/// Remove .tmp files that are no longer referenced by any document in the session.
-fn cleanup_orphaned_temp_files(session: &SessionData, dir: &std::path::Path) {
+/// Remove .tmp files that are no longer referenced by any document in the
+/// session: those the session on disk listed until this save (`listed`),
+/// and those left by a save that never finished. Another instance may be
+/// saving right now, its temp file written and its entry not yet (T0216):
+/// a file nobody listed goes only when it is not recent.
+fn cleanup_orphaned_temp_files(
+    session: &SessionData,
+    listed: &HashSet<String>,
+    dir: &std::path::Path,
+) {
+    const RECENT: std::time::Duration = std::time::Duration::from_secs(60);
+    // A time that cannot be told, or in the future, counts as recent.
+    let is_recent = |entry: &fs::DirEntry| {
+        let modified = entry.metadata().and_then(|m| m.modified());
+        modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < RECENT))
+    };
     // Collect all referenced temp files
     let referenced: HashSet<&str> = session
         .documents
@@ -675,6 +754,7 @@ fn cleanup_orphaned_temp_files(session: &SessionData, dir: &std::path::Path) {
             if let Some(filename) = path.file_name().and_then(|n| n.to_str())
                 && filename.ends_with(".tmp")
                 && !referenced.contains(filename)
+                && (listed.contains(filename) || !is_recent(&entry))
             {
                 let _ = fs::remove_file(&path);
             }
@@ -706,44 +786,64 @@ pub fn load_session(mode: SessionRestore, session_name: &str) -> Option<SessionD
     Some(session_data)
 }
 
-/// Read temp file content from the session directory.
-pub fn read_temp_file(temp_file: &str, session_name: &str) -> Option<String> {
-    read_temp_file_in(&session_dir(session_name), temp_file)
+/// Read temp file content from the session directory: see
+/// [`read_temp_file_in`]. The limit is the editor's own, not the user's
+/// `max_editable_size_mb`: lowering that must not drop edits (T0213).
+pub fn read_temp_file(temp_file: &str, session_name: &str) -> io::Result<Option<String>> {
+    let limit = max_editable_bytes(u64::MAX);
+    read_temp_file_in(&session_dir(session_name), temp_file, limit)
+}
+
+/// Delete the temp file `temp_file` of `dir`, whose edits the user
+/// discarded (T0213). Only a plain name, as in [`read_temp_file_in`].
+pub(crate) fn discard_temp_file_in(dir: &Path, temp_file: &str) -> io::Result<()> {
+    if !is_plain_temp_name(temp_file) {
+        return Ok(());
+    }
+    match fs::remove_file(dir.join(temp_file)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Read the temp file `temp_file` of the session directory `dir`. The name
-/// comes from session.json (untrusted): like the write side
-/// ([`temp_file_name`]), only a plain `*.tmp` name is read; anything else
-/// is skipped with a log line, and the restore goes on without it (T0099).
-fn read_temp_file_in(dir: &Path, temp_file: &str) -> Option<String> {
+/// comes from session.json (untrusted): only a plain `*.tmp` name is read,
+/// as [`temp_file_name`] writes them; anything else is skipped with a log
+/// line, and the restore goes on without it (T0099).
+///
+/// `Ok(None)`: there is nothing to read. `Err`: the file is there but could
+/// not be read (T0213): not a regular file, longer than `max_bytes`, not
+/// UTF-8, or no permission.
+pub(crate) fn read_temp_file_in(
+    dir: &Path,
+    temp_file: &str,
+    max_bytes: u64,
+) -> io::Result<Option<String>> {
     if !is_plain_temp_name(temp_file) {
         eprintln!("[session] Skipping temp file {temp_file:?}: not a plain .tmp name");
-        return None;
+        return Ok(None);
     }
-    fs::read_to_string(dir.join(temp_file)).ok()
+    match read_whole(&dir.join(temp_file), max_bytes) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.utf8_error())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The temp file holding a document's unsaved text in the session (T0099).
-/// The temp file IS the document's identity in the session:
-/// - a document restored from a temp file keeps writing to that file, so a
-///   restart (new process, new document id) does not create a second copy;
-/// - a new document's name hashes the instance id along with `hash_key`
-///   (its file path, or the display name of an untitled document) and its
-///   per-process `doc_id`: ids start at 1 in every instance, so without
-///   the instance two instances' "Untitled" #2 would share one file.
+/// It is the same for every save of the document, and no other document's:
+/// the name hashes the instance id along with `hash_key` (its file path, or
+/// the display name of an untitled document) and its per-process `doc_id`.
+/// Ids start at 1 in every instance, so without the instance two
+/// instances' "Untitled" #2 would share one file.
 ///
-/// The restored name comes from `session.json`, so it is only reused when
-/// it is a plain `*.tmp` file name (no path); anything else gets a fresh
-/// name.
-pub(crate) fn temp_file_name(
-    hash_key: &str,
-    doc_id: u64,
-    instance_id: &str,
-    restored_temp_file: Option<&str>,
-) -> String {
-    if let Some(name) = restored_temp_file.filter(|n| is_plain_temp_name(n)) {
-        return name.to_string();
-    }
+/// A restored document gets a name of its own too, not the one it was
+/// restored from: two instances started together restore the same entry,
+/// and would write over each other's text (T0216). The entry it came from
+/// is dropped by [`Ownership::adopt`].
+pub(crate) fn temp_file_name(hash_key: &str, doc_id: u64, instance_id: &str) -> String {
     let mut hasher = DefaultHasher::new();
     hash_key.hash(&mut hasher);
     doc_id.hash(&mut hasher);
@@ -1005,8 +1105,8 @@ mod tests {
         .unwrap();
     }
 
-    fn save(dir: &Path, us: &str, ours: Vec<DocumentSession>, closed: &[(&str, &str)]) {
-        let closed: HashSet<(String, String)> = closed
+    fn save(dir: &Path, us: &str, ours: Vec<DocumentSession>, adopted: &[(&str, &str)]) {
+        let adopted: HashSet<(String, String)> = adopted
             .iter()
             .map(|(id, o)| (id.to_string(), o.to_string()))
             .collect();
@@ -1018,7 +1118,9 @@ mod tests {
             dir,
             Saver {
                 instance_id: us,
-                closed: &closed,
+                adopted: &adopted,
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1199,34 +1301,35 @@ mod tests {
     /// Close and reopen in the same instance; a restored copy closed later.
     #[test]
     fn session_closed_ownership_close_and_reopen() {
-        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        let mut o = Ownership::default();
-        o.update(&set(&["x"]), "A");
-        o.update(&set(&[]), "A");
-        assert!(o.closed().contains(&("x".into(), "A".into())));
-        o.update(&set(&["x"]), "A");
-        assert!(!o.closed().contains(&("x".into(), "A".into())), "reopened");
-        o.adopt("y".into(), "100".into());
-        o.update(&set(&["x", "y"]), "A");
-        assert!(!o.closed().contains(&("y".into(), "100".into())));
-        o.update(&set(&["x"]), "A");
-        assert!(o.closed().contains(&("y".into(), "100".into())));
-        assert!(o.closed().contains(&("y".into(), "A".into())));
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (x, y) = (Some("/w/x.rs"), Some("/w/y.rs"));
+        write_session(d, "100", vec![entry(y, None, "100")]);
+        let ours = |paths: &[Option<&str>]| paths.iter().map(|p| entry(*p, None, "A")).collect();
+        let restored = [("/w/y.rs", "100")];
+        for (open, left) in [
+            (vec![x, y], vec!["/w/x.rs", "/w/y.rs"]),
+            (vec![y], vec!["/w/y.rs"]),
+            (vec![x, y], vec!["/w/x.rs", "/w/y.rs"]),
+            (vec![x], vec!["/w/x.rs"]),
+        ] {
+            save(d, "A", ours(&open), &restored);
+            assert_eq!(ids(d), left);
+        }
     }
 
-    /// Adoption at restore: take over a temp file only from an instance that
-    /// is gone. Another live instance (or one we cannot tell) keeps writing
-    /// it, so the restored copy gets its own temp file.
+    /// Adoption at restore: take over an entry only from an instance that is
+    /// gone. Another live instance (or one we cannot tell) keeps its own.
     #[test]
-    fn session_closed_adoption_forks_when_owner_alive() {
+    fn session_closed_adoption_only_when_owner_is_gone() {
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let dead = child.id().to_string();
         child.wait().unwrap();
-        assert!(reuse_restored_temp(&dead), "a gone instance: take over");
-        assert!(reuse_restored_temp(instance_id()), "ours: keep writing it");
-        assert!(!reuse_restored_temp("1"), "a live instance: fork");
-        assert!(!reuse_restored_temp(""), "unknown owner: fork");
-        assert!(!reuse_restored_temp("not-a-pid"), "unknown owner: fork");
+        assert!(can_take_over(&dead), "a gone instance: take over");
+        assert!(can_take_over(instance_id()), "ours: take over");
+        assert!(!can_take_over("1"), "a live instance");
+        assert!(!can_take_over(""), "unknown owner");
+        assert!(!can_take_over("not-a-pid"), "unknown owner");
     }
 
     /// PID reuse: an instance that crashed with the pid we now run under
@@ -1255,14 +1358,14 @@ mod tests {
     }
 
     /// An instance id that names our pid but is not ours belongs to an
-    /// instance that is gone (we hold its pid): its temp file can be taken
+    /// instance that is gone (we hold its pid): its entry can be taken
     /// over, and it does not lock the session.
     #[test]
     fn session_closed_same_pid_other_run_is_gone() {
         let pid = std::process::id();
         let other_run = format!("{pid}-0123456789abcdef");
         assert_ne!(instance_id(), other_run);
-        assert!(reuse_restored_temp(&other_run));
+        assert!(can_take_over(&other_run));
         assert_eq!(instance_state(&other_run), InstanceState::Gone);
         assert_eq!(instance_state(&pid.to_string()), InstanceState::Gone);
         assert_eq!(instance_state(instance_id()), InstanceState::Us);
@@ -1320,7 +1423,9 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1348,71 +1453,55 @@ mod tests {
     /// instances must not share a temp file.
     #[test]
     fn session_identity_temp_names_differ_across_instances() {
-        let a = temp_file_name("Untitled", 2, "111", None);
-        let b = temp_file_name("Untitled", 2, "222", None);
+        let a = temp_file_name("Untitled", 2, "111");
+        let b = temp_file_name("Untitled", 2, "222");
         assert_ne!(a, b);
         // Stable within one instance (auto-saves overwrite the same file).
-        assert_eq!(a, temp_file_name("Untitled", 2, "111", None));
+        assert_eq!(a, temp_file_name("Untitled", 2, "111"));
         assert!(a.ends_with(".tmp"));
     }
 
-    /// A document restored from a temp file writes back to it (whatever this
-    /// process's id for it), so the merge recognises it and does not keep
-    /// a second copy.
+    /// T0216, red first: two instances started together save at the same
+    /// moment. The temp file the other one has just written is not in the
+    /// session yet: our save must not delete it, nor a file dated in the
+    /// future (the clock was set back). What a crash left behind is older,
+    /// and goes.
     #[test]
-    fn session_identity_restored_doc_keeps_its_temp_file() {
-        assert_eq!(
-            temp_file_name("Untitled", 7, "333", Some("xyz.tmp")),
-            "xyz.tmp"
-        );
-
+    fn session_identity_clean_up_spares_a_temp_file_just_written() {
+        enum Age {
+            New,
+            HourOld,
+            HourAhead,
+        }
         let dir = tempfile::tempdir().unwrap();
-        let dir_path = dir.path();
-        fs::write(dir_path.join("xyz.tmp"), "restored").unwrap();
-        let earlier = SessionData {
-            version: CURRENT_SESSION_VERSION,
-            active_index: 0,
-            documents: vec![untitled("xyz.tmp")],
-            last_open_directory: None,
-            groups: vec![],
-            instance_id: Some("111".to_string()),
-        };
-        fs::write(
-            dir_path.join("session.json"),
-            serde_json::to_string_pretty(&earlier).unwrap(),
-        )
-        .unwrap();
-        let name = temp_file_name("Untitled", 7, "333", Some("xyz.tmp"));
-        merge_and_persist(
-            vec![untitled(&name)],
-            0,
-            None,
-            Vec::new(),
-            dir_path,
-            Saver {
-                instance_id: "333",
-                closed: &HashSet::new(),
-            },
-        )
-        .unwrap();
-        assert_eq!(persisted(dir_path).documents.len(), 1, "no duplicate");
-    }
-
-    /// A restored name from session.json is only reused when it is a plain
-    /// `*.tmp` name; a path is never written to.
-    #[test]
-    fn session_identity_restored_name_must_be_plain() {
-        for bad in [
-            "../evil.tmp",
-            "/tmp/x.tmp",
-            "sub/x.tmp",
-            "..",
-            ".tmp",
-            "x.txt",
-        ] {
-            let name = temp_file_name("Untitled", 1, "1", Some(bad));
-            assert_ne!(name, bad);
-            assert!(is_plain_temp_name(&name), "{bad} -> {name}");
+        let d = dir.path();
+        write_session(d, "100", vec![entry(None, Some("old.tmp"), "100")]);
+        // The name, how old it is, and whether it stays.
+        let files = [
+            ("old.tmp", Age::New, false),
+            ("ours.tmp", Age::New, true),
+            ("theirs.tmp", Age::New, true),
+            ("crashed.tmp", Age::HourOld, false),
+            // What `write_atomic` leaves when the app ends in the middle.
+            (".session.json.42.tmp", Age::HourOld, false),
+            ("future.tmp", Age::HourAhead, true),
+        ];
+        let hour = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now();
+        for (name, age, _) in &files {
+            fs::write(d.join(name), "unsaved").unwrap();
+            let time = match age {
+                Age::New => now,
+                Age::HourOld => now - hour,
+                Age::HourAhead => now + hour,
+            };
+            let file = fs::File::options().write(true).open(d.join(name));
+            file.unwrap().set_modified(time).unwrap();
+        }
+        let ours = vec![entry(None, Some("ours.tmp"), "A")];
+        save(d, "A", ours, &[("old.tmp", "100")]);
+        for (name, _, stays) in &files {
+            assert_eq!(d.join(name).exists(), *stays, "{name}");
         }
     }
 
@@ -1430,50 +1519,81 @@ mod tests {
         let outside = outside.to_str().unwrap();
 
         assert_eq!(
-            read_temp_file_in(&dir, "good.tmp").as_deref(),
+            read_temp_file_in(&dir, "good.tmp", 100).unwrap().as_deref(),
             Some("unsaved")
         );
         for bad in ["../x.tmp", outside, "/etc/hostname"] {
-            assert_eq!(read_temp_file_in(&dir, bad), None, "{bad} must not be read");
+            assert_eq!(
+                read_temp_file_in(&dir, bad, 100).unwrap(),
+                None,
+                "{bad} must not be read"
+            );
         }
     }
 
+    /// T0213, red first: a temp file that is not a regular file is never
+    /// opened. A FIFO named `*.tmp` in the session folder blocked the
+    /// startup, waiting for a writer.
+    #[cfg(unix)]
+    #[test]
+    fn read_temp_refuses_a_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe.tmp");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_temp_file_in(dir.path(), "pipe.tmp", 100).is_err());
+        });
+        let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(refused, Ok(true), "the FIFO was opened and blocked");
+    }
+
+    /// T0213, red first: a temp file over the limit is not read.
+    #[test]
+    fn read_temp_refuses_more_than_the_buffer_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.tmp"), "12345").unwrap();
+        assert_eq!(
+            read_temp_file_in(dir.path(), "a.tmp", 5)
+                .unwrap()
+                .as_deref(),
+            Some("12345")
+        );
+        assert!(
+            read_temp_file_in(dir.path(), "a.tmp", 4).is_err(),
+            "5 bytes were read under a limit of 4"
+        );
+    }
+
     /// Several simulated runs of one session: each run restores the unsaved
-    /// documents (reusing their temp files), maybe adds or closes one, and
-    /// saves. The temp dir never holds more files than the session lists.
+    /// documents, maybe adds or closes one, and saves. The temp dir never
+    /// holds more files than the session lists.
     #[test]
     fn session_identity_no_temp_file_leak_over_runs() {
         let dir = tempfile::tempdir().unwrap();
         let dir_path = dir.path();
-        // One "run": the documents the instance holds -> what it saves.
-        let save = |instance: &str, docs: &[(&str, u64, Option<String>, &str)]| {
-            let sessions: Vec<DocumentSession> = docs
-                .iter()
-                .map(|(name, id, restored, text)| {
-                    let file = temp_file_name(name, *id, instance, restored.as_deref());
-                    fs::write(dir_path.join(&file), text).unwrap();
-                    DocumentSession {
-                        display_name: name.to_string(),
-                        owner: None,
-                        part: None,
-                        encoding: None,
-                        ..untitled(&file)
-                    }
-                })
-                .collect();
-            merge_and_persist(
-                sessions,
-                0,
-                None,
-                Vec::new(),
-                dir_path,
-                Saver {
-                    instance_id: instance,
-                    closed: &HashSet::new(),
-                },
-            )
-            .unwrap();
-        };
+        // One "run": the documents the instance holds, and the entries it
+        // restored (temp file, owner) -> what it saves.
+        let save_run =
+            |instance: &str, docs: &[(&str, u64, &str)], restored: &[(String, String)]| {
+                let sessions: Vec<DocumentSession> = docs
+                    .iter()
+                    .map(|(name, id, text)| {
+                        let file = temp_file_name(name, *id, instance);
+                        fs::write(dir_path.join(&file), text).unwrap();
+                        DocumentSession {
+                            display_name: name.to_string(),
+                            ..entry(None, Some(&file), instance)
+                        }
+                    })
+                    .collect();
+                let restored: Vec<(&str, &str)> = restored
+                    .iter()
+                    .map(|(t, o)| (t.as_str(), o.as_str()))
+                    .collect();
+                save(dir_path, instance, sessions, &restored);
+            };
         let tmp_count = || {
             fs::read_dir(dir_path)
                 .unwrap()
@@ -1486,61 +1606,41 @@ mod tests {
                 })
                 .count()
         };
-        let restored = || -> Vec<String> {
+        let restored = || -> Vec<(String, String)> {
             persisted(dir_path)
                 .documents
                 .iter()
-                .filter_map(|d| d.temp_file.clone())
+                .map(|d| (d.temp_file.clone().unwrap(), d.owner.clone().unwrap()))
                 .collect()
         };
 
         // Run 1 (pid 100): two new unsaved documents.
-        save(
-            "100",
-            &[("Untitled", 1, None, "a"), ("Untitled 2", 2, None, "b")],
+        let (a, b, c) = (
+            ("Untitled", 1, "a"),
+            ("Untitled 2", 2, "b"),
+            ("Untitled 3", 3, "c"),
         );
+        save_run("100", &[a, b], &[]);
         assert_eq!(tmp_count(), 2);
         // Runs 2-4 (new pids, new ids): restore both and save again.
         for (run, pid) in ["200", "300", "400"].iter().enumerate() {
-            let r = restored();
-            save(
-                pid,
-                &[
-                    ("Untitled", 10 + run as u64, Some(r[0].clone()), "a"),
-                    ("Untitled 2", 20 + run as u64, Some(r[1].clone()), "b"),
-                ],
-            );
-            assert_eq!(tmp_count(), 2, "run {pid}: no new files for restored docs");
-            assert_eq!(
-                persisted(dir_path).documents.len(),
-                2,
-                "run {pid}: no duplicates"
-            );
+            let run = run as u64;
+            let docs = [("Untitled", 10 + run, "a"), ("Untitled 2", 20 + run, "b")];
+            save_run(pid, &docs, &restored());
+            assert_eq!(tmp_count(), 2, "run {pid}: a file left over");
+            assert_eq!(restored().len(), 2, "run {pid}: no duplicates");
         }
-        // Run 5: one more document; run 6: the user closed one.
-        let r = restored();
-        save(
-            "500",
-            &[
-                ("Untitled", 1, Some(r[0].clone()), "a"),
-                ("Untitled 2", 2, Some(r[1].clone()), "b"),
-                ("Untitled 3", 3, None, "c"),
-            ],
-        );
+        // Run 5: one more document.
+        save_run("500", &[a, b, c], &restored());
         assert_eq!(tmp_count(), 3);
-        // Run 6: restores all three; its first (auto-)save makes the session
-        // its own; then the user closes one and it saves again.
+        // Run 6: restores all three and saves; then the user closes one and
+        // it saves again.
         let r = restored();
-        let all = [
-            ("Untitled", 1, Some(r[0].clone()), "a"),
-            ("Untitled 2", 2, Some(r[1].clone()), "b"),
-            ("Untitled 3", 3, Some(r[2].clone()), "c"),
-        ];
-        save("600", &all);
+        save_run("600", &[a, b, c], &r);
         assert_eq!(tmp_count(), 3);
-        save("600", &[all[0].clone(), all[2].clone()]);
+        save_run("600", &[a, c], &r);
         assert_eq!(tmp_count(), 2, "the closed document's temp file is removed");
-        assert_eq!(persisted(dir_path).documents.len(), 2);
+        assert_eq!(restored().len(), 2);
     }
 
     /// A session written by 0.9.9 / 0.9.10-rc.2: old-style temp names
@@ -1578,51 +1678,181 @@ mod tests {
         assert_eq!(texts, ["first unsaved", "second unsaved"]);
 
         // First save by the new version (new pid, new ids, T0091 names):
-        // each restored document writes back to its old temp file.
-        let sessions: Vec<DocumentSession> = old
-            .documents
+        // each restored document replaces its old entry and temp file.
+        let sessions: Vec<DocumentSession> = texts
             .iter()
             .enumerate()
-            .map(|(i, d)| {
+            .map(|(i, text)| {
                 let name = if i == 0 { "Untitled" } else { "Untitled 2" };
-                let file = temp_file_name(name, i as u64 + 1, "777", d.temp_file.as_deref());
-                fs::write(dir_path.join(&file), &texts[i]).unwrap();
+                let file = temp_file_name(name, i as u64 + 1, "777");
+                fs::write(dir_path.join(&file), text).unwrap();
                 DocumentSession {
                     display_name: name.to_string(),
-                    owner: None,
-                    part: None,
-                    encoding: None,
-                    ..untitled(&file)
+                    ..entry(None, Some(&file), "777")
                 }
             })
             .collect();
-        merge_and_persist(
-            sessions,
-            1,
-            None,
-            Vec::new(),
-            dir_path,
-            Saver {
-                instance_id: "777",
-                closed: &HashSet::new(),
-            },
-        )
-        .unwrap();
-        let after = persisted(dir_path);
-        let files: Vec<_> = after
+        let restored = [
+            ("6cbb5b99cd7f50b2.tmp", "4242"),
+            ("620ea35db537a593.tmp", "4242"),
+        ];
+        save(dir_path, "777", sessions, &restored);
+        let after: Vec<String> = persisted(dir_path)
             .documents
             .iter()
-            .filter_map(|d| d.temp_file.clone())
+            .map(|d| fs::read_to_string(dir_path.join(d.temp_file.as_ref().unwrap())).unwrap())
             .collect();
-        assert_eq!(files, ["6cbb5b99cd7f50b2.tmp", "620ea35db537a593.tmp"]);
-        assert_eq!(
-            fs::read_to_string(dir_path.join("6cbb5b99cd7f50b2.tmp")).unwrap(),
-            "first unsaved"
+        assert_eq!(after, ["first unsaved", "second unsaved"]);
+        for (old, _) in restored {
+            assert!(!dir_path.join(old).exists(), "{old} is left over");
+        }
+    }
+
+    // --- T0216: a part of a file is not the whole file, nor another part ---
+
+    /// An entry of `path`'s part `kind`, read as `bytes`; no unsaved edits.
+    fn part_entry(path: &str, kind: PartKind, bytes: &[u8], owner: &str) -> DocumentSession {
+        DocumentSession {
+            part: Some(FilePart::new(0, bytes, kind)),
+            ..entry(Some(path), None, owner)
+        }
+    }
+
+    /// The part kinds in the session, in order (`None`: a whole file).
+    fn kinds(dir: &Path) -> Vec<Option<PartKind>> {
+        persisted(dir)
+            .documents
+            .iter()
+            .map(|d| d.part.as_ref().map(|p| p.kind))
+            .collect()
+    }
+
+    /// T0216, red first: another instance's tab on a part of a file stays in
+    /// the session when we save with the whole file, or another part of it.
+    #[test]
+    fn session_identity_a_foreign_part_survives_our_whole_file() {
+        let log = "/x/app.log";
+        let tail = PartKind::Tail { lines: 100 };
+        let first = PartKind::Lines { first: 1, last: 5 };
+        let next = PartKind::Lines { first: 6, last: 10 };
+        for (theirs, ours) in [
+            (Some(tail), None),
+            (Some(first), None),
+            (Some(first), Some(next)),
+            (Some(tail), Some(first)),
+            (None, Some(tail)),
+        ] {
+            let of = |kind: Option<PartKind>, owner: &str| match kind {
+                Some(kind) => part_entry(log, kind, b"text", owner),
+                None => entry(Some(log), None, owner),
+            };
+            let dir = tempfile::tempdir().unwrap();
+            write_session(dir.path(), "B", vec![of(theirs, "B")]);
+            for save_no in 1..=2 {
+                save(dir.path(), "A", vec![of(ours, "A")], &[]);
+                assert_eq!(
+                    kinds(dir.path()),
+                    [ours, theirs],
+                    "A's save {save_no}: B's tab left the session"
+                );
+            }
+        }
+    }
+
+    /// T0216: each kind and each number in it counts, and no path reads as
+    /// the identity of a part.
+    #[test]
+    fn session_identity_differs_for_each_part_and_path() {
+        let of = |path: &str, kind: Option<PartKind>| {
+            let part = kind.map(|kind| FilePart::new(0, b"text", kind));
+            file_identity(path, part.as_ref())
+        };
+        let tail = |lines| Some(PartKind::Tail { lines });
+        let lines = |first, last| Some(PartKind::Lines { first, last });
+        let mut all = vec![
+            of("/x/app.log", None),
+            of("/x/app.log", tail(1)),
+            of("/x/app.log", tail(10)),
+            of("/x/app.log", lines(1, 5)),
+            of("/x/app.log", lines(1, 10)),
+            of("/x/app.log", lines(6, 10)),
+        ];
+        for sep in ["", " ", "#", ":", "/"] {
+            all.push(of(&format!("/x/app.log{sep}tail 10"), None));
+            all.push(of(&format!("/x/app.log{sep}lines 1-5"), None));
+        }
+        let distinct: HashSet<&String> = all.iter().collect();
+        assert_eq!(distinct.len(), all.len(), "{all:?}");
+    }
+
+    /// T0216: the same part in two instances is once in the session, as a
+    /// whole file is, and a tail that grew is still the same tail.
+    #[test]
+    fn session_identity_a_grown_tail_is_the_same_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let tail = PartKind::Tail { lines: 100 };
+        let tail_of = |bytes, owner| part_entry("/x/app.log", tail, bytes, owner);
+        write_session(dir.path(), "B", vec![tail_of(b"old", "B")]);
+        save(dir.path(), "A", vec![tail_of(b"old and new", "A")], &[]);
+        assert_eq!(kinds(dir.path()), [Some(tail)]);
+    }
+
+    /// T0216: sessions go both ways between this version and 0.9.11, which
+    /// has no parts, and no tab is lost.
+    #[test]
+    fn session_identity_sessions_go_both_ways_with_0_9_11() {
+        // A session as 0.9.11 writes it: no `part`, no `encoding`. Its
+        // entries keep the bare path, so ours for the same file replaces
+        // one and the other stays.
+        let old = r#"{"version": 1, "active_index": 1, "documents": [
+  {"file_path": "/x/app.log", "display_name": "app.log (tail)", "cursor_position": 7,
+   "temp_file": null, "was_dirty": false, "group_index": null, "owner": "B"},
+  {"file_path": "/x/b.txt", "display_name": "b.txt", "cursor_position": 0,
+   "temp_file": null, "was_dirty": false, "group_index": null, "owner": "B"}
+ ], "last_open_directory": null, "groups": [], "instance_id": "B"}"#;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("session.json"), old).unwrap();
+        assert_eq!(ids(dir.path()), ["/x/app.log", "/x/b.txt"]);
+        save(
+            dir.path(),
+            "A",
+            vec![entry(Some("/x/app.log"), None, "A")],
+            &[],
         );
-        assert_eq!(
-            fs::read_to_string(dir_path.join("620ea35db537a593.tmp")).unwrap(),
-            "second unsaved"
+        assert_eq!(ids(dir.path()), ["/x/app.log", "/x/b.txt"]);
+
+        // Ours, read by 0.9.11: the fields it knows, with its types.
+        #[derive(Deserialize)]
+        struct OldSession {
+            documents: Vec<OldEntry>,
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)] // only their types are checked
+        struct OldEntry {
+            file_path: Option<String>,
+            display_name: String,
+            cursor_position: i32,
+            temp_file: Option<String>,
+            was_dirty: bool,
+            group_index: Option<usize>,
+            owner: Option<String>,
+        }
+        let tail = PartKind::Tail { lines: 100 };
+        write_session(
+            dir.path(),
+            "B",
+            vec![part_entry("/x/app.log", tail, b"text", "B")],
         );
+        save(
+            dir.path(),
+            "A",
+            vec![entry(Some("/x/app.log"), None, "A")],
+            &[],
+        );
+        let json = fs::read_to_string(dir.path().join("session.json")).unwrap();
+        let read: OldSession = serde_json::from_str(&json).unwrap();
+        let paths: Vec<_> = read.documents.iter().map(|d| &d.file_path).collect();
+        assert_eq!(paths, [&Some("/x/app.log".to_string()); 2]);
     }
 
     // Regression (T0015, audit M6): an instance with nothing to contribute must
@@ -1673,7 +1903,9 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1738,7 +1970,9 @@ mod tests {
             dir_path,
             Saver {
                 instance_id: "222",
-                closed: &HashSet::new(),
+                adopted: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
