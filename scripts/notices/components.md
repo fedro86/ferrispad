@@ -45,13 +45,23 @@ The Fast Light Toolkit, FerrisPad's user interface library, statically linked.
 Compiled in by: fltk-sys 1.5.24
 License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: https://www.fltk.org/ and https://github.com/fltk/fltk
 
-On Windows, fltk-sys 1.5.24 changes one FLTK file before it builds it: its
-build script (build/source.rs) applies cfltk/fltk.patch to src/Fl_win32.cxx.
-The patch comments out the Windows cleanup that FLTK runs when the program
-exits, and sends FL_ENTER to the top-level window on the first WM_MOUSEMOVE
-after the pointer has left it. On Linux and macOS no patch is applied. The
-patch and the FLTK source it applies to are published in the fltk-sys 1.5.24
-crate, https://crates.io/crates/fltk-sys/1.5.24, and in its repository,
+FerrisPad is linked with a modified version of FLTK. Its complete source,
+with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.1,
+commit 2fbcb1cac5be77821e50f04f7efeb40dff222265. The changes are under
+the same license as FLTK, below. Each changed file says so at its top, with
+the date, as section 2(b) of the license asks:
+
+- src/Fl_Text_Display.cxx, FL/Fl_Text_Display.H and src/Fl_Text_Editor.cxx,
+  changed by FerrisPad: a line's layout in visual runs, and right-to-left
+  paragraphs;
+- src/Fl_win32.cxx, compiled on Windows only, changed by the fltk-rs
+  project's cfltk/fltk.patch: it comments out the Windows cleanup that FLTK
+  runs when the program exits, and sends FL_ENTER to the top-level window on
+  the first WM_MOUSEMOVE after the pointer has left it.
+
+The fork starts from the fltk-sys 1.5.24 crate as published,
+https://crates.io/crates/fltk-sys/1.5.24, whose repository is
 https://github.com/fltk-rs/fltk-rs.
 
                                  FLTK License
@@ -587,8 +597,9 @@ https://github.com/fltk-rs/fltk-rs.
 
 ## cfltk (in fltk-sys 1.5.24)
 
-The C interface between FLTK's C++ and the Rust bindings, compiled from
-fltk-sys's cfltk/src.
+The C interface between FLTK's C++ and the Rust bindings, compiled from the
+cfltk/src of FerrisPad's fork of fltk-sys (see FLTK above), which adds three
+functions to it.
 
 Compiled in by: fltk-sys 1.5.24
 License: MIT. Source: https://github.com/MoAlyousef/cfltk
