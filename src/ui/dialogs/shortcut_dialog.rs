@@ -25,7 +25,9 @@ use std::rc::Rc;
 use crate::app::plugins::PluginManager;
 use crate::app::plugins::loader::PluginMenuItem;
 use crate::app::services::shortcut_registry::{ShortcutRegistry, normalize_shortcut};
-use crate::ui::menu::{builtin_shortcut_defaults, is_valid_shortcut, plugin_command_id};
+use crate::ui::menu::{
+    FIXED_SHORTCUTS, builtin_shortcut_defaults, is_valid_shortcut, plugin_command_id,
+};
 
 use super::{DialogTheme, SCROLLBAR_SIZE, max_label_width};
 
@@ -95,6 +97,7 @@ pub fn build_shortcut_dialog(
     // shortcut field and Reset button move right by as much. The dialog
     // widens only if a row no longer fits beside a scrollbar.
     let names: Vec<String> = builtin_shortcut_defaults(tabs_enabled)
+        .chain(FIXED_SHORTCUTS.iter().copied())
         .map(|(id, _)| display_name(id))
         .chain(plugin_list.iter().flat_map(|p| {
             p.menu_items
@@ -132,7 +135,7 @@ pub fn build_shortcut_dialog(
     let scroll_w = dialog_w - PADDING * 2 - 10;
 
     // Dynamic row width: count visible rows to decide if scrollbar will appear
-    let builtin_count = builtin_shortcut_defaults(tabs_enabled).count() + 1; // +1 for header
+    let builtin_count = builtin_shortcut_defaults(tabs_enabled).count() + FIXED_SHORTCUTS.len() + 1; // +1 for header
     let builtin_total_h = builtin_count as i32 * (ROW_HEIGHT + 2); // 2 = pack spacing
     let row_w_builtin = if builtin_total_h > content_h - 10 {
         scroll_w - SCROLLBAR_SIZE
@@ -199,6 +202,9 @@ pub fn build_shortcut_dialog(
             all_entries.clone(),
         );
         pack_builtin.add(&row);
+    }
+    for (id, keys) in FIXED_SHORTCUTS {
+        pack_builtin.add(&create_fixed_row(id, keys, theme, row_w_builtin, label_w));
     }
 
     pack_builtin.end();
@@ -558,6 +564,44 @@ fn shortcut_string_from_event() -> Option<String> {
     Some(parts.join("+"))
 }
 
+/// A row with its command's name in the first `label_w` pixels, left open
+/// for the caller to add the rest.
+fn command_row(id: &str, theme: &DialogTheme, row_width: i32, label_w: i32) -> Group {
+    let mut row = Group::default().with_size(row_width, ROW_HEIGHT);
+    row.set_frame(FrameType::FlatBox);
+    row.set_color(theme.row_bg);
+
+    let label_text = super::plugin_text_label(&display_name(id));
+    let mut label = Frame::default()
+        .with_pos(PADDING, 6)
+        .with_size(label_w, 20)
+        .with_label(&label_text);
+    label.set_label_color(theme.text);
+    label.set_align(Align::Left | Align::Inside);
+    label.set_label_size(ROW_LABEL_SIZE);
+    row
+}
+
+/// The row of a shortcut nobody can change (T0231): [Label] [Keys].
+fn create_fixed_row(
+    id: &str,
+    keys: &str,
+    theme: &DialogTheme,
+    row_width: i32,
+    label_w: i32,
+) -> Group {
+    let row = command_row(id, theme, row_width, label_w);
+    let mut shown = Frame::default()
+        .with_pos(label_w + PADDING, 4)
+        .with_size(INPUT_WIDTH, 24)
+        .with_label(keys);
+    shown.set_label_color(theme.text_dim);
+    shown.set_align(Align::Left | Align::Inside);
+    shown.set_label_size(ROW_LABEL_SIZE);
+    row.end();
+    row
+}
+
 /// Create a single shortcut row: [Label] [Input] [Reset], the label
 /// `label_w` wide.
 fn create_shortcut_row(
@@ -569,19 +613,7 @@ fn create_shortcut_row(
     label_w: i32,
     entries: Rc<RefCell<Vec<ShortcutEntry>>>,
 ) -> Group {
-    let mut row = Group::default().with_size(row_width, ROW_HEIGHT);
-    row.set_frame(FrameType::FlatBox);
-    row.set_color(theme.row_bg);
-
-    // Command label
-    let label_text = super::plugin_text_label(&display_name(id));
-    let mut label = Frame::default()
-        .with_pos(PADDING, 6)
-        .with_size(label_w, 20)
-        .with_label(&label_text);
-    label.set_label_color(theme.text);
-    label.set_align(Align::Left | Align::Inside);
-    label.set_label_size(ROW_LABEL_SIZE);
+    let row = command_row(id, theme, row_width, label_w);
 
     // Shortcut input
     let input_x = label_w + PADDING;

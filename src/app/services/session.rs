@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::domain::document::PartialFileInfo;
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::infrastructure::atomic_file::{Flush, write_atomic};
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
@@ -83,6 +84,43 @@ pub struct DocumentSession {
         deserialize_with = "disk_state::lenient"
     )]
     pub disk: Option<DiskState>,
+    /// The document's reading order when it is not the default (T0231).
+    /// Missing for the default, and in files from before T0231; what is not
+    /// a name it knows reads as the default (see [`reading_order_field`]).
+    #[serde(
+        default,
+        skip_serializing_if = "is_default_order",
+        with = "reading_order_field"
+    )]
+    pub reading_order: ReadingOrder,
+}
+
+fn is_default_order(order: &ReadingOrder) -> bool {
+    *order == ReadingOrder::default()
+}
+
+/// The session's `reading_order` field (T0231), by its name
+/// ([`ReadingOrder::id`]), read as leniently as [`encoding_field`].
+mod reading_order_field {
+    use super::ReadingOrder;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        order: &ReadingOrder,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(order.id())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ReadingOrder, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(value
+            .as_str()
+            .and_then(ReadingOrder::from_id)
+            .unwrap_or_default())
+    }
 }
 
 /// The session's `encoding` field (T0221), by its name
@@ -564,6 +602,7 @@ pub(crate) fn session_documents(
                         part,
                         encoding,
                         disk: None,
+                        reading_order: doc.reading_order,
                     });
                 }
             }
@@ -607,6 +646,7 @@ pub(crate) fn session_documents(
                     disk: (is_dirty && has_path && part.is_none()).then(|| doc.disk.clone()),
                     part,
                     encoding,
+                    reading_order: doc.reading_order,
                 });
             }
             SessionRestore::Off => {} // nothing is saved
@@ -928,6 +968,7 @@ mod tests {
             part: None,
             encoding: None,
             disk: None,
+            reading_order: Default::default(),
         };
         let json = serde_json::to_string(&utf8).expect("JSON");
         assert!(!json.contains("encoding"), "{json}");
@@ -976,6 +1017,7 @@ mod tests {
                 part: None,
                 encoding: None,
                 disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: Some("/tmp".to_string()),
             groups: vec![],
@@ -1020,6 +1062,7 @@ mod tests {
             part: None,
             encoding: None,
             disk: None,
+            reading_order: Default::default(),
         };
 
         let json = serde_json::to_string(&doc).unwrap();
@@ -1103,6 +1146,7 @@ mod tests {
             part: None,
             encoding: None,
             disk: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -1402,6 +1446,7 @@ mod tests {
             part: None,
             encoding: None,
             disk: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -1901,6 +1946,7 @@ mod tests {
                 part: None,
                 encoding: None,
                 disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: None,
             groups: vec![],
@@ -1971,6 +2017,7 @@ mod tests {
                 part: None,
                 encoding: None,
                 disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: None,
             groups: vec![],

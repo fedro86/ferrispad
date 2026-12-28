@@ -447,6 +447,14 @@ const CHECKS: &[(&str, fn())] = &[
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),
     (
+        "reading_order_comes_back_with_each_tab",
+        session::reading_order_comes_back_with_each_tab,
+    ),
+    (
+        "reading_order_does_not_pass_to_a_new_document",
+        file::reading_order_does_not_pass_to_a_new_document,
+    ),
+    (
         "encoding_a_restore_over_the_limit_keeps_the_edits_apart",
         session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
     ),

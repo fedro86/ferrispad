@@ -316,6 +316,7 @@ pub fn handle_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
         Message::Zoom(step) => {
             state.zoom(step, &mut lw.split_panel);
         }
+        Message::SetReadingOrder(order) => state.set_reading_order(order, &lw.split_panel),
         Message::SetFont(name) => {
             state.set_font(&name);
             propagate_font_to_panels(state, lw);
@@ -851,6 +852,14 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         } => {
             let is_tab_mode = request.display_mode == SplitDisplayMode::Tab;
             let settings = state.settings.borrow().clone();
+            // Whose text it shows (T0231): a review names its file, a
+            // plugin's split view is about the active document.
+            let document = match state.pending_diff_reviews.get(&session_id) {
+                Some((path, _)) => state.tab_manager.find_by_path(path),
+                None => state.tab_manager.active_id(),
+            };
+            lw.split_panel
+                .set_document(document, state.reading_order_of(document));
             state.widget.show_split_view(
                 session_id,
                 &plugin_name,
