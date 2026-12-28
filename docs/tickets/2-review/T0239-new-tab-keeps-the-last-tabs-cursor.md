@@ -95,7 +95,8 @@ a file (dialog, tree, plugin), back in the first tab: 0, not 1293
 closing the tab beside it: 0, not 1293
 ```
 
-After it: `test result: ok`. The tail, line-range and streamed opens are not
+After it: `test result: ok`; the full gates, with master merged in: 1382 passed, 0
+failed. The tail, line-range and streamed opens are not
 driven by the test, since they start in modal dialogs; they return the same
 `SwitchToDocument` action. Session restore sets each cursor itself, after the
 last tab is added, and does not change.
