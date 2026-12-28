@@ -182,6 +182,10 @@ Coordinates are relative to the main window.
 | `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
 | `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |
 
+Since T0229 Left and Right go by the screen in right-to-left lines. The older
+`rtl-*` scenarios count presses of Right in the file's order, so they stop at
+other places there now than on the pages of T0222 to T0227.
+
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
 (the helpers are in the winvm skill's *GUI* section).

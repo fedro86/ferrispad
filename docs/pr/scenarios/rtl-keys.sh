@@ -4,12 +4,12 @@
 #   .agents/skills/new-pr/compare.sh docs/pr/scenarios/rtl-keys.sh <outdir> \
 #       --before origin/ticket/T0227 --font 18
 #
-# Shots, all from the end of the file's order on which the line starts:
+# Shots. The lines start with an Arabic letter, so Home is at their right end:
 #   keys-left        line 2 (Arabic), Home, then Left four times;
-#   keys-latin       line 3, Home, then Left once and Right ten times: out of
-#                    the first Arabic word and into "FerrisPad";
-#   keys-shift       from there, Shift+Right ten times: to the end of
-#                    "FerrisPad" and into the Arabic after it;
+#   keys-latin       line 3, Home, then Left eight times: over the first Arabic
+#                    word and into "FerrisPad";
+#   keys-shift       from there, Shift+Left ten times: over "Ferri" and into
+#                    the Arabic on its left;
 #   keys-ctrl        line 7 (Persian), Home, then Ctrl+Left twice.
 
 SETTINGS_EXTRA=""
@@ -24,9 +24,9 @@ line() { key ctrl+Home; times $(($1 - 1)) Down; key Home; }
 scenario() {
   line 2; times 4 Left
   shot keys-left
-  line 3; key Left; times 10 Right
+  line 3; times 8 Left
   shot keys-latin
-  times 10 shift+Right
+  times 10 shift+Left
   shot keys-shift
   line 7; times 2 ctrl+Left
   shot keys-ctrl
