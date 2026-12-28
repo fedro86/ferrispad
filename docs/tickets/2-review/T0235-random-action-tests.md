@@ -69,11 +69,12 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions' scripts/ga
 
 ## Acceptance criteria
 
-- [ ] Each rule was seen failing on code broken on purpose.
-- [ ] The same seed gives the same actions, on the Linux host and in CI.
+- [x] Each rule was seen failing on code broken on purpose.
+- [x] The same seed gives the same actions, on the Linux host and in CI.
 - [ ] The run in the gates takes about 20 seconds at most.
-- [ ] No new dependency in the released binary.
-- [ ] The long run is recorded, and each defect it found has a ticket.
+- [x] No new dependency in the released binary.
+- [ ] The long run is recorded (done), and each defect it found has a ticket
+      (the coordinator opens them).
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
@@ -150,7 +151,23 @@ It then found it again at seeds 314 and 326.
 
 ### Long runs
 
-Being run on the final head; recorded here next.
+On the committed test, with `master` at 34d23641 merged in, on the Linux host under
+a 4 GB memory limit, while other builds ran on the same machine:
+
+| Seeds | Actions | By Left and Right | Time | Failures |
+|-------|---------|-------------------|------|----------|
+| 31001–31600 | 30,000 | 2,379 | 674 s | 0 |
+| 32001–32600 | 30,000 | 2,394 | 576 s | 0 |
+| 33001–33600 | 30,000 | 2,359 | 902 s | 0 |
+
+Before them the test ran for about two hours on earlier versions of itself, in
+runs of a few minutes to half an hour. What those runs found is reported to the
+coordinator, for tickets of their own. The test leaves these cases out, each
+with a comment. The case of seed 26 (the cursor beyond the edge in a scrolled
+line with right-to-left text) is gone with T0230.
+
+The 1500 actions of the gates took 12 s with the machine free, and 16 to 50 s
+with other builds running. Two runs in a row did the same 1500 actions.
 
 ## Notes
 
