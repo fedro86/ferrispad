@@ -18,8 +18,10 @@ existing tabs keeps both.
 
 ## In scope
 
-- Every way of opening a new tab stores the cursor, the selection's place
-  and the scroll position of the tab that was active, as a switch does.
+- Every way of opening a new tab stores the cursor of the tab that was
+  active, as a switch does. Going back to it shows the same view a tab
+  switch leaves: the scroll position itself is not stored, the view returns
+  to the cursor.
 - One place does it, so that a new way of opening a tab cannot forget it.
 
 ## Out of scope
@@ -43,8 +45,8 @@ the first tab.
 
 ## Acceptance criteria
 
-- [x] Each way of opening a tab keeps the cursor and the scroll position of
-      the tab that was active.
+- [x] Each way of opening a tab keeps the cursor of the tab that was active,
+      and going back to it shows the same view a tab switch leaves.
 - [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
@@ -95,7 +97,13 @@ a file (dialog, tree, plugin), back in the first tab: 0, not 1293
 closing the tab beside it: 0, not 1293
 ```
 
-After it: `test result: ok`; the full gates, with master merged in: 1382 passed, 0
+The same test covers the other two callers of `store_cursor`: the cursor is
+kept after switching to another session and back, and Quit saves the cursor
+where it is now, not where it was at the last tab switch. Without the call in
+`switch_session` it fails with `another session and back: 0, not 1293`;
+without the one in `file_quit`, with `Quit, the saved cursor: 0, not 1293`.
+
+After the fix: `test result: ok`; the full gates, with master merged in: 1411 passed, 0
 failed. The tail, line-range and streamed opens are not
 driven by the test, since they start in modal dialogs; they return the same
 `SwitchToDocument` action. Session restore sets each cursor itself, after the

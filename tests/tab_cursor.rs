@@ -1,5 +1,6 @@
 //! T0239: a tab keeps its cursor when another one is opened, or when the
-//! tab beside it is closed, as it does on a switch between two tabs.
+//! tab beside it is closed, as it does on a switch between two tabs. So it
+//! does when the session is switched and when FerrisPad quits.
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does) and opens
 //! tabs through the functions the menu, the file tree, the command line,
@@ -23,6 +24,7 @@ use ferris_pad::app::domain::document::DocumentId;
 use ferris_pad::app::domain::messages::Message;
 use ferris_pad::app::domain::settings::{AppSettings, TreePanelPosition};
 use ferris_pad::app::mcp::tools;
+use ferris_pad::app::services::session::{SessionRestore, load_session};
 use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
 use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::app::state::AppState;
@@ -35,7 +37,7 @@ use support::ui_layout::display_available;
 const THEME_BG: (u8, u8, u8) = (255, 255, 255);
 
 #[test]
-fn a_tab_keeps_its_cursor_when_another_opens_or_closes() {
+fn a_tab_keeps_its_cursor() {
     let root = tempfile::tempdir().unwrap();
     // SAFETY: set before this test creates any thread or reads the
     // environment elsewhere; this binary has a single test function. Keeps
@@ -54,6 +56,7 @@ fn app_state() -> AppState {
     let settings = AppSettings {
         tabs_enabled: true,
         word_wrap_enabled: false, // a view that scrolls sideways too
+        session_restore: SessionRestore::SavedFiles,
         ..AppSettings::default()
     };
     let (sender, _receiver) = fltk::app::channel::<Message>();
@@ -264,6 +267,40 @@ fn run(root: &Path) {
         state.editor.insert_position(),
         place,
     );
+
+    // The cursor is at `place`, and the one stored last is another.
+    let move_cursor = |state: &mut AppState| {
+        let doc = state.tab_manager.active_doc_mut().unwrap();
+        assert_eq!(doc.file_path.as_deref(), long.to_str(), "the first tab");
+        doc.cursor_position = 0;
+        state.editor.set_insert_position(place);
+    };
+
+    // Another session and back.
+    move_cursor(&mut state);
+    state.switch_session("other");
+    assert_eq!(state.tab_manager.count(), 1, "the other session is empty");
+    state.switch_session("default");
+    check(
+        "another session and back",
+        state.editor.insert_position(),
+        place,
+    );
+
+    // Quit saves the place for the next start.
+    move_cursor(&mut state);
+    assert!(
+        !state.tab_manager.documents().iter().any(|d| d.is_dirty()),
+        "Quit would ask"
+    );
+    assert!(state.file_quit());
+    let saved = load_session(SessionRestore::SavedFiles, "default").expect("a saved session");
+    let first = saved
+        .documents
+        .iter()
+        .find(|d| d.file_path.as_deref() == long.to_str())
+        .expect("the first tab is saved");
+    check("Quit, the saved cursor", first.cursor_position, place);
 
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
