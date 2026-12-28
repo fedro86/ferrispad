@@ -491,6 +491,9 @@ fn left_to_right(editor: &mut TextEditor, random: &mut Random, seen: &mut Seen) 
         "e\u{301}",
         "👩\u{200d}🚀",
         "🇧🇪",
+        "✈\u{fe0f}",
+        "9\u{fe0f}\u{20e3}",
+        "\u{fe0f}",
         "\u{a0}",
         "\u{200d}",
     ];

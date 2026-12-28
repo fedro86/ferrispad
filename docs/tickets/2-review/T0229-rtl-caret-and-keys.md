@@ -103,7 +103,9 @@ Nearly all the code is in the fork, on the branch
 `T0229-cursor-by-screen-order`: the tag `1.5.24-ferrispad.6`, on top of T0227's
 tag `1.5.24-ferrispad.5`, one commit with what the review asked for, and the
 merge of T0230's tag `1.5.24-ferrispad.12` (the tag `1.5.24-ferrispad.13`), and
-the kept column below. FerrisPad pins the tag `1.5.24-ferrispad.14`. In FerrisPad only the Tab key changed
+the kept column (`1.5.24-ferrispad.14`), and what the second review asked for
+with the merge of T0230's tag `1.5.24-ferrispad.15`. FerrisPad pins the tag
+`1.5.24-ferrispad.16`. In FerrisPad only the Tab key changed
 (`editor_container.rs`).
 
 **One thing is remembered:** whether the cursor stands at the end of the
@@ -157,6 +159,20 @@ joiner after it, the next letter was drawn at the end of the row, but the
 arrows passed over it.
 Emoji sequences inside a line are one step, as before.
 
+**After a flag** (second review): what follows a whole flag has nothing before it
+to belong to, as after a space. With a loose U+200D there, Backspace took the
+joiner and half of the flag, and Left stopped inside it; with U+FE0F FLTK does
+that too. The same rule covers a flag made of tags (Wales): one function,
+`flag_start()`, finds both kinds. The steps back also read one byte before the
+text when it begins with half a flag, as in FLTK. They do not any more.
+
+**What counts as right-to-left text** (second review): a line with U+FE0F, which
+many emoji have (a warning sign, a heart, a plane, a keycap), was taken for one
+that may need the layout, so Ctrl+Left, Ctrl+Right and a double click in it were
+not FLTK's own. U+FE00..U+FE3F is out of that check now. The Latin ligatures
+U+FB00..U+FB06 (ﬁ as one character) are still in it, so a line with one of them
+has these small differences; they are rare in a text file.
+
 **Not changed:** which character Backspace and Delete take, Home, End, and the positions FLTK's own
 functions give (`move_left`, `next_word` and so on): they keep the file's
 order.
@@ -173,6 +189,13 @@ tests both, and that no line is a trap.
 They undo in the text buffer, not in the editor, so where two directions meet
 the cursor can still show at the other place of its position. The keys go
 through the editor and keep the side.
+
+### Known limit: loose parts of emoji
+
+With whole emoji, letters and marks, Left and Right stop at the same places, and
+at FLTK's. With loose parts they can still differ, as in FLTK but less often:
+three halves of flags in a row, two joiners in a row, a joiner between an emoji
+and a flag, the end of a tag flag without its black flag.
 
 ### The merge of T0230
 
@@ -268,6 +291,18 @@ a click in a selection at 891, of 893..983: the cursor is at 983
 And `undo_and_redo` without its rule: after Ctrl+Z at the end of `FerrisPad` the
 cursor is at x 99, not 189; after Redo at 99, not 199.
 
+The second review's points, on the tag `.14`:
+
+- `what_follows_a_flag_is_not_tied_to_it`: Belgium's flag and U+200D, on
+  `[0, 8, 11]`, back `[0, 4, 11]`;
+- `a_joiner_after_a_flag` (real keys): Left stops at `[4, 0]`, not `[8, 0]`;
+- `the_steps_back_read_nothing_before_the_text`: ends with SIGSEGV, as the memory
+  before the text is closed there;
+- `rtl_random_ui`, with U+FE0F in its Latin list: 102 problems; the 25 it
+  prints are all of Ctrl+Left and Ctrl+Right, such as "WordRight from 0 goes to 3, not 9";
+- `a_double_click_in_latin_text`, on the right half of a tab in a line with a
+  warning sign: the tab is selected, `(3, 4)`, not the word after it, `(4, 8)`.
+
 And `the_column_over_other_lines`, on the tags `.12` and `.13`: in the
 right-to-left paragraph the cursor came back from the short line at byte 4 of the
 long one on `.12` and 6 on `.13`, and not where it was, in the middle of the
@@ -310,7 +345,10 @@ input method takes back its unfinished text, which needs an input method.
 12, 14, 21) failed T0226's check of clicks, on two U+200D in a row after a
 space. Since a space is never tied to a joiner they pass, with that check as
 strict as it was. After the merge, on T0230's lines: 21 seeds of 900 lines,
-about 2.3 million steps, and no problem of any kind.
+about 2.3 million steps, and no problem of any kind. With the tag `.16`: seeds 1 to
+9, no problem. Seed 102, which the review found, has 6 on one line, an Arabic
+comma and a space inside U+202E, 2 pixels apart in the wrong order. T0230's build
+has them too.
 
 **Latin text:** 4 seeds of random keys, clicks and edits (36,240 lines of state),
 on the tag `1.5.24-ferrispad.6` and now: the same but for two cases. After a
@@ -322,6 +360,17 @@ Again with the tag `.14`, against `master` itself (plain FLTK 1.4.5) and T0230's
 tag `.12`: 6 seeds, 54,360 lines of state. The two are the same as each other.
 This build differs from them in 11 lines, all from the two cases above; the
 column of Up, Down and the pages is the same everywhere.
+
+Those texts had no U+FE0F. With the tag `.16`, on the review's own texts, which
+have it: 6 seeds, 56,988 lines of state, against `master`. They part at 11 places,
+all from the two cases above or the same rule (from inside an emoji, a joiner
+before a line end, a skin tone after a tab or a line end). With the tag `.14` it
+was 22: the other 11 were the double clicks and Ctrl+Left near U+FE0F.
+
+**Composed characters**, 300,000 random texts of each kind, against FLTK's two
+functions: with whole emoji the same stops in every text, on and back. With loose
+parts thrown in, the stops on and back differ in 13,789 (83,470 in FLTK, 35,161
+with the tag `.14`), and no step reads before the text (AddressSanitizer).
 
 ### Measurements
 

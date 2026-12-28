@@ -72,6 +72,7 @@ fn the_cursor_remembers_its_side() {
     up_and_down_scrolled_sideways(rig);
     the_column_over_other_lines(rig);
     typing_and_deleting(rig);
+    a_joiner_after_a_flag(rig);
     correcting_a_word(rig);
     deleting_keeps_the_place(rig);
     undo_and_redo(rig);
@@ -81,6 +82,7 @@ fn the_cursor_remembers_its_side() {
     a_joined_letter_is_one_step(rig);
     words(rig);
     a_double_click(rig);
+    a_double_click_in_latin_text(rig);
     from_line_to_line(rig);
     carriage_returns(rig);
     a_joiner_at_a_line_end(rig);
@@ -534,6 +536,26 @@ fn typing_and_deleting(rig: &mut Rig) {
     assert_eq!(text(rig), "שום");
 }
 
+/// Backspace after a flag and a loose joiner (or U+FE0F) takes that one and
+/// leaves the flag whole, and Left does not stop inside the flag.
+fn a_joiner_after_a_flag(rig: &mut Rig) {
+    const WALES: &str = "🏴\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}";
+    for flag in ["🇧🇪", WALES] {
+        for after in ["\u{200d}", "\u{fe0f}"] {
+            for rest in ["", " b"] {
+                rig.load("side.txt", &format!("{flag}{after}{rest}"));
+                let n = flag.len() as i32;
+                set(rig, n + 3);
+                assert_eq!(presses(rig, XK_LEFT, 0, 2), [n, 0], "{flag}{after:?}{rest}");
+                set(rig, n + 3);
+                press(rig, BACKSPACE, 0);
+                let text = rig.state.editor.buffer().unwrap().text();
+                assert_eq!(text, format!("{flag}{rest}"), "{after:?}");
+            }
+        }
+    }
+}
+
 /// In this line the Latin word stands between two Arabic ones: its end is at
 /// its right edge, and the next word begins at its left one.
 const ARABIC: &str = "هذا FerrisPad الإصدار";
@@ -855,6 +877,34 @@ fn a_double_click(rig: &mut Rig) {
     let end = word + "بالعالم".len() as i32;
     assert_eq!(rig.state.editor.insert_position(), end);
     assert!(cursor(rig) < x(rig, end - 2), "left of its last letter");
+    x11::click(window, 600, 400, 0);
+    rig.wait();
+}
+
+/// In a line with no right-to-left letter a double click is FLTK's own: it takes
+/// the word at the nearest place, so the right half of a tab gives the word
+/// after it. An emoji with U+FE0F is no right-to-left letter.
+fn a_double_click_in_latin_text(rig: &mut Rig) {
+    let window = rig.state.window.raw_handle() as u64;
+    for emoji in [
+        "",
+        "⚠\u{fe0f}",
+        "❤\u{fe0f}",
+        "✈\u{fe0f}",
+        "9\u{fe0f}\u{20e3}",
+        "👩\u{200d}🚀",
+    ] {
+        rig.load("side.txt", &format!("abc\tword {emoji}\n"));
+        let y = rig.state.editor.position_to_xy(4).1 + 5;
+        let click = x(rig, 4) - 3;
+        assert!(click > (x(rig, 3) + x(rig, 4)) / 2, "the tab's right half");
+        x11::click(window, 600, y + 200, 0);
+        x11::click(window, click, y, 0);
+        x11::click(window, click, y, 0);
+        rig.wait();
+        let selected = rig.state.editor.buffer().unwrap().selection_position();
+        assert_eq!(selected, Some((4, 8)), "with {emoji:?}");
+    }
     x11::click(window, 600, 400, 0);
     rig.wait();
 }
