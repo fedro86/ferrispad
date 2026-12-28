@@ -53,7 +53,8 @@ types: the text must be what was proposed.
 - [x] Accepting a read-only proposal writes exactly what was proposed.
 - [x] An editable pane works as before.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [ ] `scripts/gates.sh` green, zero warnings (1327 tests, 0 failed); CI green on every
+      platform: see the checks of PR #492.
 
 ## Affected files
 
