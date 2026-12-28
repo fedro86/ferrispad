@@ -41,6 +41,10 @@ pub struct EditorContainer {
 
 impl EditorContainer {
     pub fn new(_parent_flex: &Flex) -> Self {
+        // Lines with right-to-left text (T0226), in this and every other text
+        // widget. Here, where startup builds the main editor, so that the UI
+        // tests get it as well.
+        crate::app::services::bidi::install();
         let mut editor = TextEditor::new(0, 0, 0, 0, "");
         editor.set_buffer(TextBuffer::default());
 
