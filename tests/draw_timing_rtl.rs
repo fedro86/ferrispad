@@ -12,11 +12,16 @@
 mod support;
 
 use ferris_pad::app::services::bidi::{self, set_paragraph_rtl};
+use fltk::enums::Color;
 use fltk::prelude::*;
-use fltk::text::{PositionType, WrapMode};
+use fltk::text::{PositionType, StyleTableEntry, TextBuffer, WrapMode};
 use fltk_sys::text::Fl_Text_Display_set_bidi_hook;
 use support::draw_timing::{Rig, ltr_code, millis, report, rig, rtl_fixture};
 use support::ui_layout::display_available;
+
+/// The worst line that is laid out: as many changes of direction as the limit
+/// allows (BIDI_MAX_RUNS), and another style at every letter.
+const UNDER_LIMIT: &str = "a letter of each up to the limit, each in another style";
 
 #[test]
 #[ignore = "a measurement, not a gate (T0226)"]
@@ -33,16 +38,25 @@ fn draw_timing_rtl() {
     }
     let mut rig = rig();
 
-    for (name, unit) in [
-        ("a letter of each", "a ب "),
-        ("word by word", "كلمة word "),
+    for (name, file, unit) in [
+        ("a letter of each", "page.txt", "a ب "),
+        (UNDER_LIMIT, "page.txt", "a ب "),
+        ("word by word", "page.txt", "كلمة word "),
+        (
+            "source: json",
+            "page.json",
+            "{\"اسم\": \"محمد\", \"عمر\": 42}, ",
+        ),
+        ("source: python", "page.py", "\"مدينة\": 12, "),
+        ("source: rust", "page.rs", "(\"محمد\", 42), "),
         (
             "prose, a latin word per sentence",
+            "page.txt",
             "هذا نص عادي في محرر FerrisPad كما يكتبه الناس كل يوم. ",
         ),
     ] {
-        for bytes in [200, 1_000, 4_000, 16_000] {
-            page(&mut rig, name, unit, bytes);
+        for bytes in [200, 1_000, 1_500, 4_000, 16_000] {
+            page(&mut rig, name, file, unit, bytes);
         }
     }
 
@@ -72,10 +86,29 @@ fn draw_timing_rtl() {
 /// Pages of different lines of about `bytes` bytes, with the layout turned off
 /// and on, without and with word wrap: a page drawn for the first time, drawn
 /// again, the next page after a scroll, and a letter typed in its first line.
-fn page(rig: &mut Rig, name: &str, unit: &str, bytes: usize) {
-    let rest = unit.repeat(bytes / unit.len());
+fn page(rig: &mut Rig, name: &str, file: &str, unit: &str, bytes: usize) {
+    let mut rest = unit.repeat(bytes / unit.len());
+    if name == UNDER_LIMIT {
+        // Two changes in each unit, and a few at the line's start.
+        rest = unit.repeat((bytes / unit.len()).min((128 + bytes / 4) / 2 - 4));
+        rest.push_str(&"word ".repeat((bytes - rest.len()) / 5));
+    }
     let text: String = (0..100).map(|i| format!("ب{i} {rest}\n")).collect();
-    rig.load("page.txt", &text);
+    rig.load(file, &text);
+    if name == UNDER_LIMIT {
+        let styles: String = (text.chars().zip("AB".chars().cycle()))
+            .flat_map(|(c, style)| std::iter::repeat_n(style, c.len_utf8()))
+            .collect();
+        let mut buffer = TextBuffer::default();
+        buffer.set_text(&styles);
+        let entry = |color| StyleTableEntry {
+            color,
+            font: rig.state.editor.text_font(),
+            size: rig.state.editor.text_size(),
+        };
+        let table = vec![entry(Color::Red), entry(Color::Blue)];
+        rig.state.editor.set_highlight_data(buffer, table);
+    }
     for wrap in [WrapMode::None, WrapMode::AtBounds] {
         rig.state.editor.wrap_mode(wrap, 0);
         rig.pump();

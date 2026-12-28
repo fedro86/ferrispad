@@ -286,6 +286,13 @@ fn layouts_are_kept_but_not_all(editor: &mut TextEditor) {
     assert_eq!(asked(0..356), 256, "the first 100 were kept");
     assert_eq!(asked(100..356), 0, "the last 256 are kept");
     assert_eq!(asked(0..1), 1, "the least recently used one is not");
+    // Used again, the oldest one stays, and the next oldest one goes.
+    use_hook(vec![[0, 4, 1]], [1, 1]);
+    assert_eq!(asked(0..256), 256, "the cache is full");
+    assert_eq!(asked(0..1), 0, "the oldest one, used again");
+    assert_eq!(asked(256..257), 1, "one more than it holds");
+    assert_eq!(asked(0..1), 0, "the one used last is kept");
+    assert_eq!(asked(1..2), 1, "the one used longest ago is not");
     use_hook(vec![[0, 4, 1]], [1, 1]);
     assert_eq!(asked(355..356), 1, "a new hook gets every line again");
     use_hook(Vec::new(), [0, 0]);
@@ -301,4 +308,23 @@ fn layouts_are_kept_but_not_all(editor: &mut TextEditor) {
     fltk::app::flush();
     editor.position_to_xy(15);
     assert_eq!(CALLS.get(), 0, "a line that only moved");
+    the_bytes_are_bounded(editor);
+}
+
+/// BIDI_CACHE_BYTES is 16 MB. Each tab is a piece of 32 bytes, so a line of
+/// 15000 tabs takes about 0.5 MB: 33 of them fit, not 45.
+fn the_bytes_are_bounded(editor: &mut TextEditor) {
+    let mut buffer = editor.buffer().unwrap();
+    let mut asked = |lines: std::ops::Range<usize>| {
+        CALLS.set(0);
+        for i in lines {
+            buffer.set_text(&format!("א{}{}", "\t".repeat(15_000), 10 + i));
+            editor.position_to_xy(2);
+        }
+        CALLS.get()
+    };
+    use_hook(vec![[0, 15_004, 1]], [1, 1]);
+    assert_eq!(asked(0..45), 45, "large lines");
+    assert_eq!(asked(15..45), 0, "the last 30 are kept: a page of them");
+    assert_eq!(asked(0..10), 10, "the first ones are not");
 }

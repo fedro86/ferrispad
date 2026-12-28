@@ -422,18 +422,18 @@ fn a_very_long_line_is_fltks(rig: &mut Rig) {
 }
 
 /// T0227: a line that changes direction too often keeps FLTK's own layout,
-/// since each piece costs time. Prose just under the byte limit, with a Latin
+/// since each change costs time. Prose just under the byte limit, with a Latin
 /// word in every short sentence, never does.
 fn prose_is_laid_out_and_a_patchwork_is_not(rig: &mut Rig) {
     let prose = "كتبت هذا في FerrisPad اليوم. ".repeat(370);
     assert!((15_000..16_384).contains(&prose.len()), "{}", prose.len());
-    let patchwork = "ب a ".repeat(200);
+    let patchwork = "ب a ".repeat(400);
     rig.load("bound.txt", &format!("{prose}\n{patchwork}\n"));
     let editor = &rig.state.editor;
     assert!(x(editor, 6) < x(editor, 0), "prose is laid out");
     let start = prose.len() + 1;
     assert!(x(editor, start + 3) > x(editor, start), "FLTK's own path");
-    // The same text, wrapped: each row has few enough pieces.
+    // The same text, wrapped: each row has few enough changes.
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     rig.load("bound.txt", &patchwork);
     let editor = &rig.state.editor;

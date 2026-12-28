@@ -31,14 +31,16 @@ fn text() -> String {
     )
 }
 
-/// Every character position of `rig`'s buffer that is on screen, and its x
-/// and y. The window is drawn first, so the cache holds its lines.
+/// The x and y of every character of `rig`'s buffer that is on screen, or of
+/// the first 700: all of a long line would take minutes. The window is drawn
+/// first, so the cache holds its lines.
 fn places(rig: &mut Rig) -> Vec<(i32, i32)> {
     rig.state.editor.redraw();
     rig.pump();
     let editor = &rig.state.editor;
     let text = editor.buffer().unwrap().text();
     text.char_indices()
+        .take(700)
         .map(|(i, _)| editor.position_to_xy(i as i32))
         .collect()
 }
@@ -99,6 +101,7 @@ fn a_kept_layout_is_never_stale() {
         rig.pump();
     });
     fltk::app::set_screen_scale(0, 1.0);
+    highlighted_source(rig);
 }
 
 fn the_text(rig: &mut Rig) {
@@ -196,4 +199,52 @@ fn the_width_and_the_direction(rig: &mut Rig) {
     check(rig, "each line's own direction", true, |rig| {
         bidi::set_paragraph_rtl(&mut rig.state.editor, false);
     });
+}
+
+/// A long line of source, without word wrap, is laid out in all its colors as
+/// it is in one. The line itself and its directions decide who draws it, never
+/// its styles: they can change while the text stays the same.
+fn highlighted_source(rig: &mut Rig) {
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.state.set_font_size(16);
+    let json = "{\"اسم\": \"محمد\", \"عمر\": 42}, ";
+    let numbers = "\"مدينة\": 12, ";
+    let rust = "(\"محمد\", 42), ";
+    // Over the limit on the changes of direction: FLTK draws it in any style.
+    let patchwork = "a ب ";
+    for (name, line, laid_out) in [
+        ("a.json", format!("[{}0]", json.repeat(40)), true),
+        ("a.py", format!("x = {{{}}}", numbers.repeat(83)), true),
+        ("a.rs", format!("let x = [{}];", rust.repeat(83)), true),
+        ("b.py", format!("x = [{}]", patchwork.repeat(600)), false),
+    ] {
+        assert!(!laid_out || (1_450..1_600).contains(&line.len()));
+        rig.load(name, &format!("\n{line}\n"));
+        let letter = 1 + line.find(|c: char| c > '\u{590}').unwrap() as i32;
+        let is_laid_out = |rig: &mut Rig, what: &str| {
+            let editor = &rig.state.editor;
+            // After a letter of a right-to-left word the cursor is to its left;
+            // FLTK's own path puts it to its right.
+            let step = editor.position_to_xy(letter + 2).0 - editor.position_to_xy(letter).0;
+            assert_eq!(step < 0, laid_out, "{name}, {what}: {step}");
+        };
+        // The patchwork's one-letter words show no order: only the check that
+        // nothing kept is old.
+        let turn = |rig: &mut Rig, what: &str, event: &dyn Fn(&mut Rig)| {
+            check(rig, &format!("{name}, {what}"), false, event);
+            if laid_out {
+                is_laid_out(rig, what);
+            }
+        };
+        turn(rig, "highlighted", &|_| {});
+        turn(rig, "highlighting off", &|rig| {
+            rig.state.toggle_highlighting();
+        });
+        turn(rig, "highlighting on", &|rig| {
+            rig.state.toggle_highlighting();
+            while rig.state.highlight.highlighter().chunked_doc_id().is_some() {
+                rig.state.continue_chunked_highlight();
+            }
+        });
+    }
 }
