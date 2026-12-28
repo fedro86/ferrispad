@@ -11,9 +11,9 @@ use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::file_size::{
-    FilePart, FileSizeCheck, PartKind, PartSaveError, TAIL_LINE_COUNT, check_file_size,
-    format_size, max_editable_bytes, part_on_disk, read_chunk, read_part, read_tail, read_whole,
-    same_file, save_partial,
+    FilePart, FileSizeCheck, NoSuchLines, PartKind, PartSaveError, TAIL_LINE_COUNT,
+    check_file_size, format_size, max_editable_bytes, part_on_disk, read_chunk, read_part,
+    read_tail, read_whole, same_file, save_partial,
 };
 use crate::app::services::text_ops::{DiskFormat, NulBytes};
 use crate::ui::dialogs::large_file::{
@@ -177,7 +177,8 @@ pub(crate) fn viewer_part(
         std::io::ErrorKind::InvalidData => format!(
             "{lines} of '{name}' {holds} bytes that are not UTF-8, so {they} not opened for editing."
         ),
-        _ => format!("Failed to read file chunk: {e}"),
+        _ => no_such_lines_message(&path.to_string_lossy(), kind, &e, false)
+            .unwrap_or_else(|| format!("Failed to read file chunk: {e}")),
     })
 }
 
@@ -212,6 +213,60 @@ fn part_too_large_message(path: &str, kind: PartKind, max_bytes: u64, reload: bo
             "{lines} of '{name}' {holds} more than the {max} FerrisPad edits at once, so {they} not opened.\n\nUse Open Lines with a smaller range."
         )
     }
+}
+
+/// What the user is told when `error` is `read_part`'s refusal of `kind`'s
+/// line numbers, which name no line of `path` (T0215); `None` for any other
+/// error. `reload`: as for [`part_too_large_message`].
+fn no_such_lines_message(
+    path: &str,
+    kind: PartKind,
+    error: &std::io::Error,
+    reload: bool,
+) -> Option<String> {
+    let why: &NoSuchLines = error.get_ref()?.downcast_ref()?;
+    let PartKind::Lines { first, last } = kind else {
+        return None;
+    };
+    let name = crate::app::services::text_ops::extract_filename(path);
+    let (lines, were) = if first == last {
+        (format!("line {first}"), "was")
+    } else {
+        (kind.label(), "were")
+    };
+    let done = if reload {
+        format!("{were} not reloaded: the tab keeps the lines it had.")
+    } else {
+        format!("{were} not opened.")
+    };
+    Some(match why {
+        NoSuchLines::PastTheEnd { lines: count } => {
+            let has = if reload { "now has" } else { "has" };
+            let s = if *count == 1 { "" } else { "s" };
+            let count = grouped(*count);
+            format!("'{name}' {has} {count} line{s}, so {lines} {done}")
+        }
+        NoSuchLines::Reversed => {
+            format!("Line {first} comes after line {last}, so {lines} of '{name}' {done}")
+        }
+        NoSuchLines::FromZero => {
+            format!("Line numbers start at 1, so {lines} of '{name}' {done}")
+        }
+    })
+}
+
+/// `n` with its digits in groups of three, `200,000`, as the File Too
+/// Large dialog writes its 10,000.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// What the user is told when `path` is now larger on disk than the
@@ -584,48 +639,32 @@ impl FileController {
                             lines: TAIL_LINE_COUNT,
                         };
                         let max_bytes = max_editable_bytes(u64::from(max_mb));
-                        return match read_part(path_ref, kind, max_bytes) {
-                            Ok((content, part)) => self.open_part_content(
-                                path,
-                                content,
-                                part,
-                                tab_manager,
-                                tabs_enabled,
-                                cleared,
-                            ),
-                            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
-                                vec![FileAction::ShowError(part_too_large_message(
-                                    &path, kind, max_bytes, false,
-                                ))]
-                            }
-                            Err(e) => vec![FileAction::ShowError(format!(
-                                "Failed to read file tail: {}",
-                                e
-                            ))],
-                        };
+                        return self.open_part(
+                            path,
+                            kind,
+                            max_bytes,
+                            tab_manager,
+                            tabs_enabled,
+                            cleared,
+                        );
+                    }
+                    TooLargeAction::NotLineNumbers => {
+                        let name = crate::app::services::text_ops::extract_filename(&path);
+                        return vec![FileAction::ShowError(format!(
+                            "Open Lines needs two line numbers, such as 1 and 10,000, so no lines of '{name}' were opened."
+                        ))];
                     }
                     TooLargeAction::OpenChunk(first, last) => {
                         let kind = PartKind::Lines { first, last };
                         let max_bytes = max_editable_bytes(u64::from(max_mb));
-                        return match read_part(path_ref, kind, max_bytes) {
-                            Ok((content, part)) => self.open_part_content(
-                                path,
-                                content,
-                                part,
-                                tab_manager,
-                                tabs_enabled,
-                                cleared,
-                            ),
-                            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
-                                vec![FileAction::ShowError(part_too_large_message(
-                                    &path, kind, max_bytes, false,
-                                ))]
-                            }
-                            Err(e) => vec![FileAction::ShowError(format!(
-                                "Failed to read file chunk: {}",
-                                e
-                            ))],
-                        };
+                        return self.open_part(
+                            path,
+                            kind,
+                            max_bytes,
+                            tab_manager,
+                            tabs_enabled,
+                            cleared,
+                        );
                     }
                 }
             }
@@ -1028,10 +1067,17 @@ impl FileController {
             }
             // A part saved as the file it was read from would replace the
             // whole file with its lines: refused, nothing written (T0209).
-            if let Some(own) = part_of
-                && same_file(std::path::Path::new(&own), std::path::Path::new(&path))
-            {
-                return vec![FileAction::ShowError(part_not_saved_over_its_file(&own))];
+            // So is one that cannot be told apart from it (T0215).
+            if let Some(own) = part_of {
+                match same_file(std::path::Path::new(&own), std::path::Path::new(&path)) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        return vec![FileAction::ShowError(part_not_saved_over_its_file(&own))];
+                    }
+                    Err(_) => {
+                        return vec![FileAction::ShowError(part_not_saved_over_unknown(&path))];
+                    }
+                }
             }
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
@@ -1284,10 +1330,11 @@ impl FileController {
                         None => file_too_large_message(&path, max_bytes, verb),
                     })];
                 }
-                return vec![FileAction::ShowError(format!(
-                    "Error reloading file: {}",
-                    e
-                ))];
+                let no_such_lines =
+                    part.and_then(|kind| no_such_lines_message(&path, kind, &e, true));
+                return vec![FileAction::ShowError(
+                    no_such_lines.unwrap_or_else(|| format!("Error reloading file: {e}")),
+                )];
             }
         };
         // Read in another encoding, a whole file can be more text than
@@ -1306,8 +1353,9 @@ impl FileController {
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
             doc.load_text(&text);
             doc.disk_mtime = new_mtime;
+            // With its name: the lines there are now (T0215).
             if let Some(part) = part {
-                doc.partial_info = PartialFileInfo::Part(part);
+                doc.set_part(part);
             }
         }
 
@@ -1555,6 +1603,39 @@ impl FileController {
         }
     }
 
+    /// Open Tail and Open Lines, after the File Too Large dialog: `kind`'s
+    /// lines of `path` in a tab, or the message that says why not.
+    fn open_part(
+        &self,
+        path: String,
+        kind: PartKind,
+        max_bytes: u64,
+        tab_manager: &mut TabManager,
+        tabs_enabled: bool,
+        cleared: &Cleared,
+    ) -> Vec<FileAction> {
+        match read_part(std::path::Path::new(&path), kind, max_bytes) {
+            Ok((content, part)) => {
+                self.open_part_content(path, content, part, tab_manager, tabs_enabled, cleared)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                vec![FileAction::ShowError(part_too_large_message(
+                    &path, kind, max_bytes, false,
+                ))]
+            }
+            Err(e) => {
+                let what = match kind {
+                    PartKind::Tail { .. } => "tail",
+                    PartKind::Lines { .. } => "chunk",
+                };
+                vec![FileAction::ShowError(
+                    no_such_lines_message(&path, kind, &e, false)
+                        .unwrap_or_else(|| format!("Failed to read file {what}: {e}")),
+                )]
+            }
+        }
+    }
+
     /// Open a part of a file (a tail, lines, a viewer page) in a tab:
     /// `content` is the text of the part's bytes, `part` records where they
     /// were read and how to read them again (T0209).
@@ -1635,6 +1716,16 @@ fn part_not_saved_over_its_file(path: &str) -> String {
         "'{name}' is the file these lines were read from: saving them as \
          '{name}' would replace the whole file with them, so nothing was saved.\n\n\
          Choose another name to keep your edit in another file."
+    )
+}
+
+/// What the user is told when a part's Save As names a file that could not
+/// be compared with the one the part was read from (T0215).
+fn part_not_saved_over_unknown(path: &str) -> String {
+    let name = crate::app::services::text_ops::extract_filename(path);
+    format!(
+        "FerrisPad could not check whether '{name}' is the file these lines were read from, \
+         so nothing was saved.\n\nChoose another name to keep your edit in another file."
     )
 }
 
@@ -4395,22 +4486,216 @@ pub mod main_thread_checks {
         (text, (start as usize, end as usize), on_disk)
     }
 
-    /// T0208, red first: a chunk asked for past the file's last line opens
-    /// empty, as the empty range at the end of the file. What is typed in
-    /// it is saved at the end, and the file's bytes before it stay as they
-    /// were (it was emptied before: the range was the whole file).
-    pub fn a_chunk_past_the_last_line_appends_what_is_typed() {
-        const FILE: &[u8] = b"one\r\ntwo\r\n";
-        let (text, range, on_disk) = chunk_typed_and_saved("chunk-past-end", FILE, 5, 9);
-        assert_eq!(text, "", "the chunk is not empty");
-        assert_eq!(
-            range,
-            (FILE.len(), FILE.len()),
-            "not the empty range at the end"
+    /// Open Lines `first`-`last` of `app.log`, holding `bytes`, as the File
+    /// Too Large dialog asks for them: the errors shown, the tab's name and
+    /// its text.
+    fn open_lines(
+        name: &str,
+        bytes: &[u8],
+        first: usize,
+        last: usize,
+    ) -> (Vec<String>, String, String) {
+        let dir = scratch_dir(name);
+        let file = dir.join("app.log");
+        std::fs::write(&file, bytes).expect("fixture");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut tabs = TabManager::new(sender);
+        tabs.add_untitled();
+        let actions = FileController::default().open_part(
+            file.to_string_lossy().into_owned(),
+            PartKind::Lines { first, last },
+            u64::MAX,
+            &mut tabs,
+            true,
+            &Cleared(()),
         );
-        let mut expected = FILE.to_vec();
-        expected.push(b'x');
-        assert_bytes(&on_disk, &expected, "the typed x is not added at the end");
+        let _ = std::fs::remove_dir_all(&dir);
+        let told = errors(&actions).into_iter().map(str::to_string).collect();
+        let label = tabs.active_doc().expect("a tab").display_name.clone();
+        (told, label, active_text(&tabs))
+    }
+
+    /// `n` numbered lines.
+    fn numbered(n: usize) -> Vec<u8> {
+        (1..=n)
+            .flat_map(|i| format!("line {i}\n").into_bytes())
+            .collect()
+    }
+
+    /// T0215, red first: Open Lines wholly past the file's last line opens
+    /// no tab and says how many lines the file has. (It opened an empty tab
+    /// named after lines that do not exist.)
+    pub fn open_lines_past_the_end_is_refused_with_the_line_count() {
+        for (bytes, first, last, told) in [
+            (
+                numbered(1000),
+                900_000,
+                900_010,
+                "'app.log' has 1,000 lines, so lines 900000-900010 were not opened.",
+            ),
+            (
+                numbered(1000),
+                1001,
+                1001,
+                "'app.log' has 1,000 lines, so line 1001 was not opened.",
+            ),
+            (
+                // No line end at the end: the last line counts too.
+                b"one\ntwo".to_vec(),
+                3,
+                4,
+                "'app.log' has 2 lines, so lines 3-4 were not opened.",
+            ),
+            (
+                b"one\n".to_vec(),
+                2,
+                4,
+                "'app.log' has 1 line, so lines 2-4 were not opened.",
+            ),
+        ] {
+            assert_eq!(
+                open_lines("t0215-past", &bytes, first, last),
+                (
+                    vec![told.to_string()],
+                    "Untitled".to_string(),
+                    String::new()
+                ),
+                "lines {first}-{last}"
+            );
+        }
+    }
+
+    /// T0215, red first: Open Lines from line 0, or from a line after the
+    /// last one asked for, opens no tab and says why. (It opened an empty
+    /// tab with that name, whose save wrote at the start of the file.)
+    pub fn open_lines_of_no_range_is_refused() {
+        for (first, last, told) in [
+            (
+                10,
+                5,
+                "Line 10 comes after line 5, so lines 10-5 of 'app.log' were not opened.",
+            ),
+            (
+                0,
+                5,
+                "Line numbers start at 1, so lines 0-5 of 'app.log' were not opened.",
+            ),
+            (
+                0,
+                0,
+                "Line numbers start at 1, so line 0 of 'app.log' was not opened.",
+            ),
+        ] {
+            assert_eq!(
+                open_lines("t0215-no-range", &numbered(20), first, last),
+                (
+                    vec![told.to_string()],
+                    "Untitled".to_string(),
+                    String::new()
+                ),
+                "lines {first}-{last}"
+            );
+        }
+    }
+
+    /// T0215, red first: Open Lines partly past the file's last line names
+    /// the tab up to that line, with or without a line end at the end. (It
+    /// named the last line asked for.)
+    pub fn open_lines_partly_past_the_end_names_the_last_line() {
+        let ends = numbered(10_000);
+        let cut = ends[..ends.len() - 1].to_vec();
+        for (what, bytes) in [("a line end at the end", ends), ("no line end", cut)] {
+            for (first, last, named) in [
+                (9_990, 10_010, "app.log (lines 9990-10000)"),
+                (9_990, 10_000, "app.log (lines 9990-10000)"),
+                (10_000, 10_001, "app.log (lines 10000-10000)"),
+                (3, 4, "app.log (lines 3-4)"),
+            ] {
+                let (told, label, text) = open_lines("t0215-partly", &bytes, first, last);
+                assert_eq!(
+                    (told, label.as_str()),
+                    (vec![], named),
+                    "{what}, lines {first}-{last}"
+                );
+                assert!(
+                    text.starts_with(&format!("line {first}\n")) || text == format!("line {first}"),
+                    "{what}, lines {first}-{last}: the text {:?}",
+                    text.lines().next()
+                );
+            }
+        }
+    }
+
+    /// T0215, red first: the Reload of lines the file no longer has. Wholly
+    /// past the end, the tab keeps the lines it had and the user is told,
+    /// once; partly past it, the tab names the lines it holds now. (The
+    /// first emptied the tab without a word; both kept the old name.)
+    pub fn reload_of_lines_past_the_end_names_only_lines_that_exist() {
+        let mut o = open_part("t0215-reload-past", SIX, Part::Lines(3, 6));
+        let opened = o.shown();
+        let id = o.tabs.active_id().expect("the part's tab");
+        o.rewrite(&SIX[..14]);
+        set_mtime(&o.path, 1000);
+        let actions = o.files.reload_file(id, &mut o.tabs, u64::MAX);
+        assert_eq!(
+            errors(&actions),
+            [
+                "'app.log' now has 2 lines, so lines 3-6 were not reloaded: the tab keeps the lines it had."
+            ]
+        );
+        assert_eq!(o.shown(), opened, "the tab changed");
+        assert!(reported(&mut o.tabs).is_empty(), "told again at the focus");
+
+        o.rewrite(&SIX[..28]);
+        let actions = o.files.reload_file(id, &mut o.tabs, u64::MAX);
+        assert!(!shows_error(&actions), "the reload failed");
+        let (label, text, ..) = o.shown();
+        assert_eq!(
+            (label.as_str(), text.as_str()),
+            ("app.log (lines 3-4)", "line 3\nline 4\n")
+        );
+    }
+
+    /// T0215, red first: Save As of a part to a file that FerrisPad may
+    /// write but not read, so it cannot tell whether that is the part's own
+    /// file. Nothing is written, and the message says just that. (It said
+    /// the target was the part's own file.)
+    #[cfg(unix)]
+    pub fn save_as_of_a_part_over_a_file_it_cannot_compare_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &std::path::Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod")
+        };
+        let mut o = open_part("t0215-save-as-unknown", SIX, Part::Tail(2));
+        let target = o.dir.join("locked.log");
+        std::fs::write(&target, b"other\n").expect("fixture");
+        mode(&target, 0o200);
+        if std::fs::File::open(&target).is_ok() {
+            // Root reads it anyway: there is nothing FerrisPad cannot tell.
+            return;
+        }
+        type_x(&o.tabs);
+        let to = target.to_string_lossy().into_owned();
+        let actions = o.files.save_as_with(
+            &mut o.tabs,
+            &PluginManager::new(false),
+            (0, 0, 0),
+            never_asked,
+            move |_, _, _| Some(to),
+        );
+        mode(&target, 0o600);
+        assert_eq!(
+            errors(&actions),
+            [
+                "FerrisPad could not check whether 'locked.log' is the file these lines were read from, so nothing was saved.\n\nChoose another name to keep your edit in another file."
+            ]
+        );
+        assert_refused(&o, &actions, SIX, "Save As over a file it cannot read");
+        assert_bytes(
+            &std::fs::read(&target).expect("the target"),
+            b"other\n",
+            "the target changed",
+        );
     }
 
     /// T0208, red first: a byte that is not UTF-8 before a chunk does not
@@ -5445,6 +5730,38 @@ pub mod main_thread_checks {
         assert_bytes(&o.on_disk(), SIX, "the file changed");
     }
 
+    /// T0215: the guard above at its edge. A recorded range of exactly the
+    /// editable limit comes back as the part, one byte more as Untitled.
+    pub fn restored_part_recorded_at_exactly_the_limit_stays_the_part() {
+        const MAX: u64 = 1024 * 1024;
+        for (len, bound) in [(MAX, true), (MAX + 1, false)] {
+            let mut o = open_part(&format!("t0215-recorded-{len}"), SIX, Part::Tail(2));
+            type_x(&o.tabs);
+            let (label, edited, ..) = o.shown();
+            let mut value: serde_json::Value =
+                serde_json::from_str(&o.session(FULL)).expect("the session");
+            let part = &mut value["documents"][0]["part"];
+            let start = part["start"].as_u64().expect("the part's start");
+            part["end"] = serde_json::json!(start + len);
+            let notice = o.restart(&value.to_string(), FULL, OVER);
+            let (name, path) = if bound {
+                (label, Some(o.path.clone()))
+            } else {
+                ("Untitled".to_string(), None)
+            };
+            assert_eq!(
+                o.shown(),
+                (name, edited, true, path),
+                "a range of {len} bytes, the limit {MAX}"
+            );
+            assert_eq!(
+                notice.is_none(),
+                bound,
+                "{len} bytes: the notice {notice:?}"
+            );
+        }
+    }
+
     /// T0211 guard (passes before the fix): a clean part in a session file
     /// from before T0211 opens as the whole file when it can, as it did,
     /// unchanged: nothing of it was lost.
@@ -5690,6 +6007,13 @@ pub mod main_thread_checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0215: a comma between groups of three digits, and nowhere else.
+    #[test]
+    fn a_line_count_is_grouped_by_three() {
+        let shown = [7, 200, 1_000, 200_000, 1_234_567].map(grouped);
+        assert_eq!(shown, ["7", "200", "1,000", "200,000", "1,234,567"]);
+    }
 
     /// T0211: Open Tail's and Open Lines' refusal of lines over the
     /// editable limit names them, with a verb that agrees.
