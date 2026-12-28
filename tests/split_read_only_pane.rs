@@ -197,7 +197,7 @@ fn run() {
     let mut buffer = pane.buffer().unwrap();
     let (x, y) = (pane.x() + pane.w() / 3, pane.y() + 30);
 
-    x11::click_button(xid, x, y, 1);
+    x11::button(xid, x, y, 1);
     pump();
     assert!(pane.has_focus(), "a click puts the keyboard in the pane");
     let clipboard = || {
@@ -260,13 +260,13 @@ fn run() {
         }
     }
     clipboard();
-    x11::click_button(xid, x, y, 2);
+    x11::button(xid, x, y, 2);
     let sent = pump();
     check("the middle button", &mut buffer, sent);
     // The right-click menu: Cut is its first item, Paste its third.
     for (name, downs) in [("menu Cut", 1), ("menu Paste", 3)] {
         clipboard();
-        x11::click_button(xid, x, y, 3);
+        x11::button(xid, x, y, 3);
         for _ in 0..downs {
             x11::key(xid, DOWN, 0);
         }
@@ -313,7 +313,7 @@ fn run() {
     assert!(step[0][0] > 1, "scrolled: {step:?}");
 
     // The menu's shortcuts are reached.
-    x11::click_button(xid, x, y, 1);
+    x11::button(xid, x, y, 1);
     pump();
     x11::key(xid, 0x66, CONTROL_MASK);
     let sent = pump();
@@ -348,7 +348,7 @@ fn run() {
         step,
         "FLTK's handler is first again"
     );
-    x11::click_button(xid, x, y, 1);
+    x11::button(xid, x, y, 1);
     pump();
     pane.set_insert_position(0);
     x11::key(xid, 0x71, 0);
@@ -373,7 +373,7 @@ fn run() {
     // And read-only again.
     show(&mut state, &mut w.split_panel, true);
     pump();
-    x11::click_button(xid, x, y, 1);
+    x11::button(xid, x, y, 1);
     x11::key(xid, 0x71, 0);
     pump();
     assert_eq!(buffer.text(), proposed, "read-only after an editable one");
