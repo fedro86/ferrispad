@@ -1,7 +1,7 @@
 ---
 id: T0230
 title: Scroll horizontally in right-to-left paragraphs
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -423,3 +423,7 @@ from the first version, the left-to-right check above from the tag `.9`.
   Windows x64 build, build dependencies, harness links. `macos-gates.yml`
   runs by itself only for pull requests to `master`, so it is started on the
   branch by hand.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge.

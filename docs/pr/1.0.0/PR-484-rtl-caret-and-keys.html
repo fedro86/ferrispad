@@ -87,13 +87,13 @@
   </div>
   <p>The user chose this in T0224 (decision 3): the arrows go by the screen, as in browsers and GTK. Which character Backspace and Delete take does not change. Nothing runs while FerrisPad is idle.</p>
   <ul>
-    <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/483">#483</a></strong> (T0230): its base is <code>ticket/T0230</code>, and #474, #480 and #483 have to land first;</li>
+    <li><strong>Reviewed on top of <a href="https://github.com/fedro86/ferrispad/pull/483">#483</a></strong> (T0230), which landed first;</li>
     <li>a double click selects the whole word whose letter is under the pointer, and Up, Down, Page Up and Page Down keep the cursor's column in right-to-left text;</li>
     <li>text with no right-to-left letter behaves and looks the same, but for the rare cases under "Measurements", and is no slower.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0229</strong> in <code>2-review/</code></span>
-    <span class="chip warn">the arrow keys change: user's OK</span>
+    <span class="chip"><strong>T0229</strong> in <code>3-done/</code></span>
+    <span class="chip green">the arrow keys change: approved by the user</span>
     <span class="chip green">gates green: 1367 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/484">PR #484 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/482">issue #482</a></span>
@@ -131,6 +131,8 @@
       <td>The merge of #483 again, after its own review.</td></tr>
     <tr><td>the last one</td>
       <td>Docs only: this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: four commits and two merges of T0230's tags on the new branch <code>T0229-cursor-by-screen-order</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.15...1.5.24-ferrispad.16">compared with T0230's tag here</a>. FerrisPad pins the last one, the tag <code>1.5.24-ferrispad.16</code>. The fork's <code>main</code> was not touched.</p>
@@ -182,8 +184,8 @@
   <div class="why"><strong class="tag">One small thing is remembered.</strong> The position in the file is as before, so the status bar, the line highlight, brackets, sessions and MCP do not change. Beside it, one flag says whether the cursor stands at the end of the letter before it. An edit elsewhere clears it, so it cannot be out of date; typing, Tab, Backspace, Ctrl+Z and Ctrl+Shift+Z set it to the character before the cursor, and Delete and Cut keep the cursor where it is on screen.</div>
   <div class="why"><strong class="tag">One step is one visible letter.</strong> Marks go with their letter, and لا is one step, as it is one shape. Characters that show nothing do not hold the cursor up. FLTK took a zero-width joiner and the newline after it as one character, and put both lines in one row; "ه" with that joiner at a line's end is ordinary Persian. The fork now never ties a line end, a space or a tab to its neighbours, and if a step still does not leave its row, FLTK's own move takes over. An emoji made of several characters is one step, as before. A joiner left over after a flag is a step of its own: Backspace takes the joiner and leaves the flag whole. Loose parts of emoji, such as three halves of flags in a row, can still stop Left and Right at different places, as in FLTK but less often.</div>
   <div class="why"><strong class="tag">Checked on random text.</strong> 21 seeds of random lines of mixed scripts with emoji, 2.3 million key presses: Left never went right, and never stopped before the end of the line. In Latin text each press landed where FLTK's own functions go. And each rule of the code was taken out once, to see a test fail. Two cannot: a redraw, because every key draws the text again anyway, and the cursor after an input method takes back unfinished text, which needs an input method.</div>
-  <div class="followup"><strong class="tag">To confirm: from one line to the next.</strong> An Arabic line ends on its left, so Left goes on from there to the next line. In a Latin line Left goes back to the line before, as always. Where an Arabic line is followed by a Latin one, both rules meet: Left goes from the end of the Arabic line to the start of the Latin one, and Left again goes back. The executor chose this; an alternative is to let Left at a line's edge always go back.</div>
-  <div class="followup"><strong class="tag">To confirm: smaller choices of the executor.</strong> After typing and after Backspace, the cursor stays next to the letter before it; after Delete it stays where it is on screen. Ctrl stops where a word begins, in both directions. A double click looks at the letter under the pointer only in a line with right-to-left text; in Latin text it is as before.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user: from one line to the next.</strong> An Arabic line ends on its left, so Left goes on from there to the next line. In a Latin line Left goes back to the line before, as always. Where an Arabic line is followed by a Latin one, both rules meet: Left goes from the end of the Arabic line to the start of the Latin one, and Left again goes back. The executor chose this; an alternative is to let Left at a line's edge always go back.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user: smaller choices of the executor.</strong> After typing and after Backspace, the cursor stays next to the letter before it; after Delete it stays where it is on screen. Ctrl stops where a word begins, in both directions. A double click looks at the letter under the pointer only in a line with right-to-left text; in Latin text it is as before.</div>
   <div class="why"><strong class="tag">Together with #483.</strong> There a right-to-left paragraph scrolls sideways from its right edge. A new test clicks, drags and releases at both edges of Latin words in such a paragraph, scrolled by 1500 pixels. With any one of the three as it was before the merge, a click at 891, on the left edge of a word at 893 to 983, puts the cursor at 983.</div>
   <div class="why"><strong class="tag">Up and Down keep their column when the paragraph is scrolled.</strong> In a right-to-left paragraph scrolled sideways, Down through a short, an empty or a left-to-right line used to go on near the start of the lines. It came with #483, whose tag shows it too: a place left of the text area is a negative number there, and FLTK read a negative number as "no column kept". Now there is a value of its own for that. When the view is scrolled between two presses, the next press goes to the same place in the line and brings it into view, as in left-to-right text. There is no picture: nothing in the program sets such a paragraph yet (T0231 will), so a test with real keys checks it.</div>
   <div class="followup"><strong class="tag">Known limit: Undo and Redo from the Edit menu.</strong> With the keys the cursor stays next to the letter before it. From the menu it can show at the other place of the same position, where Arabic and Latin meet; the next key or click is right again.</div>
@@ -250,7 +252,6 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The choices above</strong> marked "to confirm": the user's, with this review.</li>
     <li><strong>T0235</strong> can use the rule "Left always goes left" as one function, <code>arrow_problem</code> in <code>tests/support/caret.rs</code>.</li>
   </ul>
 </section>
@@ -289,7 +290,7 @@
 
 <footer>
   Presentation of PR #484 · branch <code>ticket/T0229</code> · commits <code>c8cb4066</code> → <code>b9e676aa</code> and this page ·
-  ticket <code>docs/tickets/2-review/T0229-rtl-caret-and-keys.md</code> · issue #482.
+  ticket <code>docs/tickets/3-done/T0229-rtl-caret-and-keys.md</code> · issue #482.
 </footer>
 </div>
 </body>

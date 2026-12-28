@@ -42,6 +42,7 @@ unsafe extern "C" {
         event: *mut XEvent,
     ) -> c_int;
     fn XFlush(display: *mut c_void) -> c_int;
+    fn XSync(display: *mut c_void, discard: c_int) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
@@ -112,8 +113,8 @@ pub fn click(window: u64, x: i32, y: i32, state: u32) {
     send(window, BUTTON_RELEASE, x, y, state | BUTTON1_MASK, 1);
 }
 
-/// A press and release of the mouse button `button` (6 and 7: a touchpad
-/// scrolling left and right) at (`x`, `y`) in `window`.
+/// A press and release of the mouse button `button` (1 left, 2 middle, 3 right;
+/// 6 and 7: a touchpad scrolling left and right) at (`x`, `y`) in `window`.
 pub fn button(window: u64, x: i32, y: i32, button: u32) {
     send(window, BUTTON_PRESS, x, y, 0, button);
     send(window, BUTTON_RELEASE, x, y, 0, button);
@@ -129,4 +130,11 @@ pub fn drag(window: u64, from: (i32, i32), to: (i32, i32)) {
 /// The left button released at `at` in `window`.
 pub fn drop(window: u64, at: (i32, i32)) {
     send(window, BUTTON_RELEASE, at.0, at.1, BUTTON1_MASK, 1);
+}
+
+/// Wait until the X server has delivered every event sent so far: they are
+/// then in FLTK's queue, and its next `wait_for(0.0)` handles them.
+pub fn sync() {
+    // SAFETY: as in `send`; 0 keeps the queued events.
+    unsafe { XSync(fltk::app::display(), 0) };
 }
