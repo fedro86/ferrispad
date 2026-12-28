@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use ferris_pad::app::domain::messages::Message;
+use ferris_pad::app::domain::reading_order::ReadingOrder;
 use ferris_pad::app::domain::settings::{AppSettings, TreePanelPosition};
 use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
 use ferris_pad::app::services::window_geometry::ScreenRect;
@@ -87,6 +88,14 @@ impl Rig {
         }
     }
 
+    /// Handles the events the X server has already sent.
+    pub fn wait(&mut self) {
+        // SAFETY: FLTK's open X connection.
+        unsafe { XSync(fltk::app::display(), 0) };
+        fltk::app::check();
+        while self.receiver.recv().is_some() {}
+    }
+
     /// Loads `text` as the file `name` and highlights it from the top.
     pub fn load(&mut self, name: &str, text: &str) {
         self.set(name, text);
@@ -111,6 +120,21 @@ impl Rig {
             state.continue_chunked_highlight();
         }
         state.editor.set_insert_position(0);
+    }
+
+    /// The document's reading order, right to left (`rtl`) or the default
+    /// (T0231), as Ctrl + a Shift key sets it: the next `load` keeps it.
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.state
+            .tab_manager
+            .active_doc_mut()
+            .expect("a document")
+            .reading_order = if rtl {
+            ReadingOrder::RightToLeft
+        } else {
+            ReadingOrder::LeftToRight
+        };
+        self.state.reading_order_status(&mut self.split_panel);
     }
 
     /// Draws `pages` pages of `lines` lines from the top, `rounds` times;

@@ -39,6 +39,9 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 toml = "1.1"
 serde_yaml = "0.9"
 memmap2 = "0.9"
+# Already in the tree through syntect and others: the read-only viewer's line
+# searches (T0214)
+memchr = "2.7.6"
 ed25519-dalek = { version = "2.1", features = ["std"] }
 sha2 = "0.11"
 # No `simd-unsafe` (a default since 0.23): FerrisPad decodes a signature
@@ -106,10 +109,10 @@ fltk = { version = "1.5.24", features = ["static-msvcrt"] }
 
 # fltk-sys (the bundled FLTK 1.4.5) from FerrisPad's own fork, for
 # right-to-left text in the editor (T0225). A full commit, never a branch,
-# with a tag in the fork (1.5.24-ferrispad.21). How to change it, and what to
+# with a tag in the fork (1.5.24-ferrispad.23). How to change it, and what to
 # do at an fltk bump: docs/guides/BUILD_GUIDE.md, "The FLTK fork".
 [patch.crates-io]
-fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "21e3e61acc1dd2e93dbea92670aff9655d1f291f" }
+fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "e8e928e3eefaf3f870e9a1dd5e9c52bce9262987" }
 
 [build-dependencies]
 winres = "0.1"

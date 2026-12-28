@@ -47,8 +47,8 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.21,
-commit 21e3e61acc1dd2e93dbea92670aff9655d1f291f. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.23,
+commit e8e928e3eefaf3f870e9a1dd5e9c52bce9262987. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 
@@ -58,6 +58,8 @@ the date, as section 2(b) of the license asks:
   src/Fl_Text_Display_bidi.cxx; and on Linux rows have room for Arabic
   letters, in the new files src/Fl_Text_Display_arabic.cxx and
   src/Fl_Small_Map.H;
+- src/fl_utf8.cxx, changed by FerrisPad: a line end, a space or a tab is
+  never part of a composed character;
 - src/Fl_Graphics_Driver.cxx, FL/Fl_Graphics_Driver.H and
   Fl_Cairo_Graphics_Driver.cxx and .H in src/drivers/Cairo, changed by
   FerrisPad: draw_on_baseline(), which keeps the letters of a fallback font on

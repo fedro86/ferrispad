@@ -241,8 +241,9 @@ pixel. In a file with some they now stand on the line's baseline.
 - `text_ink()` in `Fl_Graphics_Driver` and `Fl_Cairo_Graphics_Driver`.
 - Nothing in `Fl_Text_Display_bidi.cxx` or `Fl_Text_Editor.cxx`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.21` (`21e3e61a`), on its branch
-`T0234-fallback-font-baseline`.
+FerrisPad pins the fork's tag `1.5.24-ferrispad.23` (`e8e928e3`), on its branch
+`T0234-fallback-font-baseline`. It has T0229's tag `1.5.24-ferrispad.16` merged in,
+which `master` pinned.
 
 ### The red test
 

@@ -87,15 +87,15 @@
   </div>
   <p>The text in the file was always right: only its drawing was wrong. Each line keeps its own direction, from its first letter with one, and still starts at the left edge: that is the user's choice for the default mode. Nothing new runs while FerrisPad is idle, and it stays one binary.</p>
   <ul>
-    <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/467">#467</a></strong> (T0225, the fork of <code>fltk-sys</code>): its base is <code>ticket/T0225</code>, and #467 has to land first;</li>
+    <li><strong>Reviewed on top of <a href="https://github.com/fedro86/ferrispad/pull/467">#467</a></strong> (T0225, the fork of <code>fltk-sys</code>), which landed first;</li>
     <li><strong>merged together with T0227's PR</strong>, one right after the other, never alone: until then, some lines are very slow to draw (below);</li>
     <li>files with no right-to-left text look exactly the same, pixel by pixel;</li>
     <li>a very long line (over 4096 bytes) keeps the old drawing until T0227.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0226</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0226</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>27</strong> files · +2337 / −30</span>
-    <span class="chip warn">changed look: needs the user's OK</span>
+    <span class="chip green">changed look: approved by the user</span>
     <span class="chip green">gates green: 1340 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/474">PR #474 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/471">issue #471</a></span>
@@ -119,6 +119,8 @@
       <td>The scenario with Vazirmatn, two more measurements, the ticket's record and this page.</td></tr>
     <tr><td>the last two</td>
       <td>A test with two spaces in a row, and the known limits in the ticket and on this page. No change in the program.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: three commits on the new branch <code>T0226-bidi-layout</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.1...1.5.24-ferrispad.4">compared with T0225's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.4</code> (<code class="sha">44015905</code>). The fork's <code>main</code> was not touched.</p>
@@ -284,7 +286,7 @@ the cursor after the 3rd letter (71) must be left of the line's start (45)</pre>
 
 <footer>
   Presentation of PR #474 · branch <code>ticket/T0226</code> · commits <code>ff07f7b0</code> → <code>183ff638</code> and the last two ·
-  ticket <code>docs/tickets/2-review/T0226-bidi-layout-in-the-editor.md</code> · issue #471.
+  ticket <code>docs/tickets/3-done/T0226-bidi-layout-in-the-editor.md</code> · issue #471.
 </footer>
 </div>
 </body>

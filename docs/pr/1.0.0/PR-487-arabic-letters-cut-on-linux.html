@@ -87,15 +87,15 @@
   </div>
   <p>A file without Arabic letters keeps its rows and its pixels, whatever other tab is open. Nothing runs while FerrisPad is idle, and it stays one binary. Windows and macOS are not affected.</p>
   <ul>
-    <li><strong>Before it can land</strong>, this branch has to take <code>master</code> in. It was written on top of T0230 (<a href="https://github.com/fedro86/ferrispad/pull/483">#483</a>), which is on <code>master</code> since then, with others that change the same places. The pictures and numbers here compare it with T0230 (<code class="sha">28c70e02</code>);</li>
+    <li>the pictures and numbers here compare this PR with T0230 (<code class="sha">28c70e02</code>), on which it was written. The branch has <code>master</code> in it since, with T0229 and T0231;</li>
     <li>at font size 18, rows with Arabic letters are 29 px high, not 25, also with everyday words that have a mark, as <bdi>شكرًا</bdi> and <bdi>محمّد</bdi>; fully vocalised text takes up to 37;</li>
     <li>when typing changes the rows, the cursor's row stays where it is on screen;</li>
     <li>the change is in FerrisPad's public fork of FLTK.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0234</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>25</strong> files · +1193 / −17</span>
-    <span class="chip green">gates green: 1359 passed</span>
+    <span class="chip"><strong>25</strong> files · +1194 / −16</span>
+    <span class="chip green">gates green: 1448 passed</span>
     <span class="chip warn">higher rows in files with Arabic letters</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/487">PR #487 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/485">issue #485</a></span>
@@ -113,9 +113,11 @@
       <td>After the review: rows only as high as the marks in the file need, the cursor's row stays in place, typing never looks through the file, letters of other languages whole.</td></tr>
     <tr><td>the next ones</td>
       <td>The test measures the row's height where the cursor is: with CI's font the rows it measured before had scrolled away. And this page.</td></tr>
+    <tr><td>the merge of <code>master</code></td>
+      <td>T0226, T0227, T0230, T0229 and T0231, and the fork's tag that holds T0229 too.</td></tr>
   </table>
   </div>
-  <p>In the fork: three commits on the new branch <code>T0234-fallback-font-baseline</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.15...1.5.24-ferrispad.21">compared with T0230's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.21</code> (<code class="sha">21e3e61a</code>). The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: three commits on the new branch <code>T0234-fallback-font-baseline</code> and a merge of T0229's tag, which <code>master</code> pins, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.16...1.5.24-ferrispad.23">compared with that tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.23</code> (<code class="sha">e8e928e3</code>). The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -237,7 +239,7 @@
   </div>
   <p>The five samples with Noto Sans Arabic at size 18: <bdi>كلّ مثلًا</bdi> 31, <bdi>أُمّ كُلٌّ</bdi> 35, <bdi>بِسْمِ ٱللَّٰهِ</bdi> 37, <bdi>وَلَدٌ صَغِيرٌ فِي بَيْتٍ</bdi> 29, <bdi>إِيَّاكَ نَعْبُدُ</bdi> 30. This PR's first version gave 42 to all of them, and to every file with a single mark.</p>
   <p><strong>What did not change:</strong> the text of 28 pictures without Arabic letters is the same as before, pixel by pixel, light and dark. (In one of them nine corner pixels of the frame differ by 5 of 255; they also differ between two runs of the same build.) They show the editor, menus, tabs, the status bar, the Find dialog, the terminal, the split view at three zoom levels, and Chinese, Hindi, Thai and emoji in a file of their own, also after visiting a tab with Arabic.</p>
-  <p><strong>CI:</strong> the pull request itself starts no checks while it conflicts with <code>master</code>. CI (Linux x64 and arm64, Windows x64) was <a href="https://github.com/fedro86/ferrispad/actions/workflows/ci.yml?query=branch%3Aticket%2FT0234">started on this branch</a>, and so were the <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0234">macOS gates</a>.</p>
+  <p><strong>CI:</strong> on <code class="sha">71e02e01</code>, before the merge of <code>master</code>, green on Linux x64 and arm64, and Windows x64. The <a href="https://github.com/fedro86/ferrispad/pull/487/checks">pull request's own checks</a> run on every push, macOS too.</p>
   <p><strong>Pending user on native Wayland:</strong> the shots and the tests on screen are X11. Both use the same text code (Pango and Cairo), which was only read for Wayland. Look at the same dots, and at the row under a line with letters.</p>
   <div class="bad"><strong class="tag">The red tests.</strong> The test counts the rows of pixels of a word in the editor, and of the same word drawn where nothing cuts it. On T0230's code: <code>size 12: rows of ink of "<bdi>ي إلي</bdi>" in the editor, and drawn free — left: 11, right: 14</code>. On this PR's first version, for what the review found: <code>everyday words [28, 28, 28, 28], letters 20</code>, <code>a letter: the cursor moved by 55</code>, and <code>another buffer on the right — left: 27, right: 22</code>.</div>
   <div class="why"><strong class="tag">Why each letter is measured.</strong> The height the font itself asks for is much more than the letters use: 34 px and not 26 with Noto Sans Arabic at size 16. A rule by kind of mark does not hold either: one mark fits over a low letter and not over <bdi>ل</bdi>, <bdi>ك</bdi> or <bdi>أ</bdi>, and which ones fit changes with the font. So each letter is measured with its marks, once per font and size.</div>
@@ -251,7 +253,7 @@
       <li><strong>All rows of the file</strong> get the height, also those with no Arabic: FLTK has one height for a whole text.</li>
       <li><strong>Other scripts alone in a file</strong> stay as they were: Chinese and Japanese 1 px low, Hindi and emoji a few px high, none of them cut with the default font. The ticket asks for unchanged pixels there.</li>
     </ul></div>
-  <div class="followup"><strong class="tag">For T0229 and T0228.</strong> The new code is in two files of its own, <code>Fl_Text_Display_arabic.cxx</code> and a small <code>Fl_Small_Map.H</code>. <code>Fl_Text_Display.cxx</code> has a few changed lines in seven functions, listed in the ticket. <code>Fl_Text_Display_bidi.cxx</code> and <code>Fl_Text_Editor.cxx</code> are untouched.</div>
+  <div class="followup"><strong class="tag">For T0228 and T0243.</strong> Both change the fork too, so the one that lands second has to merge the other's change. The new code is in two files of its own, <code>Fl_Text_Display_arabic.cxx</code> and a small <code>Fl_Small_Map.H</code>. <code>Fl_Text_Display.cxx</code> has a few changed lines in seven functions, listed in the ticket. <code>Fl_Text_Display_bidi.cxx</code> and <code>Fl_Text_Editor.cxx</code> are untouched.</div>
   <h3>How to test T0234</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test arabic_rows_ui -- --nocapture' scripts/gates.sh</code>

@@ -18,7 +18,6 @@ mod support;
 use std::time::Instant;
 
 use ferris_pad::app::domain::zoom::ZoomStep;
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use fltk::draw;
 use fltk::enums::ColorDepth;
 use fltk::group::Group;
@@ -129,7 +128,7 @@ fn press(rig: &mut Rig, key: u64, times: usize) {
 /// (`rtl`) or each line in its own direction.
 fn load(rig: &mut Rig, text: &str, rtl: bool) {
     rig.load("rtl.txt", text);
-    set_paragraph_rtl(&mut rig.state.editor, rtl);
+    rig.set_rtl(rtl);
     rig.pump();
     rig.state.editor.scroll(1, 0);
     rig.pump();
