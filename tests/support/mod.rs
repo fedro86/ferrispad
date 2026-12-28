@@ -4,8 +4,10 @@
 #![allow(dead_code)]
 
 pub mod caret;
+pub mod composed;
 #[cfg(target_os = "linux")]
 pub mod draw_timing;
+pub mod random;
 pub mod ui_layout;
 #[cfg(target_os = "linux")]
 pub mod x11;
