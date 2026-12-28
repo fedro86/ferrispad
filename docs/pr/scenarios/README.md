@@ -182,6 +182,11 @@ Coordinates are relative to the main window.
 | `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
 | `rtl-nowrap.sh` | `fixtures/rtl-wrap.txt` with word wrap off, right to left: a line wider than the window at its start, scrolled with Shift + wheel, at its end, selected and typed in there, and back (T0230) | `_rtl-arabic-font.sh`; Shift + wheel with `xdotool`; needs a build with T0231's shortcut |
 | `ltr-nowrap.sh` | `fixtures/ltr-long.txt` with word wrap off, left to right: the same steps, which must be pixel-identical to `master` (T0230) | Shift + wheel with `xdotool` |
+| `arabic-rows.sh` | `fixtures/arabic-dots.txt`, whose first two lines name the dots of their letters: as opened, selected in part, and the last rows of a full window (T0234) | `_rtl-arabic-font.sh`; `ctrl+c` and `ctrl+v` to fill the window |
+| `arabic-marks.sh` | `fixtures/arabic-marks.txt`, Arabic with vowel marks above and below the letters (T0234) | one shot of a fixture |
+| `arabic-nastaliq.sh` | `arabic-dots.txt` in Noto Nastaliq Urdu, a very tall font (T0234) | another font put in `_rtl-arabic-font.sh`'s place |
+| `fallback-fonts.sh` | `fixtures/fallback-fonts.txt`, Chinese, Japanese, Korean, Hindi, Thai, emoji and Hebrew: alone, which must be pixel-identical to the build before, then in a second tab under Arabic lines, then the first tab again (T0234) | two tabs, one of which must not change |
+| `arabic-diff.sh` | a diff tab with Arabic letters on its right side only: the rows of the two sides stay level (T0234) | a small plugin that opens a diff, `plugins/arabic-diff-demo` |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
