@@ -91,11 +91,11 @@
     <li>Save As onto the tab's own file asks too.</li>
     <li>Unsaved edits restored from a session remember the file they were made on.</li>
     <li>A file that was only touched, or written again with the same text, asks nothing (up to 4 MiB).</li>
-    <li>A plugin's <code>write_file</code> refuses to replace a file that changed after the plugin read it, and says why.</li>
+    <li>A plugin's <code>write_file</code> refuses to replace a file that another program changed after the plugin last saw it, and says why.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0236</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>18</strong> files · +1662 / −159</span>
+    <span class="chip"><strong>18</strong> files · +1733 / −159</span>
     <span class="chip warn">a new question at Save</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/497">PR #497 on GitHub</a></span>
@@ -120,9 +120,11 @@
       <td>Merge of master: brings #483 (T0230), #484 (T0229) and #492 (T0238). No conflict.</td></tr>
     <tr><td><code class="sha">1f2d4652</code></td>
       <td>Merge of master: brings #479 (T0231). Its new session field and this branch's stood in the same place: both kept.</td></tr>
+    <tr><td><code class="sha">bbcca709</code></td>
+      <td>docs: list the merge of #479 on PR #497&#x27;s page</td></tr>
   </table>
   </div>
-  <p>This page is in commits of its own.</p>
+  <p>The last commit, which also updates this page, is from the second review: <code>write_file</code> also knows a file that the plugin moved without reading it (red test first), and its refusal says "since the plugin last saw it", which is true in every case. The page's earlier versions are in commits of their own.</p>
 </section>
 
 <section class="card">
@@ -216,7 +218,7 @@ write_file_knows_the_plugins_own_remove_create_and_rename
   <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> The question has T0213's title, buttons and words, but leaves out "and could not be reloaded", which is not true in every case any more. The limit of 4 MiB is also the executor's.</div>
   <h3>How to test T0236</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread ask' scripts/gates.sh</code>, then the same with <code>cargo test disk_state</code> and <code>cargo test write_file_refuses</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread ask' scripts/gates.sh</code>, then the same with <code>cargo test disk_state</code> and <code>cargo test write_file</code>
       <span class="expect">ok; before the fix, the failures above.</span></li>
     <li>The app: the end-to-end verification below.
       <span class="expect">a question before the save, and none when nothing changed.</span></li>
@@ -240,7 +242,7 @@ write_file_knows_the_plugins_own_remove_create_and_rename
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG:</strong> "Save asks before it replaces a file that another program changed since you opened or saved it, also when the change was made while FerrisPad was closed and your unsaved edits were restored. A file that was only touched asks nothing. A plugin's <code>write_file</code> refuses to replace a file that changed after the plugin read it."</li>
+    <li><strong>CHANGELOG:</strong> "Save asks before it replaces a file that another program changed since you opened or saved it, also when the change was made while FerrisPad was closed and your unsaved edits were restored. A file that was only touched asks nothing. A plugin's <code>write_file</code> refuses to replace a file that another program changed after the plugin last saw it."</li>
     <li><strong>Session files:</strong> an entry with unsaved edits gets a new field, <code>disk</code>. An older FerrisPad ignores it.</li>
     <li><strong>Plugins:</strong> none of the official ones calls <code>write_file</code> or changes the text in a save hook. This was checked in their source, and all five were loaded and used in the app with this change (<code>official-plugins.sh</code>).</li>
     <li><strong>Settings, themes:</strong> unchanged.</li>
@@ -251,6 +253,7 @@ write_file_knows_the_plugins_own_remove_create_and_rename
   <h2>What remains open</h2>
   <ul>
     <li><strong>A session saved by an older FerrisPad</strong> does not say which file its edits were made on. The file is taken as it is at the first restore, as before.</li>
+    <li><strong>An error that comes only when the file is closed</strong> (a quota, a network file system) is not seen: the save counts as done, as before.</li>
     <li><strong>A file above 4 MiB</strong> rewritten with the same size and the same time is not noticed.</li>
   </ul>
 </section>

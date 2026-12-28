@@ -163,7 +163,10 @@ No plugin call and no MCP tool saves a tab, so no question can hang one.
   answer covers what the file holds when it is given.
 - **Sessions from before this ticket** do not say which file the edits were
   made on: the file is taken as it is at the restore, as before, once.
-- `write_file` knows only what the same plugin call did. A plugin
+- **An error that comes only when the file is closed** (a quota, a network
+  file system) is not seen: the save counts as done, as before.
+- `write_file` knows only what the same plugin call did, and of a folder it
+  moved or removed only the files it had seen. A plugin
   that writes a file it did not read replaces it, as its documentation says.
   No official plugin uses `write_file` (checked in `ferrispad-plugins`:
   file-explorer uses `create_file`, `create_dir`, `rename` and `remove`; the
@@ -215,6 +218,13 @@ write_file_knows_the_plugins_own_remove_create_and_rename
   rename over it: The file changed on disk since it was read: nothing was written
 ```
 
+Found in the second review, red on `bbcca709`:
+
+```
+write_file_knows_the_plugins_own_remove_create_and_rename
+  rename a file never read, theirs: assertion failed!
+```
+
 Five more tests or cases hold what no test held: with the refresh after a
 failed save, the link in Save As, the refusal of a file that cannot be looked
 at, a restored part's state, and the reset of a new document taken out, each
@@ -244,7 +254,7 @@ about 12 ms, which nobody sees. The tool that measured it included
 ## How to test (as run)
 
 1. `FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread save' scripts/gates.sh`,
-   `... cargo test disk_state`, `... cargo test write_file_refuses`.
+   `... cargo test disk_state`, `... cargo test write_file`.
 2. By hand, as in *By hand* above; and with the edits restored: type a word,
    quit with "Quit Without Saving" (Session Restore: Full), change the file,
    start FerrisPad again, Ctrl+S.

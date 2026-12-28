@@ -289,8 +289,9 @@ fn forget_below(this: &EditorApi, path: &Path) -> Vec<(PathBuf, DiskState)> {
     taken
 }
 
-/// The plugin moved `old` to `new`: what it has seen moves along, what it
-/// had seen at `new` is replaced, and nothing is left at `old` (T0236).
+/// The plugin moved `old` to `new`: what it has seen moves along (of a
+/// folder's files, only those it had seen), what it had seen at `new` is
+/// replaced, and nothing is left at `old` (T0236).
 fn moved(this: &EditorApi, old: &Path, new: &Path) {
     if old == new {
         return;
@@ -310,14 +311,17 @@ fn moved(this: &EditorApi, old: &Path, new: &Path) {
         };
         seen.insert(to, state);
     }
+    // One it had not seen: as it is now, just moved.
+    seen.entry(new.to_path_buf())
+        .or_insert_with(|| DiskState::now(new));
 }
 
 /// Write content to a file inside the project root.
 /// Creates the file if it doesn't exist, overwrites if it does.
 /// Also creates any missing parent directories.
 /// A file this hook call has read, written, created, moved or removed is
-/// replaced only while it is still as the call left it: nobody can be asked here, so a change by another
-/// program is refused (T0236).
+/// replaced only while it is still as the call left it: nobody can be asked
+/// here, so a change by another program is refused (T0236).
 /// Returns (true, "") on success, (false, error_msg) on failure.
 pub fn write_file(
     _: &mlua::Lua,
@@ -350,7 +354,8 @@ pub fn write_file(
     match changed {
         Ok(false) => {}
         Ok(true) => {
-            let refusal = "The file changed on disk since it was read: nothing was written";
+            let refusal =
+                "The file changed on disk since the plugin last saw it: nothing was written";
             return Ok((false, refusal.to_string()));
         }
         Err(e) => return Ok((false, e.to_string())),

@@ -1404,6 +1404,47 @@ mod tests {
         .unwrap();
     }
 
+    /// T0236: a `write_file` cut short, as on a full disk, leaves the
+    /// plugin's own bytes: the next one may replace them, but not what
+    /// another program wrote after it. Run in a child process: see
+    /// `limit_file_size`.
+    #[cfg(unix)]
+    #[test]
+    fn write_file_cut_short_knows_its_own_bytes() {
+        use crate::app::controllers::session::main_thread_checks::{
+            in_cut_short_child, limit_file_size,
+        };
+        if !in_cut_short_child("app::plugins::api::tests::write_file_cut_short_knows_its_own_bytes")
+        {
+            return;
+        }
+        for theirs in [false, true] {
+            let dir = tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let file = root.join("a.txt");
+            std::fs::write(&file, "first").unwrap();
+            let lua = mlua::Lua::new();
+            lua.scope(|scope| {
+                let ud = scope.create_userdata(api_with_root(&root))?;
+                let read: mlua::Function = ud.get("read_file")?;
+                let write: mlua::Function = ud.get("write_file")?;
+                let _: mlua::Value = read.call((&ud, "a.txt"))?;
+                limit_file_size(Some(4));
+                let cut: (bool, String) = write.call((&ud, "a.txt", "second"))?;
+                limit_file_size(None);
+                assert!(!cut.0, "not cut short");
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "seco");
+                if theirs {
+                    std::fs::write(&file, "theirs").unwrap();
+                }
+                let (ok, why): (bool, String) = write.call((&ud, "a.txt", "third"))?;
+                assert_eq!(ok, !theirs, "theirs {theirs}: {why}");
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
     /// T0236, red first: what the plugin itself removes, creates or renames
     /// is no other program's change, and what another program does after it
     /// is one. `theirs` is that program, writing a file.
@@ -1448,6 +1489,21 @@ mod tests {
                 "rename a read file, theirs",
                 "api:read_file('b.txt') api:rename('b.txt', 'a.txt') theirs('a.txt')",
                 write_refused,
+            ),
+            (
+                "rename a file never read, theirs",
+                "api:rename('b.txt', 'n.txt') theirs('n.txt')",
+                "assert(not api:write_file('n.txt', 'mine'))",
+            ),
+            (
+                "rename a file never read",
+                "api:rename('b.txt', 'n.txt')",
+                "local ok, why = api:write_file('n.txt', 'mine') assert(ok, why)",
+            ),
+            (
+                "remove a file never read, theirs",
+                "api:remove('b.txt') theirs('b.txt')",
+                "assert(not api:write_file('b.txt', 'mine'))",
             ),
             (
                 "rename away",
