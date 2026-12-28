@@ -464,18 +464,26 @@ fn wrapped_rows(rig: &mut Rig) {
         rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
         rig.pump();
         let end = text.trim_end().len() as i32;
+        let place = |rig: &Rig| {
+            let pos = rig.state.editor.insert_position();
+            (rig.state.editor.position_to_xy(pos), pos)
+        };
         let mut rows = 1;
         for (key, last) in [(XK_LEFT, end), (XK_RIGHT, 0)] {
-            let mut before = (cursor(rig), rig.state.editor.insert_position());
+            let mut before = place(rig);
             while before.1 != last {
-                let pos = press(rig, key, 0);
-                let after = (cursor(rig), pos);
+                press(rig, key, 0);
+                let after = place(rig);
                 let step = (after.1 - before.1).abs();
                 assert!((1..=2).contains(&step), "{before:?} to {after:?}");
-                let left = after.0 < before.0;
-                if left != (key == XK_LEFT) {
+                let ((x, y), (to, row)) = (before.0, after.0);
+                let (left, down) = (to < x, row > y);
+                if row == y {
+                    assert_eq!(left, key == XK_LEFT, "{before:?} to {after:?}");
+                } else {
+                    // Left goes down a row, and in at its right end.
                     rows += 1;
-                    assert!((after.0 - before.0).abs() > 500, "a whole row");
+                    assert_eq!((left, down), (key == XK_RIGHT, key == XK_LEFT));
                 }
                 before = after;
             }
