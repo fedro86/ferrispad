@@ -183,6 +183,9 @@ Coordinates are relative to the main window.
 | `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |
 | `rtl-nowrap.sh` | `fixtures/rtl-wrap.txt` with word wrap off, right to left: a line wider than the window at its start, scrolled with Shift + wheel, at its end, selected and typed in there, and back (T0230) | `_rtl-arabic-font.sh`; Shift + wheel with `xdotool`; needs a build with T0231's shortcut |
 | `ltr-nowrap.sh` | `fixtures/ltr-long.txt` with word wrap off, left to right: the same steps, which must be pixel-identical to `master` (T0230) | Shift + wheel with `xdotool` |
+| `bidi-controls.sh` | `fixtures/bidi-controls.txt` and `.rs`: the signs of the bidi control characters, one per line, in Arabic and Hebrew text with marks and in highlighted code, selected, and next to the cursor (T0228) | invisible control characters in a fixture |
+| `bidi-controls-lines.sh` | the signs in a split view, in a wrapped line and in a line over 16 KB, which FLTK's own code draws (T0228) | `generated-bidi-long.txt`, built in the scenario; `plugins/diff-demo` with other text |
+| `bidi-controls-viewer.sh` | the signs in the read-only viewer (T0228) | `generated-bidi-viewer.txt`, built in the scenario |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at
