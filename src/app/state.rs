@@ -34,6 +34,7 @@ use super::infrastructure::platform::detect_system_dark_mode;
 use super::mcp::McpResponses;
 use super::plugins::HookResult;
 use super::plugins::{PluginHook, PluginManager, get_plugin_dir};
+use super::services::bidi;
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
 use super::services::disk_state::DiskState;
@@ -608,6 +609,8 @@ impl AppState {
             .call_hook(PluginHook::OnDocumentClose { path: close_path });
 
         self.tab_manager.remove(id);
+        // The closed text's lines too, before the trim below.
+        bidi::free_layouts();
 
         if self.tab_manager.count() == 0 {
             // No document left: nothing to preview (T0103), and the title

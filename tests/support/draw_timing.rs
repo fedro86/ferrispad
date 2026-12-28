@@ -21,6 +21,7 @@ use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::app::state::AppState;
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::menu::build_menu;
+use ferris_pad::ui::split_panel::SplitPanel;
 use fltk::prelude::*;
 
 unsafe extern "C" {
@@ -29,6 +30,7 @@ unsafe extern "C" {
 
 pub struct Rig {
     pub state: AppState,
+    pub split_panel: SplitPanel,
     receiver: fltk::app::Receiver<Message>,
 }
 
@@ -68,7 +70,11 @@ pub fn rig() -> Rig {
     state.apply_settings(settings, false);
     w.wind.end();
     w.wind.show();
-    let mut rig = Rig { state, receiver };
+    let mut rig = Rig {
+        state,
+        split_panel: w.split_panel,
+        receiver,
+    };
     rig.pump();
     rig
 }
@@ -124,6 +130,21 @@ impl Rig {
         self.pump();
         out
     }
+}
+
+/// The fastest of up to 3 runs, and of no more than a second in all.
+pub fn millis(mut run: impl FnMut()) -> f64 {
+    let begin = Instant::now();
+    let mut best = f64::INFINITY;
+    for _ in 0..3 {
+        let start = Instant::now();
+        run();
+        best = best.min(start.elapsed().as_secs_f64() * 1000.0);
+        if begin.elapsed().as_secs() >= 1 {
+            break;
+        }
+    }
+    best
 }
 
 /// One line for the ticket: the median and the fastest round, per page.
