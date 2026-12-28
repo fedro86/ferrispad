@@ -408,12 +408,20 @@ impl AppState {
         update_macos_title_label(&self.window);
     }
 
+    /// Keep the editor's cursor in the document the editor shows. That is
+    /// not always the active one: a tab just opened, or the neighbour of one
+    /// just closed, is active before the editor shows it (T0239).
+    fn store_cursor(&mut self) {
+        if let Some(shown) = self.editor.buffer()
+            && let Some(doc) = self.tab_manager.doc_by_buffer_mut(&shown)
+        {
+            doc.cursor_position = self.editor.insert_position();
+        }
+    }
+
     /// Switch the editor to display a different document
     pub fn switch_to_document(&mut self, id: DocumentId) {
-        // Save current doc's cursor/scroll state
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         // Set new active and expand collapsed group if needed
         self.tab_manager.set_active(id);
@@ -914,9 +922,7 @@ impl AppState {
     /// Saves current session, closes all tabs, loads the target session.
     pub fn switch_session(&mut self, name: &str) {
         // 1. Save current cursor position
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         // 2. Force-save current session
         self.session.force_save(
@@ -963,9 +969,7 @@ impl AppState {
     pub fn file_quit(&mut self) -> bool {
         let session_mode = self.settings.borrow().session_restore;
 
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         let should_quit = if self.tabs_enabled {
             let dirty_docs: Vec<DocumentId> = self
