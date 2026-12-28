@@ -6,7 +6,7 @@ created: 2026-12-27
 severity: ~
 area: ui
 release: 1.0.0
-depends-on: [T0226]
+depends-on: [T0226, T0227, T0229, T0230]
 issue: 478
 ---
 
@@ -24,8 +24,8 @@ belongs to the document, and it is still there after a restart.
 - The two shortcuts, from the spike's `src/ui/rtl_toggle.rs`: which Shift
   is read at the key press, and the switch happens at its release, only if
   no other key was pressed in between (Ctrl+Shift+S must not switch).
-- Format → Reading Order, two checked items: the default, and right to
-  left. The names are the user's to approve in the shots.
+- Format → Reading Order, two checked items: "Left to Right", the default,
+  and "Right to Left". The user chose the words on 2026-12-28.
 - The status bar says so when a document is right to left, and shows
   nothing for the default.
 - The session keeps it: an optional field, read leniently (missing or
@@ -49,16 +49,11 @@ belongs to the document, and it is still there after a restart.
   different directions when switching between them; the menu's check
   follows.
 
-### By hand
+### By hand, all five tickets
 
-1. `XDG_CONFIG_HOME=$(mktemp -d) nix develop -c cargo run -- docs/pr/scenarios/fixtures/rtl-mixed.txt`
-2. Ctrl + Right Shift: every line is right-aligned, the status bar and
-   Format → Reading Order say right to left.
-3. Open a second file: it has the default direction. Go back: the first one
-   is still right to left.
-4. Restart with session restore on: the direction is kept.
-5. Ctrl + Left Shift: back to the default. Ctrl+Shift+S: Save As, with no
-   change of direction.
+T0226, T0227, T0229, T0230 and this one, in ten steps, for somebody who does
+not read Arabic: "End-to-end verification" on the page,
+`docs/pr/1.0.0/PR-479-reading-order-per-document.html`.
 
 ## Acceptance criteria
 
@@ -85,7 +80,6 @@ belongs to the document, and it is still there after a restart.
 - T0224's ticket 5. Which Shift was pressed: `event_key() == ShiftR ||
   event_key_down(ShiftR)`, proven on Linux X11, Windows and macOS (T0222
   §3).
-- With word wrap off, long right-to-left lines need T0230 too.
 - Background: `docs/tickets/3-done/T0224-rtl-option-c-spike.md` (the
   spike: how it works, measurements, what does not work, the user's
   decisions) and `docs/tickets/3-done/T0222-rtl-reading-order-study.md`.
@@ -119,12 +113,12 @@ Shift comes up: Windows repeats a held Shift, and a repeat is not a new press.
 the tab that was active when a plugin opened it. Another tab does not change
 its panes, and the shortcut pressed in a pane changes that document.
 
-**The menu:** Format → Reading Order → Automatic / Right to Left. The check
+**The menu:** Format → Reading Order → Left to Right / Right to Left. The check
 is kept by the code of Line Endings, made generic (`CheckedItem`). **The
 status bar** says "Right to Left" after the encoding, and nothing for the
 default. In a narrow window the file name is shortened first, as before, and
 then this is the first item to go: at 520 px `rtl-mixed.txt` becomes
-`....txt`. The words are proposed.
+`....txt`. In "Left to Right" each line still reads in its own direction.
 
 **The session** writes `"reading_order": "right-to-left"`, and no field for
 the default. FerrisPad writes a session only with Session Restore on, and
@@ -146,17 +140,21 @@ the empty line starts at the right edge, not at -18245
 ```
 
 `bidi::set_paragraph_rtl` now goes back to the lines' start edge when the
-order changes, and keeps the top line. Back in the default order, a cursor
-further along a long line in view is scrolled to.
+order changes, and keeps the top line. From there the editor scrolls to the
+cursor, when its row is in view, in both orders. The split view's panes do
+not: they are read side by side, so both stay at the lines' start.
 
 ## Checks
 
-- Draft PR #479, stacked on #474.
-- `scripts/gates.sh`: 1352 tests passed, 0 failed, zero warnings.
-- Screenshots, light and dark, with `compare.sh` against `ticket/T0226`
-  (`d120aa3f`), font 18: `reading-order.sh`, `reading-order-split.sh` and
-  `reading-order-restored.sh`. A document in the default order, and another
-  tab next to a right-to-left one, are the same pixel by pixel.
+- Draft PR #479, the last of the five: on top of #484 (T0229), which holds
+  T0226, T0227 and T0230.
+- `scripts/gates.sh`: 1383 tests passed, 0 failed, zero warnings.
+- Screenshots, light and dark, with `compare.sh` against `ticket/T0229`
+  (`983a1adc`), font 18: `reading-order.sh`, `reading-order-split.sh` and
+  `reading-order-restored.sh`. A document in the default order as opened, and
+  another tab next to a right-to-left one, are the same pixel by pixel.
+- Steps as a user takes them, driven in the real app and read shot by shot:
+  see "Everything together".
 
 ## Review of c21b1ab9
 
@@ -180,11 +178,52 @@ further along a long line in view is scrolled to.
   saved in "Saved files" mode; the order as soon as a buffer is bound; the
   default chosen again does not scroll.
 
+## Everything together
+
+The merge of `ticket/T0229` (`983a1adc`), 2026-12-28:
+
+- conflicts in the list of scenarios and in `bidi.rs`: both sides stay. Git
+  did not flag that both branches had added `x11::click` to the tests;
+- the tests of T0227, T0229 and T0230 set the direction on the editor. The next
+  bind of a buffer applies the document's own order, so they now set that, as
+  the shortcut does (`Rig::set_rtl` in `tests/support/draw_timing.rs`).
+
+**The cursor in a long line** comes into view after a switch to right to left
+too, now that T0230 can scroll there. The test, before:
+
+```
+tests/reading_order_ui.rs:348:5: not in view:
+  "word at 0, Some("Right to Left"): -19095"
+  "word at 2000, Some("Right to Left"): -19105"
+  "كلمة at 3600, Some("Right to Left"): -12305"
+```
+
+**The split view**, found by using it: after that change one pane went to its
+cursor and the other did not, and a review opened in a right-to-left document
+went from its first change back to the top. The tests, before the fix:
+
+```
+tests/reading_order_ui.rs:442:9: both at the lines' start
+  left: 43   right: -4649
+tests/reading_order_ui.rs:457:5: the panes' top lines
+  left: (1, 2)   right: (50, 50)
+```
+
+**Used as a user would**, with `shoot.sh`, in both orders, word wrap on and
+off: typing, Backspace, Delete, undo and redo, the arrows with and without
+Ctrl and Shift, Home and End, Up and Down through short and empty lines, Page
+Up and Down, double click, selections with the mouse, the sideways scrollbar,
+wheel and touchpad, zoom, line numbers, word wrap switched, a split view, tabs
+in both orders, and a restart with the session restored.
+
+What it showed, and is not from this ticket (the same in the build without it):
+
+- with word wrap off, the cursor at the end of a long line goes out of view
+  when zooming in, and when word wrap is switched on and off again;
+- Edit → Redo leaves the cursor before the text it brings back.
+
 ## What stays as it is
 
-- **A long right-to-left line with word wrap off cannot be scrolled to its
-  end:** T0230. Until then, after a switch to right to left, a cursor far
-  along such a line can be out of view.
 - Shift pressed before Ctrl does nothing, as in the spike.
 - If an input method or the desktop takes the letter of a Ctrl+Shift+letter
   combination for itself, FerrisPad sees Shift alone and switches the order.
