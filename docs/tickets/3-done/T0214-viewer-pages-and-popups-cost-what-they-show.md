@@ -1,7 +1,7 @@
 ---
 id: T0214
 title: A viewer page and a popup cost what they show, not the size of the file or message
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -285,3 +285,8 @@ Each was checked with a mutant, which failed the test named:
 | Open without `whole_lines` | `the_viewers_open_refuses_lines_longer_than_the_editor_takes` |
 | a plain `+ 2` in `select_lines`, debug and release | `the_viewers_lines_up_to_the_largest_number_end_at_the_last_line` |
 | `fitting_prefix`'s upper bound one lower, or its lower bound one higher | `wrap_lines_fills_a_line_around_the_first_probe` |
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge, with the one criterion that is met
+only in part (a page that is one line of 1 MiB).
