@@ -1,8 +1,9 @@
 # Scenario: the read-only viewer's Go to Line and page turns after a scroll
-# (T0240). The fixture is about 3 MB of numbered lines, over the 2 MB
+# (T0240). The fixture is about 2.5 MB of numbered lines, over the 2 MB
 # editable limit. Before: the row scrolled to stays, so the range opens
 # below its first line, and one line shows the start of its page. After:
-# the line asked for is the first in view, and a page shows its start. The
+# the line asked for is the first in view, Next Page shows the page's start
+# and Prev Page the end of the page before. The
 # viewer is 900x700: the Go to Line field is 100 px wide from x 304, its
 # button after it; the page buttons are in the last row.
 # Helpers: _dialog-helpers.sh.
@@ -50,4 +51,7 @@ scenario() {
   scroll_down
   click_in "$viewer" 180 677      # Next Page
   shot_viewer next-page
+  scroll_down
+  click_in "$viewer" 60 677       # Prev Page
+  shot_viewer prev-page
 }

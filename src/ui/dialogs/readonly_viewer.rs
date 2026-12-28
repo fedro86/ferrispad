@@ -5,8 +5,8 @@
 //! by page, line number, and search.
 
 use fltk::{
-    app,
-    enums::{Align, Event, Font, FrameType, Key},
+    app, draw,
+    enums::{Align, Damage, Event, Font, FrameType, Key},
     frame::Frame,
     group::Flex,
     prelude::*,
@@ -62,7 +62,7 @@ impl ViewerState {
         }
     }
 
-    fn load_current_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
+    fn load_current_page(&mut self, view: View, display: &mut TextDisplay, pos_label: &mut Frame) {
         let Some((start, end)) = self.select_current_page() else {
             return;
         };
@@ -77,7 +77,7 @@ impl ViewerState {
 
         // Prepend real line numbers to each line
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
-        show_text(display, &prefixed);
+        show_text(display, &prefixed, view);
 
         pos_label.set_label(&format!(
             "Page {}/{} | Lines {}-{}{}",
@@ -110,14 +110,16 @@ impl ViewerState {
     fn go_to_page(&mut self, page: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
         if page < self.total_pages {
             self.current_page = page;
-            self.load_current_page(display, pos_label);
-            display.scroll(1, 0);
+            self.load_current_page(View::Start, display, pos_label);
         }
     }
 
+    /// Show the page before at its end, so that reading backwards goes on
+    /// just above.
     fn prev_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         if self.current_page > 0 {
-            self.go_to_page(self.current_page - 1, display, pos_label);
+            self.current_page -= 1;
+            self.load_current_page(View::End, display, pos_label);
         }
     }
 
@@ -130,24 +132,12 @@ impl ViewerState {
             return;
         }
         let byte_offset = line_offset(&self.mmap, target_line);
-        let target_page = byte_offset / PAGE_SIZE;
-        if target_page >= self.total_pages {
-            return;
-        }
-        self.go_to_page(target_page, display, pos_label);
-
-        // Where the line starts in the text shown, with its line numbers
-        // and U+FFFD for bytes that are not UTF-8.
-        let before = String::from_utf8_lossy(&self.mmap[self.current_span.0..byte_offset]);
-        let lines_before = target_line
-            .min(self.current_end_line)
-            .saturating_sub(self.current_start_line);
-        let position = before.len() + lines_before * self.current_prefix_width;
-        display.set_insert_position(position as i32);
-        // From the text's end FLTK scrolls up to the line, so it is the
-        // first in view, however the lines before it wrap (T0240).
-        display.scroll(i32::MAX, 0);
-        display.show_insert_position();
+        // Past the end: the last page, on its last line.
+        self.current_page = (byte_offset / PAGE_SIZE).min(self.total_pages - 1);
+        self.select_current_page();
+        let line = target_line.min(self.current_end_line);
+        let row = line.saturating_sub(self.current_start_line) + 1;
+        self.load_current_page(View::Line(row as i32), display, pos_label);
     }
 
     /// What the Open button hands to the editor: the whole lines shown,
@@ -179,8 +169,7 @@ impl ViewerState {
 
         // Prepend real line numbers
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
-        show_text(display, &prefixed);
-        display.scroll(1, 0);
+        show_text(display, &prefixed, View::Start);
 
         pos_label.set_label(&self.range_label(start_line, end_line));
     }
@@ -257,7 +246,7 @@ impl ViewerState {
             // Navigate to the page containing this match
             let target_page = found_pos / PAGE_SIZE;
             self.current_page = target_page;
-            self.load_current_page(display, pos_label);
+            self.load_current_page(View::SameRow, display, pos_label);
 
             // Position cursor at the match in the prefixed buffer.
             // We need to account for the line-number prefixes added to each line.
@@ -312,7 +301,7 @@ impl ViewerState {
 
             let target_page = rel_pos / PAGE_SIZE;
             self.current_page = target_page;
-            self.load_current_page(display, pos_label);
+            self.load_current_page(View::SameRow, display, pos_label);
 
             let page_start = self.current_page * PAGE_SIZE;
             let local_byte_pos = rel_pos - page_start;
@@ -373,19 +362,93 @@ impl ViewerState {
     }
 }
 
-/// Show `text` in the viewer's `display`. When a wrapped text is replaced,
-/// FLTK wraps both the old and the new one to count their lines, a few
-/// hundred ms for a page of short lines. So the text is replaced unwrapped,
-/// and wrapped once (T0214).
+/// What a new text shows first (T0240).
+#[derive(Clone, Copy)]
+enum View {
+    /// Its first row.
+    Start,
+    /// Its last windowful.
+    End,
+    /// This line of the text (1-based) on the first row, or the last
+    /// windowful when less than one is left from there.
+    Line(i32),
+    /// The row number the old text was scrolled to, for Find: a match in
+    /// view does not move.
+    SameRow,
+}
+
+/// Show `text` in the viewer's `display`, scrolled to `view`. When a wrapped
+/// text is replaced, FLTK wraps both the old and the new one to count their
+/// lines, a few hundred ms for a page of short lines. So the text is
+/// replaced unwrapped, and wrapped once (T0214).
 ///
-/// FLTK keeps the row the old text was scrolled to and applies it to the
-/// new one at the next draw: scroll after this call to show another (T0240).
-fn show_text(display: &mut TextDisplay, text: &str) {
+/// In a wrapped text over 16 KB FLTK only estimates the number of a row, so
+/// a line cannot be scrolled to by its row (T0240). Unwrapped, a row is a
+/// line and its number is exact. So the display is scrolled to the line
+/// among blank ones, quick to lay out. FLTK keeps the line's number when the
+/// text replaces them, and its first character when the text is wrapped.
+fn show_text(display: &mut TextDisplay, text: &str, view: View) {
     display.wrap_mode(WrapMode::None, 0);
     if let Some(mut buffer) = display.buffer() {
-        buffer.set_text(text);
+        if let View::Line(line) = view {
+            // A windowful after the line: FLTK shows no empty rows.
+            let blank = line.max(1) as usize + display.h().max(0) as usize;
+            buffer.set_text(&"\n".repeat(blank));
+            display.scroll(line, 0);
+            lay_out(display);
+            // FLTK counts no last line without its newline.
+            buffer.set_text(&format!("{text}\n"));
+            buffer.remove(text.len() as i32, buffer.length());
+        } else {
+            buffer.set_text(text);
+        }
     }
     display.wrap_mode(WrapMode::AtBounds, 0);
+    match view {
+        View::Start => display.scroll(1, 0),
+        View::End => show_end(display),
+        View::Line(_) => {
+            hold_first_row(display);
+            let row = display.scroll_row();
+            lay_out(display);
+            if display.scroll_row() < row {
+                // Less than a windowful was left: FLTK scrolled up to fill
+                // it, by an estimate that can put the line below it.
+                show_end(display);
+            }
+        }
+        View::SameRow => {}
+    }
+}
+
+/// Show the text's last windowful. From there FLTK counts exactly.
+fn show_end(display: &mut TextDisplay) {
+    display.scroll(i32::MAX, 0);
+    lay_out(display);
+    display.wrap_mode(WrapMode::AtBounds, 0);
+    hold_first_row(display);
+}
+
+/// Keep the first row in view after `wrap_mode`, which estimates its number
+/// anew, as each draw does: when the number to scroll to is another, the
+/// draw scrolls by the difference.
+fn hold_first_row(display: &mut TextDisplay) {
+    display.scroll(display.scroll_row(), 0);
+}
+
+/// Scroll `display` now, as its next draw would, without a trace on the
+/// screen: FLTK lays a text out only when it draws it.
+fn lay_out(display: &mut TextDisplay) {
+    if let (Some(parent), Some(offscreen)) = (display.parent(), draw::Offscreen::new(1, 1)) {
+        offscreen.begin();
+        // Not `Damage::All`: that lays the text out twice, and the second
+        // time from another estimate.
+        display.clear_damage();
+        display.set_damage_type(Damage::Child);
+        parent.update_child(display);
+        offscreen.end();
+    }
+    display.redraw();
 }
 
 /// Data returned when the user clicks "Open" in the read-only viewer: the
@@ -696,7 +759,7 @@ pub fn show_readonly_viewer(
         let mut pos_label = position_label.clone();
         state
             .borrow_mut()
-            .load_current_page(&mut display, &mut pos_label);
+            .load_current_page(View::Start, &mut display, &mut pos_label);
     }
 
     // Close button

@@ -1,6 +1,7 @@
 //! T0240: in the read-only viewer of large files, the first line asked for
-//! is in view after Go to Line, and a page turn shows the page's start,
-//! wherever the text shown before was scrolled to.
+//! is in view after Go to Line, Next Page shows the page's start and Prev
+//! Page the end of the page before, wherever the text shown before was
+//! scrolled to and however its lines wrap.
 //!
 //! Runs the real `show_readonly_viewer` with its modal loop. Needs a
 //! display: like `tests/ui_dialogs.rs` it is skipped without one unless
@@ -36,6 +37,8 @@ struct Viewer {
     window: Window,
     display: TextDisplay,
     goto_input: Input,
+    search_input: Input,
+    failures: Vec<String>,
 }
 
 impl Viewer {
@@ -51,15 +54,20 @@ impl Viewer {
             .iter()
             .find_map(TextDisplay::from_dyn_widget)
             .expect("the text");
-        let goto_input = all
-            .iter()
-            .find(|w| w.tooltip().is_some_and(|t| t.starts_with("Line number or")))
-            .and_then(Input::from_dyn_widget)
-            .expect("Go to Line's field");
+        let input = |tooltip: &str| {
+            all.iter()
+                .find(|w| w.tooltip().is_some_and(|t| t.starts_with(tooltip)))
+                .and_then(Input::from_dyn_widget)
+                .expect("the field")
+        };
+        let goto_input = input("Line number or");
+        let search_input = input("Search text");
         Self {
             window,
             display,
             goto_input,
+            search_input,
+            failures: Vec::new(),
         }
     }
 
@@ -84,17 +92,44 @@ impl Viewer {
         assert_eq!(self.display.scroll_row(), row, "scrolled");
     }
 
-    /// The line numbers at the top and the bottom of the text in view.
-    fn in_view(&self) -> (usize, usize) {
+    /// The lines whose first row is in view, from the top. The first one
+    /// is `None` when the top row is inside a line.
+    fn starts_in_view(&self) -> Vec<Option<usize>> {
         let d = &self.display;
-        let line_at = |y: i32| {
+        let buffer = d.buffer().expect("the buffer");
+        let mut starts = Vec::new();
+        for y in (d.y() + 5..d.y() + d.h() - 20).step_by(8) {
             let pos = d.xy_to_position(d.x() + 5, y, PositionType::Cursor);
-            let buffer = d.buffer().expect("the buffer");
-            let text = buffer.line_text(pos);
-            let number = text.split('│').next().unwrap_or_default().trim();
-            number.parse().unwrap_or_else(|_| panic!("{text:?}"))
-        };
-        (line_at(d.y() + 5), line_at(d.y() + d.h() - 40))
+            if pos == buffer.line_start(pos) {
+                let number = buffer.text_range(pos, (pos + 12).min(buffer.length()));
+                let number = number.unwrap_or_default();
+                let number = number.split('│').next().unwrap_or_default().trim();
+                starts.push(number.parse().ok());
+            } else if starts.is_empty() {
+                starts.push(None);
+            }
+        }
+        starts.dedup();
+        starts
+    }
+
+    /// `line` starts in view, on the top row if `top`, and still does after
+    /// the window is drawn again.
+    fn check(&mut self, what: &str, line: usize, top: bool) {
+        for drawn in ["", ", drawn again"] {
+            let starts = self.starts_in_view();
+            let found = starts.iter().position(|s| *s == Some(line));
+            if found.is_none() || (top && found != Some(0)) {
+                let (first, last) = (starts.first(), starts.last());
+                self.failures.push(format!(
+                    "{what}{drawn}: line {line} asked for, {:?} to {:?} in view",
+                    first.copied().flatten(),
+                    last.copied().flatten()
+                ));
+            }
+            self.window.redraw();
+            settle();
+        }
     }
 }
 
@@ -111,18 +146,59 @@ fn descendants(group: &impl GroupExt) -> Vec<fltk::widget::Widget> {
 
 /// Let FLTK lay out and draw what changed.
 fn settle() {
-    for _ in 0..5 {
-        app::wait_for(0.02).unwrap();
+    for _ in 0..3 {
+        app::wait_for(0.01).unwrap();
     }
 }
 
-#[test]
-fn the_line_asked_for_is_in_view() {
-    if !display_available() {
-        return;
+/// Open `bytes` in the viewer, drive it with `steps`, and return what went
+/// wrong.
+fn drive(bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.txt");
+    std::fs::write(&path, bytes).unwrap();
+    let failures = Rc::new(RefCell::new(None));
+    let seen = failures.clone();
+    let mut steps = Some(steps);
+    app::add_timeout3(0.2, move |_| {
+        settle();
+        let mut viewer = Viewer::find();
+        steps.take().expect("one run")(&mut viewer);
+        *seen.borrow_mut() = Some(std::mem::take(&mut viewer.failures));
+        viewer.window.hide();
+    });
+    let opened = show_readonly_viewer(&path, (30, 30, 30), Font::Courier, 14);
+    assert!(opened.is_none());
+    failures.take().expect("the viewer was driven to the end")
+}
+
+/// The line holding byte `at` of `bytes`.
+fn line_at(bytes: &[u8], at: usize) -> usize {
+    1 + bytes[..at].iter().filter(|b| **b == b'\n').count()
+}
+
+/// Log lines of about `len` bytes, `total` bytes in all: long words, so a
+/// row breaks well before the window's edge.
+fn log_lines(len: usize, total: usize) -> Vec<u8> {
+    let mut text = String::new();
+    let mut n = 0;
+    while text.len() < total {
+        n += 1;
+        let end = text.len() + len;
+        write!(text, "{{\"id\":{n}").unwrap();
+        while text.len() < end {
+            let word = 20 + (n * 7 + text.len()) % 41;
+            write!(text, ", \"{}\"", "k".repeat(word)).unwrap();
+        }
+        text.push_str("}\n");
     }
-    // About 3 MB in three pages, every third line wrapped, and bytes that
-    // are not UTF-8, shown as a longer U+FFFD.
+    text.into_bytes()
+}
+
+const PAGE: usize = 1 << 20;
+
+/// Lines of one or two rows, some with a byte that is not UTF-8.
+fn short_lines(failures: &mut Vec<String>) {
     let mut text = String::new();
     for n in 1..=40_000 {
         let tail = if n % 3 == 0 {
@@ -136,61 +212,110 @@ fn the_line_asked_for_is_in_view() {
         .bytes()
         .map(|b| if b == b'#' { 0xE9 } else { b })
         .collect();
-    let page_2 = 1 + bytes[..1 << 20].iter().filter(|b| **b == b'\n').count();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("rows.txt");
-    std::fs::write(&path, bytes).unwrap();
-
-    let failures = Rc::new(RefCell::new(Vec::new()));
-    let done = Rc::new(RefCell::new(false));
-    let (seen, finished) = (failures.clone(), done.clone());
-    app::add_timeout3(0.2, move |_| {
-        settle();
-        let mut viewer = Viewer::find();
-        let check = |viewer: &Viewer, what: &str, top: Option<usize>, line: usize| {
-            let view = viewer.in_view();
-            if top.is_some_and(|top| view.0 != top) || !(view.0..=view.1).contains(&line) {
-                let mut seen = seen.borrow_mut();
-                seen.push(format!("{what}: line {line} asked for, {view:?} in view"));
-            }
-        };
-
+    let page_2 = line_at(&bytes, PAGE);
+    failures.extend(drive(&bytes, move |viewer| {
         viewer.scroll(30);
         viewer.go_to("20000-20040");
-        check(&viewer, "a range", Some(20_000), 20_000);
+        viewer.check("a range", 20_000, true);
         viewer.scroll(12);
         viewer.go_to("300:4000");
-        check(&viewer, "a range after a range", Some(300), 300);
+        viewer.check("a range after a range", 300, true);
         viewer.scroll(900);
         viewer.go_to("5-7");
-        check(&viewer, "a short range", Some(5), 5);
-
+        viewer.check("a short range", 5, true);
         for line in [20_000, 20_003, 1, 777] {
             viewer.go_to(&line.to_string());
-            check(&viewer, "one line", Some(line), line);
+            viewer.check("one line", line, true);
         }
         // Less than a windowful is left after these.
         for line in [39_998, 40_000] {
             viewer.go_to(&line.to_string());
-            check(&viewer, "one of the last lines", None, line);
+            viewer.check("one of the last lines", line, false);
         }
         viewer.go_to("999999999999999999");
-        check(&viewer, "past the end", None, 40_000);
-
+        viewer.check("past the end", 40_000, false);
+        // A match already in view does not move.
+        viewer.go_to("200");
+        viewer.search_input.set_value("row 000210");
+        viewer.click("Find");
+        viewer.check("Find", 200, true);
         viewer.go_to("1");
         viewer.scroll(500);
         viewer.click("Next Page  @>");
-        check(&viewer, "the next page", Some(page_2), page_2);
-        viewer.scroll(500);
-        viewer.click("@<  Prev Page");
-        check(&viewer, "the page before", Some(1), 1);
+        viewer.check("the next page", page_2, true);
+    }));
+}
 
-        *finished.borrow_mut() = true;
-        viewer.window.hide();
-    });
-    let opened = show_readonly_viewer(&path, (30, 30, 30), Font::Courier, 14);
-    assert!(opened.is_none());
-    assert!(*done.borrow(), "the viewer was driven to the end");
-    let failures = failures.borrow();
+/// Lines of several rows each, whose number FLTK only estimates.
+fn long_lines(failures: &mut Vec<String>) {
+    for len in [300, 1000] {
+        let bytes = log_lines(len, 5 * PAGE / 2);
+        let pages = [1, 2].map(|page| line_at(&bytes, page * PAGE));
+        let last = line_at(&bytes, bytes.len() - 1);
+        failures.extend(drive(&bytes, move |viewer| {
+            let [page_2, page_3] = pages;
+            for line in [
+                2,
+                page_2 / 2,
+                page_2 + 1,
+                (page_2 + page_3) / 2,
+                page_3 + 1,
+                1,
+            ] {
+                viewer.go_to(&line.to_string());
+                viewer.check(&format!("{len} bytes a line"), line, true);
+            }
+            for line in [page_2 - 1, page_3 - 1, last] {
+                viewer.go_to(&line.to_string());
+                viewer.check(&format!("{len} bytes a line, a page's end"), line, false);
+            }
+            viewer.click("@<  Prev Page");
+            viewer.check(&format!("{len} bytes a line, Prev Page"), page_3 - 1, false);
+            viewer.click("@<  Prev Page");
+            viewer.check(
+                &format!("{len} bytes a line, Prev Page twice"),
+                page_2 - 1,
+                false,
+            );
+        }));
+    }
+}
+
+/// A first line of 900 KB, then log lines, the last without a newline.
+fn a_very_long_first_line(failures: &mut Vec<String>) {
+    let mut bytes = b"word ".repeat(180_000);
+    bytes.push(b'\n');
+    bytes.extend(log_lines(300, PAGE));
+    bytes.pop();
+    let last = line_at(&bytes, bytes.len());
+    failures.extend(drive(&bytes, move |viewer| {
+        for line in [500, 1, 2, 300] {
+            viewer.go_to(&line.to_string());
+            viewer.check("after a 900 KB line", line, true);
+        }
+        viewer.go_to(&last.to_string());
+        viewer.check("a last line without a newline", last, false);
+    }));
+}
+
+/// A file that ends where a page does, and the lines past its end.
+fn whole_pages(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(2 * PAGE / 16);
+    failures.extend(drive(&bytes, |viewer| {
+        viewer.go_to("999999");
+        viewer.check("past the end of whole pages", 2 * PAGE / 16, false);
+    }));
+}
+
+#[test]
+fn the_line_asked_for_is_in_view() {
+    if !display_available() {
+        return;
+    }
+    let mut failures = Vec::new();
+    short_lines(&mut failures);
+    long_lines(&mut failures);
+    a_very_long_first_line(&mut failures);
+    whole_pages(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
