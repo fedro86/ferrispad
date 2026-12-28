@@ -37,7 +37,7 @@ scenario() {
   shot_viewer page-1
   click_in "$viewer" 180 677      # Next Page
   shot_viewer page-2
-  # Scroll down, then the next page: the same rows are in view.
+  # Scroll down, then the next page: from its start since T0240.
   xdotool mousemove --window "$(window_of "$viewer")" 400 300
   xdotool click --repeat 8 --delay 60 5; wait_idle
   shot_viewer page-2-scrolled
