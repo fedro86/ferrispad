@@ -1,8 +1,9 @@
-# Scenario: text with no right-to-left character, which the T0224 patch of
-# FLTK's text display must draw exactly as before (pixel-identical shots,
-# master vs a branch that changes that patch). Latin with accents, Greek and Cyrillic take FLTK's
-# own path at once; CJK and symbols (bytes over 0xD6) ask the bidi hook,
-# which sends them back to it.
+# Scenario: text with no right-to-left character, which our fork of FLTK must
+# draw exactly as before (pixel-identical shots, master vs a branch that
+# changes the fork). No character here is of a right-to-left script, so none
+# of these lines gets to the bidi hook: FLTK looks at the bytes of CJK and
+# symbols a little longer, then draws the line on its own path, as Latin with
+# accents, Greek and Cyrillic (T0224, T0226).
 #
 #   .agents/skills/new-pr/compare.sh docs/pr/scenarios/ltr-unchanged.sh <outdir>
 #

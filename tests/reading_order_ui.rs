@@ -211,7 +211,7 @@ fn the_shortcuts(app: &mut App) {
     // held, repeats after it, as on Windows.
     let xid = app.xid;
     let in_between: [(&str, &dyn Fn()); 3] = [
-        ("a click", &|| x11::click(xid, 300, 300)),
+        ("a click", &|| x11::click(xid, 300, 300, CTRL_SHIFT)),
         ("a wheel notch", &|| {
             x11::wheel(xid, 300, 300, true, CTRL_SHIFT)
         }),
@@ -284,12 +284,11 @@ fn the_menu(app: &mut App) {
 /// Word wrap off, the view scrolled right to the end of a long line: the
 /// short lines are still in view after a change of order.
 fn a_long_line_scrolled_to_its_end(app: &mut App) {
-    let long = "word ".repeat(400);
+    // No space at its end: right to left it would be left of the whole line.
+    let long = "word ".repeat(400).trim_end().to_string();
     app.state.editor.wrap_mode(WrapMode::None, 0);
     app.open("/t0231/long.txt", &format!("\n{long}\n"));
-    app.state
-        .editor
-        .set_insert_position(1 + long.trim_end().len() as i32);
+    app.state.editor.set_insert_position(1 + long.len() as i32);
     app.state.editor.show_insert_position();
     app.pump();
     let editor = &app.state.editor;
@@ -380,7 +379,7 @@ fn the_split_view(app: &mut App) {
         (left.x() + 100, left.y() + 60, "left"),
         (right.x() + 100, right.y() + 60, "right"),
     ] {
-        x11::click(app.xid, x, y);
+        x11::click(app.xid, x, y, 0);
         app.pump();
         assert!(app.split.has_focus(), "a click in the {pane} pane");
         assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None);

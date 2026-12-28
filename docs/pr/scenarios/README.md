@@ -181,6 +181,15 @@ Coordinates are relative to the main window.
 | `reading-order.sh` | `fixtures/rtl-mixed.txt` as opened and after Ctrl + Right Shift, Format → Reading Order, another tab, back with Ctrl + Left Shift, Edit → Key Shortcuts scrolled to its end, and a narrow window (T0231) | a modifier-only shortcut (`key ctrl+Shift_R`) |
 | `reading-order-split.sh` | the diff tab of `plugins/diff-demo`, as opened and after Ctrl + Right Shift (T0231) | - |
 | `reading-order-restored.sh` | a saved session with one right-to-left document and one without the field (T0231) | - |
+| `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
+| `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
+| `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |
+| `rtl-nowrap.sh` | `fixtures/rtl-wrap.txt` with word wrap off, right to left: a line wider than the window at its start, scrolled with Shift + wheel, at its end, selected and typed in there, and back (T0230) | `_rtl-arabic-font.sh`; Shift + wheel with `xdotool`; needs a build with T0231's shortcut |
+| `ltr-nowrap.sh` | `fixtures/ltr-long.txt` with word wrap off, left to right: the same steps, which must be pixel-identical to `master` (T0230) | Shift + wheel with `xdotool` |
+
+Since T0229 Left and Right go by the screen in right-to-left lines. The older
+`rtl-*` scenarios count presses of Right in the file's order, so they stop at
+other places there now than on the pages of T0222 to T0227.
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`
