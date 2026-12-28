@@ -1498,7 +1498,7 @@ impl FileController {
         cleared: &Cleared,
     ) -> Vec<FileAction> {
         if tabs_enabled {
-            if let Some(existing_id) = tab_manager.find_by_path(&path) {
+            if let Some(existing_id) = tab_manager.find_file(&path, None) {
                 return vec![
                     FileAction::SwitchToDocument(existing_id),
                     FileAction::RebuildTabBar,
@@ -1569,7 +1569,7 @@ impl FileController {
         // each NUL as U+00A4 (T0205, T0206).
         let notice = format_notice(format, &path);
         if tabs_enabled {
-            if let Some(existing_id) = tab_manager.find_by_path(&path) {
+            if let Some(existing_id) = tab_manager.find_file(&path, None) {
                 return vec![
                     FileAction::SwitchToDocument(existing_id),
                     FileAction::RebuildTabBar,
@@ -1655,6 +1655,12 @@ impl FileController {
         let disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         let mut actions = if tabs_enabled {
+            if let Some(existing_id) = tab_manager.find_file(&path, Some(&part)) {
+                return vec![
+                    FileAction::SwitchToDocument(existing_id),
+                    FileAction::RebuildTabBar,
+                ];
+            }
             let empty_untitled = tab_manager.lone_empty_untitled();
 
             let id = tab_manager.add_from_file(path.clone(), &text);
@@ -2298,7 +2304,7 @@ pub mod main_thread_checks {
     ) -> FilePart {
         let (content, part) =
             read_part(std::path::Path::new(path), kind, u64::MAX).expect("read the part");
-        files.open_part_content(
+        let actions = files.open_part_content(
             path.to_string(),
             content,
             part.clone(),
@@ -2306,6 +2312,7 @@ pub mod main_thread_checks {
             tabs_enabled,
             &Cleared(()),
         );
+        switch(tabs, &actions);
         part
     }
 
@@ -5173,6 +5180,95 @@ pub mod main_thread_checks {
             .into_iter()
             .map(|(id, ..)| id)
             .collect()
+    }
+
+    /// The open tabs' names, in order, and the active one's.
+    fn names(tabs: &TabManager) -> (Vec<&str>, &str) {
+        let open = tabs.documents().iter().map(|d| d.display_name.as_str());
+        let active = tabs.active_doc().expect("a document");
+        (open.collect(), &active.display_name)
+    }
+
+    /// Runs the tab switch `actions` asks for, as AppState does.
+    fn switch(tabs: &mut TabManager, actions: &[FileAction]) {
+        for action in actions {
+            if let FileAction::SwitchToDocument(id) = action {
+                tabs.set_active(*id);
+            }
+        }
+    }
+
+    /// T0241, red first: with the tail of a file open, opening the file
+    /// opens all of it in a tab of its own, read at once, streamed or named
+    /// on the command line (it went to the tail's tab). Opened again, it is
+    /// that tab. A change saved from one is noticed by the other.
+    pub fn whole_file_opens_next_to_its_part() {
+        for way in ["open", "streamed", "command line"] {
+            let mut o = open_part("t0241-whole", SIX, Part::Tail(2));
+            for time in ["first", "second"] {
+                let path = o.path.clone();
+                let actions = match way {
+                    "open" => o
+                        .files
+                        .open_file(path, &mut o.tabs, &settings(), (0, 0, 0), true),
+                    "streamed" => {
+                        let mut buffer = fltk::text::TextBuffer::default();
+                        buffer.set_text(std::str::from_utf8(SIX).expect("text"));
+                        let format = DiskFormat::default();
+                        o.files.open_large_file_buffer(
+                            path,
+                            buffer,
+                            format,
+                            &mut o.tabs,
+                            true,
+                            &Cleared(()),
+                        )
+                    }
+                    _ => o
+                        .files
+                        .open_cli_path(path, &mut o.tabs, &settings(), (0, 0, 0), true),
+                };
+                switch(&mut o.tabs, &actions);
+                assert_eq!(
+                    names(&o.tabs),
+                    (vec!["app.log (tail)", "app.log"], "app.log"),
+                    "{way}, the {time} time"
+                );
+            }
+            let [tail, whole] = [0, 1].map(|i| o.tabs.documents()[i].id);
+            assert_eq!(
+                o.tabs.find_by_path(&o.path),
+                Some(whole),
+                "{way}: a reload by path takes the part for the file"
+            );
+            o.type_x_and_save();
+            assert_bytes(&o.on_disk(), &with_x(SIX), "the whole file's save");
+            set_mtime(&o.path, 1);
+            assert_eq!(reported(&mut o.tabs), vec![tail, whole], "{way}");
+        }
+    }
+
+    /// T0241, red first: a part that is open already, opened again, is its
+    /// tab (a second one opened with the same lines). Other lines, or a tail
+    /// of another length, are other parts.
+    pub fn a_part_opened_twice_is_one_tab() {
+        let mut o = open_part("t0241-twice", SIX, Part::Tail(2));
+        o.open(Part::Lines(3, 9));
+        // The same lines, named past the end or up to it (T0215).
+        for (part, tabs, active) in [
+            (Part::Lines(3, 6), 2, 1),
+            (Part::Tail(2), 2, 0),
+            (Part::Tail(3), 3, 2),
+            (Part::Lines(3, 4), 4, 3),
+        ] {
+            o.open(part);
+            assert_eq!(o.tabs.count(), tabs, "{part:?}: the tabs");
+            assert_eq!(
+                o.tabs.active_id(),
+                Some(o.tabs.documents()[active].id),
+                "{part:?}: the active tab"
+            );
+        }
     }
 
     /// T0209 review (ferrispad-a0), red first: Save As of a part suggests a

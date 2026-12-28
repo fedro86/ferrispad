@@ -4,8 +4,10 @@ use std::path::Path;
 use fltk::app::Sender;
 use fltk::text::TextBuffer;
 
-use crate::app::domain::document::{Document, DocumentId, FileText};
+use crate::app::domain::document::{Document, DocumentId, FileText, PartialFileInfo};
 use crate::app::domain::messages::Message;
+use crate::app::services::file_size::FilePart;
+use crate::app::services::session::file_identity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GroupId(pub u64);
@@ -374,11 +376,32 @@ impl TabManager {
         self.groups.clear();
     }
 
-    /// Find a document by file path
+    /// The tab of the file at `path`: the one that holds all of it, else
+    /// one that holds a part of it. An open uses [`Self::find_file`].
     pub fn find_by_path(&self, path: &str) -> Option<DocumentId> {
+        self.find_file(path, None).or_else(|| {
+            self.documents
+                .iter()
+                .find(|d| d.file_path.as_deref() == Some(path))
+                .map(|d| d.id)
+        })
+    }
+
+    /// The tab that holds the whole file at `path`, or this `part` of it:
+    /// the same [`file_identity`] (T0216, T0241).
+    pub fn find_file(&self, path: &str, part: Option<&FilePart>) -> Option<DocumentId> {
+        let identity = file_identity(path, part);
         self.documents
             .iter()
-            .find(|d| d.file_path.as_deref() == Some(path))
+            .find(|d| {
+                let part = match &d.partial_info {
+                    PartialFileInfo::Part(part) => Some(part),
+                    PartialFileInfo::Full => None,
+                };
+                d.file_path
+                    .as_deref()
+                    .is_some_and(|p| file_identity(p, part) == identity)
+            })
             .map(|d| d.id)
     }
 

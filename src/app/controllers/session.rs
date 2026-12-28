@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
-use crate::app::domain::document::{
-    Document, DocumentId, FileText, PartialFileInfo, UnreadEdits, part_label,
-};
+use crate::app::domain::document::{Document, DocumentId, FileText, UnreadEdits, part_label};
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::file_size::{
     FilePart, PartKind, format_size, max_editable_bytes, read_part, read_whole,
@@ -602,24 +600,13 @@ fn find_same_file(
     max_bytes: u64,
 ) -> Option<DocumentId> {
     let path = entry.file_path.as_deref()?;
-    let find = |part: Option<&FilePart>| {
-        let identity = session::file_identity(path, part);
-        let same = |doc: &&Document| {
-            let part = match &doc.partial_info {
-                PartialFileInfo::Part(part) => Some(part),
-                PartialFileInfo::Full => None,
-            };
-            doc.file_path
-                .as_deref()
-                .is_some_and(|p| session::file_identity(p, part) == identity)
-        };
-        tab_manager.documents().iter().find(same).map(|doc| doc.id)
-    };
-    find(entry.part.as_ref()).or_else(|| {
-        let kind = entry.part.as_ref()?.kind;
-        let (_, now) = read_part(std::path::Path::new(path), kind, max_bytes).ok()?;
-        find(Some(&now))
-    })
+    tab_manager
+        .find_file(path, entry.part.as_ref())
+        .or_else(|| {
+            let kind = entry.part.as_ref()?.kind;
+            let (_, now) = read_part(std::path::Path::new(path), kind, max_bytes).ok()?;
+            tab_manager.find_file(path, Some(&now))
+        })
 }
 
 /// Whether an entry from before T0211, which has no part record, held a
