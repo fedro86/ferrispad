@@ -166,7 +166,12 @@ impl SplitPane {
         let content: String = table.get("content").unwrap_or_default();
         let label: String = table.get("label").unwrap_or_default();
         let line_numbers: bool = table.get("line_numbers").unwrap_or(true);
-        let read_only: bool = table.get("read_only").unwrap_or(true);
+        // An `Option`: mlua reads a missing field as `false` for a `bool`.
+        let read_only = table
+            .get::<Option<bool>>("read_only")
+            .ok()
+            .flatten()
+            .unwrap_or(true);
 
         // Parse highlights
         let highlights = if let Ok(mlua::Value::Table(highlights_table)) =
@@ -277,6 +282,24 @@ mod tests {
 
         request.left.content = "some content".to_string();
         assert!(request.is_valid());
+    }
+
+    /// T0238: a pane that does not say is read-only, as `read_only` documents.
+    #[test]
+    fn a_pane_is_read_only_unless_it_says_otherwise() {
+        let lua = mlua::Lua::new();
+        for (table, read_only) in [
+            (r#"{ content = "x" }"#, true),
+            (r#"{ content = "x", read_only = true }"#, true),
+            (r#"{ content = "x", read_only = false }"#, false),
+        ] {
+            let pane: mlua::Table = lua.load(table).eval().unwrap();
+            assert_eq!(
+                SplitPane::from_lua_table(&pane).read_only,
+                read_only,
+                "{table}"
+            );
+        }
     }
 
     /// T0218: numbers with a fraction are truncated toward zero, as with mlua
