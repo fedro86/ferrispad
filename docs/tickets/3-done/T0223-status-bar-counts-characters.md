@@ -1,7 +1,7 @@
 ---
 id: T0223
 title: The status bar counts characters, not bytes, in the column and the selection
-status: review
+status: done
 created: 2026-12-20
 severity: minor
 area: ui
@@ -203,3 +203,7 @@ Screenshots: `docs/pr/scenarios/status-bar-counts.sh` with `compare.sh`.
    changing its version and checks that the bar keeps its position, also
    when the zoom or the path changes. With `pos_changed = true` it fails:
    `no change: left: "Ln 1, Col 6" right: "Ln 1, Col 7"`.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge.
