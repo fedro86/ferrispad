@@ -32,6 +32,7 @@ use ferris_pad::ui::dialogs::plugin_config::main_thread_checks as plugin_config;
 use ferris_pad::ui::main_window::main_thread_checks as main_window;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
+use ferris_pad::ui::split_panel::main_thread_checks as split_panel;
 use ferris_pad::ui::status_bar::main_thread_checks as status_bar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
@@ -662,6 +663,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "tree_expanders_read_on_every_theme",
         tree_panel::tree_expanders_read_on_every_theme,
+    ),
+    (
+        "split_view_selection_reads_on_every_theme",
+        split_panel::split_view_selection_reads_on_every_theme,
     ),
     (
         "tab_bar_accepts_the_pointer",
