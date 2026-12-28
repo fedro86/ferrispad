@@ -12,7 +12,7 @@ fn read(relative: &str) -> String {
         .unwrap_or_else(|e| panic!("{relative} is readable: {e}"))
 }
 
-/// Every registry package in Cargo.lock as "name version" (the root package,
+/// Every package with a source in Cargo.lock as "name version" (the root package,
 /// FerrisPad itself, has no `source`).
 fn lock_packages(lock: &str) -> BTreeSet<String> {
     let mut packages = BTreeSet::new();
@@ -147,6 +147,44 @@ fn notices_name_the_crates_that_bundle_native_code() {
             "no hand-kept entry is \"Compiled in by: {crate_name} …\""
         );
     }
+}
+
+/// fltk-sys is FerrisPad's fork (T0225), pinned by a full commit in
+/// Cargo.toml's `[patch.crates-io]`, and its notices name that commit. An
+/// `fltk` bump that needs another fltk-sys version drops the patch with only
+/// a cargo warning: Cargo.lock then takes fltk-sys from crates.io, and this
+/// fails. The recipe is docs/guides/BUILD_GUIDE.md, "The FLTK fork".
+#[test]
+fn fltk_sys_comes_from_the_pinned_fork() {
+    let lock = read("Cargo.lock");
+    let sources: Vec<&str> = lock
+        .split("[[package]]")
+        .filter(|block| block.lines().any(|line| line == "name = \"fltk-sys\""))
+        .map(|block| {
+            block
+                .lines()
+                .find_map(|line| line.strip_prefix("source = "))
+                .unwrap_or("no source (a path patch?)")
+        })
+        .collect();
+    let fork = "\"git+https://github.com/fedro86/fltk-sys-ferrispad?rev=";
+    let commit = match sources[..] {
+        [source] => source
+            .strip_prefix(fork)
+            .and_then(|rest| rest.strip_suffix('"'))
+            .and_then(|rest| rest.split_once('#'))
+            .filter(|(rev, commit)| rev == commit && commit.len() == 40)
+            .map(|(_, commit)| commit),
+        _ => None,
+    };
+    let Some(commit) = commit else {
+        panic!("Cargo.lock takes fltk-sys from {sources:?}, not from {fork}<full commit>");
+    };
+    assert!(
+        read("THIRD-PARTY-NOTICES.md").contains(commit),
+        "THIRD-PARTY-NOTICES.md does not name the fork's pinned commit {commit} \
+         (edit scripts/notices/components.md, then run scripts/gen-notices.sh)"
+    );
 }
 
 #[test]

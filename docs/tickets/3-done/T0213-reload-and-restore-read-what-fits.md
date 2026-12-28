@@ -1,7 +1,7 @@
 ---
 id: T0213
 title: Reloading a whole file and restoring unsaved edits read only what FerrisPad can edit, and a failed reload is reported once
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-17
 severity: moderate      # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -119,16 +119,16 @@ nix develop -c cargo test read_temp
 
 ## Acceptance criteria
 
-- [ ] A whole file over the limit is never read whole at a Reload: the
+- [x] A whole file over the limit is never read whole at a Reload: the
       tab keeps its text and says why.
-- [ ] A Large-band whole file reloads as it opens: lossy and marked.
-- [ ] A failed reload, of a part or a whole file, is reported once per
+- [x] A Large-band whole file reloads as it opens: lossy and marked.
+- [x] A failed reload, of a part or a whole file, is reported once per
       change of the file.
-- [ ] No Save writes over a changed file the tab did not reload without
+- [x] No Save writes over a changed file the tab did not reload without
       asking.
-- [ ] A temp file that is not a regular file, or over the hard limit, is
+- [x] A temp file that is not a regular file, or over the hard limit, is
       never read, and its edits are kept and announced, not deleted.
-- [ ] Each regression test failed before the fix, for the bug's reason
+- [x] Each regression test failed before the fix, for the bug's reason
       (recorded here); the gates are green.
 
 ## Affected files
@@ -354,3 +354,8 @@ an_opened_file_does_not_replace_the_tab_of_unread_edits        (N5)
   and `save-to-a-fifo.sh` (light and dark).
 - `scripts/gates.sh`: green (the library's 1013 tests and 1
   ignored, the 144 main-thread checks).
+
+## Approved (2026-12-28)
+
+The user approved the PR, with the "Keep Edits / Discard Edits" question,
+and its merge.

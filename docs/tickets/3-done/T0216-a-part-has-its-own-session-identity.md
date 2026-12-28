@@ -1,7 +1,7 @@
 ---
 id: T0216
 title: A part of a file has its own identity in the session, apart from the whole file and other parts
-status: review            # todo | review | done
+status: done            # todo | review | done
 created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: robustness        # security | robustness | ui | process
@@ -419,3 +419,7 @@ Also checked:
   window's quit meeting another's 30-second auto-save. `master` has it, and
   deletes the unlisted file at once. The cure is a lock around read, merge
   and write, on three platforms: a ticket of its own.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge.

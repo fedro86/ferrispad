@@ -1,7 +1,7 @@
 ---
 id: T0215
 title: A part's refusals and tab name say what happened, and the size limit is tested at its edge
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-17
 severity: minor         # severe | moderate | minor   (for audit-derived tickets)
 area: ui                # security | robustness | ui | process
@@ -95,15 +95,15 @@ nix develop -c cargo test exactly_the_limit
 
 ## Acceptance criteria
 
-- [ ] No refusal says that a file is the part's own file unless that is
+- [x] No refusal says that a file is the part's own file unless that is
       known.
-- [ ] A part's tab name names only lines that exist; a range wholly past
+- [x] A part's tab name names only lines that exist; a range wholly past
       the end is refused with the line count.
-- [ ] The limit is tested at exactly its size for the session guard,
+- [x] The limit is tested at exactly its size for the session guard,
       `read_chunk` and `read_tail`, and each test kills its mutant.
-- [ ] Changed messages are shot with `shoot.sh` (light and dark) and
+- [x] Changed messages are shot with `shoot.sh` (light and dark) and
       approved by the user before review.
-- [ ] The gates are green.
+- [x] The gates are green.
 
 ## Affected files
 
@@ -269,3 +269,7 @@ these three tests run):
   the second did not. The screenshots are of the result.
 - `scripts/gates.sh`: green (the library's 1018 tests, the 149 main-thread
   checks).
+
+## Approved (2026-12-28)
+
+The user approved the PR, with the new texts of the messages, and its merge.

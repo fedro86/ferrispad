@@ -79,13 +79,13 @@
 <body>
 <div class="wrap">
 <header class="top">
-  <div class="kicker">Pull request #476 · ticket/T0215 → ticket/T0213 (stacked) · ui</div>
+  <div class="kicker">Pull request #476 · ticket/T0215 → master · ui</div>
   <h1>Open Lines names only lines that exist, and a refused Save As says only what is known</h1>
   <div class="flow">
     <div><strong>Before</strong> · Lines 900000-900010 of a file with 1,000 lines opened an empty tab with that name.</div>
     <div><strong>After</strong> · No tab opens, and a message says how many lines the file has.</div>
   </div>
-  <p><strong>Stacked on PR #469 (T0213), which is not merged yet.</strong> The base of this PR is <code>ticket/T0213</code>, so its diff shows T0215 only. #469 lands first.</p>
+  <p>This PR was reviewed on top of #469 (T0213), which landed first.</p>
   <ul>
     <li>A range partly past the end is named up to the file's last line.</li>
     <li>A reversed range, or one from line 0, is refused with the reason.</li>
@@ -95,9 +95,8 @@
     <li>The editable limit is tested at exactly its size.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0215</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0215</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>15</strong> files · +1043 / −129</span>
-    <span class="chip warn">stacked on #469</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/476">PR #476 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/473">issue #473</a></span>
@@ -119,6 +118,8 @@
       <td>Merges T0213's second review fixes.</td></tr>
     <tr><td><code class="sha">198b6a50</code></td>
       <td>Open Lines takes line numbers with commas and refuses what is not a number; tests for the grouped count and the viewer's message; two more scenarios.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own. The screenshots compare the last code commit with T0213's <code>e40acd87</code>.</p>
@@ -314,8 +315,8 @@ open_lines_takes_line_numbers_only   (14 of 16 inputs)
 </section>
 
 <footer>
-  Presentation of PR #476 · branch <code>ticket/T0215</code>, stacked on <code>ticket/T0213</code> (#469) ·
-  ticket <code>docs/tickets/2-review/T0215-part-messages-and-labels-say-what-happened.md</code> · issue #473.
+  Presentation of PR #476 · branch <code>ticket/T0215</code> ·
+  ticket <code>docs/tickets/3-done/T0215-part-messages-and-labels-say-what-happened.md</code> · issue #473.
 </footer>
 </div>
 </body>
