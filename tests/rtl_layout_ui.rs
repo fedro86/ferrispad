@@ -428,11 +428,32 @@ fn prose_is_laid_out_and_a_patchwork_is_not(rig: &mut Rig) {
     let prose = "كتبت هذا في FerrisPad اليوم. ".repeat(370);
     assert!((15_000..16_384).contains(&prose.len()), "{}", prose.len());
     let patchwork = "ب a ".repeat(400);
-    rig.load("bound.txt", &format!("{prose}\n{patchwork}\n"));
+    // Three changes in 18 bytes: few enough at any length.
+    let list = format!("x = [{}]", "(\"محمد\", 42), ".repeat(250));
+    let sentence = &prose[..prose.len() / 370];
+    rig.load(
+        "bound.txt",
+        &format!("{prose}\n{patchwork}\n{sentence}\n{list}\n"),
+    );
     let editor = &rig.state.editor;
     assert!(x(editor, 6) < x(editor, 0), "prose is laid out");
     let start = prose.len() + 1;
     assert!(x(editor, start + 3) > x(editor, start), "FLTK's own path");
+    // The last sentence is the leftmost: its letters are where they are when
+    // it stands alone.
+    let alone = start + patchwork.len() + 1;
+    let last = prose.len() - sentence.len();
+    for (i, _) in sentence.char_indices() {
+        let (at, expected) = (x(editor, last + i), x(editor, alone + i));
+        assert!(
+            (at - expected).abs() <= 1,
+            "{at}, not {expected}: byte {i} of the last sentence"
+        );
+        let found = click(editor, 0, expected);
+        assert_eq!(found - last, click(editor, alone, expected) - alone);
+    }
+    let word = alone + sentence.len() + 1 + list.find('م').unwrap();
+    assert!(x(editor, word + 4) < x(editor, word), "a list is laid out");
     // The same text, wrapped: each row has few enough changes.
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     rig.load("bound.txt", &patchwork);

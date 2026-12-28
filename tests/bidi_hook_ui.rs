@@ -15,8 +15,10 @@
 mod support;
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor};
 use fltk::window::Window;
@@ -53,6 +55,25 @@ unsafe extern "C" fn stand_in(
     });
     // The first call of a layout has room for 32 runs.
     COUNTS.get()[usize::from(max_runs != 32)]
+}
+
+/// While it is set, there is no memory for `NO_ROOM` bytes.
+static NO_MEMORY: AtomicBool = AtomicBool::new(false);
+/// The room for a line of 8193 to 16384 pieces, of 32 bytes each.
+const NO_ROOM: usize = 32 * 16_384;
+
+unsafe extern "C" {
+    fn __libc_realloc(old: *mut c_void, size: usize) -> *mut c_void;
+}
+
+/// The C library's own, for this whole program, but for `NO_MEMORY`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn realloc(old: *mut c_void, size: usize) -> *mut c_void {
+    if size == NO_ROOM && NO_MEMORY.load(Ordering::Relaxed) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the caller keeps realloc's contract.
+    unsafe { __libc_realloc(old, size) }
 }
 
 fn use_hook(runs: Vec<Run>, counts: [c_int; 2]) {
@@ -255,7 +276,54 @@ fn bad_runs_leave_the_line_to_fltk() {
         assert_eq!(calls_for(&mut editor, line), 0, "{line}");
     }
     layouts_are_kept_but_not_all(&mut editor);
+    no_memory_is_no_answer(&mut editor);
+    window.begin();
+    let mut narrow = TextEditor::new(450, 0, 440, 200, "");
+    window.end();
+    a_direction_is_not_a_width(&mut editor, &mut narrow);
     no_hook();
+}
+
+/// A line that could not be laid out for lack of memory is FLTK's this once,
+/// and is asked for again.
+fn no_memory_is_no_answer(editor: &mut TextEditor) {
+    let line = format!("אב{}", "\t".repeat(10_000));
+    use_hook(vec![[0, line.len() as c_int, 1]], [1, 1]);
+    NO_MEMORY.store(true, Ordering::Relaxed);
+    let asked = calls_for(editor, &line);
+    let without = editor.position_to_xy(0).0;
+    NO_MEMORY.store(false, Ordering::Relaxed);
+    assert!(asked > 0, "the hook was asked");
+    CALLS.set(0);
+    let with = editor.position_to_xy(0).0;
+    assert_eq!(CALLS.get(), 1, "asked again");
+    assert!(with > without, "{with}: laid out, not {without}");
+}
+
+/// A right-to-left display whose text area is -1 wide, and a left-to-right
+/// one with the same text: neither uses the other's layout.
+fn a_direction_is_not_a_width(editor: &mut TextEditor, narrow: &mut TextEditor) {
+    const LINE: &str = "אבגד הוז";
+    let hook = || use_hook(vec![[0, LINE.len() as c_int, 1]], [1, 1]);
+    editor.buffer().unwrap().set_text(LINE);
+    let mut same = TextBuffer::default();
+    same.set_text(LINE);
+    narrow.set_buffer(same);
+    set_paragraph_rtl(narrow, true);
+    for width in 0..40 {
+        narrow.resize(450, 0, width, 200);
+        narrow.redraw();
+        fltk::app::flush(); // which works its text area out
+        hook();
+        let alone = editor.position_to_xy(4);
+        hook();
+        let narrow_alone = narrow.position_to_xy(4);
+        assert_eq!(editor.position_to_xy(4), alone, "after one {width} wide");
+        assert_eq!(narrow.position_to_xy(4), narrow_alone, "{width} wide");
+        hook();
+        editor.position_to_xy(4);
+        assert_eq!(narrow.position_to_xy(4), narrow_alone, "{width} wide, last");
+    }
 }
 
 /// T0227: a line is laid out once for its draws, cursor moves and clicks, also

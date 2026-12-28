@@ -52,7 +52,7 @@ fn check(rig: &mut Rig, what: &str, changes: bool, event: impl FnOnce(&mut Rig))
     let before = places(rig);
     event(rig);
     let cached = places(rig);
-    bidi::install(); // empties the cache
+    bidi::free_layouts();
     let new = places(rig);
     // No assert_eq!: it would print every place.
     let stale = cached.iter().zip(&new).position(|(a, b)| a != b);
@@ -102,6 +102,7 @@ fn a_kept_layout_is_never_stale() {
     });
     fltk::app::set_screen_scale(0, 1.0);
     highlighted_source(rig);
+    a_closed_tab_gives_them_back(rig);
 }
 
 fn the_text(rig: &mut Rig) {
@@ -246,5 +247,33 @@ fn highlighted_source(rig: &mut Rig) {
                 rig.state.continue_chunked_highlight();
             }
         });
+    }
+}
+
+/// The bytes the C library's heap has handed out, FLTK's among them.
+fn heap() -> usize {
+    // SAFETY: only reads the allocator's own counters.
+    let info = unsafe { libc::mallinfo2() };
+    info.uordblks + info.hblkhd
+}
+
+/// Closing a tab frees the kept layouts, whether another tab is left or not.
+/// Each tab is a piece of 32 bytes, so the page here takes 0.5 MB per line.
+fn a_closed_tab_gives_them_back(rig: &mut Rig) {
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    let first = rig.state.tab_manager.active_id().unwrap();
+    let second = rig.state.tab_manager.add_untitled();
+    for (id, last) in [(second, false), (first, true)] {
+        rig.state.switch_to_document(id);
+        let line = |i| format!("א{}{i}\n", "\t".repeat(15_000));
+        rig.load("tabs.txt", &(0..20).map(line).collect::<String>());
+        rig.state.editor.redraw();
+        rig.pump();
+        let full = heap();
+        // So that no dialog asks about unsaved changes.
+        rig.state.tab_manager.doc_by_id(id).unwrap().mark_clean();
+        assert_eq!(rig.state.close_tab(id), last);
+        let freed = full.saturating_sub(heap());
+        assert!(freed > 7_000_000, "last tab: {last}, {freed} bytes freed");
     }
 }
