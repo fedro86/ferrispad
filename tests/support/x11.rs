@@ -52,11 +52,12 @@ pub const SHIFT_MASK: u32 = 1;
 pub const CONTROL_MASK: u32 = 1 << 2;
 /// Mod1, Alt.
 pub const ALT_MASK: u32 = 1 << 3;
+const BUTTON1_MASK: u32 = 1 << 8;
+const MOTION_NOTIFY: c_int = 6;
 const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
-const BUTTON1_MASK: u32 = 1 << 8;
 
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
@@ -109,4 +110,23 @@ pub fn key(window: u64, keysym: u64, state: u32) {
 pub fn click(window: u64, x: i32, y: i32, state: u32) {
     send(window, BUTTON_PRESS, x, y, state, 1);
     send(window, BUTTON_RELEASE, x, y, state | BUTTON1_MASK, 1);
+}
+
+/// A press and release of the mouse button `button` (6 and 7: a touchpad
+/// scrolling left and right) at (`x`, `y`) in `window`.
+pub fn button(window: u64, x: i32, y: i32, button: u32) {
+    send(window, BUTTON_PRESS, x, y, 0, button);
+    send(window, BUTTON_RELEASE, x, y, 0, button);
+}
+
+/// The left button pressed at `from` in `window` and moved to `to`, still
+/// down: [`drop`] releases it.
+pub fn drag(window: u64, from: (i32, i32), to: (i32, i32)) {
+    send(window, BUTTON_PRESS, from.0, from.1, 0, 1);
+    send(window, MOTION_NOTIFY, to.0, to.1, BUTTON1_MASK, 0);
+}
+
+/// The left button released at `at` in `window`.
+pub fn drop(window: u64, at: (i32, i32)) {
+    send(window, BUTTON_RELEASE, at.0, at.1, BUTTON1_MASK, 1);
 }

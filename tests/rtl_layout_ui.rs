@@ -51,10 +51,12 @@ fn right_to_left_lines_follow_the_letters() {
     set_paragraph_rtl(&mut rig.state.editor, false);
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
+    two_spaces_are_two_places(&mut rig);
     the_far_edge_is_the_last_letters(&mut rig);
     a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
     a_right_to_left_paragraph(&mut rig);
+    the_end_of_a_long_line_scrolls_into_view(&mut rig);
     a_wrapped_line(&mut rig);
     a_very_long_line_is_fltks(&mut rig);
     prose_is_laid_out_and_a_patchwork_is_not(&mut rig);
@@ -332,6 +334,49 @@ fn a_selection_colours_its_letters(rig: &mut Rig) {
     }
 }
 
+/// Two spaces in a run take the empty place between the ink on their two
+/// sides, half of it each: the cursor between them stands in the middle, and
+/// a selection of the first one colours the right half.
+fn two_spaces_are_two_places(rig: &mut Rig) {
+    // The second line's spaces come before its first letter.
+    for line in ["مرحبا  بالعالم", "//  مرحبا"] {
+        rig.load("spaces.txt", &format!("{line}\nend\n"));
+        let first = line.find("  ").unwrap();
+        rig.state.editor.set_insert_position(line.len() as i32 + 2);
+        let plain = Pixels::of_window(rig);
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.select(first as i32, first as i32 + 1);
+        let selected = Pixels::of_window(rig);
+        buffer.unselect();
+        let editor = &rig.state.editor;
+        let (right, middle, left) = (x(editor, first), x(editor, first + 1), x(editor, first + 2));
+        let y = editor.position_to_xy(0).1;
+        let height = editor.position_to_xy(line.len() as i32 + 1).1 - y;
+        let empty = |px: i32| {
+            (y..y + height).all(|py| plain.at(px, py) == plain.at(editor.x() + editor.w() - 60, py))
+        };
+        // The empty columns around the middle of the two spaces.
+        let centre = (left + right) / 2;
+        assert!(empty(centre), "{line}: ink at {centre}, in the spaces");
+        let ink_left = (0..centre).rev().find(|px| !empty(*px)).unwrap();
+        let ink_right = (centre..editor.w()).find(|px| !empty(*px)).unwrap();
+        let space = (right - left) / 2;
+        assert!(space >= 3, "{line}: a space is {space} wide");
+        let places = format!("{line}: {right}, {middle}, {left}; ink {ink_left}, {ink_right}");
+        // A letter's own margin, or its ink over it, is less than half a space.
+        assert!((ink_right - right).abs() <= space / 2 + 1, "{places}");
+        assert!((ink_left - left).abs() <= space / 2 + 1, "{places}");
+        assert!((middle - centre).abs() <= 1, "{places}");
+        assert_eq!(click(editor, 0, middle), first + 1, "{places}");
+        for px in left + 1..right {
+            if (px - middle).abs() > 1 {
+                let coloured = selected.at(px, y + 1) != plain.at(px, y + 1);
+                assert_eq!(coloured, px > middle, "{places}: at {px}");
+            }
+        }
+    }
+}
+
 /// The leftmost pixel of a right-to-left run is its last letter's, not that
 /// of what follows the run in the text.
 fn the_far_edge_is_the_last_letters(rig: &mut Rig) {
@@ -430,6 +475,30 @@ fn a_right_to_left_paragraph(rig: &mut Rig) {
     assert_eq!(x(&rig.state.editor, latin), before);
 }
 
+/// T0230, the red test: word wrap off, the end of a right-to-left paragraph
+/// wider than the window could not be reached. `tests/rtl_scroll_ui.rs` has
+/// the other ways to scroll.
+fn the_end_of_a_long_line_scrolls_into_view(rig: &mut Rig) {
+    let text = include_str!("../docs/pr/scenarios/fixtures/rtl-wrap.txt");
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.load("rtl-wrap.txt", text);
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.pump();
+    let start = x(&rig.state.editor, 0);
+    let end = text.find('\n').unwrap();
+    rig.state.editor.set_insert_position(end as i32);
+    rig.state.editor.show_insert_position();
+    rig.pump();
+    let editor = &rig.state.editor;
+    let (left, at) = (editor.x() + editor.linenumber_width(), x(editor, end));
+    assert!(
+        (left..start).contains(&at),
+        "the cursor at the line's end ({at}) must be in the text area ({left}..{start})"
+    );
+    rig.state.editor.scroll(1, 0);
+    set_paragraph_rtl(&mut rig.state.editor, false);
+}
+
 /// Each visual line of a wrapped Arabic line reads right to left from its own
 /// right end.
 fn a_wrapped_line(rig: &mut Rig) {
@@ -463,18 +532,39 @@ fn a_very_long_line_is_fltks(rig: &mut Rig) {
 }
 
 /// T0227: a line that changes direction too often keeps FLTK's own layout,
-/// since each piece costs time. Prose just under the byte limit, with a Latin
+/// since each change costs time. Prose just under the byte limit, with a Latin
 /// word in every short sentence, never does.
 fn prose_is_laid_out_and_a_patchwork_is_not(rig: &mut Rig) {
     let prose = "كتبت هذا في FerrisPad اليوم. ".repeat(370);
     assert!((15_000..16_384).contains(&prose.len()), "{}", prose.len());
-    let patchwork = "ب a ".repeat(200);
-    rig.load("bound.txt", &format!("{prose}\n{patchwork}\n"));
+    let patchwork = "ب a ".repeat(400);
+    // Three changes in 18 bytes: few enough at any length.
+    let list = format!("x = [{}]", "(\"محمد\", 42), ".repeat(250));
+    let sentence = &prose[..prose.len() / 370];
+    rig.load(
+        "bound.txt",
+        &format!("{prose}\n{patchwork}\n{sentence}\n{list}\n"),
+    );
     let editor = &rig.state.editor;
     assert!(x(editor, 6) < x(editor, 0), "prose is laid out");
     let start = prose.len() + 1;
     assert!(x(editor, start + 3) > x(editor, start), "FLTK's own path");
-    // The same text, wrapped: each row has few enough pieces.
+    // The last sentence is the leftmost: its letters are where they are when
+    // it stands alone.
+    let alone = start + patchwork.len() + 1;
+    let last = prose.len() - sentence.len();
+    for (i, _) in sentence.char_indices() {
+        let (at, expected) = (x(editor, last + i), x(editor, alone + i));
+        assert!(
+            (at - expected).abs() <= 1,
+            "{at}, not {expected}: byte {i} of the last sentence"
+        );
+        let found = click(editor, 0, expected);
+        assert_eq!(found - last, click(editor, alone, expected) - alone);
+    }
+    let word = alone + sentence.len() + 1 + list.find('م').unwrap();
+    assert!(x(editor, word + 4) < x(editor, word), "a list is laid out");
+    // The same text, wrapped: each row has few enough changes.
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     rig.load("bound.txt", &patchwork);
     let editor = &rig.state.editor;

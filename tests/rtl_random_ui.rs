@@ -8,7 +8,10 @@
 //! - the widths of the letters add up to the width of the text as drawn, and
 //!   a space's place on screen has no ink in it;
 //! - Left always goes left on screen and Right right (T0229), over the
-//!   character that is there, and they stop at the same places.
+//!   character that is there, and they stop at the same places;
+//! - word wrap off, in both paragraph modes, scrolling sideways moves every
+//!   cursor place and every click by the offset, all of the line can be
+//!   scrolled to, and the view follows the cursor (T0230).
 //!
 //! Then the arrows, alone and by words, from place to place in texts of many
 //! such lines; and in left-to-right texts, where they do what FLTK does.
@@ -78,6 +81,12 @@ const PARTS: &[&str] = &[
     "Ελ",
     "é",
     "e\u{301}",
+    "ﺍﻟ",
+    "──",
+    "😀",
+    "👍🏽",
+    "🇮🇹",
+    "👨\u{200d}👩\u{200d}👧",
     "\u{200c}",
     "\u{200d}",
     "\u{200e}",
@@ -102,8 +111,16 @@ impl Random {
 
     fn line(&mut self) -> String {
         let mut line = String::new();
+        // One line in four has a few long runs, in which a click is found by
+        // halving: only the parts from the Hebrew ones to the Persian ones.
+        let place = |part| PARTS.iter().position(|p| *p == part).unwrap();
+        let (first, last) = (place("אבג"), place("پژ"));
+        let parts = match self.below(4) {
+            0 => &PARTS[first..=last],
+            _ => PARTS,
+        };
         for _ in 0..2 + self.below(24) {
-            line.push_str(PARTS[self.below(PARTS.len())]);
+            line.push_str(parts[self.below(parts.len())]);
             if self.below(2) == 0 {
                 line.push(' ');
             }
@@ -127,6 +144,8 @@ struct Seen {
     not_inverse_at_an_edge: usize,
     /// Steps of the cursor with an arrow key.
     steps: usize,
+    /// Lines wider than the text area, scrolled, in either paragraph mode.
+    scrolled: usize,
     problems: Vec<String>,
 }
 
@@ -175,8 +194,15 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         editor.set_insert_position(line.len() as i32);
         check(&editor, &line, &mut seen);
         arrows(&mut editor, &line, &mut seen);
-        if !wrap && i % 5 == 1 {
+        // An emoji can be drawn a little over its own width.
+        let emoji = line.contains(|c| c >= '\u{1F000}');
+        if !wrap && i % 5 == 1 && !emoji {
             no_ink_in_spaces(&mut window, &mut editor, &line, &mut seen);
+        }
+        if i % 2 == 0 {
+            editor.wrap_mode(WrapMode::None, 0);
+            editor.resize(0, 0, 150 + random.below(500) as i32, h);
+            scrolling(&mut editor, &line, &mut random, &mut seen);
         }
     }
     for i in 0..lines / 5 {
@@ -188,7 +214,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
     let problems = std::mem::take(&mut seen.problems);
     eprintln!("RANDOM {seen:?}, problems {}", problems.len());
     assert!(
-        seen.rows > lines / 2 && seen.clicked > 10 * lines,
+        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
         "{seen:?}"
     );
     assert!(
@@ -197,6 +223,77 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         problems.len(),
         problems[..problems.len().min(25)].join("\n")
     );
+}
+
+/// `line` in a text area it does not fit in, scrolled to a random place, to its
+/// end, and to random cursor positions: in the default mode the offset counts
+/// from the left edge, in a right-to-left paragraph from the right one.
+fn scrolling(editor: &mut TextEditor, line: &str, random: &mut Random, seen: &mut Seen) {
+    // The empty first line starts at the start edge.
+    editor.buffer().unwrap().set_text(&format!("\n{line}"));
+    let scroll = |editor: &mut TextEditor, offset: i32| {
+        editor.scroll(1, offset);
+        fltk::app::flush(); // FLTK scrolls when it draws
+    };
+    let x = |editor: &TextEditor, at: usize| editor.position_to_xy(at as i32).0;
+    let mut edges = [0; 2];
+    for (rtl, edge) in [false, true].into_iter().zip(&mut edges) {
+        bidi::set_paragraph_rtl(editor, rtl);
+        scroll(editor, 0);
+        *edge = x(editor, 0);
+    }
+    let [left, right] = edges;
+    let places: Vec<usize> = line.char_indices().map(|(i, _)| 1 + i).collect();
+    let y = editor.position_to_xy(1).1 + 2;
+    for rtl in [false, true] {
+        bidi::set_paragraph_rtl(editor, rtl);
+        let start_edge = if rtl { right } else { left };
+        let sign = if rtl { 1 } else { -1 };
+        scroll(editor, 0);
+        let before: Vec<i32> = places.iter().map(|&at| x(editor, at)).collect();
+        let click = |editor: &TextEditor, px| editor.xy_to_position(px, y, PositionType::Cursor);
+        // FLTK takes no more than there is to scroll.
+        scroll(editor, 1_000_000);
+        let range = sign * (x(editor, 0) - start_edge);
+        if range == 0 {
+            continue;
+        }
+        seen.scrolled += 1;
+        let mut problem = |what: String| {
+            seen.problems
+                .push(format!("SCROLL {line:?} rtl {rtl} range {range}: {what}"));
+        };
+        // The end of the line is in view, right at the other edge, and
+        // nothing is beyond it.
+        let far = places.iter().map(|&at| x(editor, at));
+        if rtl && far.clone().any(|px| px < left) || !rtl && far.clone().any(|px| px > right + 1) {
+            problem("something is out of reach".to_string());
+        }
+        for offset in [range, 1 + random.below(range as usize) as i32] {
+            let px = left + random.below((right - left) as usize) as i32;
+            scroll(editor, 0);
+            let expected = click(editor, px - sign * offset);
+            scroll(editor, offset);
+            for (&at, x0) in places.iter().zip(&before) {
+                if x(editor, at) != x0 + sign * offset {
+                    problem(format!("{at} at {offset}: {}, was {x0}", x(editor, at)));
+                    break;
+                }
+            }
+            if click(editor, px) != expected {
+                problem(format!("a click at {px}, {offset}, not {expected}"));
+            }
+            let cursor = places[random.below(places.len())];
+            editor.set_insert_position(cursor as i32);
+            editor.show_insert_position();
+            fltk::app::flush();
+            if !(left..=right + 1).contains(&x(editor, cursor)) {
+                problem(format!("the cursor, {cursor}, is out of view"));
+            }
+        }
+    }
+    bidi::set_paragraph_rtl(editor, false);
+    scroll(editor, 0);
 }
 
 /// The byte ranges of the visual lines of `line`, with their y.
@@ -338,7 +435,7 @@ fn walk_about(editor: &mut TextEditor, random: &mut Random, wrap: bool, seen: &m
     editor.buffer().unwrap().set_text(&text);
     for _ in 0..10 {
         let mut at = random.below(text.len() + 1);
-        while !text.is_char_boundary(at) {
+        while !text.is_char_boundary(at) || inside_an_emoji(&text, at) {
             at -= 1;
         }
         editor.set_insert_position(at as i32);
@@ -354,6 +451,20 @@ fn walk_about(editor: &mut TextEditor, random: &mut Random, wrap: bool, seen: &m
             }
             before = after;
         }
+    }
+}
+
+/// Whether `at` is between two parts of an emoji, where no key or click takes
+/// the cursor: measured alone, the parts are wider than the whole.
+fn inside_an_emoji(text: &str, at: usize) -> bool {
+    let flag = |c: &char| ('\u{1f1e6}'..='\u{1f1ff}').contains(c);
+    let before = &text[..at];
+    match text[at..].chars().next() {
+        Some('\u{1f3fb}'..='\u{1f3ff}') => true,
+        Some('\u{200d}') => before.ends_with(|c| c >= '\u{1f000}'),
+        Some(c) if flag(&c) => before.chars().rev().take_while(flag).count() % 2 == 1,
+        Some(c) => c >= '\u{1f000}' && before.ends_with('\u{200d}'),
+        None => false,
     }
 }
 
@@ -462,7 +573,6 @@ fn check(editor: &TextEditor, line: &str, seen: &mut Seen) {
                 seen.clicked += 1;
                 for px in [left + 1, (left + right) / 2, right - 1] {
                     let found = at(px, PositionType::Character);
-                    // A space tied to a letter by U+200D is its own place.
                     if !(pair[0]..pair[1]).contains(&found) {
                         seen.problems.push(format!(
                             "CLICK {line:?} at {px} in {left}..{right}: {found}, not {}",

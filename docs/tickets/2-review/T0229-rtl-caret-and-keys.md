@@ -6,7 +6,7 @@ created: 2026-12-27
 severity: ~
 area: ui
 release: 1.0.0
-depends-on: [T0227]
+depends-on: [T0227, T0230]
 issue: 482
 ---
 
@@ -101,9 +101,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_c
 
 Nearly all the code is in the fork, on the branch
 `T0229-cursor-by-screen-order`: the tag `1.5.24-ferrispad.6`, on top of T0227's
-tag `1.5.24-ferrispad.5`, and one commit after it, with what the review asked
-for. FerrisPad pins that commit; its tag comes when T0230's tag is merged into
-the branch. In FerrisPad only the Tab key changed (`editor_container.rs`).
+tag `1.5.24-ferrispad.5`, one commit with what the review asked for, and the
+merge of T0230's tag `1.5.24-ferrispad.12`. FerrisPad pins that merge, the tag
+`1.5.24-ferrispad.13`. In FerrisPad only the Tab key changed
+(`editor_container.rs`).
 
 **One thing is remembered:** whether the cursor stands at the end of the
 character before it (`mCursorAfter`). At a border between Arabic and Latin
@@ -115,8 +116,8 @@ still gets the position in the file, as before.
 - *Cleared* by any edit, and by a program that moves the cursor to another
   position.
 - *Set* by an arrow key, a click, a drag and Up/Down/Page (the place nearest
-  to the pointer or to the kept x), and by typing, Tab and Backspace: the
-  cursor stays next to the character before it.
+  to the pointer or to the kept x), and by typing, Tab, Backspace, Ctrl+Z and
+  Ctrl+Shift+Z: the cursor stays next to the character before it.
 - *Delete and Cut* keep the cursor's place on screen: next to the character it
   was next to or, when that one is deleted, to the one that comes in its place.
 - *Kept* by a scroll, a redraw, a focus change and a new font.
@@ -151,6 +152,9 @@ both lines in one row, and the arrows were held up there in right-to-left text.
 "ه" with that joiner at a line's end is ordinary Persian. In the fork a line end
 is never part of a composed character (`src/fl_utf8.cxx`). This also puts the
 cursor on the right row in Latin text, on an empty last line after a joiner.
+The same goes for a space and a tab: where a line was wrapped at a space with a
+joiner after it, the next letter was drawn at the end of the row, but the
+arrows passed over it.
 Emoji sequences inside a line are one step, as before.
 
 **Not changed:** which character Backspace and Delete take, Home, End, and the positions FLTK's own
@@ -164,6 +168,32 @@ trusted. There the arrows keep the file's order, as on `master`: Left goes
 back. The same holds inside a row with too many pieces. `rtl_cursor_ui.rs`
 tests both, and that no line is a trap.
 
+### Undo and Redo from the Edit menu
+
+They undo in the text buffer, not in the editor, so where two directions meet
+the cursor can still show at the other place of its position. The keys go
+through the editor and keep the side.
+
+### The merge of T0230
+
+A right-to-left paragraph now scrolls from its right edge. Git did not flag
+four places:
+
+- the three calls of `place_cursor_near` (`FL_PUSH`, `FL_DRAG`, `FL_RELEASE`)
+  count the pointer's x from `x_of_zero()`;
+- `bidi_place_x()` rounds with `floor`, as the drawing does left of zero. No
+  test can show it here: with this machine's fonts every width is a whole
+  pixel.
+
+T0230's random lines are longer and have emoji and flags. They showed:
+
+- a space that ends the text at the end of a wrapped row: Left did not stop
+  before it. `row_is_cut()` now asks which row shows the position;
+- a space with U+200D after it, above;
+- three checks of the test that were too strict: an emoji with a skin tone and a
+  flag are one step, a row can be cut between a letter and its marks, and a walk
+  does not start inside an emoji.
+
 ### The cache's key
 
 Nothing was added: a step reads the layout and changes nothing in it.
@@ -173,10 +203,9 @@ Nothing was added: a step reads the layout and changes nothing in it.
 - `Fl_Text_Display.cxx`: the constructor, `insert_position`, `insert`,
   `overstrike`, `position_to_xy`, `move_up`, `move_down`,
   `buffer_modified_cb`, `fl_text_drag_prepare`, `handle` (`FL_PUSH`,
-  `FL_DRAG`, `FL_RELEASE`). Three calls of `place_cursor_near` there take the
-  pointer's x less `text_area.x` plus `mHorizOffset`.
+  `FL_DRAG`, `FL_RELEASE`).
 - `fl_utf8.cxx`: `fl_utf8_next_composed_char`, `fl_utf8_previous_composed_char`.
-- `Fl_Text_Editor.cxx`: `kf_backspace`, `kf_delete`, `kf_cut`, `kf_move`, `kf_ctrl_move`, `kf_meta_move`,
+- `Fl_Text_Editor.cxx`: `kf_undo`, `kf_redo`, `kf_backspace`, `kf_delete`, `kf_cut`, `kf_move`, `kf_ctrl_move`, `kf_meta_move`,
   `handle_key` (the swap removed).
 - `Fl_Text_Display_bidi.cxx`: `bidi_x`, `bidi_handle_vline`
   (`FIND_INDEX_FROM_ZERO`), the new `bidi_piece_at`, `bidi_place_x` and
@@ -202,6 +231,18 @@ The review's points, each red on the tag `1.5.24-ferrispad.6`:
 - `replacing_a_selection`: Backspace on a selection, "after the last letter";
 - `a_click_inside_a_selection`: x 125, not 85;
 - `the_kept_x_follows_the_side`: Up goes to x 85, not 125.
+
+For the merge, each of the three calls put back as it was, one at a time, in a
+paragraph scrolled by 1500 pixels (`a_border_scrolled_sideways`):
+
+```
+a click at 891, of 893..983: the cursor is at 983
+a drag at 891, of 893..983: the cursor is at 983
+a click in a selection at 891, of 893..983: the cursor is at 983
+```
+
+And `undo_and_redo` without its rule: after Ctrl+Z at the end of `FerrisPad` the
+cursor is at x 99, not 189; after Redo at 99, not 199.
 
 ### Tests
 
@@ -235,9 +276,10 @@ input method takes back its unfinished text, which needs an input method.
 
 **Random texts:** the test no longer keeps U+200D away from line ends. 15 seeds of
 900 lines, about 1.6 million steps, without a wrong step. Six of them (8, 9, 11,
-12, 14, 21) still fail T0226's check of clicks, on two U+200D in a row after a
-space: the click gives the first joiner, whose place on screen is that of the
-character clicked. That check is for another change.
+12, 14, 21) failed T0226's check of clicks, on two U+200D in a row after a
+space. Since a space is never tied to a joiner they pass, with that check as
+strict as it was. After the merge, on T0230's lines: 21 seeds of 900 lines,
+about 2.3 million steps, and no problem of any kind.
 
 **Latin text:** 4 seeds of random keys, clicks and edits (36,240 lines of state),
 on the tag `1.5.24-ferrispad.6` and now: the same but for two cases. After a

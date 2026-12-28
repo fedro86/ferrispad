@@ -68,9 +68,12 @@ fn the_cursor_remembers_its_side() {
     the_kept_x_follows_the_side(rig);
     a_click_takes_the_nearer_side(rig);
     a_click_inside_a_selection(rig);
+    a_border_scrolled_sideways(rig);
+    up_and_down_scrolled_sideways(rig);
     typing_and_deleting(rig);
     correcting_a_word(rig);
     deleting_keeps_the_place(rig);
+    undo_and_redo(rig);
     replacing_a_selection(rig);
     selections(rig);
     an_edge_of_a_selection(rig);
@@ -326,6 +329,114 @@ fn a_click_inside_a_selection(rig: &mut Rig) {
     }
 }
 
+/// `n` lines of 40 times `ARABIC`, right to left with word wrap off, and the
+/// view `offset` pixels away from their start, at the right edge.
+fn scrolled(rig: &mut Rig, n: usize, offset: i32) -> i32 {
+    let line = format!("{ARABIC} ").repeat(40);
+    rig.load("side.txt", &format!("{line}\n").repeat(n));
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.pump();
+    let start = rig.state.editor.position_to_xy(0).0;
+    rig.state.editor.scroll(1, offset);
+    rig.pump();
+    assert_eq!(rig.state.editor.position_to_xy(0).0, start + offset);
+    line.len() as i32
+}
+
+fn not_scrolled(rig: &mut Rig) {
+    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+    rig.pump();
+}
+
+/// In a right-to-left paragraph that is scrolled, a click, a drag and a
+/// release inside a selection take the side of the border under the pointer.
+fn a_border_scrolled_sideways(rig: &mut Rig) {
+    let line = scrolled(rig, 12, 1500);
+    let window = rig.state.window.raw_handle() as u64;
+    let step = ARABIC.len() as i32 + 1;
+    let y = rig.state.editor.position_to_xy(0).1 + 5;
+    let width = rig.state.editor.w();
+    // The Latin words in view, by the x of their left and right edges.
+    let words: Vec<(i32, i32, i32)> = (0..line / step)
+        .map(|k| k * step + LATIN)
+        .map(|at| (at, x(rig, at), x(rig, at + LATIN_END - LATIN - 1)))
+        .filter(|(_, left, right)| *left > 60 && *right < width - 60)
+        .collect();
+    assert!(words.len() >= 2, "{words:?}");
+    let away = |rig: &mut Rig| {
+        x11::click(window, 300, y + 100, 0); // another line: not a double click
+        rig.wait();
+        rig.state.editor.buffer().unwrap().unselect();
+    };
+    for (at, left, last) in words {
+        let end = at + LATIN_END - LATIN;
+        // The word's right edge: one letter after its last one's place.
+        let right = last + (last - left) / (LATIN_END - LATIN - 1);
+        // The position before the word is at its left edge and, as the space's
+        // far edge, at its right one; the position after it the other way
+        // around. So a click near an edge gives one of the two, there.
+        for edge in [left, right] {
+            for near in [edge - 2, edge + 2] {
+                let here = |rig: &Rig, what: &str| {
+                    let pos = rig.state.editor.insert_position();
+                    assert!((at - 1..=end + 1).contains(&pos), "{what}: {pos}");
+                    let place = cursor(rig);
+                    assert!(
+                        (place - near).abs() <= 6,
+                        "{what} at {near}, of {left}..{right}: the cursor is at {place}"
+                    );
+                };
+                away(rig);
+                x11::click(window, near, y, 0);
+                rig.wait();
+                here(rig, "a click");
+
+                away(rig);
+                x11::drag(window, (near - 40, y), (near, y));
+                rig.wait();
+                here(rig, "a drag");
+                x11::drop(window, (near, y));
+                rig.wait();
+
+                away(rig);
+                let mut buffer = rig.state.editor.buffer().unwrap();
+                buffer.select(0, buffer.length());
+                x11::click(window, near, y, 0);
+                rig.wait();
+                assert!(!buffer.selected());
+                here(rig, "a click in a selection");
+            }
+        }
+    }
+    not_scrolled(rig);
+}
+
+/// Up and Down keep the x, also left of where the text area begins when the
+/// lines are not scrolled.
+fn up_and_down_scrolled_sideways(rig: &mut Rig) {
+    let line = scrolled(rig, 6, 1500);
+    let middle = rig.state.editor.w() / 2;
+    set(rig, line);
+    // The third letter of a Latin word in the middle of the view.
+    let at = (0..40)
+        .map(|k| k * (ARABIC.len() as i32 + 1) + LATIN + 3)
+        .min_by_key(|at| (x(rig, *at) - middle).abs())
+        .unwrap();
+    set(rig, at);
+    let place = cursor(rig);
+    for (key, n) in [(DOWN, 4), (UP, 4)] {
+        for i in 1..=n {
+            press(rig, key, 0);
+            let row = if key == DOWN { i } else { n - i };
+            assert_eq!(rig.state.editor.insert_position(), row * (line + 1) + at);
+            assert_eq!(cursor(rig), place);
+        }
+    }
+    not_scrolled(rig);
+}
+
 /// A letter goes where the cursor is, and the cursor stays next to it.
 /// Backspace and Delete keep the file's order.
 fn typing_and_deleting(rig: &mut Rig) {
@@ -480,6 +591,29 @@ fn deleting_keeps_the_place(rig: &mut Rig) {
     set(rig, AFTER - 2);
     assert_eq!(press(rig, DELETE, 0), AFTER - 2);
     assert_eq!(cursor(rig), left, "left of the letter before");
+}
+
+/// Undo and Redo leave the cursor next to the letter before it, as typing and
+/// Backspace do.
+fn undo_and_redo(rig: &mut Rig) {
+    let (right, _) = to_the_latin_end(rig);
+    let z = u64::from(b'z');
+    let text = |rig: &Rig| rig.state.editor.buffer().unwrap().text();
+    press(rig, u64::from(b's'), 0);
+    let typed = cursor(rig);
+    assert!(typed > right);
+    assert_eq!(press(rig, z, CONTROL_MASK), LATIN_END);
+    assert_eq!((text(rig).as_str(), cursor(rig)), (ARABIC, right), "undo");
+    let redo = |rig: &mut Rig| press(rig, z, CONTROL_MASK | SHIFT_MASK);
+    assert_eq!(redo(rig), LATIN_END + 1);
+    assert_eq!(cursor(rig), typed, "redo");
+    // Nothing more to redo: the cursor stays, also at the other side.
+    set(rig, 0);
+    set(rig, LATIN_END + 1);
+    let before = cursor(rig);
+    assert!(before < right, "next to the space");
+    redo(rig);
+    assert_eq!(cursor(rig), before);
 }
 
 /// A selection that is typed over, deleted or cut.

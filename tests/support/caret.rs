@@ -39,7 +39,8 @@ pub fn caret(editor: &TextEditor) -> Option<Caret> {
 }
 
 /// Where a visible character begins in `line`: not at a combining mark or an
-/// invisible character, not after a joiner, and not at the alef of a lam-alef.
+/// invisible character, not after a joiner, not at the alef of a lam-alef, and
+/// not at an emoji's skin tone or at the second half of a flag.
 pub fn letters(line: &str) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut previous = None;
@@ -54,10 +55,13 @@ pub fn letters(line: &str) -> Vec<usize> {
             continue; // the letter before a mark still counts as the previous
         }
         let lam_alef = previous == Some('ل') && matches!(c, 'آ' | 'أ' | 'إ' | 'ا');
-        if !invisible && !lam_alef && previous != Some('\u{200d}') {
+        let flag = |c| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+        let half_flag = flag(c) && previous.is_some_and(flag);
+        let emoji_part = half_flag || ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
+        if !invisible && !lam_alef && !emoji_part && previous != Some('\u{200d}') {
             starts.push(at);
         }
-        previous = Some(c);
+        previous = (!half_flag).then_some(c); // the next one begins a new flag
     }
     starts
 }
@@ -121,9 +125,10 @@ pub fn arrow_problem(
         return None;
     }
     runs.as_ref()?;
-    let skipped = text[before.row..row_end]
-        .char_indices()
-        .map(|(i, _)| before.row + i)
+    // A row can be cut between a letter and its marks, which go with it.
+    let skipped = letters(&text[before.row..row_end])
+        .into_iter()
+        .map(|i| before.row + i)
         .find(|&at| {
             let (x, y) = editor.position_to_xy(at as i32);
             (x, y) != (0, 0) && ahead(x + editor.scroll_col()) > 0

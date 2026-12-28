@@ -1,7 +1,7 @@
 //! T0229: where FLTK's text display steps from one character to the next, over
 //! what is composed of several (an emoji sequence, all that U+200D ties
-//! together). In our fork a line end is never tied to its neighbors, and the
-//! steps back stop where the steps on do. No window.
+//! together). In our fork a line end, a space or a tab is never tied to its
+//! neighbors, and the steps back stop where the steps on do. No window.
 
 use std::ffi::{CString, c_char};
 
@@ -48,6 +48,19 @@ fn a_line_end_is_never_tied_to_its_neighbors() {
         ("ه\u{200d}\nس", vec![0, 5, 6, 8]),
         ("ه\u{200d}", vec![0, 5]),
         ("\u{200d}ه", vec![0, 3, 5]),
+    ] {
+        assert_eq!(stops(text), (want.clone(), want), "{text:?}");
+    }
+}
+
+#[test]
+fn a_space_is_never_tied_to_its_neighbors() {
+    for (text, want) in [
+        ("ه \u{200d}هس", vec![0, 2, 3, 6, 8, 10]),
+        ("ه\u{200d} س", vec![0, 5, 6, 8]),
+        ("a \u{200d} b", vec![0, 1, 2, 5, 6, 7]),
+        ("a\t\u{200d}b", vec![0, 1, 2, 5, 6]),
+        ("a \u{200d}🇧🇪b", vec![0, 1, 2, 5, 13, 14]),
     ] {
         assert_eq!(stops(text), (want.clone(), want), "{text:?}");
     }
