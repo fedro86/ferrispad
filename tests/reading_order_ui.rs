@@ -416,4 +416,38 @@ fn the_split_view(app: &mut App) {
     }
     app.state.switch_to_document(shown);
     assert_eq!(app.pump(), RTL);
+    the_panes_stay_side_by_side(app, shown, left, right);
+}
+
+/// The panes are read side by side: a change of order takes both to the lines'
+/// start, wherever the cursor of one is, and a new request, which scrolls them
+/// to its first change, is not taken back to the cursor.
+fn the_panes_stay_side_by_side(
+    app: &mut App,
+    shown: DocumentId,
+    mut left: TextDisplay,
+    mut right: TextEditor,
+) {
+    let text = format!("\n{}\n{}", "كلمة ".repeat(200), "line\n".repeat(100));
+    left.buffer().unwrap().set_text(&text);
+    right.buffer().unwrap().set_text(&text);
+    left.scroll(1, 0);
+    right.scroll(1, 0);
+    app.pump();
+    x11::click(app.xid, right.x() + 100, right.y() + 30, 0);
+    app.pump();
+    for shift in [SHIFT_L, SHIFT_R] {
+        app.ctrl_shift(shift, &[]);
+        assert_eq!((left.scroll_col(), right.scroll_col()), (0, 0));
+    }
+    app.split.set_document(Some(shown), ReadingOrder::Automatic);
+    left.scroll(50, 0);
+    right.scroll(50, 0);
+    app.state
+        .tab_manager
+        .doc_by_id_mut(shown)
+        .unwrap()
+        .reading_order = ReadingOrder::Automatic;
+    app.pump();
+    assert_eq!((left.scroll_row(), right.scroll_row()), (50, 50));
 }

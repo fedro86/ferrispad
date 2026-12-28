@@ -662,7 +662,8 @@ impl SplitPanel {
         self.document
     }
 
-    /// Lay both panes out in `order` (T0231).
+    /// Lay both panes out in `order` (T0231). They are read side by side: a
+    /// change shows the lines' start in both, and follows no cursor.
     pub fn set_reading_order(&mut self, order: ReadingOrder) {
         set_paragraph_rtl(&mut self.left.display, order.is_rtl());
         set_paragraph_rtl(&mut self.right.display, order.is_rtl());

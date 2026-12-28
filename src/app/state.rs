@@ -314,10 +314,17 @@ impl AppState {
 
     /// Lay the editor out in the active document's reading order. A tab
     /// switch does it before the new text is in the editor and its cursor
-    /// scrolled into view: a change of order scrolls the view too.
+    /// scrolled into view: a change of order scrolls the view too, to the
+    /// lines' start, and to the cursor when its row is in view.
     fn apply_reading_order(&mut self) {
         let order = self.reading_order_of(self.tab_manager.active_id());
-        crate::app::services::bidi::set_paragraph_rtl(&mut self.editor, order.is_rtl());
+        let editor = &mut self.editor;
+        // (0, 0), above the editor, is a row that is not in view.
+        if bidi::set_paragraph_rtl(editor, order.is_rtl())
+            && editor.position_to_xy(editor.insert_position()).1 >= editor.y()
+        {
+            editor.show_insert_position();
+        }
     }
 
     /// The status bar's name for the active document's reading order, `None`

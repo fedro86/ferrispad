@@ -237,7 +237,6 @@ fn scrolling(editor: &mut TextEditor, line: &str, random: &mut Random, seen: &mu
     let mut edges = [0; 2];
     for (rtl, edge) in [false, true].into_iter().zip(&mut edges) {
         bidi::set_paragraph_rtl(editor, rtl);
-        fltk::app::flush(); // it also shows the cursor, at the next draw
         scroll(editor, 0);
         *edge = x(editor, 0);
     }
@@ -246,7 +245,6 @@ fn scrolling(editor: &mut TextEditor, line: &str, random: &mut Random, seen: &mu
     let y = editor.position_to_xy(1).1 + 2;
     for rtl in [false, true] {
         bidi::set_paragraph_rtl(editor, rtl);
-        fltk::app::flush();
         let start_edge = if rtl { right } else { left };
         let sign = if rtl { 1 } else { -1 };
         scroll(editor, 0);
@@ -293,7 +291,6 @@ fn scrolling(editor: &mut TextEditor, line: &str, random: &mut Random, seen: &mu
         }
     }
     bidi::set_paragraph_rtl(editor, false);
-    fltk::app::flush();
     scroll(editor, 0);
 }
 

@@ -149,9 +149,9 @@ pub fn free_layouts() {
 /// Lays the paragraphs of an editor or a text display out right to left,
 /// from the right edge (`true`), or each line in its own direction, from the
 /// left (`false`, the default). A change goes back to the lines' start edge,
-/// as scrolled sideways the view could show none of the text, and from there
-/// to the cursor when its row is in view.
-pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
+/// as scrolled sideways the view could show none of the text. Returns whether
+/// it was a change.
+pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) -> bool {
     let widget = display.as_widget_ptr().cast();
     // SAFETY: `widget` is the live widget of `display`. For an editor that is
     // the Fl_Text_Editor these C functions take. For a plain Fl_Text_Display
@@ -164,15 +164,12 @@ pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
     // of the fork.
     unsafe {
         if (fltk_sys::text::Fl_Text_Editor_paragraph_rtl(widget) != 0) == rtl {
-            return;
+            return false;
         }
         fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(widget, c_int::from(rtl));
     }
     display.scroll(display.scroll_row(), 0);
-    // (0, 0), above the display, for a row that is not in view.
-    if display.position_to_xy(display.insert_position()).1 >= display.y() {
-        display.show_insert_position();
-    }
+    true
 }
 
 #[cfg(test)]
