@@ -31,8 +31,9 @@ shot_viewer() {
   shot "$1" "$viewer"
 }
 go_to() {
-  xdotool mousemove --window "$(window_of "$viewer")" 354 22
-  xdotool click --repeat 3 --delay 60 1; wait_idle   # select the old value
+  click_in "$viewer" 354 22
+  key End
+  xdotool key --repeat 12 --delay 30 BackSpace; wait_idle   # the old value
   type "$1"
   click_in "$viewer" 452 22
 }
