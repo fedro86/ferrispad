@@ -89,12 +89,12 @@
   <ul>
     <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/483">#483</a></strong> (T0230): its base is <code>ticket/T0230</code>, and #474, #480 and #483 have to land first;</li>
     <li>a double click selects the whole word whose letter is under the pointer, and Up, Down, Page Up and Page Down keep the cursor's column in right-to-left text;</li>
-    <li>text with no right-to-left letter behaves and looks exactly the same, and is no slower.</li>
+    <li>text with no right-to-left letter behaves and looks the same, but for the rare cases under "Measurements", and is no slower.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0229</strong> in <code>2-review/</code></span>
     <span class="chip warn">the arrow keys change: user's OK</span>
-    <span class="chip green">gates green: 1365 passed</span>
+    <span class="chip green">gates green: 1367 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/484">PR #484 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/482">issue #482</a></span>
   </div>
@@ -123,11 +123,17 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">9ce63f29</code></td>
       <td>Up and Down keep their column in a right-to-left paragraph that is scrolled sideways.</td></tr>
+    <tr><td><code class="sha">b790a14b</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">fe8a334d</code></td>
+      <td>What the second review asked for: Backspace after a flag, and Latin lines with an emoji.</td></tr>
+    <tr><td><code class="sha">b9e676aa</code></td>
+      <td>The merge of #483 again, after its own review.</td></tr>
     <tr><td>the last one</td>
       <td>Docs only: this page.</td></tr>
   </table>
   </div>
-  <p>In the fork: three commits and the merge of T0230's tag on the new branch <code>T0229-cursor-by-screen-order</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.12...1.5.24-ferrispad.14">compared with T0230's tag here</a>. FerrisPad pins the last one, the tag <code>1.5.24-ferrispad.14</code>. The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: four commits and two merges of T0230's tags on the new branch <code>T0229-cursor-by-screen-order</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.15...1.5.24-ferrispad.16">compared with T0230's tag here</a>. FerrisPad pins the last one, the tag <code>1.5.24-ferrispad.16</code>. The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -174,7 +180,7 @@
   <p><strong>Pending user on native Wayland, Windows and macOS:</strong> the shots are Linux, X11. Hold Left through a mixed line there. On macOS, Cmd+Left and Cmd+Right are Home and End, as before: in a line that reads right to left, Cmd+Left goes to its right end.</p>
   <div class="bad"><strong class="tag">The red test.</strong> <code>rtl_layout_ui</code> presses the arrows with real key events, on T0227's build: <code>مرحبا بالعالم: Right goes from Caret { pos: 0, x: 125, row: 0 } to Caret { pos: 2, x: 116, row: 0 }</code>. Right went to the left.</div>
   <div class="why"><strong class="tag">One small thing is remembered.</strong> The position in the file is as before, so the status bar, the line highlight, brackets, sessions and MCP do not change. Beside it, one flag says whether the cursor stands at the end of the letter before it. An edit elsewhere clears it, so it cannot be out of date; typing, Tab, Backspace, Ctrl+Z and Ctrl+Shift+Z set it to the character before the cursor, and Delete and Cut keep the cursor where it is on screen.</div>
-  <div class="why"><strong class="tag">One step is one visible letter.</strong> Marks go with their letter, and لا is one step, as it is one shape. Characters that show nothing do not hold the cursor up. FLTK took a zero-width joiner and the newline after it as one character, and put both lines in one row; "ه" with that joiner at a line's end is ordinary Persian. The fork now never ties a line end, a space or a tab to its neighbours, and if a step still does not leave its row, FLTK's own move takes over. An emoji made of several characters is one step, as before.</div>
+  <div class="why"><strong class="tag">One step is one visible letter.</strong> Marks go with their letter, and لا is one step, as it is one shape. Characters that show nothing do not hold the cursor up. FLTK took a zero-width joiner and the newline after it as one character, and put both lines in one row; "ه" with that joiner at a line's end is ordinary Persian. The fork now never ties a line end, a space or a tab to its neighbours, and if a step still does not leave its row, FLTK's own move takes over. An emoji made of several characters is one step, as before. A joiner left over after a flag is a step of its own: Backspace takes the joiner and leaves the flag whole. Loose parts of emoji, such as three halves of flags in a row, can still stop Left and Right at different places, as in FLTK but less often.</div>
   <div class="why"><strong class="tag">Checked on random text.</strong> 21 seeds of random lines of mixed scripts with emoji, 2.3 million key presses: Left never went right, and never stopped before the end of the line. In Latin text each press landed where FLTK's own functions go. And each rule of the code was taken out once, to see a test fail. Two cannot: a redraw, because every key draws the text again anyway, and the cursor after an input method takes back unfinished text, which needs an input method.</div>
   <div class="followup"><strong class="tag">To confirm: from one line to the next.</strong> An Arabic line ends on its left, so Left goes on from there to the next line. In a Latin line Left goes back to the line before, as always. Where an Arabic line is followed by a Latin one, both rules meet: Left goes from the end of the Arabic line to the start of the Latin one, and Left again goes back. The executor chose this; an alternative is to let Left at a line's edge always go back.</div>
   <div class="followup"><strong class="tag">To confirm: smaller choices of the executor.</strong> After typing and after Backspace, the cursor stays next to the letter before it; after Delete it stays where it is on screen. Ctrl stops where a word begins, in both directions. A double click looks at the letter under the pointer only in a line with right-to-left text; in Latin text it is as before.</div>
@@ -219,7 +225,8 @@
     <tr><td>Latin, one line of 1 MB</td><td class="n">282</td><td class="n">202</td><td class="n">218</td><td class="n">232</td></tr>
   </table>
   </div>
-  <p>Latin text was also compared with <code>master</code> itself: random keys, clicks, scrolling and edits, 6 seeds, 54,360 lines of state. 11 lines differ, all from two cases: the cursor on an empty last line after a zero-width joiner, which is now on its own row, and Left from inside an emoji. The column of Up and Down is the same everywhere.</p>
+  <p>Latin text was compared with <code>master</code> itself: random keys, clicks, scrolling and edits, 6 seeds, 54,360 lines of state. 11 lines differ, all from two cases: the cursor on an empty last line after a zero-width joiner, which is now on its own row, and Left from inside an emoji. The column of Up and Down is the same everywhere.</p>
+  <p>The second review used texts with U+FE0F, the character that many emoji end with, and found that Ctrl+Left and a double click near one were not as on <code>master</code>. They are now: in its 6 texts, 56,988 lines of state, the builds part at 11 places, all from the two cases above or the same rule. One rare case is left: a line with a Latin ligature stored as one character, such as "&#xFB01;", still has these small differences.</p>
   <p>Ctrl+Left or Ctrl+Right over lines with no letter, between two right-to-left lines: one press, before the review and now.</p>
   <div class="scroll">
   <table>
@@ -281,7 +288,7 @@
 </section>
 
 <footer>
-  Presentation of PR #484 · branch <code>ticket/T0229</code> · commits <code>c8cb4066</code> → <code>9ce63f29</code> and this page ·
+  Presentation of PR #484 · branch <code>ticket/T0229</code> · commits <code>c8cb4066</code> → <code>b9e676aa</code> and this page ·
   ticket <code>docs/tickets/2-review/T0229-rtl-caret-and-keys.md</code> · issue #482.
 </footer>
 </div>
