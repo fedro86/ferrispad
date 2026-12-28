@@ -141,6 +141,12 @@ pub fn install() {
     unsafe { fltk_sys::text::Fl_Text_Display_set_bidi_hook(Some(bidi_hook)) };
 }
 
+/// Gives back the memory of the line layouts FLTK keeps, up to 16 MB with a
+/// copy of their text. Those still on screen are made again at the next draw.
+pub fn free_layouts() {
+    install(); // FLTK empties its cache whenever the hook is set
+}
+
 /// Lays the editor's paragraphs out right to left, from the right edge
 /// (`true`), or each line in its own direction, from the left (`false`, the
 /// default).
