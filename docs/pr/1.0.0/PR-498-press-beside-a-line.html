@@ -79,7 +79,7 @@
 <body>
 <div class="wrap">
 <header class="top">
-  <div class="kicker">Pull request #498 · ticket/T0243 → ticket/T0231 · editor</div>
+  <div class="kicker">Pull request #498 · ticket/T0243 → master · editor</div>
   <h1>A press in the empty space beside a line moves no text</h1>
   <div class="flow">
     <div><strong>Before</strong> · with the first Arabic word of a line selected, a press in the empty space right of the line and a drag moved the word to where the button was released.</div>
@@ -93,8 +93,8 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0243</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>12</strong> files · +429 / −9</span>
-    <span class="chip green">gates green: 1383 passed</span>
+    <span class="chip"><strong>15</strong> files · +676 / −14</span>
+    <span class="chip green">gates green: 1443 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/498">PR #498 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/493">issue #493</a></span>
   </div>
@@ -107,11 +107,14 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">4013d102</code></td>
       <td>The fix: the new commit of the FLTK fork, three tests, the screenshot scenario and the ticket.</td></tr>
+    <tr><td><code class="sha">3497be82</code></td>
+      <td>The merge of master, which holds #467, #474, #480, #483, #484 and #479.</td></tr>
+    <tr><td><code>test: draw after the last key</code></td>
+      <td>A test fix: <code>rtl_scroll_ui</code> failed on a loaded machine, because it could look at the view before FLTK had scrolled it to the cursor.</td></tr>
     <tr><td>the others</td>
       <td>Docs only: this page and the ticket's record.</td></tr>
   </table>
   </div>
-  <p>On top of <a href="https://github.com/fedro86/ferrispad/pull/479">#479</a> (T0231), which lands first.</p>
 </section>
 
 <section class="card ticket">
@@ -164,7 +167,7 @@ a_text_drag_starts_on_selected_text, :512
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_cursor_ui' scripts/gates.sh</code>
       <span class="expect">all pass. One of the tests presses all over the text area and compares with the screen: both orders, wrapped lines, scrolled sideways, tabs, an empty line in a selection.</span></li>
-    <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/press-beside-a-line.sh ~/.cache/ferrispad-uitest-T0243/c --before ticket/T0231 --font 18</code>
+    <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/press-beside-a-line.sh ~/.cache/ferrispad-uitest-T0243/c --before master --font 18</code>
       <span class="expect">the pictures above.</span></li>
   </ol>
 </section>

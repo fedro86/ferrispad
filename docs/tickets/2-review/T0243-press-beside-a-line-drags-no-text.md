@@ -64,6 +64,8 @@ word selected, press beside the line, move to another line, release.
   `FL_PUSH`), `Fl_Text_Display_bidi.cxx`; its new tag in `Cargo.toml`
 - `Cargo.toml`, `Cargo.lock`, the notices and the build guide: the new pin
 - `tests/rtl_cursor_ui.rs`, `tests/support/x11.rs`
+- `tests/rtl_scroll_ui.rs`, `tests/reading_order_ui.rs`,
+  `tests/support/draw_timing.rs`: the test fix below
 - `docs/pr/scenarios/press-beside-a-line.sh`
 
 ## Notes
@@ -95,6 +97,11 @@ its declaration. No other function.
 longer starts a drag in a line with right-to-left text. In Latin lines of a
 left-to-right document it still does, as in FLTK.
 
+**A test fix on the way:** `tests/rtl_scroll_ui.rs` failed on a loaded machine
+("the word typed begins at 5, not in view"), because it could look at the view
+before FLTK had scrolled it to the cursor, which happens only when it draws; the
+helpers that send real keys now draw after the last event.
+
 ## Checks
 
 The three tests, in `tests/rtl_cursor_ui.rs`, on `.16`:
@@ -121,8 +128,10 @@ a_text_drag_starts_on_selected_text, :512
   clicks, Shift+clicks and drags, five series, with wrapped rows, tabs, empty
   lines and a view scrolled sideways. The text, the selection and the cursor are
   the same after each one. In 1,662 of them the press met the selection.
-- Draft PR #498, on top of #479.
-- `scripts/gates.sh`: 1383 tests passed, 0 failed, zero warnings.
+- Draft PR #498, on master.
+- `scripts/gates.sh`: 1443 tests passed, 0 failed, zero warnings.
+- `rtl_scroll_ui` with its Xvfb on one core: six runs out of six pass;
+  before the fix five out of seven failed, at the same line.
 - `docs/pr/scenarios/press-beside-a-line.sh`, light and dark, before and after.
 
 ## Not checked
