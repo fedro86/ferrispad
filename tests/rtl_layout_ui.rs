@@ -52,6 +52,7 @@ fn right_to_left_lines_follow_the_letters() {
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
     two_spaces_are_two_places(&mut rig);
+    an_emoji_after_a_space(&mut rig);
     the_far_edge_is_the_last_letters(&mut rig);
     a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
@@ -375,6 +376,39 @@ fn two_spaces_are_two_places(rig: &mut Rig) {
             }
         }
     }
+}
+
+/// The space before an emoji of several characters is measured with all of it:
+/// with half a flag it came out too wide, and the cursor before the flag stood
+/// in the middle of it.
+fn an_emoji_after_a_space(rig: &mut Rig) {
+    for emoji in [
+        "😀",
+        "🇮🇹",
+        "👍🏽",
+        "1\u{FE0F}\u{20E3}",
+        "👨\u{200D}👩\u{200D}👧",
+        "❤\u{FE0F}\u{200D}🔥",
+    ] {
+        for before in ["مرحبا word 😀 ", "مرحبا word "] {
+            for rtl in [false, true] {
+                let line = format!("{before}{emoji}");
+                rig.load("emoji.txt", &format!("{line} word\n"));
+                set_paragraph_rtl(&mut rig.state.editor, rtl);
+                rig.pump();
+                let editor = &rig.state.editor;
+                draw::set_font(editor.text_font(), editor.text_size());
+                let whole = draw::width(emoji);
+                let (left, right) = (x(editor, before.len()), x(editor, line.len()));
+                let places = format!("{line}, rtl {rtl}: {left} to {right}, {whole} wide");
+                assert!(f64::from(right - left) > whole * 0.75, "{places}");
+                let y = editor.position_to_xy(0).1 + 2;
+                let first = editor.xy_to_position(left + 1, y, PositionType::Character);
+                assert_eq!(first as usize, before.len(), "{places}");
+            }
+        }
+    }
+    set_paragraph_rtl(&mut rig.state.editor, false);
 }
 
 /// The leftmost pixel of a right-to-left run is its last letter's, not that

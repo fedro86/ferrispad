@@ -74,6 +74,7 @@ fn right_to_left_paragraphs_scroll_from_their_right_edge() {
     tabs_in_a_line_fltk_draws(&mut rig);
     a_click_among_signs_and_emoji(&mut rig);
     a_click_in_a_long_run(&mut rig);
+    a_click_beside_a_very_long_character(&mut rig);
     nothing_old_stays_on_screen(&mut rig);
     left_to_right_paragraphs(&mut rig);
 }
@@ -681,6 +682,46 @@ fn a_click_in_a_long_run(rig: &mut Rig) {
             for px in [next, next + 1, middle, middle + 1] {
                 let cursor = editor.xy_to_position(px, y, PositionType::Cursor) as usize;
                 assert_eq!(cursor % unit.len(), 0, "{unit}: {cursor} is inside one");
+            }
+        }
+    }
+}
+
+/// Letters tied by U+200D are one character. When it is longer than half of
+/// the line, no other character begins in the first half: the place is found by
+/// halving all the same, in a line that is laid out and in one FLTK draws.
+fn a_click_beside_a_very_long_character(rig: &mut Rig) {
+    for half in [8_000, 10_000] {
+        let tied = "ب\u{200D}".repeat(half / 5) + "ب";
+        let plain = "ب".repeat(half / 2);
+        // The long one first, at the line's end, and alone.
+        for (line, long) in [
+            (format!("{tied}{plain}"), 0..tied.len()),
+            (
+                format!("{plain}{tied}"),
+                plain.len()..plain.len() + tied.len(),
+            ),
+            (tied.clone(), 0..tied.len()),
+        ] {
+            load(rig, &line, true);
+            let (left, right) = area(rig);
+            let y = rig.state.editor.position_to_xy(0).1 + 3;
+            let middle = (left + right) / 2;
+            for offset in [0, range(rig)] {
+                rig.state.editor.scroll(1, offset);
+                rig.pump();
+                let editor = &rig.state.editor;
+                let began = Instant::now();
+                let found = editor.xy_to_position(middle, y, PositionType::Cursor) as usize;
+                let took = began.elapsed();
+                let what = format!("{} bytes, {long:?} is one, at {offset}", line.len());
+                assert!(took.as_secs_f32() < 2.0, "{what}: {took:?}");
+                if found == long.start || found == long.end {
+                    continue;
+                }
+                assert!(!long.contains(&found), "{what}: {found} is inside it");
+                let at = x(rig, found);
+                assert!((at - middle).abs() < 40, "{what}: {at}");
             }
         }
     }

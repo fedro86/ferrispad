@@ -194,9 +194,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         editor.set_insert_position(line.len() as i32);
         check(&editor, &line, &mut seen);
         arrows(&mut editor, &line, &mut seen);
-        // An emoji can be drawn a little over its own width.
-        let emoji = line.contains(|c| c >= '\u{1F000}');
-        if !wrap && i % 5 == 1 && !emoji {
+        if !wrap && i % 5 == 1 {
             no_ink_in_spaces(&mut window, &mut editor, &line, &mut seen);
         }
         if i % 2 == 0 {
