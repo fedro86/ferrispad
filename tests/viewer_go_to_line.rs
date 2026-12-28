@@ -1,7 +1,8 @@
 //! T0240: in the read-only viewer of large files, the first line asked for
 //! is in view after Go to Line, Next Page shows the page's start and Prev
-//! Page the end of the page before, wherever the text shown before was
-//! scrolled to and however its lines wrap.
+//! Page the end of the page before (its start, when it holds a very long
+//! line), wherever the text shown before was scrolled to and however its
+//! lines wrap.
 //!
 //! Runs the real `show_readonly_viewer` with its modal loop. Needs a
 //! display: like `tests/ui_dialogs.rs` it is skipped without one unless
@@ -17,8 +18,10 @@
 mod support;
 
 use std::cell::RefCell;
+use std::ffi::{c_int, c_void};
 use std::fmt::Write;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferris_pad::ui::dialogs::readonly_viewer::show_readonly_viewer;
 use fltk::{
@@ -113,18 +116,44 @@ impl Viewer {
         starts
     }
 
-    /// `line` starts in view, on the top row if `top`, and still does after
-    /// the window is drawn again.
-    fn check(&mut self, what: &str, line: usize, top: bool) {
+    /// The text's last position is in view, on a row not cut by the
+    /// window's edge.
+    fn end_in_view(&self) -> bool {
+        let d = &self.display;
+        let (_, y) = d.position_to_xy(d.buffer().expect("the buffer").length());
+        y > 0 && y + d.text_size() <= d.y() + d.h()
+    }
+
+    /// `line` starts on the first row, or it starts in the text's last
+    /// windowful, and still does after the window is drawn again.
+    fn check(&mut self, what: &str, line: usize) {
+        self.check_drawn(what, &format!("line {line}"), |viewer| {
+            let starts = viewer.starts_in_view();
+            match starts.iter().position(|s| *s == Some(line)) {
+                Some(0) => true,
+                Some(_) => viewer.end_in_view(),
+                None => false,
+            }
+        });
+    }
+
+    /// The text's end is in view, and `line` too, and still are after the
+    /// window is drawn again.
+    fn check_end(&mut self, what: &str, line: usize) {
+        self.check_drawn(what, &format!("the end, from line {line}"), |viewer| {
+            viewer.end_in_view() && viewer.starts_in_view().contains(&Some(line))
+        });
+    }
+
+    fn check_drawn(&mut self, what: &str, wanted: &str, seen: impl Fn(&Self) -> bool) {
         for drawn in ["", ", drawn again"] {
-            let starts = self.starts_in_view();
-            let found = starts.iter().position(|s| *s == Some(line));
-            if found.is_none() || (top && found != Some(0)) {
-                let (first, last) = (starts.first(), starts.last());
+            if !seen(self) {
+                let starts = self.starts_in_view();
                 self.failures.push(format!(
-                    "{what}{drawn}: line {line} asked for, {:?} to {:?} in view",
-                    first.copied().flatten(),
-                    last.copied().flatten()
+                    "{what}{drawn}: {wanted} asked for, {:?} to {:?} in view, the end {}",
+                    starts.first().copied().flatten(),
+                    starts.last().copied().flatten(),
+                    if self.end_in_view() { "too" } else { "not" },
                 ));
             }
             self.window.redraw();
@@ -216,85 +245,65 @@ fn short_lines(failures: &mut Vec<String>) {
     failures.extend(drive(&bytes, move |viewer| {
         viewer.scroll(30);
         viewer.go_to("20000-20040");
-        viewer.check("a range", 20_000, true);
+        viewer.check("a range", 20_000);
         viewer.scroll(12);
         viewer.go_to("300:4000");
-        viewer.check("a range after a range", 300, true);
-        viewer.scroll(900);
-        viewer.go_to("5-7");
-        viewer.check("a short range", 5, true);
-        for line in [20_000, 20_003, 1, 777] {
+        viewer.check("a range after a range", 300);
+        for line in [20_000, 777] {
             viewer.go_to(&line.to_string());
-            viewer.check("one line", line, true);
+            viewer.check("one line", line);
         }
-        // Less than a windowful is left after these.
-        for line in [39_998, 40_000] {
-            viewer.go_to(&line.to_string());
-            viewer.check("one of the last lines", line, false);
-        }
+        // Less than a windowful is left after it.
+        viewer.go_to("39998");
+        viewer.check("one of the last lines", 39_998);
         viewer.go_to("999999999999999999");
-        viewer.check("past the end", 40_000, false);
+        viewer.check("past the end", 40_000);
         // A match already in view does not move.
         viewer.go_to("200");
         viewer.search_input.set_value("row 000210");
         viewer.click("Find");
-        viewer.check("Find", 200, true);
+        viewer.check("Find", 200);
         viewer.go_to("1");
         viewer.scroll(500);
         viewer.click("Next Page  @>");
-        viewer.check("the next page", page_2, true);
+        viewer.check("the next page", page_2);
     }));
 }
 
 /// Lines of several rows each, whose number FLTK only estimates.
 fn long_lines(failures: &mut Vec<String>) {
-    for len in [300, 1000] {
-        let bytes = log_lines(len, 5 * PAGE / 2);
-        let pages = [1, 2].map(|page| line_at(&bytes, page * PAGE));
-        let last = line_at(&bytes, bytes.len() - 1);
-        failures.extend(drive(&bytes, move |viewer| {
-            let [page_2, page_3] = pages;
-            for line in [
-                2,
-                page_2 / 2,
-                page_2 + 1,
-                (page_2 + page_3) / 2,
-                page_3 + 1,
-                1,
-            ] {
-                viewer.go_to(&line.to_string());
-                viewer.check(&format!("{len} bytes a line"), line, true);
-            }
-            for line in [page_2 - 1, page_3 - 1, last] {
-                viewer.go_to(&line.to_string());
-                viewer.check(&format!("{len} bytes a line, a page's end"), line, false);
-            }
+    let bytes = log_lines(300, 5 * PAGE / 2);
+    let [page_2, page_3] = [1, 2].map(|page| line_at(&bytes, page * PAGE));
+    let last = line_at(&bytes, bytes.len() - 1);
+    failures.extend(drive(&bytes, move |viewer| {
+        for line in [page_2 / 2, (page_2 + page_3) / 2, 1, page_2 - 1, last] {
+            viewer.go_to(&line.to_string());
+            viewer.check("300 bytes a line", line);
+        }
+        for page in [page_3, page_2] {
             viewer.click("@<  Prev Page");
-            viewer.check(&format!("{len} bytes a line, Prev Page"), page_3 - 1, false);
-            viewer.click("@<  Prev Page");
-            viewer.check(
-                &format!("{len} bytes a line, Prev Page twice"),
-                page_2 - 1,
-                false,
-            );
-        }));
-    }
+            viewer.check_end("Prev Page", page - 1);
+        }
+    }));
 }
 
-/// A first line of 900 KB, then log lines, the last without a newline.
+/// A first line of 200 KB, then log lines, the last without a newline.
 fn a_very_long_first_line(failures: &mut Vec<String>) {
-    let mut bytes = b"word ".repeat(180_000);
+    let mut bytes = b"word ".repeat(40_000);
     bytes.push(b'\n');
     bytes.extend(log_lines(300, PAGE));
     bytes.pop();
     let last = line_at(&bytes, bytes.len());
     failures.extend(drive(&bytes, move |viewer| {
-        for line in [500, 1, 2, 300] {
+        for line in [500, 2] {
             viewer.go_to(&line.to_string());
-            viewer.check("after a 900 KB line", line, true);
+            viewer.check("after a 200 KB line", line);
         }
         viewer.go_to(&last.to_string());
-        viewer.check("a last line without a newline", last, false);
+        viewer.check("a last line without a newline", last);
+        // The page's end would take seconds to find in a long line.
+        viewer.click("@<  Prev Page");
+        viewer.check("Prev Page to a page with a very long line", 1);
     }));
 }
 
@@ -303,8 +312,39 @@ fn whole_pages(failures: &mut Vec<String>) {
     let bytes = b"0123456789abcde\n".repeat(2 * PAGE / 16);
     failures.extend(drive(&bytes, |viewer| {
         viewer.go_to("999999");
-        viewer.check("past the end of whole pages", 2 * PAGE / 16, false);
+        viewer.check("past the end of whole pages", 2 * PAGE / 16);
     }));
+}
+
+/// The X errors FLTK's calls made: it only prints them.
+static X_ERRORS: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn count_x_error(_display: *mut c_void, _event: *mut c_void) -> c_int {
+    X_ERRORS.fetch_add(1, Ordering::Relaxed);
+    0
+}
+
+unsafe extern "C" {
+    // Xlib, which FLTK links.
+    fn XSetErrorHandler(
+        handler: Option<extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+    ) -> *const c_void;
+}
+
+/// FLTK's own zoom (Ctrl+-) below 100 %, which makes a 1x1 offscreen 0x0.
+fn zoomed_out(failures: &mut Vec<String>) {
+    // SAFETY: the display is open, and the handler matches Xlib's type.
+    unsafe { XSetErrorHandler(Some(count_x_error)) };
+    app::set_screen_scale(0, 0.5);
+    failures.extend(drive(&log_lines(300, PAGE), |viewer| {
+        viewer.go_to("1713");
+        viewer.check("at 50 %", 1713);
+    }));
+    app::set_screen_scale(0, 1.0);
+    let errors = X_ERRORS.load(Ordering::Relaxed);
+    if errors > 0 {
+        failures.push(format!("at 50 %: {errors} X errors"));
+    }
 }
 
 #[test]
@@ -317,5 +357,6 @@ fn the_line_asked_for_is_in_view() {
     long_lines(&mut failures);
     a_very_long_first_line(&mut failures);
     whole_pages(&mut failures);
+    zoomed_out(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

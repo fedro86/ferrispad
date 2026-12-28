@@ -27,6 +27,12 @@ use crate::ui::scrollbar::style_scrollbars;
 /// Size of each page in bytes (1MB chunks for smooth scrolling)
 const PAGE_SIZE: usize = 1024 * 1024;
 
+/// A page with a longer line (in bytes) opens at its start on Prev Page
+/// too: FLTK wraps a line again from its start for each row it steps back,
+/// so the page's end took about 0.03 s more than its start with 10 KB
+/// lines, 0.2 s more with 30 KB lines and 7 s more with one line (T0240).
+const LONG_LINE: usize = 16 * 1024;
+
 /// Shared state for the viewer
 struct ViewerState {
     mmap: Mmap,
@@ -115,7 +121,7 @@ impl ViewerState {
     }
 
     /// Show the page before at its end, so that reading backwards goes on
-    /// just above.
+    /// just above. A page with a `LONG_LINE` opens at its start.
     fn prev_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         if self.current_page > 0 {
             self.current_page -= 1;
@@ -367,7 +373,7 @@ impl ViewerState {
 enum View {
     /// Its first row.
     Start,
-    /// Its last windowful.
+    /// Its last windowful, or its first row when it holds a `LONG_LINE`.
     End,
     /// This line of the text (1-based) on the first row, or the last
     /// windowful when less than one is left from there.
@@ -388,11 +394,16 @@ enum View {
 /// among blank ones, quick to lay out. FLTK keeps the line's number when the
 /// text replaces them, and its first character when the text is wrapped.
 fn show_text(display: &mut TextDisplay, text: &str, view: View) {
+    let view = match view {
+        View::Line(..=1) => View::Start,
+        View::End if text.split('\n').any(|line| line.len() > LONG_LINE) => View::Start,
+        view => view,
+    };
     display.wrap_mode(WrapMode::None, 0);
     if let Some(mut buffer) = display.buffer() {
         if let View::Line(line) = view {
             // A windowful after the line: FLTK shows no empty rows.
-            let blank = line.max(1) as usize + display.h().max(0) as usize;
+            let blank = line as usize + display.h().max(0) as usize;
             buffer.set_text(&"\n".repeat(blank));
             display.scroll(line, 0);
             lay_out(display);
@@ -421,12 +432,13 @@ fn show_text(display: &mut TextDisplay, text: &str, view: View) {
     }
 }
 
-/// Show the text's last windowful. From there FLTK counts exactly.
+/// Show the text's last windowful. FLTK first goes to its estimate of the
+/// end, and counts the rows near it; the second scroll, at the next draw,
+/// goes by that count.
 fn show_end(display: &mut TextDisplay) {
     display.scroll(i32::MAX, 0);
     lay_out(display);
-    display.wrap_mode(WrapMode::AtBounds, 0);
-    hold_first_row(display);
+    display.scroll(i32::MAX, 0);
 }
 
 /// Keep the first row in view after `wrap_mode`, which estimates its number
@@ -437,9 +449,10 @@ fn hold_first_row(display: &mut TextDisplay) {
 }
 
 /// Scroll `display` now, as its next draw would, without a trace on the
-/// screen: FLTK lays a text out only when it draws it.
+/// screen: FLTK lays a text out only when it draws it. The offscreen is 2x2
+/// because FLTK's zoom shrinks it, to no less than half: 1x1 would be 0x0.
 fn lay_out(display: &mut TextDisplay) {
-    if let (Some(parent), Some(offscreen)) = (display.parent(), draw::Offscreen::new(1, 1)) {
+    if let (Some(parent), Some(offscreen)) = (display.parent(), draw::Offscreen::new(2, 2)) {
         offscreen.begin();
         // Not `Damage::All`: that lays the text out twice, and the second
         // time from another estimate.

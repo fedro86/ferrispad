@@ -1,7 +1,8 @@
 # Scenario: the read-only viewer's Go to Line in a log whose lines wrap to
 # several rows with long words (T0240), where FLTK only estimates the
 # number of a row. Before: the start of the page. After: line 1713 is the
-# first in view, and the file's last line is fully in view.
+# first in view, the file's last line is fully in view, and Prev Page shows
+# the whole end of the page before.
 # Steps and helpers: viewer-go-to-line.sh.
 
 scenario_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -22,4 +23,6 @@ scenario() {
   shot_viewer long-lines
   go_to '8000'
   shot_viewer last-line
+  click_in "$viewer" 60 677       # Prev Page
+  shot_viewer page-end
 }
