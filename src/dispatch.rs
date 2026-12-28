@@ -1669,7 +1669,7 @@ mod edit_menu_tests {
     type Shown = (String, i32, (i32, i32), i32);
 
     fn shown(rig: &mut Rig) -> Shown {
-        rig.pump();
+        rig.wait();
         let editor = &rig.state.editor;
         let pos = editor.insert_position();
         (
@@ -1703,7 +1703,7 @@ mod edit_menu_tests {
         .map(|(message, state)| {
             rig.state.editor.set_insert_position(0);
             rig.state.editor.show_insert_position();
-            rig.pump();
+            rig.wait();
             if from_menu {
                 handle_edit(message, &mut rig.state);
             } else {
