@@ -2,8 +2,8 @@
 #
 # A file of long lines, a click in the last row of the window. Ctrl+= three
 # times, then, from a click in the last row again, View > Toggle Word Wrap.
-# Before T0246 the cursor (Ln/Col in the status bar) is below the window after
-# both; after it, it is in the last row.
+# Before T0246 the cursor (Ln/Col in the status bar) is out of the window after
+# both, below it and to its right; after T0246 it is in view.
 
 OPEN_FILES=(generated-cursor.txt)
 
