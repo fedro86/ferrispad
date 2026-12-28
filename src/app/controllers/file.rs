@@ -9,6 +9,7 @@ use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
+use crate::app::services::disk_state::DiskState;
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
 use crate::app::services::file_size::{
     FilePart, FileSizeCheck, NoSuchLines, PartKind, PartSaveError, TAIL_LINE_COUNT,
@@ -326,25 +327,33 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
     ))
 }
 
-/// The question a save puts before it replaces a file that changed on disk
-/// and could not be reloaded (T0213), or `None` when there is nothing to
-/// ask. Not for a part, whose save writes only while the file still holds
-/// its bytes (T0209), nor for a file that is gone.
-fn failed_reload_question(doc: &Document) -> Option<String> {
-    let path = doc.file_path.as_deref()?;
-    if matches!(doc.partial_info, PartialFileInfo::Part(_)) {
-        return None;
+/// Whether a save of the text read from `disk` may replace the file at
+/// `path` now (T0236, T0213): `ask` when another program changed it since.
+/// Called right before the write. `Err`: what the save returns instead.
+/// (A part asks nothing: its save writes only while the file still holds
+/// its bytes, T0209.)
+fn may_replace(
+    path: &str,
+    disk: &DiskState,
+    ask: impl FnOnce(&str, &str) -> bool,
+) -> Result<(), Vec<FileAction>> {
+    match disk.changed(std::path::Path::new(path)) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            let name = crate::app::services::text_ops::extract_filename(path);
+            let question = format!(
+                "'{name}' was changed on disk: this tab holds the text from before the change. Saving replaces what the file holds now.\n\nSave anyway?"
+            );
+            if ask(CHANGED_TITLE, &question) {
+                Ok(())
+            } else {
+                Err(vec![])
+            }
+        }
+        Err(e) => Err(vec![FileAction::ShowError(format!(
+            "Error saving file: {e}"
+        ))]),
     }
-    let now = fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    // The file could not be looked at, and changed since.
-    let changed_unseen = doc.unreachable_told.get() && doc.disk_mtime != Some(now);
-    if !doc.reload_failed && !changed_unseen {
-        return None;
-    }
-    let name = crate::app::services::text_ops::extract_filename(path);
-    Some(format!(
-        "'{name}' was changed on disk and could not be reloaded: this tab holds the text from before the change. Saving replaces what the file holds now.\n\nSave anyway?"
-    ))
 }
 
 /// The refusal of a save to `path` when it is there but is not a regular
@@ -361,7 +370,7 @@ fn not_a_file_refusal(path: &str) -> Option<FileAction> {
 
 /// The title of [`not_utf8_question`]'s popup.
 const NOT_UTF8_TITLE: &str = "Bytes That Are Not UTF-8";
-/// The title of [`failed_reload_question`]'s popup, the one the focus check
+/// The title of [`may_replace`]'s popup, the one the focus check
 /// uses for a changed file.
 const CHANGED_TITLE: &str = "File Changed on Disk";
 
@@ -674,12 +683,13 @@ impl FileController {
                 }
                 // Stream directly to TextBuffer to avoid ~2x memory
                 let max_bytes = max_editable_bytes(max_editable_mb);
+                let disk = DiskState::stat(path_ref);
                 match load_to_buffer_with_progress(path_ref, size, max_bytes, theme_bg) {
                     StreamLoadResult::Success { buffer, format } => {
                         return self.open_large_file_buffer(
                             path,
                             buffer,
-                            format,
+                            (format, disk),
                             tab_manager,
                             tabs_enabled,
                             cleared,
@@ -708,11 +718,18 @@ impl FileController {
         // are shown as U+FFFD and marked, as in the streamed open (T0210,
         // T0221), so File > Reopen with Encoding can read it in another one.
         let max_bytes = max_editable_bytes(max_editable_mb);
-        match fs::read(&path).map(|bytes| FileText::from_bytes(bytes, TextEncoding::Utf8)) {
-            Ok(text) if text.exceeds(max_bytes) => vec![FileAction::ShowError(
+        let disk = DiskState::stat(path_ref);
+        let read = fs::read(&path).map(|bytes| {
+            let disk = disk.holding(&bytes);
+            (FileText::from_bytes(bytes, TextEncoding::Utf8), disk)
+        });
+        match read {
+            Ok((text, _)) if text.exceeds(max_bytes) => vec![FileAction::ShowError(
                 text_too_large_message(&path, text.format.encoding, max_bytes, None),
             )],
-            Ok(text) => self.open_file_content(path, text, tab_manager, tabs_enabled, cleared),
+            Ok((text, disk)) => {
+                self.open_file_content(path, text, disk, tab_manager, tabs_enabled, cleared)
+            }
             Err(e) => {
                 vec![FileAction::ShowError(format!("Error opening file: {}", e))]
             }
@@ -765,6 +782,7 @@ impl FileController {
                 self.open_file_content(
                     path,
                     FileText::default(),
+                    DiskState::NoFile,
                     tab_manager,
                     tabs_enabled,
                     cleared,
@@ -880,7 +898,7 @@ impl FileController {
         mut ask: impl FnMut(&str, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (file_path, text, format, doc_id, partial_info, display_name, failed_reload) = {
+        let (file_path, text, format, doc_id, partial_info, display_name, disk) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -893,7 +911,7 @@ impl FileController {
                     doc.id.0,
                     doc.partial_info.clone(),
                     doc.display_name.clone(),
-                    failed_reload_question(doc),
+                    doc.disk.clone(),
                 )
             } else {
                 return vec![];
@@ -903,12 +921,6 @@ impl FileController {
         if let Some(ref path) = file_path {
             if let Some(refusal) = not_a_file_refusal(path) {
                 return vec![refusal];
-            }
-            // The file holds a change this tab could not load (T0213).
-            if let Some(question) = failed_reload
-                && !ask(CHANGED_TITLE, &question)
-            {
-                return vec![];
             }
             // Bytes shown as U+FFFD are written as U+FFFD only if the user
             // says so, before the plugins see the text (T0210).
@@ -928,20 +940,25 @@ impl FileController {
                 // In the file's encoding (T0221): a character it cannot
                 // hold refuses the save, nothing is written.
                 PartialFileInfo::Full => match disk_bytes(format, &text_to_save, &display_name) {
-                    Ok(bytes) => fs::write(path, bytes)
-                        .map(|_| None)
-                        .map_err(|e| format!("Error saving file: {}", e)),
+                    Ok(bytes) => {
+                        if let Err(refused) = may_replace(path, &disk, &mut ask) {
+                            return refused;
+                        }
+                        fs::write(path, &bytes)
+                            .map(|_| (None, written(path, &bytes)))
+                            .map_err(|e| format!("Error saving file: {}", e))
+                    }
                     Err(refusal) => return vec![refusal],
                 },
                 PartialFileInfo::Part(part) => {
                     save_partial(std::path::Path::new(path), &text_to_save, part)
-                        .map(Some)
+                        .map(|part| (Some(part), DiskState::stat(std::path::Path::new(path))))
                         .map_err(|e| part_not_saved(path, e))
                 }
             };
 
             match save_result {
-                Ok(saved_part) => {
+                Ok((saved_part, disk)) => {
                     if let Some(doc) = tab_manager.active_doc_mut() {
                         doc.mark_clean();
                         // What the tab holds is on disk now, in its encoding:
@@ -950,7 +967,7 @@ impl FileController {
                         // not UTF-8, T0208). Nothing is left to ask about
                         // (T0210).
                         doc.written_whole();
-                        doc.disk_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
+                        doc.set_disk(disk);
                         // The part now ends where the saved text ends (T0209).
                         if let Some(part) = saved_part {
                             doc.partial_info = PartialFileInfo::Part(part);
@@ -978,7 +995,14 @@ impl FileController {
                         FileAction::ProcessLintResult(Box::new(lint_result)),
                     ]
                 }
-                Err(message) => vec![FileAction::ShowError(message)],
+                Err(message) => {
+                    // A write that stopped half way changed the file: that
+                    // is no other program's change (T0236).
+                    if let Some(doc) = tab_manager.active_doc_mut() {
+                        doc.disk = DiskState::now(std::path::Path::new(path));
+                    }
+                    vec![FileAction::ShowError(message)]
+                }
             }
         } else {
             self.save_as_with(tab_manager, plugins, theme_bg, ask, pick)
@@ -1012,7 +1036,7 @@ impl FileController {
         mut ask: impl FnMut(&str, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
-        let (text, format, suggested_name, start_dir, part_of, question) = {
+        let (text, format, suggested_name, start_dir, part_of, own, question) = {
             if let Some(doc) = tab_manager.active_doc() {
                 let text = match disk_text(doc) {
                     Ok(text) => text,
@@ -1023,6 +1047,8 @@ impl FileController {
                     PartialFileInfo::Part(_) => doc.file_path.clone(),
                     PartialFileInfo::Full => None,
                 };
+                // The tab's own file, and what the tab knows of it (T0236).
+                let own = doc.file_path.clone().map(|own| (own, doc.disk.clone()));
                 let question = not_utf8_question(
                     doc.disk_format(),
                     &text,
@@ -1038,6 +1064,7 @@ impl FileController {
                         self.last_open_directory.as_deref(),
                     ),
                     part_of,
+                    own,
                     question,
                 )
             } else {
@@ -1082,8 +1109,19 @@ impl FileController {
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
+            // The dialog asked about replacing the file by its name; that it
+            // changed since this tab read it, only the tab knows (T0236).
+            if let Some((own, disk)) = own
+                && (own == path
+                    || same_file(std::path::Path::new(&own), std::path::Path::new(&path))
+                        .unwrap_or(false))
+                && let Err(refused) = may_replace(&path, &disk, &mut ask)
+            {
+                return refused;
+            }
             match fs::write(&path, &bytes) {
                 Ok(_) => {
+                    let disk = written(&path, &bytes);
                     // The preview and the lint hook see line 1 as the editor
                     // holds it: no byte order mark (T0206).
                     let saved = format.without_bom(text);
@@ -1097,8 +1135,7 @@ impl FileController {
                             doc.mark_clean();
                             // The new file holds what the text says (T0210).
                             doc.written_whole();
-                            doc.disk_mtime =
-                                fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                            doc.set_disk(disk);
                             Some(doc.id)
                         } else {
                             None
@@ -1225,13 +1262,6 @@ impl FileController {
         if let PartialFileInfo::Part(_) = doc.partial_info {
             return vec![FileAction::ShowError(PART_ENCODING_REFUSAL.to_string())];
         }
-        // The save below asks nothing: its questions are put here, the
-        // failed reload's (T0213) first, as Save does.
-        if let Some(question) = failed_reload_question(doc)
-            && !ask(CHANGED_TITLE, &question)
-        {
-            return vec![];
-        }
         let before = doc.disk_format();
         // Its U+FFFD stand for bytes that were not valid in the encoding it
         // was read in: asked about in that one, before it changes (T0210).
@@ -1250,7 +1280,15 @@ impl FileController {
             return vec![];
         }
         doc.set_encoding(target.encoding, target.bom);
-        let actions = self.save_with(tab_manager, plugins, theme_bg, |_, _| true, pick);
+        // Answered above for the encoding it was read in; a changed file is
+        // asked about by the save itself (T0236).
+        let actions = self.save_with(
+            tab_manager,
+            plugins,
+            theme_bg,
+            |title, question| title == NOT_UTF8_TITLE || ask(title, question),
+            pick,
+        );
         let saved = actions
             .iter()
             .any(|a| matches!(a, FileAction::UpdateWindowTitle))
@@ -1294,15 +1332,15 @@ impl FileController {
             None => FileText::from_bytes(bytes, own),
         };
         // A refused or failed Reload takes the file's mtime: it is told once
-        // per change on disk, not at every focus (T0209, T0213). When the
-        // file did change, the tab remembers it holds the text from before.
+        // per change on disk, not at every focus (T0209, T0213). The tab
+        // still knows the file its text is from, so a save asks (T0236).
         // (A failed Reopen with Encoding, the user's own, leaves both: a
         // change on disk it did not load is still noticed.)
         let not_reloaded = |tab_manager: &mut TabManager| {
             if encoding.is_none()
                 && let Some(doc) = tab_manager.doc_by_id_mut(doc_id)
             {
-                doc.reload_failed |= doc.change_told();
+                doc.change_told();
             }
         };
         let verb = if encoding.is_some() {
@@ -1310,15 +1348,18 @@ impl FileController {
         } else {
             "reloaded"
         };
-        let read =
-            match part {
-                None => read_whole(std::path::Path::new(&path), max_bytes)
-                    .map(|bytes| (decode(bytes), None)),
-                Some(kind) => read_part(std::path::Path::new(&path), kind, max_bytes).map(
-                    |(content, part)| (FileText::from_range(content, part.start == 0), Some(part)),
-                ),
-            };
-        let (text, part) = match read {
+        let disk = DiskState::stat(std::path::Path::new(&path));
+        let read = match part {
+            None => read_whole(std::path::Path::new(&path), max_bytes)
+                .map(|bytes| (disk.clone().holding(&bytes), decode(bytes), None)),
+            Some(kind) => {
+                read_part(std::path::Path::new(&path), kind, max_bytes).map(|(content, part)| {
+                    let text = FileText::from_range(content, part.start == 0);
+                    (disk, text, Some(part))
+                })
+            }
+        };
+        let (disk, text, part) = match read {
             Ok(read) => read,
             Err(e) => {
                 not_reloaded(tab_manager);
@@ -1348,11 +1389,10 @@ impl FileController {
                 Some(verb),
             ))];
         }
-        let new_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
 
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
             doc.load_text(&text);
-            doc.disk_mtime = new_mtime;
+            doc.set_disk(disk);
             // With its name: the lines there are now (T0215).
             if let Some(part) = part {
                 doc.set_part(part);
@@ -1399,7 +1439,8 @@ impl FileController {
     ///
     /// An edited part whose own bytes are still on disk (a log that only
     /// grew after it) is not reported: its save is safe, so it takes the
-    /// new mtime without a prompt (T0209).
+    /// new mtime without a prompt (T0209). So does an edited whole file
+    /// that was only touched (T0236).
     pub fn check_external_modifications(
         tab_manager: &mut TabManager,
     ) -> Vec<(DocumentId, String, bool, ExternalChange)> {
@@ -1425,9 +1466,13 @@ impl FileController {
             }
             match current {
                 Ok(current_mtime) if current_mtime != stored_mtime => {
-                    if let PartialFileInfo::Part(part) = &doc.partial_info
-                        && doc.is_dirty()
-                        && part_on_disk(std::path::Path::new(path), part).unwrap_or(false)
+                    let file = std::path::Path::new(path);
+                    if doc.is_dirty()
+                        && match &doc.partial_info {
+                            PartialFileInfo::Part(part) => part_on_disk(file, part),
+                            PartialFileInfo::Full => doc.disk.changed(file).map(|c| !c),
+                        }
+                        .unwrap_or(false)
                     {
                         settled.push((doc.id, current_mtime));
                         continue;
@@ -1488,11 +1533,12 @@ impl FileController {
 
     // ===== Internal helpers =====
 
-    /// Open file content that has already been read.
+    /// Open file content that has already been read, from `disk`.
     fn open_file_content(
         &self,
         path: String,
         text: FileText,
+        disk: DiskState,
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
@@ -1508,7 +1554,7 @@ impl FileController {
             let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_file(path.clone(), &text);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                doc.set_disk(disk);
             }
             if let Some(untitled_id) = empty_untitled {
                 tab_manager.remove(untitled_id);
@@ -1533,7 +1579,7 @@ impl FileController {
                 doc.load_text(&text);
                 doc.file_path = Some(path.clone());
                 doc.update_display_name();
-                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                doc.set_disk(disk);
             }
             let mut actions = Vec::new();
             if let Some(id) = tab_manager.active_id() {
@@ -1560,7 +1606,7 @@ impl FileController {
         &self,
         path: String,
         buffer: fltk::text::TextBuffer,
-        format: DiskFormat,
+        (format, disk): (DiskFormat, DiskState),
         tab_manager: &mut TabManager,
         tabs_enabled: bool,
         cleared: &Cleared,
@@ -1579,7 +1625,7 @@ impl FileController {
             let empty_untitled = tab_manager.lone_empty_untitled();
             let id = tab_manager.add_from_buffer(path.clone(), buffer, true, format);
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                doc.set_disk(disk);
             }
             if let Some(untitled_id) = empty_untitled {
                 tab_manager.remove(untitled_id);
@@ -1593,7 +1639,7 @@ impl FileController {
                     text: buffer_text_no_leak(&buffer),
                     format,
                 });
-                doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                doc.set_disk(disk);
                 doc.file_path = Some(path);
                 doc.update_display_name();
             }
@@ -1652,7 +1698,7 @@ impl FileController {
         let text = FileText::from_range(content, part.start == 0);
         // The focus check compares it, so a part changed on disk is reloaded
         // or prompted about like a whole file (it had none, and was skipped).
-        let disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        let disk = DiskState::stat(std::path::Path::new(&path));
 
         let mut actions = if tabs_enabled {
             let empty_untitled = tab_manager.lone_empty_untitled();
@@ -1664,7 +1710,7 @@ impl FileController {
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.set_part(part);
-                doc.disk_mtime = disk_mtime;
+                doc.set_disk(disk);
             }
             vec![FileAction::SwitchToDocument(id), FileAction::RebuildTabBar]
         } else {
@@ -1672,7 +1718,7 @@ impl FileController {
                 doc.load_text(&text);
                 doc.file_path = Some(path.clone());
                 doc.set_part(part);
-                doc.disk_mtime = disk_mtime;
+                doc.set_disk(disk);
             }
             vec![FileAction::UpdateWindowTitle]
         };
@@ -1683,6 +1729,12 @@ impl FileController {
         });
         actions
     }
+}
+
+/// The file at `path`, just written with `bytes`: what the tab knows of it
+/// from now on (T0236).
+fn written(path: &str, bytes: &[u8]) -> DiskState {
+    DiskState::stat(std::path::Path::new(path)).holding(bytes)
 }
 
 /// What the user is told when a part of `path` was not saved (T0209).
@@ -2197,11 +2249,14 @@ pub mod main_thread_checks {
             let actions = files.open_large_file_buffer(
                 path.clone(),
                 streamed,
-                DiskFormat {
-                    bom: false,
-                    nul: NulBytes::Shown('\u{A4}'),
-                    ..DiskFormat::default()
-                },
+                (
+                    DiskFormat {
+                        bom: false,
+                        nul: NulBytes::Shown('\u{A4}'),
+                        ..DiskFormat::default()
+                    },
+                    DiskState::stat(std::path::Path::new(&path)),
+                ),
                 &mut tabs,
                 tabs_enabled,
                 &Cleared(()),
@@ -2244,7 +2299,7 @@ pub mod main_thread_checks {
         let actions = files.open_large_file_buffer(
             path.clone(),
             buffer,
-            format,
+            (format, DiskState::stat(std::path::Path::new(&path))),
             &mut tabs,
             true,
             &Cleared(()),
@@ -2939,7 +2994,14 @@ pub mod main_thread_checks {
         let mut tabs = TabManager::new(sender);
         tabs.add_untitled();
         let mut files = FileController::default();
-        files.open_large_file_buffer(path.clone(), buffer, format, &mut tabs, true, &Cleared(()));
+        files.open_large_file_buffer(
+            path.clone(),
+            buffer,
+            (format, DiskState::stat(std::path::Path::new(&path))),
+            &mut tabs,
+            true,
+            &Cleared(()),
+        );
         let on_disk = type_x_and_save(&mut tabs, &mut files, &path);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -3107,7 +3169,7 @@ pub mod main_thread_checks {
         files.open_large_file_buffer(
             path.clone(),
             streamed,
-            format,
+            (format, DiskState::stat(std::path::Path::new(&path))),
             &mut tabs,
             true,
             &Cleared(()),
@@ -3161,7 +3223,7 @@ pub mod main_thread_checks {
             files.open_large_file_buffer(
                 path.clone(),
                 streamed,
-                format,
+                (format, DiskState::stat(std::path::Path::new(&path))),
                 &mut tabs,
                 true,
                 &Cleared(()),
@@ -3204,7 +3266,7 @@ pub mod main_thread_checks {
         let actions = files.open_large_file_buffer(
             path.clone(),
             buffer,
-            format,
+            (format, DiskState::stat(std::path::Path::new(&path))),
             &mut tabs,
             tabs_enabled,
             &Cleared(()),
@@ -4119,7 +4181,7 @@ pub mod main_thread_checks {
             panic!("Save asked {asked:?}");
         };
         assert!(
-            question.starts_with("'test_file.txt' was changed on disk and could not be reloaded"),
+            question.starts_with("'test_file.txt' was changed on disk: this tab holds"),
             "{question}"
         );
         assert!(tabs.active_doc().expect("the tab").is_dirty());
@@ -4169,6 +4231,133 @@ pub mod main_thread_checks {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // ===== T0236: a save asks before it replaces an unseen change =====
+
+    /// T0236, red first: another program changes the file, and no focus
+    /// check runs before the save. Save and Save with Encoding ask, Cancel
+    /// leaves the file and the edit alone, and the next Save asks again;
+    /// once saved over, the tab knows the file and nothing is asked. A file
+    /// deleted and created again is a changed one, at the same size too.
+    pub fn a_save_asks_before_it_replaces_an_unseen_change() {
+        for (what, theirs, recreate) in [
+            ("another text", &b"other text\n"[..], false),
+            ("another text of the same length", b"new\n", false),
+            ("deleted and created again", b"new\n", true),
+        ] {
+            let (dir, path, mut tabs, mut files, _) = open_bytes("t0236-save", b"old\n");
+            type_x(&tabs);
+            if recreate {
+                std::fs::remove_file(&path).expect("delete the file");
+            }
+            std::fs::write(&path, theirs).expect("the other program");
+            let on_disk = || std::fs::read(&path).expect("the file");
+
+            let (asked, _) = save_answering(&mut files, &mut tabs, false);
+            assert_bytes(&on_disk(), theirs, &format!("{what}: Save replaced it"));
+            assert_eq!(asked.len(), 1, "{what}: {asked:?}");
+            assert_eq!(active_text(&tabs), "xold\n", "{what}");
+            assert!(tabs.active_doc().expect("the tab").is_dirty(), "{what}");
+
+            let cancelled = files.save_with_encoding_with(
+                SaveEncoding {
+                    encoding: TextEncoding::Utf16Le,
+                    bom: true,
+                },
+                &mut tabs,
+                &PluginManager::new(false),
+                (0, 0, 0),
+                |_, _| false,
+                never_picked,
+            );
+            assert_bytes(&on_disk(), theirs, &format!("{what}: Save with Encoding"));
+            assert!(cancelled.is_empty(), "{what}: Save with Encoding");
+            assert_eq!(encoding_label(&tabs), "UTF-8", "{what}");
+
+            let (asked, _) = save_answering(&mut files, &mut tabs, true);
+            assert_eq!(asked.len(), 1, "{what}: the next Save: {asked:?}");
+            assert_bytes(&on_disk(), b"xold\n", &format!("{what}: Save Anyway"));
+            for _ in 0..2 {
+                type_x_and_save(&mut tabs, &mut files, &path);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// T0236, red first: Save As onto the tab's own file. The dialog asks
+    /// about replacing it by name; that it changed, the save says.
+    pub fn a_save_as_onto_its_own_changed_file_asks() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0236-save-as", b"old\n");
+        type_x(&tabs);
+        std::fs::write(&path, b"other text\n").expect("the other program");
+        let save_as = |files: &mut FileController, tabs: &mut TabManager, to: &str, answer| {
+            let asked = Cell::new(0);
+            files.save_as_with(
+                tabs,
+                &PluginManager::new(false),
+                (0, 0, 0),
+                |_, _| {
+                    asked.set(asked.get() + 1);
+                    answer
+                },
+                |_, _, _| Some(to.to_string()),
+            );
+            asked.get()
+        };
+        let asked = save_as(&mut files, &mut tabs, &path, false);
+        let kept = std::fs::read(&path).expect("the file");
+        // Another file is the dialog's to ask about.
+        let copy = dir.join("copy.txt").to_string_lossy().into_owned();
+        std::fs::write(&copy, b"copy\n").expect("fixture");
+        let other = save_as(&mut files, &mut tabs, &copy, false);
+        let written = type_x_and_save(&mut tabs, &mut files, &copy);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_bytes(&kept, b"other text\n", "Save As replaced the changed file");
+        assert_eq!((asked, other), (1, 0), "questions: (its own file, another)");
+        assert_bytes(&written, b"xxold\n", "the Save after Save As");
+    }
+
+    /// T0236: what asks nothing. Saves one after the other, a file only
+    /// touched (whose focus check reloads nothing over the edit either), a
+    /// Reload, a new file's first save, a file that is gone, and "Keep
+    /// Mine"; but a change after "Keep Mine" is a new one.
+    pub fn an_ordinary_save_asks_nothing() {
+        let (dir, path, mut tabs, mut files, _) = open_bytes("t0236-ordinary", b"old\n");
+        let id = tabs.active_id().expect("the tab");
+        for _ in 0..2 {
+            type_x_and_save(&mut tabs, &mut files, &path);
+        }
+        type_x(&tabs);
+        set_mtime(&path, 1_000);
+        assert_eq!(reported(&mut tabs), [], "an edited tab, the file touched");
+        save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
+        std::fs::write(&path, b"theirs\n").expect("the other program");
+        files.reload_file(id, &mut tabs, u64::MAX);
+        let after_reload = type_x_and_save(&mut tabs, &mut files, &path);
+        std::fs::remove_file(&path).expect("delete the file");
+        let gone = type_x_and_save(&mut tabs, &mut files, &path);
+
+        type_x(&tabs);
+        std::fs::write(&path, b"theirs again\n").expect("the other program");
+        let now = DiskState::now(std::path::Path::new(&path));
+        tabs.active_doc_mut().expect("the tab").keep_mine(now);
+        let kept = type_x_and_save(&mut tabs, &mut files, &path);
+        type_x(&tabs);
+        std::fs::write(&path, b"and again\n").expect("the other program");
+        let (asked, _) = save_answering(&mut files, &mut tabs, false);
+
+        // A path that names no file yet, from the command line.
+        let new = dir.join("new.txt").to_string_lossy().into_owned();
+        files.open_cli_path(new.clone(), &mut tabs, &settings(), (0, 0, 0), true);
+        let created = type_x_and_save(&mut tabs, &mut files, &new);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_bytes(&after_reload, b"xtheirs\n", "after a Reload");
+        assert_bytes(&gone, b"xxtheirs\n", "a file that is gone");
+        assert_bytes(&kept, b"xxxxtheirs\n", "after Keep Mine");
+        assert_eq!(asked.len(), 1, "a change after Keep Mine: {asked:?}");
+        assert_bytes(&created, b"x", "a new file");
+    }
+
     /// T0213, review of #469 (B1), red first: a folder that cannot be read
     /// for a moment is told once, and the tab goes on following its file:
     /// a later change and the deletion are noticed. A Save that finds the
@@ -4207,10 +4396,10 @@ pub mod main_thread_checks {
         files.reload_file(id, &mut tabs, u64::MAX);
         let told_again = close_folder(&mut tabs);
         // Changed before any focus: Save finds out.
-        set_mtime(&path, 2_000);
+        std::fs::write(&path, b"other\n").expect("change the file");
         type_x(&tabs);
         let (asked, _) = save_answering(&mut files, &mut tabs, false);
-        set_mtime(&path, 1_000);
+        std::fs::write(&path, b"text\n").expect("change it back");
         save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         std::fs::remove_file(&path).expect("delete the file");
         let gone = FileController::check_external_modifications(&mut tabs);
@@ -4297,7 +4486,7 @@ pub mod main_thread_checks {
                         files.open_large_file_buffer(
                             path.clone(),
                             buffer,
-                            DiskFormat::default(),
+                            (DiskFormat::default(), DiskState::stat(&file)),
                             &mut tabs,
                             true,
                             &Cleared(()),
@@ -4327,7 +4516,6 @@ pub mod main_thread_checks {
         std::fs::write(&path, b"longer than the limit\n").expect("change the file");
         set_mtime(&path, 1_000);
         files.reload_file(id, &mut tabs, 10);
-        assert!(tabs.active_doc().expect("the tab").reload_failed);
         std::fs::remove_file(&path).expect("delete the file");
         save_unasked(&mut files, &mut tabs, &PluginManager::new(false));
         let written = std::fs::read(&path).expect("the file");
@@ -4339,7 +4527,6 @@ pub mod main_thread_checks {
         set_mtime(&o.path, 1_000);
         let id = o.tabs.active_id().expect("the part");
         o.files.reload_file(id, &mut o.tabs, u64::MAX);
-        assert!(o.tabs.active_doc().expect("the part").reload_failed);
         type_x(&o.tabs);
         let saved = save_unasked(&mut o.files, &mut o.tabs, &PluginManager::new(false));
         assert!(!shows_error(&saved), "{:?}", errors(&saved));

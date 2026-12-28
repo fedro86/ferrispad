@@ -10,6 +10,7 @@
 pub mod bidi;
 pub mod current_line;
 pub mod custom_themes;
+pub mod disk_state;
 pub mod editor_context;
 pub mod encoding;
 pub mod file_size;

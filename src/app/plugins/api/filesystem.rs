@@ -8,6 +8,7 @@ use super::super::security::{PathValidation, validate_path};
 use super::EditorApi;
 use super::sandbox::{WriteKind, resolve_and_validate, resolve_for_write, scan_dir_recursive};
 use crate::app::plugins::Truncated;
+use crate::app::services::disk_state::DiskState;
 
 /// Check if a file exists at the given path.
 /// Returns true if the file exists AND is within project root, false otherwise.
@@ -40,13 +41,19 @@ pub fn read_file(
     };
 
     match validate_path(&path, project_root) {
-        PathValidation::Valid(canonical) => match std::fs::read_to_string(&canonical) {
-            Ok(content) => {
-                let lua_str = lua.create_string(&content)?;
-                Ok((mlua::Value::String(lua_str), None))
+        PathValidation::Valid(canonical) => {
+            let disk = DiskState::stat(&canonical);
+            match std::fs::read_to_string(&canonical) {
+                Ok(content) => {
+                    // What a `write_file` of this call may replace (T0236).
+                    let seen = disk.holding(content.as_bytes());
+                    this.seen.borrow_mut().insert(canonical, seen);
+                    let lua_str = lua.create_string(&content)?;
+                    Ok((mlua::Value::String(lua_str), None))
+                }
+                Err(e) => Ok((mlua::Value::Nil, Some(e.to_string()))),
             }
-            Err(e) => Ok((mlua::Value::Nil, Some(e.to_string()))),
-        },
+        }
         _ => {
             eprintln!(
                 "[plugin:security] read_file blocked: '{}' outside project root",
@@ -260,6 +267,9 @@ pub fn remove(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result<(bo
 /// Write content to a file inside the project root.
 /// Creates the file if it doesn't exist, overwrites if it does.
 /// Also creates any missing parent directories.
+/// A file this hook call has read or written is replaced only while it is
+/// still as it was then: nobody can be asked here, so a change by another
+/// program is refused (T0236).
 /// Returns (true, "") on success, (false, error_msg) on failure.
 pub fn write_file(
     _: &mlua::Lua,
@@ -285,8 +295,24 @@ pub fn write_file(
     {
         return Ok((false, e.to_string()));
     }
+    let changed = match this.seen.borrow().get(&resolved) {
+        Some(seen) => seen.changed(&resolved),
+        None => Ok(false),
+    };
+    match changed {
+        Ok(false) => {}
+        Ok(true) => {
+            let refusal = "The file changed on disk since it was read: nothing was written";
+            return Ok((false, refusal.to_string()));
+        }
+        Err(e) => return Ok((false, e.to_string())),
+    }
     match std::fs::write(&resolved, &content) {
-        Ok(_) => Ok((true, String::new())),
+        Ok(_) => {
+            let written = DiskState::stat(&resolved).holding(content.as_bytes());
+            this.seen.borrow_mut().insert(resolved, written);
+            Ok((true, String::new()))
+        }
         Err(e) => Ok((false, e.to_string())),
     }
 }

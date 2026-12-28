@@ -309,6 +309,22 @@ const CHECKS: &[(&str, fn())] = &[
         "a_save_after_a_failed_reload_asks",
         file::a_save_after_a_failed_reload_asks,
     ),
+    (
+        "a_save_asks_before_it_replaces_an_unseen_change",
+        file::a_save_asks_before_it_replaces_an_unseen_change,
+    ),
+    (
+        "a_save_as_onto_its_own_changed_file_asks",
+        file::a_save_as_onto_its_own_changed_file_asks,
+    ),
+    (
+        "an_ordinary_save_asks_nothing",
+        file::an_ordinary_save_asks_nothing,
+    ),
+    (
+        "restored_edits_ask_before_they_replace_a_change",
+        session::restored_edits_ask_before_they_replace_a_change,
+    ),
     #[cfg(unix)]
     (
         "a_folder_unreadable_for_a_moment_does_not_lose_the_file",

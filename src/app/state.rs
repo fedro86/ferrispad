@@ -36,6 +36,7 @@ use super::plugins::HookResult;
 use super::plugins::{PluginHook, PluginManager, get_plugin_dir};
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
+use super::services::disk_state::DiskState;
 use super::services::line_endings::LineEnding;
 use super::services::session;
 use super::services::shortcut_registry::ShortcutRegistry;
@@ -817,6 +818,9 @@ impl AppState {
                         filename
                     );
                     let theme_bg = self.highlight.highlighter().theme_background();
+                    // The file the user is asked about: one written while
+                    // the question is open is another change (T0236).
+                    let asked = DiskState::now(std::path::Path::new(&path));
                     let choice = show_themed_choice(
                         theme_bg,
                         "File Changed on Disk",
@@ -832,9 +836,10 @@ impl AppState {
                             max_bytes,
                         ));
                     } else {
-                        // User chose to keep their version — update mtime to avoid re-prompting
+                        // User chose to keep their version: neither the next
+                        // focus nor a save asks about this file again.
                         if let Some(doc) = self.tab_manager.doc_by_id_mut(doc_id) {
-                            doc.change_told();
+                            doc.keep_mine(asked);
                         }
                     }
                 }

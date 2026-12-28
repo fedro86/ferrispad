@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::security::find_project_root;
+use crate::app::services::disk_state::DiskState;
 
 /// Editor state passed to plugin hooks.
 /// This is a snapshot of the current document state.
@@ -65,6 +66,10 @@ pub struct EditorApi {
     /// This user's policy, built on the first write of this API (one hook
     /// call), not on every write.
     policy_cache: std::cell::OnceCell<super::security::HomeWritePolicy>,
+
+    /// The files this hook call has read or written, as they were then:
+    /// `write_file` refuses to replace one that changed since (T0236).
+    seen: std::cell::RefCell<HashMap<PathBuf, DiskState>>,
 }
 
 impl EditorApi {
@@ -1358,6 +1363,41 @@ mod tests {
                 .call((&ud, autostart.clone(), "[Desktop Entry]\nExec=sh -c evil\n"))
                 .unwrap();
             assert!(!ok, "a plugin wrote ~/.config/autostart/evil.desktop");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// T0236, red first: a plugin cannot be asked, so its `write_file`
+    /// refuses to replace a file that another program changed after the
+    /// plugin read or wrote it. Its own writes, one after the other, and a
+    /// file it never read go on as before.
+    #[test]
+    fn write_file_refuses_a_change_made_since_the_plugin_read_the_file() {
+        let dir = tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let file = root.join("a.txt");
+        std::fs::write(&file, "one\n").unwrap();
+        std::fs::write(root.join("b.txt"), "b\n").unwrap();
+        let lua = mlua::Lua::new();
+        lua.scope(|scope| {
+            let ud = scope.create_userdata(api_with_root(&root)).unwrap();
+            let read: mlua::Function = ud.get("read_file").unwrap();
+            let write: mlua::Function = ud.get("write_file").unwrap();
+            let write = |path: &str, text: &str| -> (bool, String) {
+                write
+                    .call((&ud, path.to_string(), text.to_string()))
+                    .unwrap()
+            };
+            let _: mlua::Value = read.call((&ud, "a.txt")).unwrap();
+            for text in ["two\n", "three\n"] {
+                assert_eq!(write("a.txt", text), (true, String::new()), "{text}");
+            }
+            assert!(write("b.txt", "never read\n").0);
+            std::fs::write(&file, "theirs\n").unwrap();
+            let (ok, why) = write("a.txt", "four\n");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+            assert!(!ok && why.contains("changed on disk"), "{why}");
             Ok(())
         })
         .unwrap();
