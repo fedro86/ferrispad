@@ -34,7 +34,7 @@ file's order, so in Arabic it moves right on screen.
 
 ## Out of scope
 
-- Backspace and Delete: they keep the file's order.
+- Which character Backspace and Delete take: they keep the file's order.
 - The macOS Option/Command variants beyond what FerrisPad maps today.
 
 ## How to test
@@ -46,7 +46,7 @@ In `tests/rtl_layout_ui.rs`, real key presses on each line of
 cursor's x must decrease at every step and every place must be visited.
 
 ```bash
-FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_cursor_ui --test rtl_random_ui' scripts/gates.sh
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_cursor_ui --test rtl_random_ui --test composed_characters' scripts/gates.sh
 ```
 
 - Before: it fails, on line 2 the x increases. After: it passes.
@@ -72,12 +72,14 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_c
 
 ## Affected files
 
-- The fork: `Fl_Text_Editor.cxx`, `Fl_Text_Display.cxx`
+- The fork: `Fl_Text_Editor.cxx`, `Fl_Text_Display.cxx`, `fl_utf8.cxx`
 - `Cargo.toml` (the rev), `Cargo.lock`, `THIRD-PARTY-NOTICES.md`,
   `scripts/notices/components.md`, `docs/guides/BUILD_GUIDE.md` (the tag)
 - `tests/rtl_cursor_ui.rs`, `tests/draw_timing_keys.rs`,
   `tests/support/caret.rs` (new), `tests/rtl_layout_ui.rs`,
-  `tests/rtl_random_ui.rs`, `tests/support/`
+  `tests/rtl_random_ui.rs`, `tests/composed_characters.rs` (new),
+  `tests/support/`
+- `src/ui/editor_container.rs` (Tab)
 - `docs/pr/scenarios/rtl-keys.sh` (new)
 
 ## Notes
@@ -97,10 +99,11 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_c
 
 ## What was done
 
-Nearly all the code is in the fork. FerrisPad pins its tag `1.5.24-ferrispad.6`
-(branch `T0229-cursor-by-screen-order`, one commit on top of T0227's tag
-`1.5.24-ferrispad.5`). `services/bidi.rs` and `editor_container.rs` did not
-have to change.
+Nearly all the code is in the fork, on the branch
+`T0229-cursor-by-screen-order`: the tag `1.5.24-ferrispad.6`, on top of T0227's
+tag `1.5.24-ferrispad.5`, and one commit after it, with what the review asked
+for. FerrisPad pins that commit; its tag comes when T0230's tag is merged into
+the branch. In FerrisPad only the Tab key changed (`editor_container.rs`).
 
 **One thing is remembered:** whether the cursor stands at the end of the
 character before it (`mCursorAfter`). At a border between Arabic and Latin
@@ -112,13 +115,17 @@ still gets the position in the file, as before.
 - *Cleared* by any edit, and by a program that moves the cursor to another
   position.
 - *Set* by an arrow key, a click, a drag and Up/Down/Page (the place nearest
-  to the pointer or to the kept x), and by typing: the cursor stays next to
-  the letter that was typed.
+  to the pointer or to the kept x), and by typing, Tab and Backspace: the
+  cursor stays next to the character before it.
+- *Delete and Cut* keep the cursor's place on screen: next to the character it
+  was next to or, when that one is deleted, to the one that comes in its place.
 - *Kept* by a scroll, a redraw, a focus change and a new font.
 
 **An arrow key** crosses one visible character and leaves the cursor at that
 character's far edge. A letter with its marks is one character, and so is لا.
-Invisible characters are crossed together with their neighbour. FLTK's old
+Invisible characters are crossed together with their neighbour. If a step does
+not leave its row, FLTK's own move takes over, so no row can hold the cursor
+up. FLTK's old
 swap of the two keys in right-to-left paragraphs is gone.
 
 **At the end of a line** the line's own first letter decides: in a line that
@@ -139,7 +146,14 @@ belonged to the next character.
 **Up/Down/Page** take the nearest place of the cursor in the new line. In
 right-to-left text they were one letter off.
 
-**Not changed:** Backspace, Delete, Home, End, and the positions FLTK's own
+**A line end next to U+200D** (review): FLTK took the two as one character, put
+both lines in one row, and the arrows were held up there in right-to-left text.
+"ه" with that joiner at a line's end is ordinary Persian. In the fork a line end
+is never part of a composed character (`src/fl_utf8.cxx`). This also puts the
+cursor on the right row in Latin text, on an empty last line after a joiner.
+Emoji sequences inside a line are one step, as before.
+
+**Not changed:** which character Backspace and Delete take, Home, End, and the positions FLTK's own
 functions give (`move_left`, `next_word` and so on): they keep the file's
 order.
 
@@ -159,8 +173,10 @@ Nothing was added: a step reads the layout and changes nothing in it.
 - `Fl_Text_Display.cxx`: the constructor, `insert_position`, `insert`,
   `overstrike`, `position_to_xy`, `move_up`, `move_down`,
   `buffer_modified_cb`, `fl_text_drag_prepare`, `handle` (`FL_PUSH`,
-  `FL_DRAG`).
-- `Fl_Text_Editor.cxx`: `kf_move`, `kf_ctrl_move`, `kf_meta_move`,
+  `FL_DRAG`, `FL_RELEASE`). Three calls of `place_cursor_near` there take the
+  pointer's x less `text_area.x` plus `mHorizOffset`.
+- `fl_utf8.cxx`: `fl_utf8_next_composed_char`, `fl_utf8_previous_composed_char`.
+- `Fl_Text_Editor.cxx`: `kf_backspace`, `kf_delete`, `kf_cut`, `kf_move`, `kf_ctrl_move`, `kf_meta_move`,
   `handle_key` (the swap removed).
 - `Fl_Text_Display_bidi.cxx`: `bidi_x`, `bidi_handle_vline`
   (`FIND_INDEX_FROM_ZERO`), the new `bidi_piece_at`, `bidi_place_x` and
@@ -172,8 +188,20 @@ Nothing was added: a step reads the layout and changes nothing in it.
 fork as T0227 pins it:
 
 ```
-tests/rtl_layout_ui.rs:242: مرحبا بالعالم: Left ends the line at Caret { pos: 0, x: 125, row: 0 }, before position 2
+مرحبا بالعالم: Right goes from Caret { pos: 0, x: 125, row: 0 } to Caret { pos: 2, x: 116, row: 0 }
 ```
+
+The review's points, each red on the tag `1.5.24-ferrispad.6`:
+
+- `a_joiner_at_a_line_end`: in the Persian text, Left stops at 22, the start of
+  line 2, for ever: `[0, 2, 4, 6, 7, 13, 11, 9, 7, 16, 21, 22, 22, 22, …]`;
+- `composed_characters.rs`: `"a\u{200d}\nb"` stops at `[0, 5, 6]`, not
+  `[0, 4, 5, 6]`;
+- `correcting_a_word`: after `x` and Backspace at the end of `FerrisPad` the
+  cursor is at x 99, not 189; `deleting_keeps_the_place`: 89, not 189;
+- `replacing_a_selection`: Backspace on a selection, "after the last letter";
+- `a_click_inside_a_selection`: x 125, not 85;
+- `the_kept_x_follows_the_side`: Up goes to x 85, not 125.
 
 ### Tests
 
@@ -182,21 +210,40 @@ tests/rtl_layout_ui.rs:242: مرحبا بالعالم: Left ends the line at Car
 - `tests/rtl_layout_ui.rs`: each line of the fixture, in both paragraph
   directions, with the arrows, Shift and Ctrl.
 - `tests/rtl_cursor_ui.rs` (new): what sets and clears the side, clicks,
-  typing, selections, joined letters, words, double click, from line to line,
-  CRLF, wrapped rows, lines FLTK draws, a split view.
+  typing, Backspace, Delete, Tab and Cut, selections, joined letters, words, double click, from line to line,
+  CRLF, joiners at line ends, wrapped rows, lines FLTK draws, Cmd+Left and
+  Cmd+Right (the function: only macOS binds the keys), a split view with its
+  real size.
+- `tests/composed_characters.rs` (new, no window): the steps of FLTK's composed
+  characters, on and back.
 - `tests/rtl_random_ui.rs`: random walks on random lines, and in Latin lines
   the same positions as FLTK's own functions.
 
 There are no unit tests without a window: the stepping is C++ in the fork,
 where only a widget can call it. The random test stands in for them.
 
-**Each rule was taken out once**, in a build of its own, to see a test fail:
-19 of 20 did. The one that cannot: the redraw when only the side changes,
-because `show_insert_position()`, which follows every key and click, draws the
-whole text again anyway. The line stays, as `insert_position()` has it too.
+**Each rule was taken out once**, in a build of its own, to see a test fail. In
+the first round 19 of 20 did. The one that cannot: the redraw when only the side
+changes, because `show_insert_position()`, which follows every key and click,
+draws the whole text again anyway. The line stays, as `insert_position()` has it
+too. The review found three more with no test: the side after a selection that a
+program made, Cmd+Left/Right, and the end of a row that is cut in a word and
+drawn by FLTK. The first two have a test now; the third was not needed any more
+(FLTK's own move does it) and is gone, with a test of the row. Of the rules this
+round added, all fail a test when they are taken out, but one: the side after an
+input method takes back its unfinished text, which needs an input method.
 
-**Random texts:** seeds 1, 3 and 4 (3500 lines, about 414,000 steps) without a
-wrong step.
+**Random texts:** the test no longer keeps U+200D away from line ends. 15 seeds of
+900 lines, about 1.6 million steps, without a wrong step. Six of them (8, 9, 11,
+12, 14, 21) still fail T0226's check of clicks, on two U+200D in a row after a
+space: the click gives the first joiner, whose place on screen is that of the
+character clicked. That check is for another change.
+
+**Latin text:** 4 seeds of random keys, clicks and edits (36,240 lines of state),
+on the tag `1.5.24-ferrispad.6` and now: the same but for two cases. After a
+joiner and a newline at the text's end the cursor is now on its own row. And from
+inside an emoji sequence, where only a program or a selection can put the cursor,
+Left goes to the sequence's start and not to its middle.
 
 ### Measurements
 
@@ -228,6 +275,23 @@ Nearly all of it is the drawing. The differences go both ways and are within
 the noise of this machine; for the 32 KB lines the fastest runs are 64 and
 71 ms.
 
+Ctrl+Left or Ctrl+Right, one press, over lines with no letter between two
+right-to-left lines (the review's point 5; it looked at the whole block again for
+each line):
+
+| Lines | before | now |
+|---|---|---|
+| 1,000 blank | 23 ms | 1 ms |
+| 5,000 blank | 0.6 s | 1.8 ms |
+| 10,000 blank | 2.5 s | 2.3 ms |
+| 100,000 blank, from the first one on | 43 s | 13 ms |
+| 1,000 of ten dashes | 0.21 s | 3.7 ms |
+| 100,000 of ten dashes, from the first one on | 30 s | 0.13 s |
+
+The other keys were measured again and are not slower.
+
 ### Not checked
 
-Wayland, Windows and macOS on screen, and Cmd+Left/Right on macOS.
+Wayland, Windows and macOS on screen. On macOS, Cmd+Left and Cmd+Right are Home
+and End: in a line that reads right to left Cmd+Left goes to its right end, as
+before this change.

@@ -322,8 +322,7 @@ fn walk_about(editor: &mut TextEditor, random: &mut Random, wrap: bool, seen: &m
             0 => {}
             1 => text.push_str("12 - 3"),
             2 => text.push_str("plain text, no more"),
-            // No joiner next to a newline: FLTK takes the two as one character.
-            _ => text.push_str(random.line().trim_matches('\u{200d}')),
+            _ => text.push_str(&random.line()),
         }
         text.push_str(if random.below(4) == 0 { "\r\n" } else { "\n" });
     }

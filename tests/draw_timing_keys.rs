@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use fltk::prelude::*;
 use fltk::text::WrapMode;
-use support::draw_timing::{ltr_code, rig, rtl_fixture};
+use support::draw_timing::{Rig, ltr_code, rig, rtl_fixture};
 use support::ui_layout::display_available;
 use support::x11::{self, CONTROL_MASK, XK_LEFT, XK_RIGHT};
 
@@ -78,6 +78,28 @@ fn draw_timing_keys() {
                 "TIMING {name}, {keys}: median {:.2} ms, slowest {:.2} ms",
                 times[7], times[14]
             );
+        }
+    }
+    over_lines_with_no_letter(&mut rig);
+}
+
+/// One Ctrl+Left from a right-to-left line over `n` lines with no letter to the
+/// next one, and Ctrl+Right back.
+fn over_lines_with_no_letter(rig: &mut Rig) {
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    let window = rig.state.window.raw_handle() as u64;
+    for (name, line) in [("blank lines", "\n"), ("lines of dashes", "----------\n")] {
+        for n in [1_000, 5_000, 10_000, 100_000] {
+            rig.load("keys.txt", &format!("של\n{}אב", line.repeat(n)));
+            for (keys, key) in [("Ctrl+Left", XK_LEFT), ("Ctrl+Right", XK_RIGHT)] {
+                let from = rig.state.editor.insert_position();
+                let start = Instant::now();
+                x11::key(window, key, CONTROL_MASK);
+                rig.wait();
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let to = rig.state.editor.insert_position();
+                eprintln!("TIMING {n} {name}, {keys}: {ms:.1} ms, from {from} to {to}");
+            }
         }
     }
 }

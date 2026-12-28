@@ -1,8 +1,8 @@
 //! T0229: where two directions meet, one position in the text has two places
 //! on screen. The cursor remembers which one it is at, and what is drawn,
 //! `position_to_xy` and the next key agree. Also: from line to line, words,
-//! double click, Page Up and Down, CR LF, the split view's pane, and the lines
-//! that FLTK draws itself.
+//! double click, Page Up and Down, line ends next to a joiner, the split view's
+//! pane, and the lines that FLTK draws itself.
 //!
 //! Real X events on the real main window. That Left always goes left is
 //! checked on the fixtures in `tests/rtl_layout_ui.rs` and on random lines in
@@ -15,7 +15,10 @@
 mod support;
 
 use ferris_pad::app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
-use fltk::group::Group;
+use ferris_pad::app::services::bidi::set_paragraph_rtl;
+use ferris_pad::ui::editor_container::install_editor_handler;
+use fltk::enums::Key;
+use fltk::group::{Flex, Group};
 use fltk::prelude::*;
 use fltk::text::{TextEditor, WrapMode};
 use support::draw_timing::{Rig, rig};
@@ -23,6 +26,7 @@ use support::ui_layout::display_available;
 use support::x11::{self, CONTROL_MASK, SHIFT_MASK, XK_LEFT, XK_RIGHT};
 
 const BACKSPACE: u64 = 0xff08;
+const TAB: u64 = 0xff09;
 const HOME: u64 = 0xff50;
 const UP: u64 = 0xff52;
 const DOWN: u64 = 0xff54;
@@ -61,16 +65,26 @@ fn the_cursor_remembers_its_side() {
     what_keeps_the_side(rig);
     what_changes_the_side(rig);
     up_and_down(rig);
+    the_kept_x_follows_the_side(rig);
     a_click_takes_the_nearer_side(rig);
+    a_click_inside_a_selection(rig);
     typing_and_deleting(rig);
+    correcting_a_word(rig);
+    deleting_keeps_the_place(rig);
+    replacing_a_selection(rig);
     selections(rig);
+    an_edge_of_a_selection(rig);
     a_joined_letter_is_one_step(rig);
     words(rig);
     a_double_click(rig);
     from_line_to_line(rig);
     carriage_returns(rig);
+    a_joiner_at_a_line_end(rig);
+    many_lines_with_no_letter(rig);
     wrapped_rows(rig);
     lines_fltk_draws(rig);
+    a_cut_row_fltk_draws(rig);
+    line_ends_with_cmd(rig);
     the_split_view(rig);
 }
 
@@ -242,6 +256,30 @@ fn up_and_down(rig: &mut Rig) {
     }
 }
 
+/// A click at the other side of the same position is a move: Up and Down go on
+/// from there, and not from the x they kept.
+fn the_kept_x_follows_the_side(rig: &mut Rig) {
+    let (left, right) = to_the_left_edge(rig);
+    let line = LINE.len() as i32 + 1;
+    let window = rig.state.window.raw_handle() as u64;
+    for (from, to) in [(left, right), (right, left)] {
+        set(rig, 0);
+        let y = rig.state.editor.position_to_xy(WORD).1 + 5;
+        x11::click(window, from, y, 0);
+        rig.wait();
+        let at = press(rig, DOWN, 0);
+        assert!(at > line);
+        assert_eq!(cursor(rig), from);
+        let y = rig.state.editor.position_to_xy(at).1 + 5;
+        x11::click(window, to, y, 0);
+        rig.wait();
+        // The same position, at its other place.
+        assert_eq!((rig.state.editor.insert_position(), cursor(rig)), (at, to));
+        press(rig, UP, 0);
+        assert_eq!(cursor(rig), to, "Up after a click at {to}");
+    }
+}
+
 fn a_click_takes_the_nearer_side(rig: &mut Rig) {
     let (left, right) = to_the_left_edge(rig);
     let window = rig.state.window.raw_handle() as u64;
@@ -268,6 +306,24 @@ fn a_click_takes_the_nearer_side(rig: &mut Rig) {
     assert_eq!(selected, Some((0, WORD)));
     assert_eq!(cursor(rig), left);
     assert_eq!(press(rig, XK_RIGHT, 0), AFTER - 2);
+}
+
+/// The same place as with no selection: the cursor goes there on release.
+fn a_click_inside_a_selection(rig: &mut Rig) {
+    let (left, right) = to_the_left_edge(rig);
+    let window = rig.state.window.raw_handle() as u64;
+    let y = rig.state.editor.position_to_xy(WORD).1 + 5;
+    for (at, next) in [(left, AFTER - 2), (right, AFTER + 1)] {
+        x11::click(window, 600, y + 200, 0);
+        rig.wait();
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.select(0, buffer.length());
+        x11::click(window, at, y, 0);
+        rig.wait();
+        assert!(!buffer.selected());
+        assert_eq!(cursor(rig), at);
+        assert_eq!(press(rig, XK_RIGHT, 0), next);
+    }
 }
 
 /// A letter goes where the cursor is, and the cursor stays next to it.
@@ -303,6 +359,174 @@ fn typing_and_deleting(rig: &mut Rig) {
     set(rig, 4);
     press(rig, BACKSPACE, 0);
     assert_eq!(text(rig), "שום");
+}
+
+/// In this line the Latin word stands between two Arabic ones: its end is at
+/// its right edge, and the next word begins at its left one.
+const ARABIC: &str = "هذا FerrisPad الإصدار";
+const LATIN: i32 = 7;
+const LATIN_END: i32 = 16;
+
+/// Loads `ARABIC` and takes the cursor to the Latin word's end: after its last
+/// letter, on the right. Returns that x, and the one of the word's left edge.
+fn to_the_latin_end(rig: &mut Rig) -> (i32, i32) {
+    rig.load("side.txt", ARABIC);
+    set(rig, LATIN_END - 1);
+    assert_eq!(press(rig, XK_RIGHT, 0), LATIN_END);
+    let left = x(rig, LATIN);
+    assert!(cursor(rig) > left + 60, "at the word's right edge");
+    (cursor(rig), left)
+}
+
+/// Backspace keeps the cursor next to the letter before it, as typing does, so
+/// a letter typed by mistake at a word's end is taken back where it was. So
+/// does Tab, which FerrisPad types itself.
+fn correcting_a_word(rig: &mut Rig) {
+    let (right, left) = to_the_latin_end(rig);
+    for _ in 0..2 {
+        press(rig, u64::from(b'x'), 0);
+        assert!(cursor(rig) > right, "after the x");
+        assert_eq!(press(rig, BACKSPACE, 0), LATIN_END);
+        assert_eq!(cursor(rig), right, "the x taken back");
+    }
+    for end in (LATIN + 3..LATIN_END).rev() {
+        assert_eq!(press(rig, BACKSPACE, 0), end);
+        assert!(
+            cursor(rig) > x(rig, end - 1),
+            "after the letter before {end}"
+        );
+        assert_eq!(x(rig, LATIN), left);
+    }
+    assert_eq!(press(rig, XK_LEFT, 0), LATIN + 2, "and Left goes on there");
+
+    // The word's other edge: the space after the Arabic word goes, and the
+    // cursor is next to that word's last letter, on the right.
+    rig.load("side.txt", ARABIC);
+    set(rig, LATIN);
+    assert_eq!(press(rig, BACKSPACE, 0), LATIN - 1);
+    assert!(cursor(rig) > x(rig, LATIN + 7), "right of the Latin word");
+    // An Arabic word in a Latin line, the other way around.
+    to_the_left_edge(rig);
+    press(rig, XK_LEFT, 0);
+    set(rig, AFTER);
+    assert_eq!(press(rig, BACKSPACE, 0), AFTER - 2);
+    assert!(cursor(rig) < x(rig, AFTER - 4), "left of the letter before");
+
+    let state = &mut rig.state;
+    install_editor_handler(
+        &mut state.editor,
+        state.settings.clone(),
+        state.new_line_ending.clone(),
+        state.sender,
+    );
+    for spaces in [false, true] {
+        rig.state.settings.borrow_mut().use_spaces = spaces;
+        let (right, _) = to_the_latin_end(rig);
+        let end = press(rig, TAB, 0);
+        assert!(end > LATIN_END);
+        let text = rig.state.editor.buffer().unwrap().text();
+        let indent = &text[LATIN_END as usize..end as usize];
+        assert_eq!(indent.trim_matches([' ', '\t']), "");
+        // What it typed stands between two words that read the other way:
+        // the cursor is at its end, as after typing it.
+        let there = cursor(rig);
+        rig.load("side.txt", &text);
+        set(rig, end - 1);
+        press(rig, if there < right { XK_LEFT } else { XK_RIGHT }, 0);
+        assert_eq!(
+            (rig.state.editor.insert_position(), cursor(rig)),
+            (end, there)
+        );
+    }
+}
+
+/// Delete takes the character after the cursor and leaves the cursor where it
+/// is on screen: next to the character it was next to, if that is still there.
+fn deleting_keeps_the_place(rig: &mut Rig) {
+    // At the end of the Latin word: the space after it goes.
+    to_the_latin_end(rig);
+    assert_eq!(press(rig, DELETE, 0), LATIN_END);
+    assert!(cursor(rig) > x(rig, LATIN_END - 1), "after its last letter");
+    // Before its last letter: the cursor stays after the one before.
+    rig.load("side.txt", ARABIC);
+    set(rig, LATIN_END - 1);
+    assert_eq!(press(rig, DELETE, 0), LATIN_END - 1);
+    assert!(cursor(rig) > x(rig, LATIN_END - 2));
+    // At its start, on the left: before its next letter.
+    rig.load("side.txt", ARABIC);
+    set(rig, LATIN);
+    let left = cursor(rig);
+    assert_eq!(press(rig, DELETE, 0), LATIN);
+    assert_eq!(cursor(rig), left);
+    assert!(cursor(rig) < x(rig, LATIN + 1));
+    // The same position, on the right: next to the space, where it was.
+    rig.load("side.txt", ARABIC);
+    set(rig, LATIN - 1);
+    assert_eq!(press(rig, XK_LEFT, 0), LATIN);
+    assert!(cursor(rig) > x(rig, LATIN_END - 1));
+    assert_eq!(press(rig, DELETE, 0), LATIN);
+    assert!(cursor(rig) > x(rig, LATIN_END - 2));
+
+    // A Hebrew word in a Latin line: both sides of its start, and its last
+    // letter.
+    let (left, _) = to_the_left_edge(rig);
+    assert_eq!(press(rig, DELETE, 0), WORD);
+    assert_eq!(cursor(rig), left);
+    rig.load("side.txt", LINE);
+    set(rig, WORD);
+    assert_eq!(press(rig, DELETE, 0), WORD);
+    assert!(cursor(rig) > x(rig, WORD + 2), "right of the next letter");
+    rig.load("side.txt", LINE);
+    set(rig, AFTER - 2);
+    assert_eq!(press(rig, DELETE, 0), AFTER - 2);
+    assert_eq!(cursor(rig), left, "left of the letter before");
+}
+
+/// A selection that is typed over, deleted or cut.
+fn replacing_a_selection(rig: &mut Rig) {
+    let text = |rig: &Rig| rig.state.editor.buffer().unwrap().text();
+    let pad = LATIN_END - 3;
+    // "Pad" from its end, and from its start.
+    for (key, state) in [
+        (u64::from(b'x'), 0),
+        (BACKSPACE, 0),
+        (DELETE, 0),
+        (u64::from(b'x'), CONTROL_MASK),
+    ] {
+        for from_the_end in [true, false] {
+            let (_, left) = to_the_latin_end(rig);
+            if !from_the_end {
+                set(rig, pad);
+            }
+            let arrow = if from_the_end { XK_LEFT } else { XK_RIGHT };
+            presses(rig, arrow, SHIFT_MASK, 3);
+            let typed = i32::from(key == u64::from(b'x') && state == 0);
+            assert_eq!(press(rig, key, state), pad + typed);
+            assert_eq!(text(rig).len(), ARABIC.len() - 3 + typed as usize);
+            assert!(
+                cursor(rig) > x(rig, pad + typed - 1),
+                "key {key:#x}, {state}: after the last letter"
+            );
+            assert_eq!(x(rig, LATIN), left);
+        }
+    }
+    // The space before the Hebrew word, from the word's right edge: with
+    // Delete the cursor stays there, with Backspace it goes to the "c".
+    for (key, at_the_word) in [(DELETE, true), (BACKSPACE, false)] {
+        rig.load("side.txt", LINE);
+        set(rig, WORD);
+        rig.state.editor.buffer().unwrap().select(WORD - 1, WORD);
+        assert_eq!(press(rig, key, 0), WORD - 1);
+        assert_eq!(cursor(rig) > x(rig, WORD + 1), at_the_word);
+        assert_eq!(cursor(rig) < x(rig, AFTER - 3), !at_the_word);
+    }
+    // The word's first letter, from its left: the cursor stays next to the
+    // second one.
+    rig.load("side.txt", LINE);
+    set(rig, WORD + 2);
+    rig.state.editor.buffer().unwrap().select(WORD, WORD + 2);
+    assert_eq!(press(rig, DELETE, 0), WORD);
+    assert!(cursor(rig) > x(rig, WORD + 2));
 }
 
 fn selections(rig: &mut Rig) {
@@ -348,6 +572,26 @@ fn selections(rig: &mut Rig) {
     rig.state.editor.buffer().unwrap().select(4, 7);
     press(rig, XK_LEFT, SHIFT_MASK);
     assert_eq!(selected(rig), Some((3, 7)), "left to right, as before");
+}
+
+/// Shift+arrow on a selection that a program made goes on from the edge of the
+/// selection, whatever side the cursor was at before.
+fn an_edge_of_a_selection(rig: &mut Rig) {
+    for left_before in [false, true] {
+        for (key, want) in [(XK_LEFT, (WORD - 1, WORD)), (XK_RIGHT, (AFTER, AFTER + 1))] {
+            to_the_left_edge(rig);
+            if !left_before {
+                set(rig, 0);
+            }
+            rig.state.editor.buffer().unwrap().select(WORD, AFTER);
+            press(rig, key, SHIFT_MASK);
+            assert_eq!(
+                rig.state.editor.buffer().unwrap().selection_position(),
+                Some(want),
+                "{key:#x}, {left_before}"
+            );
+        }
+    }
 }
 
 /// Marks go with their letter, and a lam-alef is one shape.
@@ -443,6 +687,12 @@ fn from_line_to_line(rig: &mut Rig) {
     rig.load("side.txt", "\nשל\n");
     assert_eq!(presses(rig, XK_LEFT, 0, 5), [1, 3, 5, 6, 6]);
     assert_eq!(presses(rig, XK_RIGHT, 0, 5), [5, 3, 1, 0, 0]);
+    // From a line with no letter below a left-to-right one, into a line that
+    // reads the other way: at its start, which is on the right.
+    rig.load("side.txt", "ab\n\nשל");
+    set(rig, 3);
+    assert_eq!(press(rig, XK_RIGHT, 0), 4);
+    assert_eq!(press(rig, XK_LEFT, 0), 6);
     // And between left-to-right lines everything is as before.
     rig.load("side.txt", "a\n\nb\n\nשל");
     set(rig, 5);
@@ -454,6 +704,92 @@ fn carriage_returns(rig: &mut Rig) {
     rig.load("side.txt", "של\r\nאב\r\n");
     assert_eq!(presses(rig, XK_LEFT, 0, 7), [2, 4, 6, 8, 10, 12, 12]);
     assert_eq!(presses(rig, XK_RIGHT, 0, 6), [10, 8, 6, 4, 2, 0]);
+}
+
+/// A joiner (U+200D) next to a line end does not tie the line end to it: the
+/// line ends there, and the arrows go on. "ه" with a joiner is how Persian
+/// writes the abbreviation for a Hijri year.
+fn a_joiner_at_a_line_end(rig: &mut Rig) {
+    for text in [
+        "سال ۱۴۰۲ ه\u{200d}\nسلام دنیا\nسلام",
+        "سال ۱۴۰۲ ه\u{200d}\r\nسلام دنیا\r\nسلام",
+        "سلام\n\u{200d}ه سلام\nسلام",
+        "سلام\n\u{200d}\nسلام\n",
+        "אב\u{200d}",
+        "ab\u{200d}\ncd\n\u{200d}ef\n",
+        "ab\u{200d}\n",
+        "ab \u{200d}\ncd",
+        "ab\n\u{fe0f}\ncd",
+    ] {
+        let (start, end) = (0, text.len() as i32);
+        let lines = text.matches('\n').count();
+        let (on, back) = if text.starts_with("ab") {
+            (XK_RIGHT, XK_LEFT)
+        } else {
+            (XK_LEFT, XK_RIGHT)
+        };
+        for wrap in [WrapMode::None, WrapMode::AtBounds] {
+            rig.load("side.txt", text);
+            rig.state.editor.wrap_mode(wrap, 0);
+            rig.pump();
+            let row = |rig: &Rig, at: usize| rig.state.editor.position_to_xy(at as i32).1;
+            let mut rows: Vec<(usize, i32)> = Vec::new();
+            for (at, _) in text.char_indices().chain([(text.len(), ' ')]) {
+                rows.push((text[..at].matches('\n').count(), row(rig, at)));
+            }
+            rows.dedup();
+            assert_eq!(rows.len(), lines + 1, "one row for each line: {rows:?}");
+            for (key, from, to) in [(on, start, end), (back, end, start)] {
+                for state in [0, CONTROL_MASK] {
+                    set(rig, from);
+                    let mut stops = vec![from];
+                    while stops.last() != Some(&to) && stops.len() <= text.len() {
+                        stops.push(press(rig, key, state));
+                    }
+                    let what = format!("{text:?}, {key:#x}, {state}: {stops:?}");
+                    assert_eq!(stops.last(), Some(&to), "{what}");
+                    assert!(state != 0 || stops.len() > lines, "{what}");
+                }
+            }
+        }
+        rig.state.editor.wrap_mode(WrapMode::None, 0);
+    }
+    // The joiner that ends a line goes with the letter before it, both ways.
+    rig.load("side.txt", "ab\u{200d}\nc");
+    assert_eq!(presses(rig, XK_RIGHT, 0, 4), [1, 5, 6, 7]);
+    assert_eq!(presses(rig, XK_LEFT, 0, 4), [6, 5, 1, 0]);
+    // Inside a line a joiner ties what it did: one step, one Backspace.
+    let line = "a👩\u{200d}🚀b👍🏽🇧🇪9\u{fe0f}\u{20e3}";
+    rig.load("side.txt", line);
+    let stops = [0, 1, 12, 13, 21, 29, 36];
+    assert_eq!(presses(rig, XK_RIGHT, 0, 6), stops[1..]);
+    for (i, &at) in stops[..6].iter().enumerate().rev() {
+        assert_eq!(press(rig, XK_LEFT, 0), at);
+        set(rig, stops[i + 1]);
+        assert_eq!(press(rig, BACKSPACE, 0), at);
+    }
+}
+
+/// Ctrl+arrow over many lines that have no letter (`tests/draw_timing_keys.rs`
+/// measures how long it takes).
+fn many_lines_with_no_letter(rig: &mut Rig) {
+    for filler in ["", "- 1 -", "----------"] {
+        let block = format!("{filler}\n").repeat(1000);
+        for (last, turns) in [("אב", false), ("ab", true)] {
+            rig.load("side.txt", &format!("של\n{block}{last}"));
+            let start = 5 + block.len() as i32;
+            if filler == "- 1 -" {
+                assert_eq!(press(rig, XK_LEFT, CONTROL_MASK), if turns { 5 } else { 7 });
+                continue;
+            }
+            let there = press(rig, XK_LEFT, CONTROL_MASK);
+            assert_eq!(there, if turns { 5 } else { start }, "{filler:?}, {last}");
+            assert_eq!(
+                press(rig, XK_RIGHT, CONTROL_MASK),
+                if turns { start } else { 0 }
+            );
+        }
+    }
 }
 
 /// In a wrapped line Left goes from a row's left end to the right end of the
@@ -541,6 +877,44 @@ fn lines_fltk_draws(rig: &mut Rig) {
     assert_eq!(press(rig, XK_LEFT, CONTROL_MASK), start);
 }
 
+/// A row that is cut inside a word and that FLTK draws (the line has a
+/// character that looks right to left by its block, and is not): its end is the
+/// next row's start, so Left goes to the place before it.
+fn a_cut_row_fltk_draws(rig: &mut Rig) {
+    let text = format!("\u{fb00}{}", "a".repeat(400));
+    rig.load("side.txt", &text);
+    rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+    rig.pump();
+    let top = rig.state.editor.position_to_xy(0).1;
+    let cut = (0..text.len() as i32)
+        .filter(|&at| at != 1 && at != 2)
+        .find(|&at| rig.state.editor.position_to_xy(at).1 > top)
+        .expect("a second row");
+    set(rig, cut + 1);
+    assert_eq!(presses(rig, XK_LEFT, 0, 3), [cut, cut - 1, cut - 2]);
+    assert_eq!(presses(rig, XK_RIGHT, 0, 3), [cut - 1, cut, cut + 1]);
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+}
+
+/// The Mac's Cmd+Left and Cmd+Right: Home and End, and in a right-to-left
+/// paragraph the line's left and right end. Only macOS binds the keys.
+fn line_ends_with_cmd(rig: &mut Rig) {
+    rig.load("side.txt", LINE);
+    let end = LINE.len() as i32;
+    for (rtl, key, want) in [
+        (false, Key::Left, 0),
+        (false, Key::Right, end),
+        (true, Key::Left, end),
+        (true, Key::Right, 0),
+    ] {
+        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        set(rig, WORD);
+        rig.state.editor.kf_meta_move(key);
+        assert_eq!(rig.state.editor.insert_position(), want, "{rtl}, {key:?}");
+    }
+    set_paragraph_rtl(&mut rig.state.editor, false);
+}
+
 /// The right pane of the split view is an editor too, with FLTK's own keys.
 fn the_split_view(rig: &mut Rig) {
     let pane = |label: &str| SplitPane {
@@ -571,6 +945,11 @@ fn the_split_view(rig: &mut Rig) {
         &state.tab_manager,
         &settings,
     );
+    // As FerrisPad's own handler gives the panel its height.
+    let panel = &rig.split_panel;
+    let mut parent = Flex::from_dyn_widget(&panel.container.parent().unwrap()).unwrap();
+    parent.fixed(&panel.container, panel.current_height());
+    parent.recalc();
     rig.pump();
     let container = Group::from_dyn_widget(&rig.split_panel.container).unwrap();
     // The last text widget of the panel, by its content and its place.
@@ -606,4 +985,26 @@ fn the_split_view(rig: &mut Rig) {
         [4, 10, 12, 3]
     );
     assert_eq!(stops[0].1, stops[2].1, "one place, from both sides");
+    // Drawn, and clicked at the word's two edges.
+    assert!(
+        right.w() > 200 && right.h() > 60,
+        "{}x{}",
+        right.w(),
+        right.h()
+    );
+    rig.pump();
+    let (left_edge, y) = (stops[0].1, right.position_to_xy(0).1 + 5);
+    let right_edge = right.position_to_xy(WORD).0;
+    assert!(left_edge < right_edge);
+    for (at, next) in [(left_edge, AFTER - 2), (right_edge, AFTER + 1)] {
+        x11::click(window, right.x() + right.w() / 2, y + 40, 0);
+        rig.wait();
+        x11::click(window, at, y, 0);
+        rig.wait();
+        let pos = right.insert_position();
+        assert_eq!(right.position_to_xy(pos).0, at);
+        x11::key(window, XK_RIGHT, 0);
+        rig.wait();
+        assert_eq!(right.insert_position(), next);
+    }
 }
