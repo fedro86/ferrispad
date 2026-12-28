@@ -47,6 +47,8 @@ unsafe extern "C" {
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
 
+pub const XK_LEFT: u64 = 0xff51;
+pub const XK_RIGHT: u64 = 0xff53;
 pub const SHIFT_MASK: u32 = 1;
 pub const CONTROL_MASK: u32 = 1 << 2;
 /// Mod1, Alt.
@@ -102,6 +104,13 @@ pub fn key(window: u64, keysym: u64, state: u32) {
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
     send(window, KEY_PRESS, 10, 10, state, u32::from(code));
     send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
+}
+
+/// A press and release of the left button at (`x`, `y`) in `window`. FLTK
+/// counts one after the other at the same place as a double click.
+pub fn click(window: u64, x: i32, y: i32, state: u32) {
+    send(window, BUTTON_PRESS, x, y, state, 1);
+    send(window, BUTTON_RELEASE, x, y, state | BUTTON1_MASK, 1);
 }
 
 /// A press and release of the mouse button `button` (1 left, 2 middle, 3 right;

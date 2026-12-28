@@ -7,9 +7,14 @@
 //! - the cursor put back where a click left it does not move;
 //! - the widths of the letters add up to the width of the text as drawn, and
 //!   a space's place on screen has no ink in it;
+//! - Left always goes left on screen and Right right (T0229), over the
+//!   character that is there, and they stop at the same places;
 //! - word wrap off, in both paragraph modes, scrolling sideways moves every
 //!   cursor place and every click by the offset, all of the line can be
 //!   scrolled to, and the view follows the cursor (T0230).
+//!
+//! Then the arrows, alone and by words, from place to place in texts of many
+//! such lines; and in left-to-right texts, where they do what FLTK does.
 //!
 //! The lines are the same on every run. Needs a display, as
 //! `tests/rtl_layout_ui.rs`; X11 only.
@@ -25,10 +30,11 @@ use std::ffi::{CString, c_char};
 
 use ferris_pad::app::services::bidi::{self, LevelRun, level_runs};
 use fltk::draw;
-use fltk::enums::{ColorDepth, Font};
+use fltk::enums::{ColorDepth, Font, Key};
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor, WrapMode};
 use fltk::window::Window;
+use support::caret::{Arrow, Caret, arrow_problem, caret, letters};
 use support::ui_layout::display_available;
 
 /// Enough for the gates; FERRISPAD_RANDOM_LINES asks for another number.
@@ -136,6 +142,8 @@ struct Seen {
     /// there are not inverse: two positions share that place, or one position
     /// has two places (T0229).
     not_inverse_at_an_edge: usize,
+    /// Steps of the cursor with an arrow key.
+    steps: usize,
     /// Lines wider than the text area, scrolled, in either paragraph mode.
     scrolled: usize,
     problems: Vec<String>,
@@ -185,6 +193,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         editor.buffer().unwrap().set_text(&line);
         editor.set_insert_position(line.len() as i32);
         check(&editor, &line, &mut seen);
+        arrows(&mut editor, &line, &mut seen);
         if !wrap && i % 5 == 1 {
             no_ink_in_spaces(&mut window, &mut editor, &line, &mut seen);
         }
@@ -193,6 +202,12 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
             editor.resize(0, 0, 150 + random.below(500) as i32, h);
             scrolling(&mut editor, &line, &mut random, &mut seen);
         }
+    }
+    for i in 0..lines / 5 {
+        walk_about(&mut editor, &mut random, i % 2 == 0, &mut seen);
+    }
+    for _ in 0..lines / 5 {
+        left_to_right(&mut editor, &mut random, &mut seen);
     }
     let problems = std::mem::take(&mut seen.problems);
     eprintln!("RANDOM {seen:?}, problems {}", problems.len());
@@ -293,6 +308,222 @@ fn rows(editor: &TextEditor, line: &str) -> Vec<(i32, usize, usize)> {
     rows
 }
 
+/// FLTK's binding of the key, called as the key calls it.
+fn press(editor: &mut TextEditor, arrow: Arrow) {
+    match arrow {
+        Arrow::Left => editor.kf_left(),
+        Arrow::Right => editor.kf_right(),
+        Arrow::WordLeft => editor.kf_ctrl_move(Key::Left),
+        Arrow::WordRight => editor.kf_ctrl_move(Key::Right),
+    }
+}
+
+/// The cursor, scrolled into view first.
+fn shown(editor: &mut TextEditor) -> Caret {
+    caret(editor).unwrap_or_else(|| {
+        editor.show_insert_position();
+        fltk::app::check();
+        caret(editor).expect("the cursor in view")
+    })
+}
+
+/// Goes over `line` with Left, from the end that is on the right, and back.
+fn arrows(editor: &mut TextEditor, line: &str, seen: &mut Seen) {
+    editor.set_insert_position(0);
+    let mut walk = |arrow| {
+        let mut places = vec![shown(editor)];
+        loop {
+            let before = places[places.len() - 1];
+            press(editor, arrow);
+            let after = shown(editor);
+            seen.steps += 1;
+            if let Some(problem) = arrow_problem(editor, line, false, arrow, before, after)
+                .or_else(|| crossed(editor, line, arrow, before, after))
+            {
+                seen.problems.push(format!("ARROW {line:?}: {problem}"));
+                return Vec::new();
+            }
+            if after == before {
+                return places;
+            }
+            places.push(after);
+            assert!(places.len() < 500, "{line:?}: {arrow:?} never ends");
+        }
+    };
+    walk(Arrow::Right);
+    let there: Vec<(usize, i32)> = walk(Arrow::Left).iter().map(|c| (c.row, c.x)).collect();
+    let mut back: Vec<(usize, i32)> = walk(Arrow::Right).iter().map(|c| (c.row, c.x)).collect();
+    back.reverse();
+    if there.is_empty() || back.is_empty() {
+        return; // reported
+    }
+    // In a line that FLTK draws, two positions can share a place.
+    let laid_out = level_runs(line, 0..line.len(), false).is_some();
+    if laid_out && there != back {
+        seen.problems
+            .push(format!("BACK {line:?}: Left {there:?}, Right {back:?}"));
+    }
+    for at in letters(line) {
+        editor.set_insert_position(at as i32);
+        let place = shown(editor);
+        if !there.contains(&(place.row, place.x)) {
+            seen.problems
+                .push(format!("SKIPPED {line:?}: {place:?}, not in {there:?}"));
+        }
+    }
+}
+
+/// A step goes over the character that a click between its two places gives:
+/// to its end, the way it reads, or back to its start.
+fn crossed(
+    editor: &TextEditor,
+    line: &str,
+    arrow: Arrow,
+    before: Caret,
+    after: Caret,
+) -> Option<String> {
+    if before.row != after.row || (before.x - after.x).abs() < 3 {
+        return None;
+    }
+    let y = editor.position_to_xy(after.pos as i32).1 + 2;
+    let middle = (before.x + after.x) / 2 - editor.scroll_col();
+    let found = editor.xy_to_position(middle, y, PositionType::Character) as usize;
+    let starts = letters(line);
+    let start = starts.iter().copied().rfind(|&at| at <= found)?;
+    let end = starts.iter().copied().find(|&at| at > found);
+    let end = end.unwrap_or(line.len());
+    if line[start..end].contains('\u{200d}') {
+        return None; // it ties characters only inside one run
+    }
+    let row_end = editor.line_end(before.row as i32, true) as usize;
+    let runs = level_runs(line, before.row..row_end, false)?;
+    let run = runs.iter().find(|r| (r.start..r.end).contains(&start))?;
+    let good = if (run.level % 2 == 1) == (arrow == Arrow::Left) {
+        // The end of a line cut inside a word shows in the next one: the
+        // position is then the neighbor's.
+        end >= row_end || (start < after.pos && after.pos <= end)
+    } else {
+        after.pos == start
+    };
+    (!good).then(|| format!("{arrow:?} over {start}..{end}: from {before:?} to {after:?}"))
+}
+
+/// The four keys, by chance, in a text of several lines: some empty, some
+/// with no letter, some with CRLF.
+fn walk_about(editor: &mut TextEditor, random: &mut Random, wrap: bool, seen: &mut Seen) {
+    let mut text = String::new();
+    for _ in 0..2 + random.below(6) {
+        match random.below(5) {
+            0 => {}
+            1 => text.push_str("12 - 3"),
+            2 => text.push_str("plain text, no more"),
+            _ => text.push_str(&random.line()),
+        }
+        text.push_str(if random.below(4) == 0 { "\r\n" } else { "\n" });
+    }
+    editor.wrap_mode(
+        if wrap {
+            WrapMode::AtBounds
+        } else {
+            WrapMode::None
+        },
+        0,
+    );
+    editor.resize(0, 0, 300 + random.below(1200) as i32, 200);
+    editor.buffer().unwrap().set_text(&text);
+    for _ in 0..10 {
+        let mut at = random.below(text.len() + 1);
+        while !text.is_char_boundary(at) || inside_an_emoji(&text, at) {
+            at -= 1;
+        }
+        editor.set_insert_position(at as i32);
+        let mut before = shown(editor);
+        for _ in 0..12 {
+            let arrow =
+                [Arrow::Left, Arrow::Right, Arrow::WordLeft, Arrow::WordRight][random.below(4)];
+            press(editor, arrow);
+            seen.steps += 1;
+            let after = shown(editor);
+            if let Some(problem) = arrow_problem(editor, &text, false, arrow, before, after) {
+                seen.problems.push(format!("ABOUT {text:?}: {problem}"));
+            }
+            before = after;
+        }
+    }
+}
+
+/// Whether `at` is between two parts of an emoji, where no key or click takes
+/// the cursor: measured alone, the parts are wider than the whole.
+fn inside_an_emoji(text: &str, at: usize) -> bool {
+    let flag = |c: &char| ('\u{1f1e6}'..='\u{1f1ff}').contains(c);
+    let before = &text[..at];
+    match text[at..].chars().next() {
+        Some('\u{1f3fb}'..='\u{1f3ff}') => true,
+        Some('\u{200d}') => before.ends_with(|c| c >= '\u{1f000}'),
+        Some(c) if flag(&c) => before.chars().rev().take_while(flag).count() % 2 == 1,
+        Some(c) => c >= '\u{1f000}' && before.ends_with('\u{200d}'),
+        None => false,
+    }
+}
+
+/// With no right-to-left letter in the text the keys do what FLTK's own moves
+/// do, from every position.
+fn left_to_right(editor: &mut TextEditor, random: &mut Random, seen: &mut Seen) {
+    const LATIN: &[&str] = &[
+        "abc",
+        "Wx_1",
+        " ",
+        "  ",
+        "12",
+        "3.5",
+        "//",
+        "(",
+        ", ",
+        "\t",
+        "\n",
+        "\n\n",
+        "\r\n",
+        "日本",
+        "\u{3000}",
+        "Ελ",
+        "e\u{301}",
+        "👩\u{200d}🚀",
+        "🇧🇪",
+        "✈\u{fe0f}",
+        "9\u{fe0f}\u{20e3}",
+        "\u{fe0f}",
+        "\u{a0}",
+        "\u{200d}",
+    ];
+    let mut text = String::new();
+    for _ in 0..random.below(40) {
+        text.push_str(LATIN[random.below(LATIN.len())]);
+    }
+    editor.buffer().unwrap().set_text(&text);
+    for (at, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        for arrow in [Arrow::Left, Arrow::Right, Arrow::WordLeft, Arrow::WordRight] {
+            seen.steps += 1;
+            editor.set_insert_position(at as i32);
+            press(editor, arrow);
+            let found = editor.insert_position();
+            editor.set_insert_position(at as i32);
+            match arrow {
+                // An error says that the cursor is at the text's end.
+                Arrow::Left => drop(editor.move_left()),
+                Arrow::Right => drop(editor.move_right()),
+                Arrow::WordLeft => editor.previous_word(),
+                Arrow::WordRight => editor.next_word(),
+            }
+            if editor.insert_position() != found {
+                let want = editor.insert_position();
+                seen.problems.push(format!(
+                    "LATIN {text:?}: {arrow:?} from {at} goes to {found}, not {want}"
+                ));
+            }
+        }
+    }
+}
+
 unsafe extern "C" {
     fn fl_utf8_next_composed_char(from: *const c_char, end: *const c_char) -> *const c_char;
 }
@@ -343,7 +574,6 @@ fn check(editor: &TextEditor, line: &str, seen: &mut Seen) {
                 seen.clicked += 1;
                 for px in [left + 1, (left + right) / 2, right - 1] {
                     let found = at(px, PositionType::Character);
-                    // A space tied to a letter by U+200D is its own place.
                     if !(pair[0]..pair[1]).contains(&found) {
                         seen.problems.push(format!(
                             "CLICK {line:?} at {px} in {left}..{right}: {found}, not {}",
