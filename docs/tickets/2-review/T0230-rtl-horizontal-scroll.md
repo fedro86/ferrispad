@@ -138,26 +138,32 @@ text area, and it scrolls with the others, so both its ends can be seen. For
 this the line is measured once more at each draw, cursor move and click. One
 that is narrower, and the rows of a wrapped one, still start at the left.
 
-FLTK finds the letter under a click by measuring the line from its first
-letter, one letter at a time. With such a line at the right edge a click is
-far from the first letter, and in 32 KB it took about a minute. The place is
-now first narrowed down by halving (`bidi_find_near()`), in right-to-left
-paragraphs only: 0.1 s. The test, before that change, in a debug build:
-
-```
-tests/rtl_scroll_ui.rs:411:9:
-19.005409472s
-```
+- *Left of such a line* there can be empty space, when the view is scrolled
+  past its beginning. A click there, and Down to there, go to its first byte,
+  its nearest end. (The review found this one: they went into the line, or to
+  its far end.)
+- *Down onto such a line with tabs* keeps the cursor's place on screen. FLTK
+  counted the tabs from the wrong place there.
+- *A click far from the line's first letter.* FLTK finds the letter by
+  measuring the line from its first one, one letter at a time: in 32 KB about
+  a minute. The place is now first narrowed down by halving
+  (`bidi_find_near()`), in right-to-left paragraphs only. (The test, before
+  that, in a debug build: `rtl_scroll_ui.rs:411:9: 19.005409472s`.) It halves at any
+  character, also in a line of box-drawing signs, Arabic presentation forms or
+  emoji, and never inside an emoji of several characters.
 
 **The cache's key did not change.** A layout's places count from zero, before
 scrolling, so scrolling changes no layout.
 
-**The default mode did not change.** There the offset and the scrollbar count
+**The default mode** scrolls as before: the offset and the scrollbar count
 from the left for every line. A long Arabic line starts at its right end,
 which is out of view until the cursor goes there: opening the file does that,
 since the cursor is at the start of the line. Then End, the scrollbar, the
 wheel or the arrows go left to the line's end. A short line next to it is out
-of view meanwhile, since it starts at the left.
+of view meanwhile, since it starts at the left. One thing changed there: an
+Arabic word typed at the end of a long left-to-right line grows to the right
+of the cursor, and it is now scrolled into view with the cursor, as a Latin
+word is in a right-to-left paragraph.
 
 **What FerrisPad stores.** It never stores the horizontal position. A
 session, a tab switch, a changed line ending and a search store or set the
@@ -174,7 +180,7 @@ cursor, and the view follows it. The split view sets the horizontal offset to
 - new there: `x_of_zero`, `fltk_line_zero`, `bidi_find_near`,
   `bidi_typed_word`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.7` (`424b9a18`), on its
+FerrisPad pins the fork's tag `1.5.24-ferrispad.9` (`9ee7a8f6`), on its
 branch `T0230-rtl-horizontal-scroll`.
 
 **The red test**, on T0227's code:
@@ -184,13 +190,31 @@ tests/rtl_layout_ui.rs:366:5:
 the cursor at the line's end (-493) must be in the text area (40..1095)
 ```
 
+**The red tests after the review**, in `tests/rtl_scroll_ui.rs`, each on the
+fork with the fixes before it and without its own:
+
+```
+an Arabic word at the end of a Latin line:
+  ك: 1109, past 1095
+a click left of a line that FLTK draws, which begins at x 145:
+  assertion `left == right` failed: 45, left of 145   left: 11, right: 0
+Down to the same place:
+  assertion `left == right` failed: Down at 45, left of 145   left: 12, right: 0
+the cursor's place, going to such a line with tabs from the one below:
+  75 from 345
+one click in a line of box-drawing signs, 20 KB, debug build:
+  ─: 9.124008619s
+```
+
 **Each part was taken out once**, in a build of its own, and a test failed:
 the background left of a line that FLTK draws, the signs of the two scrolls,
 the scrollbar's value and its callback, a click's place, where FLTK's lines
-begin, and Up onto such a line. Not seen failing: two roundings (`floor` in
-`bidi_x`, `ceil` for the line's width). With this machine's fonts all widths
-are whole pixels, so they change nothing here. Down from a line that FLTK draws
-was not covered at first; its test was added then, and seen failing too.
+begin, and Up and Down onto such a line. The review found three more that no
+test saw; each has one now, seen failing: the tabs in a line that FLTK draws, a
+Latin word wider than the window, and the width that `bidi_find_near()` hands
+on. Not seen failing: two roundings (`floor` in `bidi_x`, `ceil` for the line's
+width). With this machine's fonts all widths are whole pixels, so they change
+nothing here.
 
 **The random check** (`tests/rtl_random_ui.rs`) now also scrolls every second
 line, in both modes, in a narrow window: each cursor place and a click move
@@ -244,17 +268,36 @@ Over the limit a cursor move and a click cost more: the line is measured first.
 The click is also not the same one: before, it could only land near the line's
 first letters.
 
+**One click** in the middle of the first view, one line of 20 KB in a
+right-to-left paragraph, release build, ms:
+
+| Line | First version | Now |
+|---|---|---|
+| box-drawing signs | 5839 | 33 |
+| Arabic presentation forms, no spaces | 7755 | 35 |
+| emoji | 3939 | 23 |
+| Arabic | 47 | 61 |
+| Latin | 51 | 57 |
+
+**Left-to-right text, against T0227's tag** (`1.5.24-ferrispad.8`), release
+builds, by the review's probe: 2400 random actions (keys, clicks, wheel,
+touchpad, scrollbar, edits, resize, wrap, zoom; four seeds of 600), with the scrollbar, the
+cursor, the selection and six clicks written down after each: no difference.
+Drawing a page of code took 4.8–9.8 ms here and 5.4–6.2 ms there; bringing the
+cursor into view, which now also looks for a word before it, 0.54–1.0 ms and
+0.68–0.94 ms in a line of 80 bytes, 71–118 ms and 100–102 ms in one of 15 KB.
+That is noise on this machine.
+
 **Pixels**, `compare.sh` against `master` (`463c7bff`), font 18, light and
 dark, 24 pairs: `ltr-nowrap.sh` (long left-to-right lines with tabs, scrolled
 with the wheel, End and Home, selected and typed in), `ltr-unchanged.sh` and
-`editor.sh`. 22 pairs are identical. The other two differ in 9 pixels each, by
-3 or 4 levels of 255, at the round corners of the editor's frame, as T0227
-found between two runs of one build.
+`editor.sh`. 22 pairs are identical. The other two differ in 9 pixels at the
+round corners of the editor's frame. Those pixels also change between two runs
+of one build, by up to 62 levels of 255 in the review's runs. The pairs are
+from the first version; the left-to-right check above is from the last one.
 
 ## What stays as it was
 
-- In the default mode an Arabic word typed at the end of a long left-to-right
-  line grows to the right of the cursor, out of view.
 - FLTK's horizontal scrolling looks at the lines in view only: scrolling up or
   down to shorter lines brings the view back, in both directions of text.
 - A line over T0227's limits keeps the wrong cursor inside right-to-left words.

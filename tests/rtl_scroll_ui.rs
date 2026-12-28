@@ -30,10 +30,15 @@ use support::ui_layout::display_available;
 use support::x11;
 
 const TEXT: &str = include_str!("../docs/pr/scenarios/fixtures/rtl-wrap.txt");
+/// Repeated 130 times or more, it changes direction too often to be laid out
+/// (`BIDI_MAX_RUNS` in the fork): FLTK draws the line.
+const PATCHWORK: &str = "بa ";
 const HOME: u64 = 0xff50;
 const LEFT: u64 = 0xff51;
 const RIGHT: u64 = 0xff53;
 const END: u64 = 0xff57;
+const UP: u64 = 0xff52;
+const DOWN: u64 = 0xff54;
 
 #[test]
 fn right_to_left_paragraphs_scroll_from_their_right_edge() {
@@ -54,6 +59,8 @@ fn right_to_left_paragraphs_scroll_from_their_right_edge() {
     rig.state.editor.wrap_mode(WrapMode::None, 0);
     the_keyboard(&mut rig);
     typing(&mut rig);
+    a_word_wider_than_the_window(&mut rig);
+    arabic_typed_in_a_latin_line(&mut rig);
     the_scrollbar(&mut rig);
     the_wheel(&mut rig);
     a_selection_dragged_out_of_the_window(&mut rig);
@@ -62,6 +69,10 @@ fn right_to_left_paragraphs_scroll_from_their_right_edge() {
     zoom_and_line_numbers(&mut rig);
     the_longest_line_changes(&mut rig);
     lines_fltk_draws(&mut rig);
+    outside_a_line_fltk_draws(&mut rig);
+    a_click_in_a_line_fltk_draws(&mut rig);
+    tabs_in_a_line_fltk_draws(&mut rig);
+    a_click_among_signs_and_emoji(&mut rig);
     nothing_old_stays_on_screen(&mut rig);
     left_to_right_paragraphs(&mut rig);
 }
@@ -195,6 +206,42 @@ fn typing(rig: &mut Rig) {
     let text = rig.state.editor.buffer().unwrap().text();
     assert_eq!(&text[end()..end() + 21], "xxxxxxxxxxxxxxxxxxxx\n");
     assert!(range(rig) > before + 100, "the line is longer");
+}
+
+/// It cannot be shown whole: the view shows the cursor, at its right end.
+fn a_word_wider_than_the_window(rig: &mut Rig) {
+    let line = format!("مرحبا {}", "x".repeat(300));
+    load(rig, &format!("{line}\nx\n"), true);
+    let (left, right) = area(rig);
+    let word = line.find('x').unwrap();
+    assert!(x(rig, line.len()) - x(rig, word) > right - left);
+    for offset in [0, range(rig)] {
+        rig.state.editor.set_insert_position(0);
+        rig.state.editor.scroll(1, offset);
+        rig.pump();
+        press(rig, END, 1);
+        cursor_in_view(rig);
+    }
+}
+
+/// In the default mode it is the other way round: an Arabic word at the end of
+/// a long Latin line grows to the right, the cursor at its left end.
+fn arabic_typed_in_a_latin_line(rig: &mut Rig) {
+    let line = "word ".repeat(400);
+    load(rig, &format!("{line}\nx\n"), false);
+    press(rig, END, 1);
+    let mut at = line.len() as i32;
+    for letter in "كلمة كلمةكلمةكلمة".chars() {
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.insert(at, &letter.to_string());
+        at += letter.len_utf8() as i32;
+        rig.state.editor.set_insert_position(at);
+        rig.state.editor.show_insert_position();
+        rig.pump();
+        cursor_in_view(rig);
+        let (start, right) = (x(rig, line.len()), area(rig).1);
+        assert!(start <= right + 1, "{letter}: {start}, past {right}");
+    }
 }
 
 /// The slider dragged to each end of the scrollbar.
@@ -401,7 +448,7 @@ fn the_longest_line_changes(rig: &mut Rig) {
 /// seen.
 fn lines_fltk_draws(rig: &mut Rig) {
     let long = "مرحبا بالعالم ".repeat(700); // over 16384 bytes
-    let patchwork = "ب a ".repeat(200); // too many pieces
+    let patchwork = PATCHWORK.repeat(300);
     assert!(long.len() > 16_384);
     for line in [long.trim_end(), patchwork.trim_end()] {
         load(rig, &format!("{line}\n{TEXT}"), true);
@@ -439,14 +486,14 @@ fn lines_fltk_draws(rig: &mut Rig) {
         rig.state.editor.set_insert_position(below as i32);
         rig.pump();
         let at = x(rig, below);
-        press(rig, 0xff52, 1); // Up
+        press(rig, UP, 1);
         let up = rig.state.editor.insert_position() as usize;
         assert!(up < line.len(), "{up}");
         assert!((x(rig, up) - at).abs() < 12, "{} from {at}", x(rig, up));
         // Moved there again, or Down would go back to where Up came from.
         rig.state.editor.set_insert_position(0);
         rig.state.editor.set_insert_position(up as i32);
-        press(rig, 0xff54, 1); // Down
+        press(rig, DOWN, 1);
         let down = rig.state.editor.insert_position() as usize;
         assert!((x(rig, down) - at).abs() < 12, "{} from {at}", x(rig, down));
     }
@@ -460,6 +507,148 @@ fn lines_fltk_draws(rig: &mut Rig) {
     rig.pump();
 }
 
+/// A line that begins right of the text area's left edge, below a longer one.
+/// A click in the empty space left of it, and Down from there, go to its first
+/// byte: its nearest end.
+fn outside_a_line_fltk_draws(rig: &mut Rig) {
+    let long = "كلمة ".repeat(800);
+    for unit in [PATCHWORK, "بa\t"] {
+        let line = unit.repeat(150);
+        let start = long.len() + 1;
+        load(rig, &format!("{long}\n{line}\n"), true);
+        let (left, right) = area(rig);
+        // From one with its beginning in view to one with all of it out of view.
+        let into_view = left - x(rig, start);
+        assert!(into_view > 500 && x(rig, start + line.len()) <= right);
+        for more in [100, 700, range(rig)] {
+            rig.state.editor.scroll(1, into_view + more);
+            rig.pump();
+            let begins = x(rig, start);
+            assert!(begins > left, "{begins}");
+            let y = rig.state.editor.position_to_xy(start as i32).1 + 3;
+            for at in [left, left + 400, begins - 1] {
+                if at >= begins.min(right) {
+                    continue;
+                }
+                let editor = &rig.state.editor;
+                let found = editor.xy_to_position(at, y, PositionType::Cursor);
+                assert_eq!(found - start as i32, 0, "{at}, left of {begins}");
+                let above =
+                    editor.xy_to_position(at, 3 + editor.position_to_xy(0).1, PositionType::Cursor);
+                if x(rig, above as usize) >= begins {
+                    continue;
+                }
+                rig.state.editor.set_insert_position(0);
+                rig.state.editor.set_insert_position(above);
+                press(rig, DOWN, 1);
+                let down = rig.state.editor.insert_position();
+                assert_eq!(down - start as i32, 0, "Down at {at}, left of {begins}");
+                rig.state.editor.scroll(1, into_view + more);
+                rig.pump();
+            }
+        }
+    }
+}
+
+/// A click at a place of the cursor finds it, wherever the view is. (Every
+/// fourth place: a click measures the line up to there many times.)
+fn a_click_in_a_line_fltk_draws(rig: &mut Rig) {
+    for unit in [PATCHWORK, "بa\t"] {
+        let line = unit.repeat(200);
+        load(rig, &line, true);
+        let (left, right) = area(rig);
+        for offset in [0, 333, 1111, range(rig)] {
+            rig.state.editor.scroll(1, offset);
+            rig.pump();
+            let y = rig.state.editor.position_to_xy(0).1 + 3;
+            let mut seen = 0;
+            for (pos, _) in line.char_indices().step_by(4) {
+                let at = x(rig, pos);
+                if !(left..=right).contains(&at) {
+                    continue;
+                }
+                seen += 1;
+                let found = rig.state.editor.xy_to_position(at, y, PositionType::Cursor);
+                let found_at = x(rig, found as usize);
+                assert!(
+                    (found_at - at).abs() <= 1,
+                    "{pos} at {at}: {found}, {found_at}"
+                );
+            }
+            assert!(seen > 10, "{seen}");
+        }
+    }
+}
+
+/// A tab goes to the next of the stops counted from the line's beginning,
+/// wherever the view is.
+fn tabs_in_a_line_fltk_draws(rig: &mut Rig) {
+    let line = "بa\t".repeat(200);
+    load(rig, &format!("{line}\n{}\n", "كلمة ".repeat(800)), true);
+    let last = line.len() - 1;
+    for offset in [0, 33, 77, 111] {
+        rig.state.editor.scroll(1, offset);
+        rig.pump();
+        let y = rig.state.editor.position_to_xy(0).1 + 3;
+        let (from, to) = (x(rig, last), x(rig, last + 1));
+        assert!(to - from > 8, "{from}..{to}");
+        let click = |x| rig.state.editor.xy_to_position(x, y, PositionType::Cursor) as usize;
+        let half = (from + to) / 2;
+        assert_eq!(
+            (click(half - 2), click(half + 3)),
+            (last, last + 1),
+            "{offset}"
+        );
+    }
+    // Up from the line below keeps the cursor's place on screen.
+    let below = line.len() + 1;
+    for offset in [0, 500, 777] {
+        rig.state.editor.scroll(1, offset);
+        rig.pump();
+        let (left, _) = area(rig);
+        let y = rig.state.editor.position_to_xy(below as i32).1 + 3;
+        for at in [left + 300, left + 700] {
+            let pos = rig.state.editor.xy_to_position(at, y, PositionType::Cursor);
+            rig.state.editor.set_insert_position(0);
+            rig.state.editor.set_insert_position(pos);
+            let at = x(rig, pos as usize);
+            press(rig, UP, 1);
+            let up = rig.state.editor.insert_position() as usize;
+            assert!(up < line.len());
+            // No further than a tab is wide.
+            assert!((x(rig, up) - at).abs() < 90, "{} from {at}", x(rig, up));
+        }
+    }
+}
+
+/// None of these has a character that surely begins a new one, the way a
+/// letter does. Letter by letter from the line's other end, one click took
+/// seconds. A flag or a family is several characters, and stays whole.
+fn a_click_among_signs_and_emoji(rig: &mut Rig) {
+    for (unit, step) in [
+        ("─", 3),
+        ("ﺍﻟﻌﺮﺑﻴﺔ", 3),
+        ("😀", 4),
+        ("🇮🇹", 8),
+        ("👨\u{200D}👩\u{200D}👧", 18),
+    ] {
+        load(rig, &unit.repeat(20_000 / unit.len()), true);
+        let (left, right) = area(rig);
+        let y = rig.state.editor.position_to_xy(0).1 + 3;
+        let began = Instant::now();
+        let click = |x| rig.state.editor.xy_to_position(x, y, PositionType::Cursor);
+        let found = click((left + right) / 2);
+        assert!(
+            began.elapsed().as_secs_f32() < 2.0,
+            "{unit}: {:?}",
+            began.elapsed()
+        );
+        assert_eq!(found % step, 0, "{unit}: {found} is inside a character");
+        let at = x(rig, found as usize);
+        assert!((at - (left + right) / 2).abs() < 40, "{unit}: {at}");
+    }
+}
+
 fn pixels(rig: &mut Rig) -> Vec<u8> {
     fltk::app::flush();
     rig.state.window.make_current();
@@ -471,8 +660,11 @@ fn pixels(rig: &mut Rig) -> Vec<u8> {
 /// the same as after drawing all of it. The lines FLTK draws are shorter here
 /// than the longest one, so the view shows what is left of their start.
 fn nothing_old_stays_on_screen(rig: &mut Rig) {
-    let patchwork = "ب a ".repeat(100);
-    let text = format!("{patchwork}\n{TEXT}\n{}\n", "שלום ".repeat(120));
+    let text = format!(
+        "{}\n{TEXT}\n{}\n",
+        PATCHWORK.repeat(150),
+        "שלום ".repeat(120)
+    );
     load(rig, &text, true);
     let far = range(rig);
     assert!(far > 1500);
@@ -486,7 +678,7 @@ fn nothing_old_stays_on_screen(rig: &mut Rig) {
     }
 }
 
-/// The default mode, unchanged: the offset and the scrollbar count from the
+/// The default mode: the offset and the scrollbar count from the
 /// left. A long Arabic line starts at its right end there, out of view until
 /// the cursor or the scrollbar goes to it.
 fn left_to_right_paragraphs(rig: &mut Rig) {
