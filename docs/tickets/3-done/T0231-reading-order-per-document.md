@@ -1,7 +1,7 @@
 ---
 id: T0231
 title: Switch a document to right-to-left with Ctrl + Right Shift, and remember it
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -63,7 +63,7 @@ not read Arabic: "End-to-end verification" on the page,
 - [x] The shortcuts are listed where FerrisPad lists its shortcuts, and
       the docs say that on Windows Ctrl+Shift may also switch the keyboard
       layout, as it does with Notepad.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -257,3 +257,7 @@ without "the cursor's row is in view" in AppState::apply_reading_order:
 - Windows, macOS and Wayland by hand. CI builds and tests them; the real key
   presses are tested on X11 only.
 - A real keyboard with two layouts, one of them active that is not the first.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge.

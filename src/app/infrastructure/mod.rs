@@ -4,7 +4,9 @@
 //! - FLTK buffer utilities
 //! - Platform-specific detection
 //! - Error types
+//! - Writing a file whole or not at all
 
+pub mod atomic_file;
 pub mod buffer;
 pub mod defer;
 pub mod error;

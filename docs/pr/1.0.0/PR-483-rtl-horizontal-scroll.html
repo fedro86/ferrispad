@@ -87,7 +87,7 @@
   </div>
   <p>Left-to-right paragraphs scroll as before, and there too a right-to-left word typed at a long line's end now stays in view. Nothing runs while FerrisPad is idle, and it stays one binary.</p>
   <ul>
-    <li><strong>Stacked on <a href="https://github.com/fedro86/ferrispad/pull/480">#480</a></strong> (T0227), itself on <a href="https://github.com/fedro86/ferrispad/pull/474">#474</a> (T0226): its base is <code>ticket/T0227</code>, and both have to land first;</li>
+    <li><strong>Reviewed on top of <a href="https://github.com/fedro86/ferrispad/pull/480">#480</a></strong> (T0227), itself on <a href="https://github.com/fedro86/ferrispad/pull/474">#474</a> (T0226), which landed first;</li>
     <li><strong>not visible in this build alone:</strong> the shortcut that makes a document right to left is T0231 (<a href="https://github.com/fedro86/ferrispad/pull/479">#479</a>). The pictures come from a trial merge of the two;</li>
     <li>files with left-to-right text look the same as on <code>master</code>.</li>
   </ul>
@@ -121,6 +121,8 @@
       <td>What the second review found: a click past a very long character, and the cursor before a flag. The fork's last tag and the tests.</td></tr>
     <tr><td>the last ones</td>
       <td>Docs only: the ticket's record and this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: four commits and two merges of T0227's tags, on the new branch <code>T0230-rtl-horizontal-scroll</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.10...1.5.24-ferrispad.15">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.15</code> (<code class="sha">d7522b9f</code>). The fork's <code>main</code> was not touched.</p>
@@ -217,7 +219,7 @@
   <div class="bad"><strong class="tag">Found by the second review: the cursor before a flag.</strong> In an Arabic line with "word 😀 🇮🇹", the space before the flag was measured with half of the flag. So the cursor stood inside the flag, and a click there found the space. It came with #480 and is fixed here; that branch does not change. The test before the fix: <code>135 to 145, 20 wide</code>.</div>
   <div class="bad"><strong class="tag">Found by the review: tabs.</strong> Up or Down to a line over the limit with tabs lost the cursor's column. Now it keeps it.</div>
   <div class="why"><strong class="tag">Each part was taken out once, to see a test fail.</strong> The review found three parts that no test saw; each has one now. Two still cannot fail: the roundings to a whole pixel, since all widths are whole pixels with this machine's fonts. The random test scrolls every second line too: 7500 lines, no problem.</div>
-  <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> Shift + wheel up goes to the left, as in left-to-right text: the direction is the one on screen, not of reading. A line over T0227's limits now ends at the right edge when it is wider than the window; a narrower or a wrapped one still starts at the left.</div>
+  <div class="followup"><strong class="tag">Choices of the executor, approved with the PR.</strong> Shift + wheel up goes to the left, as in left-to-right text: the direction is the one on screen, not of reading. A line over T0227's limits now ends at the right edge when it is wider than the window; a narrower or a wrapped one still starts at the left.</div>
   <div class="followup"><strong class="tag">The default mode.</strong> There every line starts from the left, as before. A long Arabic line begins at its right end, which comes into view when the cursor goes there, as it does when the file opens. End, the scrollbar or the wheel then go left to the line's end. One thing is new, proposed by the reviewer: an Arabic word typed at the end of a long left-to-right line stays in view. Before, it grew to the right of the cursor, out of sight.</div>
   <div class="followup"><strong class="tag">For T0231.</strong> Its test passes on the trial merge as it is. It can now show the cursor after switching the direction in both modes; the ticket lists the lines to change there.</div>
   <h3>How to test T0230</h3>
@@ -336,7 +338,7 @@
 
 <footer>
   Presentation of PR #483 · branch <code>ticket/T0230</code> · commits <code>4b96630c</code> → <code>f23fc5cf</code> and the docs ·
-  ticket <code>docs/tickets/2-review/T0230-rtl-horizontal-scroll.md</code> · issue #481.
+  ticket <code>docs/tickets/3-done/T0230-rtl-horizontal-scroll.md</code> · issue #481.
 </footer>
 </div>
 </body>

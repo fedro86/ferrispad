@@ -978,6 +978,8 @@ fn main() {
             .map(|d| d.disk_format().label());
         // The reading order (T0231): the editor and the split view follow it.
         let reading_order = state.reading_order_status(&mut lw.split_panel);
+        // Which text the position is counted in (T0223): a counter, too.
+        let text = state.tab_manager.active_doc().map(|d| d.text_version());
         let file_path = state
             .tab_manager
             .active_doc()
@@ -987,6 +989,7 @@ fn main() {
         });
         lw.status_bar.update(
             &state.editor,
+            text,
             file_path,
             project_root.as_ref().and_then(|p| p.to_str()),
             &ui::status_bar::StatusInfo {

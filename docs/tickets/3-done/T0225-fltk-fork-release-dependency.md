@@ -1,7 +1,7 @@
 ---
 id: T0225
 title: Build FerrisPad on its own fork of fltk-sys, with nothing changed on screen
-status: review          # todo | review | done
+status: done          # todo | review | done
 created: 2026-12-27
 severity: ~
 area: process
@@ -175,3 +175,7 @@ themes. The fork and the pin did not change.
   uses it.
 - The spike pins `40312b76ed4719a05035a5349d77870968dc5e3b`; this ticket
   pins a newer commit, with the licence headers.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge.
