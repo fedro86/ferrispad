@@ -14,7 +14,7 @@ mod support;
 
 use std::ops::Range;
 
-use ferris_pad::app::services::bidi::{free_layouts, set_paragraph_rtl};
+use ferris_pad::app::services::bidi::free_layouts;
 use fltk::draw;
 use fltk::enums::Font;
 use fltk::prelude::*;
@@ -117,7 +117,7 @@ fn every_control_in_every_line(rig: &mut Rig) {
         let line = |control| format!("{before}{control}{after}\n");
         let text: String = CONTROLS.iter().map(|(_, c)| line(c)).collect();
         for rtl in [false, true] {
-            set_paragraph_rtl(&mut rig.state.editor, rtl);
+            rig.set_rtl(rtl);
             rig.load("a.txt", &text);
             hide_cursor(rig);
             let image = Pixels::of_window(&mut rig.state.window);
@@ -130,7 +130,7 @@ fn every_control_in_every_line(rig: &mut Rig) {
             }
         }
     }
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
 }
 
 /// The `len` bytes at `from` have a cell of their own, between two other

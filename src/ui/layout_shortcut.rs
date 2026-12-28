@@ -22,6 +22,7 @@ use fltk::{
 
 use crate::app::Message;
 use crate::app::services::shortcut_registry::normalize_shortcut;
+use crate::ui::split_panel::SplitPanel;
 
 /// What the dispatch hook needs, as plain values: it is a C callback and
 /// cannot capture anything. Widget pointers are only compared, never followed.
@@ -30,6 +31,8 @@ struct HookTarget {
     sender: Sender<Message>,
     window: usize,
     editor: usize,
+    /// The split view's two panes.
+    panes: [usize; 2],
 }
 
 thread_local! {
@@ -45,11 +48,17 @@ thread_local! {
 /// raises when the focus widget declines an `FL_KEYBOARD`. A window `handle`
 /// callback is too late (a group holding the menu bar can match first), and
 /// `app::add_handler` only sees events nobody used.
-pub fn install(sender: Sender<Message>, window: &impl WindowExt, editor: &impl WidgetExt) {
+pub fn install(
+    sender: Sender<Message>,
+    window: &impl WindowExt,
+    editor: &impl WidgetExt,
+    split: &SplitPanel,
+) {
     HOOK_TARGET.set(Some(HookTarget {
         sender,
         window: window.as_widget_ptr() as usize,
         editor: editor.as_widget_ptr() as usize,
+        panes: split.pane_ptrs(),
     }));
     // SAFETY: `dispatch` has exactly the C signature FLTK expects, does not
     // unwind (no panicking calls), and hands every event it does not consume
@@ -58,6 +67,13 @@ pub fn install(sender: Sender<Message>, window: &impl WindowExt, editor: &impl W
 }
 
 extern "C" fn dispatch(event: c_int, window: *mut c_void) -> c_int {
+    if let Some(target) = HOOK_TARGET.get()
+        && let Some(order) =
+            super::rtl_toggle::order_after(event, in_text(&target, window as usize))
+    {
+        // Not taken: the keys mean nothing else to the widgets.
+        target.sender.send(Message::SetReadingOrder(order));
+    }
     if let Some((sender, shortcut)) = remapped_shortcut(event, window as usize) {
         sender.send(Message::RunShortcut(shortcut));
         return 1;
@@ -65,6 +81,19 @@ extern "C" fn dispatch(event: c_int, window: *mut c_void) -> c_int {
     // SAFETY: `window` is the window FLTK is dispatching this event to,
     // passed through unchanged, exactly as FLTK does without a hook.
     unsafe { fltk_sys::fl::Fl_handle_(event, window) }
+}
+
+/// Whether an event of `window` finds the keyboard in the main window's
+/// editor or in a pane of its split view, with no modal dialog or menu open
+/// (T0231).
+fn in_text(target: &HookTarget, window: usize) -> bool {
+    window == target.window
+        && app::modal().is_none()
+        && app::grab().is_none()
+        && app::focus().is_some_and(|w| {
+            let focus = w.as_widget_ptr() as usize;
+            focus == target.editor || target.panes.contains(&focus)
+        })
 }
 
 /// The intended shortcut for this event, when the hook should take it.

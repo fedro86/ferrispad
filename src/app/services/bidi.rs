@@ -11,7 +11,7 @@
 //! - the default: each line reads in its own direction, from its first strong
 //!   letter (rules P2 and P3), and is laid out from the left;
 //! - right to left: every line is a right-to-left paragraph, laid out from
-//!   the right. Nothing in the app sets it yet.
+//!   the right. The document's reading order sets it (T0231).
 //!
 //! The characters that only change directions, the bidi controls, are drawn as
 //! small signs there (T0228), so a line with one is laid out too: see
@@ -26,7 +26,6 @@ use std::ffi::{c_char, c_int};
 use std::ops::Range;
 
 use fltk::prelude::*;
-use fltk::text::TextEditor;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 /// Bytes `start..end` of a logical line at one bidi embedding `level` (odd:
@@ -190,17 +189,30 @@ pub fn free_layouts() {
     install(); // FLTK empties its cache whenever the hook is set
 }
 
-/// Lays the editor's paragraphs out right to left, from the right edge
-/// (`true`), or each line in its own direction, from the left (`false`, the
-/// default).
-pub fn set_paragraph_rtl(editor: &mut TextEditor, rtl: bool) {
-    // SAFETY: `as_widget_ptr` is the live Fl_Text_Editor of `editor`.
+/// Lays the paragraphs of an editor or a text display out right to left,
+/// from the right edge (`true`), or each line in its own direction, from the
+/// left (`false`, the default). A change goes back to the lines' start edge,
+/// as scrolled sideways the view could show none of the text. Returns whether
+/// it was a change.
+pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) -> bool {
+    let widget = display.as_widget_ptr().cast();
+    // SAFETY: `widget` is the live widget of `display`. For an editor that is
+    // the Fl_Text_Editor these C functions take. For a plain Fl_Text_Display
+    // (the split view's left pane) the call is formally undefined behaviour
+    // in C++: a member call through a pointer to a class the object is not.
+    // It works today because paragraph_rtl() is a non-virtual member of
+    // Fl_Text_Display, the only base of Fl_Text_Editor, at offset 0: the call
+    // gets the right `this` and touches only members the object has. The
+    // proper fix is an Fl_Text_Display_set_paragraph_rtl in a later release
+    // of the fork.
     unsafe {
-        fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(
-            editor.as_widget_ptr().cast(),
-            c_int::from(rtl),
-        );
+        if (fltk_sys::text::Fl_Text_Editor_paragraph_rtl(widget) != 0) == rtl {
+            return false;
+        }
+        fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(widget, c_int::from(rtl));
     }
+    display.scroll(display.scroll_row(), 0);
+    true
 }
 
 #[cfg(test)]

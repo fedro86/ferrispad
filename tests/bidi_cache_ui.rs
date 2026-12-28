@@ -197,11 +197,11 @@ fn the_width_and_the_direction(rig: &mut Rig) {
         rig.state.editor.wrap_mode(WrapMode::None, 0);
     });
     check(rig, "right-to-left paragraphs", true, |rig| {
-        bidi::set_paragraph_rtl(&mut rig.state.editor, true);
+        rig.set_rtl(true);
     });
     check(rig, "resize, right to left", true, |rig| resize(rig, 900));
     check(rig, "each line's own direction", true, |rig| {
-        bidi::set_paragraph_rtl(&mut rig.state.editor, false);
+        rig.set_rtl(false);
     });
 }
 

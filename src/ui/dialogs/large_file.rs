@@ -62,6 +62,35 @@ pub enum TooLargeAction {
     ViewReadOnly,
     /// Open a specific line range (start_line, end_line)
     OpenChunk(usize, usize),
+    /// Open Lines, but a field does not hold a line number (T0215)
+    NotLineNumbers,
+}
+
+/// What Open Lines does with the text of its two fields.
+fn lines_asked(first: &str, last: &str) -> TooLargeAction {
+    match (line_number(first), line_number(last)) {
+        (Some(first), Some(last)) => TooLargeAction::OpenChunk(first, last),
+        _ => TooLargeAction::NotLineNumbers,
+    }
+}
+
+/// The number in `text`: digits, with or without a comma between groups of
+/// three, `200000` or `200,000`.
+fn line_number(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let grouped = text
+        .split(',')
+        .enumerate()
+        .all(|(i, group)| group.len() == 3 || (i == 0 && matches!(group.len(), 1 | 2)));
+    if text.contains(',') && !grouped {
+        return None;
+    }
+    let digits = text.replace(',', "");
+    // `parse` alone takes a sign, "+1".
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// The "File Too Large" dialog's window and widgets, built but not shown (a
@@ -247,17 +276,8 @@ pub fn show_file_too_large_dialog(
     let start_input_clone = start_input.clone();
     let end_input_clone = end_input.clone();
     lines_btn.set_callback(move |_| {
-        let start = start_input_clone
-            .value()
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(1);
-        let end = end_input_clone
-            .value()
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(10000);
-        *result_lines.borrow_mut() = TooLargeAction::OpenChunk(start, end);
+        *result_lines.borrow_mut() =
+            lines_asked(&start_input_clone.value(), &end_input_clone.value());
         dialog_lines.hide();
     });
 
@@ -606,6 +626,41 @@ fn read_file_in_chunks(path: &Path, cancelled: &AtomicBool, tx: mpsc::Sender<Chu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T0215 (review of #476), red first: Open Lines takes a number as the
+    /// messages write it, with commas between groups of three digits, and
+    /// anything else is refused, an emptied field too. (It opened lines
+    /// 1-10000 instead, without a word.)
+    #[test]
+    fn open_lines_takes_line_numbers_only() {
+        let lines = TooLargeAction::OpenChunk;
+        let refused = TooLargeAction::NotLineNumbers;
+        let mut wrong = Vec::new();
+        for (first, last, asked) in [
+            ("1", "10000", lines(1, 10_000)),
+            (" 2 ", "3", lines(2, 3)),
+            ("199,990", "200,000", lines(199_990, 200_000)),
+            ("1", "1,234,567", lines(1, 1_234_567)),
+            ("", "10000", refused.clone()),
+            ("1", " ", refused.clone()),
+            ("1", "ten", refused.clone()),
+            ("199.990", "200000", refused.clone()),
+            ("1", "200 000", refused.clone()),
+            ("+1", "2", refused.clone()),
+            ("-1", "2", refused.clone()),
+            ("1,5", "20", refused.clone()),
+            ("1", "1000,000", refused.clone()),
+            ("1", ",200", refused.clone()),
+            ("1", "200,", refused.clone()),
+            ("1", "99999999999999999999", refused.clone()),
+        ] {
+            let got = lines_asked(first, last);
+            if got != asked {
+                wrong.push(format!("{first:?} {last:?}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     // T0039: closing the progress dialog (Cancel / X / Escape) ends in
     // `cancel_stream`, which must flag the reader thread and report Cancelled.

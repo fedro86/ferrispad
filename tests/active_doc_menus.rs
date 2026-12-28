@@ -67,6 +67,7 @@ fn file_type_menus_follow_the_active_document() {
         owner: None,
         part: None,
         encoding: None,
+        reading_order: Default::default(),
     };
     let session = SessionData {
         version: 1,

@@ -136,6 +136,7 @@ fn run() {
             &state.editor,
             None,
             None,
+            None,
             &StatusInfo {
                 zoom_percent: state.view.zoom_percent,
                 ..StatusInfo::default()

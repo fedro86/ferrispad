@@ -7,6 +7,7 @@ use fltk::{
     prelude::*,
 };
 
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::domain::zoom::ZoomStep;
 use crate::app::plugins::{PluginManager, PluginMenuItem, plugin_display_name};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
@@ -78,6 +79,14 @@ pub const BUILTIN_SHORTCUTS: &[(&str, &str)] = &[
     ("Plugins/General/Run All Checks", "Ctrl+Shift+L"),
 ];
 
+/// The built-in shortcuts nobody can change (T0231): `(menu path, keys)`.
+/// Ctrl and one Shift alone are no menu shortcut (`ui::rtl_toggle` reads
+/// them); the Key Shortcuts dialog lists them after the others.
+pub const FIXED_SHORTCUTS: &[(&str, &str)] = &[
+    ("Format/Reading Order/Right to Left", "Ctrl+Right Shift"),
+    ("Format/Reading Order/Left to Right", "Ctrl+Left Shift"),
+];
+
 /// Built-in commands whose menu items exist only when tabs are enabled.
 const TAB_ONLY_COMMANDS: &[&str] = &["File/Close Tab", "File/Next Tab", "File/Previous Tab"];
 
@@ -145,29 +154,47 @@ pub fn line_ending_path(ending: LineEnding) -> String {
     format!("Format/Line Endings/{}", ending.label())
 }
 
-/// Keeps Format → Line Endings' check on the active document's line
-/// ending (T0220). Checked on every loop iteration; the menu is touched
-/// only when the line ending shown changes.
-#[derive(Debug, Default)]
-pub struct LineEndingMenu {
-    /// The item checked last: `Some(None)` for none (a mixed text), `None`
-    /// before the first sync or after [`LineEndingMenu::invalidate`].
-    shown: Option<Option<LineEnding>>,
+/// Format → Reading Order's item for `order` (T0231).
+pub fn reading_order_path(order: ReadingOrder) -> String {
+    format!("Format/Reading Order/{}", order.label())
 }
 
-impl LineEndingMenu {
-    /// Check `checked`'s item, and only it; none when `None`.
-    pub fn sync(&mut self, menu: &mut MenuBar, checked: Option<LineEnding>) {
+/// Keeps a submenu's check on the active document's value: its line ending
+/// (T0220), its reading order (T0231). Checked on every loop iteration; the
+/// menu is touched only when the value shown changes.
+#[derive(Debug)]
+pub struct CheckedItem<T> {
+    /// The value checked last: `Some(None)` for none (a mixed text), `None`
+    /// before the first sync or after [`CheckedItem::invalidate`].
+    shown: Option<Option<T>>,
+}
+
+impl<T> Default for CheckedItem<T> {
+    fn default() -> Self {
+        Self { shown: None }
+    }
+}
+
+impl<T: Copy + PartialEq> CheckedItem<T> {
+    /// Check `checked`'s item among those of `values`, each at its `path`,
+    /// and only it; none when `None`.
+    pub fn sync(
+        &mut self,
+        menu: &mut MenuBar,
+        values: &[T],
+        path: fn(T) -> String,
+        checked: Option<T>,
+    ) {
         if self.shown == Some(checked) {
             return;
         }
         self.shown = Some(checked);
-        for ending in LineEnding::ALL {
-            let idx = menu.find_index(&line_ending_path(ending));
+        for &value in values {
+            let idx = menu.find_index(&path(value));
             if idx >= 0
                 && let Some(mut item) = menu.at(idx)
             {
-                if Some(ending) == checked {
+                if Some(value) == checked {
                     item.set();
                 } else {
                     item.clear();
@@ -640,7 +667,7 @@ pub fn builtin_menu_entries(
         )
     }));
     // T0220: the line endings, after the font sizes. Radio items: the
-    // one the text is in is checked (`LineEndingMenu`), a new document's
+    // one the text is in is checked (`CheckedItem`), a new document's
     // to start with.
     entries.extend(LineEnding::ALL.iter().map(|&e| {
         let flag = if e == LineEnding::platform() {
@@ -649,6 +676,19 @@ pub fn builtin_menu_entries(
             MenuFlag::Radio
         };
         item(&line_ending_path(e), flag, Message::SetLineEnding(e))
+    }));
+    // T0231: the reading order, a new document's checked to start with.
+    entries.extend(ReadingOrder::ALL.into_iter().map(|order| {
+        let flag = if order == ReadingOrder::default() {
+            MenuFlag::Radio | MenuFlag::Value
+        } else {
+            MenuFlag::Radio
+        };
+        item(
+            &reading_order_path(order),
+            flag,
+            Message::SetReadingOrder(order),
+        )
     }));
     entries.extend([
         // Plugins - General submenu with core functionality
@@ -1657,6 +1697,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// T0231: the fixed shortcuts name menu items too, and none that has a
+    /// shortcut of its own.
+    #[test]
+    fn every_fixed_shortcut_names_a_menu_item() {
+        let entries = entries(true);
+        for (path, _) in FIXED_SHORTCUTS {
+            assert!(entries.iter().any(|e| e.path == *path), "{path}");
+            assert!(!BUILTIN_SHORTCUTS.iter().any(|(id, _)| id == path));
+        }
+        assert_eq!(FIXED_SHORTCUTS.len(), ReadingOrder::ALL.len());
     }
 
     #[test]

@@ -13,7 +13,7 @@ use fltk::{
     app,
     app::Sender,
     button::Button,
-    enums::{Align, Color, Event, Font, FrameType},
+    enums::{Align, Color, Event, Font, FrameType, Key, Shortcut},
     frame::Frame,
     group::Flex,
     prelude::*,
@@ -26,9 +26,12 @@ use super::divider::{self, DockEdge, DragAxis};
 use super::scrollbar::{style_scrollbars, text_display_vscroll_value};
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
+use crate::app::domain::DocumentId;
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::plugins::widgets::{
     HighlightColor, LineHighlight, SplitDisplayMode, SplitPane, SplitViewAction, SplitViewRequest,
 };
+use crate::app::services::bidi::set_paragraph_rtl;
 
 /// The scroll-sync half of a pane's event handler (FLTK's `handle()`
 /// replaces rather than stacks, so each pane installs one combined handler).
@@ -75,6 +78,79 @@ fn sync_scroll<A: DisplayExt, B: DisplayExt>(
             let val = text_display_vscroll_value(this) as i32;
             other.scroll(val, 0);
             syncing.set(false);
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Whether the key FLTK is handling would change the text of a `TextEditor`
+/// (T0238): text, typed or from an input method, or one of the editor's own
+/// editing keys. Moving, selecting, copying and the menu's other shortcuts
+/// do not. Ctrl+X, V, Z and Y are read from the text too: with two keyboard
+/// layouts the key can name another letter (T0057).
+fn key_edits_text() -> bool {
+    if app::compose().is_some() {
+        app::compose_reset(); // nothing of it is kept for the next widget
+        return true;
+    }
+    let state = app::event_state();
+    let ctrl = state.contains(Shortcut::Ctrl);
+    let command = ctrl || state.contains(Shortcut::Meta);
+    match app::event_key() {
+        Key::Enter | Key::KPEnter | Key::BackSpace | Key::Delete => true,
+        Key::Insert => !ctrl, // Ctrl+Insert copies
+        Key::Tab => !command && !state.contains(Shortcut::Alt),
+        // FLTK binds Shift with Z alone: Ctrl+Shift+Y is free for the menu.
+        key if command => {
+            let keys: &[char] = if state.contains(Shortcut::Shift) {
+                &['z', '?']
+            } else {
+                &['z', 'x', 'v', 'y', '/', '?']
+            };
+            let text = app::event_text();
+            keys.iter().any(|&c| {
+                key == Key::from_char(c)
+                    || (c.is_ascii_lowercase() && text.as_bytes() == [c as u8 & 0x1f])
+            })
+        }
+        _ => false,
+    }
+}
+
+/// The read-only half of the right pane's event handler (T0238), called
+/// before FLTK's own. Returns whether the event ends here: a key or a paste
+/// (the middle button and a drop paste too) that would change the text.
+///
+/// `in_fltk` is the panes' `syncing` flag: while it is set, the pane's
+/// handler leaves the event to FLTK.
+fn guard_read_only(pane: &mut TextEditor, in_fltk: &Cell<bool>, event: Event) -> bool {
+    let run_fltk = |pane: &mut TextEditor| {
+        in_fltk.set(true);
+        pane.handle_event(event);
+        in_fltk.set(false);
+    };
+    match event {
+        Event::KeyDown => key_edits_text(),
+        Event::Paste => true,
+        // FLTK's right-click menu has Cut and Paste, and both remove the
+        // selection at once: put it back.
+        Event::Push if app::event_button() == 3 => {
+            if in_fltk.get() {
+                return false;
+            }
+            let length = pane.buffer().map(|b| b.length());
+            run_fltk(pane);
+            if let Some(mut buffer) = pane.buffer()
+                && Some(buffer.length()) != length
+            {
+                let _ = buffer.undo();
+            }
+            true
+        }
+        // FLTK scrolls first, then `sync_scroll`, as in the other pane.
+        Event::MouseWheel if !in_fltk.get() => {
+            run_fltk(pane);
             false
         }
         _ => false,
@@ -608,6 +684,8 @@ pub struct SplitPanel {
     sender: Sender<Message>,
     /// Current session ID
     session_id: Option<u32>,
+    /// The document whose text it shows, if one is open (T0231).
+    document: Option<DocumentId>,
     /// Whether panel is currently visible
     visible: bool,
     /// Dark mode flag
@@ -644,6 +722,39 @@ pub struct SplitPanel {
 }
 
 impl SplitPanel {
+    /// The document whose text the next request shows (T0231), and its
+    /// reading order, the panes' too. Before the request: showing it scrolls
+    /// the panes to its first change.
+    pub fn set_document(&mut self, document: Option<DocumentId>, order: ReadingOrder) {
+        self.document = document;
+        self.set_reading_order(order);
+    }
+
+    /// The document whose text it shows, if one is open.
+    pub fn document(&self) -> Option<DocumentId> {
+        self.document
+    }
+
+    /// Lay both panes out in `order` (T0231). They are read side by side: a
+    /// change shows the lines' start in both, and follows no cursor.
+    pub fn set_reading_order(&mut self, order: ReadingOrder) {
+        set_paragraph_rtl(&mut self.left.display, order.is_rtl());
+        set_paragraph_rtl(&mut self.right.display, order.is_rtl());
+    }
+
+    /// The panes' widgets, to compare with the focus only.
+    pub(super) fn pane_ptrs(&self) -> [usize; 2] {
+        [
+            self.left.display.as_widget_ptr() as usize,
+            self.right.display.as_widget_ptr() as usize,
+        ]
+    }
+
+    /// Whether the keyboard is in one of the panes.
+    pub fn has_focus(&self) -> bool {
+        app::focus().is_some_and(|w| self.pane_ptrs().contains(&(w.as_widget_ptr() as usize)))
+    }
+
     /// Update the editor font + size used by both panes.
     /// Picked up by `update_display_fonts()` on the next mode toggle and applied
     /// directly to the panes here for the current view.
@@ -752,12 +863,13 @@ impl SplitPanel {
             let read_only = right_read_only.clone();
             let mut other = left.display.clone();
             right.display.handle(move |ed, event| {
-                // Block keyboard input and paste when read-only
-                if read_only.get() && matches!(event, Event::KeyDown | Event::Paste) {
-                    return true; // consume to block
+                if read_only.get() && guard_read_only(ed, &flag, event) {
+                    return true;
                 }
                 sync_scroll(ed, &mut other, &flag, event, &sender)
             });
+            // Read-only, as `right_read_only` starts: see `set_right_editable`.
+            right.display.super_handle_first(false);
         }
 
         Self {
@@ -772,6 +884,7 @@ impl SplitPanel {
             action_bar,
             sender,
             session_id: None,
+            document: None,
             visible: false,
             is_dark: true,
             theme_bg: (30, 30, 30),
@@ -1346,9 +1459,12 @@ impl SplitPanel {
         }
     }
 
-    /// Set the right pane editable or read-only.
+    /// Set the right pane editable or read-only. FLTK's own handler edits
+    /// the text and by default runs before ours, too late to refuse a key:
+    /// in a read-only pane ours goes first (T0238).
     pub fn set_right_editable(&mut self, editable: bool) {
         self.right_read_only.set(!editable);
+        self.right.display.super_handle_first(editable);
     }
 }
 

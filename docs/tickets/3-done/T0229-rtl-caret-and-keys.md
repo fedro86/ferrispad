@@ -1,7 +1,7 @@
 ---
 id: T0229
 title: Move the cursor by screen order in right-to-left text
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -66,9 +66,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_c
 - [x] Left always goes left on screen and Right always right, on every
       line of the fixture, in both paragraph directions.
 - [x] No place is skipped, and none is a trap.
-- [x] Latin-only text behaves exactly as before.
+- [x] Latin-only text behaves exactly as before
+      (the rare exceptions are under *Known limit* and on the page).
 - [x] The red test failed before the fix.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -195,7 +196,7 @@ through the editor and keep the side.
 With whole emoji, letters and marks, Left and Right stop at the same places, and
 at FLTK's. With loose parts they can still differ, as in FLTK but less often:
 three halves of flags in a row, two joiners in a row, a joiner between an emoji
-and a flag, the end of a tag flag without its black flag.
+or a letter and a flag, the end of a tag flag without its black flag.
 
 ### The merge of T0230
 
@@ -436,3 +437,10 @@ each; the fastest median of the three, in ms, as other builds were running:
 Wayland, Windows and macOS on screen. On macOS, Cmd+Left and Cmd+Right are Home
 and End: in a line that reads right to left Cmd+Left goes to its right end, as
 before this change.
+
+## Approved (2026-12-28)
+
+The user approved the PR and its merge, with the choices the page marks:
+from an Arabic line Left goes on to the next line, the cursor stays next to
+the letter typed, Ctrl stops where a word begins, and a double click in a line
+with right-to-left text takes the word under the letter.

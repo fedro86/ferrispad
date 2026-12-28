@@ -345,6 +345,20 @@ impl TabManager {
         self.documents.len()
     }
 
+    /// The only tab, when it is an empty Untitled that opening a file may
+    /// replace. Not one that stands for unreadable edits: closing it is how
+    /// they are discarded (T0213).
+    pub fn lone_empty_untitled(&self) -> Option<DocumentId> {
+        let [doc] = self.documents.as_slice() else {
+            return None;
+        };
+        (doc.file_path.is_none()
+            && !doc.is_dirty()
+            && doc.buffer.length() == 0
+            && doc.unread_edits.is_empty())
+        .then_some(doc.id)
+    }
+
     pub fn active_id(&self) -> Option<DocumentId> {
         self.active_id
     }

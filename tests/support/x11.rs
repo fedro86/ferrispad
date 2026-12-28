@@ -26,10 +26,24 @@ struct XInputEvent {
     same_screen: c_int,
 }
 
+/// Xlib's `XFocusChangeEvent`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XFocusEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: c_ulong,
+    mode: c_int,
+    detail: c_int,
+}
+
 /// Xlib's `XEvent`: 24 longs.
 #[repr(C)]
 union XEvent {
     input: XInputEvent,
+    focus: XFocusEvent,
     pad: [c_long; 24],
 }
 
@@ -42,6 +56,7 @@ unsafe extern "C" {
         event: *mut XEvent,
     ) -> c_int;
     fn XFlush(display: *mut c_void) -> c_int;
+    fn XSync(display: *mut c_void, discard: c_int) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
@@ -58,6 +73,8 @@ const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
+const FOCUS_IN: c_int = 9;
+const FOCUS_OUT: c_int = 10;
 
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
@@ -97,12 +114,39 @@ pub fn wheel(window: u64, x: i32, y: i32, up: bool, state: u32) {
 
 /// A press and release of the key `keysym` with `state` held.
 pub fn key(window: u64, keysym: u64, state: u32) {
+    key_event(window, keysym, state, true);
+    key_event(window, keysym, state, false);
+}
+
+/// The key `keysym` going down (`press`) or coming up, with `state` held
+/// before it.
+pub fn key_event(window: u64, keysym: u64, state: u32, press: bool) {
     let display = fltk::app::display();
     // SAFETY: as in `send`.
     let code = unsafe { XKeysymToKeycode(display, keysym as c_ulong) };
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
-    send(window, KEY_PRESS, 10, 10, state, u32::from(code));
-    send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
+    let type_ = if press { KEY_PRESS } else { KEY_RELEASE };
+    send(window, type_, 10, 10, state, u32::from(code));
+}
+
+/// `window` gets the keyboard, or loses it.
+pub fn focus(window: u64, gets_it: bool) {
+    let display = fltk::app::display();
+    // SAFETY: as in `send`.
+    unsafe {
+        let mut ev = XEvent { pad: [0; 24] };
+        ev.focus = XFocusEvent {
+            type_: if gets_it { FOCUS_IN } else { FOCUS_OUT },
+            serial: 0,
+            send_event: 1,
+            display,
+            window: window as c_ulong,
+            mode: 0,
+            detail: 0,
+        };
+        XSendEvent(display, window as c_ulong, 0, 0, &mut ev);
+        XFlush(display);
+    }
 }
 
 /// A press and release of the left button at (`x`, `y`) in `window`. FLTK
@@ -112,8 +156,8 @@ pub fn click(window: u64, x: i32, y: i32, state: u32) {
     send(window, BUTTON_RELEASE, x, y, state | BUTTON1_MASK, 1);
 }
 
-/// A press and release of the mouse button `button` (6 and 7: a touchpad
-/// scrolling left and right) at (`x`, `y`) in `window`.
+/// A press and release of the mouse button `button` (1 left, 2 middle, 3 right;
+/// 6 and 7: a touchpad scrolling left and right) at (`x`, `y`) in `window`.
 pub fn button(window: u64, x: i32, y: i32, button: u32) {
     send(window, BUTTON_PRESS, x, y, 0, button);
     send(window, BUTTON_RELEASE, x, y, 0, button);
@@ -129,4 +173,11 @@ pub fn drag(window: u64, from: (i32, i32), to: (i32, i32)) {
 /// The left button released at `at` in `window`.
 pub fn drop(window: u64, at: (i32, i32)) {
     send(window, BUTTON_RELEASE, at.0, at.1, BUTTON1_MASK, 1);
+}
+
+/// Wait until the X server has delivered every event sent so far: they are
+/// then in FLTK's queue, and its next `wait_for(0.0)` handles them.
+pub fn sync() {
+    // SAFETY: as in `send`; 0 keeps the queued events.
+    unsafe { XSync(fltk::app::display(), 0) };
 }
