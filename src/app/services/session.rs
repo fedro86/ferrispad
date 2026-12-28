@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
@@ -10,7 +11,7 @@ use crate::app::domain::document::PartialFileInfo;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::encoding::TextEncoding;
-use crate::app::services::file_size::FilePart;
+use crate::app::services::file_size::{FilePart, max_editable_bytes, read_whole};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SessionRestore {
@@ -178,6 +179,10 @@ pub fn reuse_restored_temp(owner: &str) -> bool {
 struct Saver<'a> {
     instance_id: &'a str,
     closed: &'a HashSet<(String, String)>,
+    /// See [`Ownership::keep_unread`].
+    unread: &'a HashSet<String>,
+    /// See [`Ownership::settle`].
+    settled: &'a HashSet<String>,
 }
 
 /// What one instance has had in the session, so its saves can tell "another
@@ -192,9 +197,28 @@ pub struct Ownership {
     adopted: HashSet<(String, String)>,
     /// Copies (identity, owner) it had and closed (or renamed by Save As).
     closed: HashSet<(String, String)>,
+    /// Temp files of unsaved edits the restore could not read (T0213).
+    unread: HashSet<String>,
+    /// Temp files that were gone at the restore, or whose edits the user
+    /// discarded (T0213).
+    settled: HashSet<String>,
 }
 
 impl Ownership {
+    /// Keep `temp_file`, whose unsaved edits the restore could not read
+    /// (T0213): every save writes its entry back, whoever owns it, so the
+    /// clean-up does not delete it.
+    pub fn keep_unread(&mut self, temp_file: String) {
+        self.unread.insert(temp_file);
+    }
+
+    /// No edits are left in `temp_file` (T0213): the next save drops its
+    /// entry, unless another instance has written the file again.
+    pub fn settle(&mut self, temp_file: String) {
+        self.unread.remove(&temp_file);
+        self.settled.insert(temp_file);
+    }
+
     /// Record a copy taken over at restore.
     pub fn adopt(&mut self, identity: String, owner: String) {
         self.adopted.insert((identity, owner));
@@ -410,6 +434,27 @@ pub fn save_session(
     session_name: &str,
     ownership: &mut Ownership,
 ) -> Result<(), AppError> {
+    let dir = session_dir(session_name);
+    save_session_in(
+        tab_manager,
+        mode,
+        last_open_directory,
+        &dir,
+        instance_id(),
+        ownership,
+    )
+}
+
+/// [`save_session`] for the instance `instance_id`, in the session
+/// directory `dir`: split out so the checks can name both (T0213).
+pub(crate) fn save_session_in(
+    tab_manager: &TabManager,
+    mode: SessionRestore,
+    last_open_directory: Option<&str>,
+    dir: &Path,
+    instance_id: &str,
+    ownership: &mut Ownership,
+) -> Result<(), AppError> {
     if mode == SessionRestore::Off {
         return Ok(());
     }
@@ -417,16 +462,19 @@ pub fn save_session(
     let docs = tab_manager.documents();
 
     // Don't overwrite an existing session if this instance has nothing meaningful
-    // (e.g. a single empty untitled doc from a second app instance)
+    // (e.g. a single empty untitled doc from a second app instance). One
+    // that restored unreadable edits, or discarded some, has: its closed
+    // files must leave the session (T0213).
     let is_trivial = docs.len() == 1
         && docs[0].file_path.is_none()
-        && buffer_text_no_leak(&docs[0].buffer).is_empty();
+        && buffer_text_no_leak(&docs[0].buffer).is_empty()
+        && ownership.unread.is_empty()
+        && ownership.settled.is_empty();
     if is_trivial {
         return Ok(());
     }
 
-    let dir = session_dir(session_name);
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
 
     // Build group sessions (documents refer to them by index)
     let group_sessions: Vec<GroupSession> = tab_manager
@@ -439,20 +487,21 @@ pub fn save_session(
         })
         .collect();
 
-    let instance_id = instance_id().to_string();
-    let (doc_sessions, active_index) = session_documents(tab_manager, mode, &dir, &instance_id)?;
+    let (doc_sessions, active_index) = session_documents(tab_manager, mode, dir, instance_id)?;
 
     let current: HashSet<String> = doc_sessions.iter().filter_map(session_identity).collect();
-    ownership.update(&current, &instance_id);
+    ownership.update(&current, instance_id);
     merge_and_persist(
         doc_sessions,
         active_index,
         last_open_directory.map(|s| s.to_string()),
         group_sessions,
-        &dir,
+        dir,
         Saver {
-            instance_id: &instance_id,
+            instance_id,
             closed: ownership.closed(),
+            unread: &ownership.unread,
+            settled: &ownership.settled,
         },
     )
 }
@@ -588,6 +637,8 @@ fn merge_and_persist(
     let Saver {
         instance_id,
         closed,
+        unread,
+        settled,
     } = saver;
     let session_file = dir.join("session.json");
 
@@ -613,6 +664,20 @@ fn merge_and_persist(
                 .clone()
                 .or_else(|| file_owner.clone())
                 .unwrap_or_default();
+            // Our tab, or its closing, stands for an entry whose edits are
+            // gone (T0213).
+            if doc.temp_file.as_ref().is_some_and(|t| {
+                settled.contains(t) && !(is_plain_temp_name(t) && dir.join(t).exists())
+            }) {
+                continue;
+            }
+            // Edits we could not read back are in none of our documents:
+            // their entry stays, even one of ours (T0213).
+            if doc.temp_file.as_ref().is_some_and(|t| unread.contains(t)) {
+                doc.owner = Some(owner);
+                doc_sessions.push(doc);
+                continue;
+            }
             if owner == instance_id {
                 continue; // ours: replaced by our current documents
             }
@@ -706,21 +771,50 @@ pub fn load_session(mode: SessionRestore, session_name: &str) -> Option<SessionD
     Some(session_data)
 }
 
-/// Read temp file content from the session directory.
-pub fn read_temp_file(temp_file: &str, session_name: &str) -> Option<String> {
-    read_temp_file_in(&session_dir(session_name), temp_file)
+/// Read temp file content from the session directory: see
+/// [`read_temp_file_in`]. The limit is the editor's own, not the user's
+/// `max_editable_size_mb`: lowering that must not drop edits (T0213).
+pub fn read_temp_file(temp_file: &str, session_name: &str) -> io::Result<Option<String>> {
+    let limit = max_editable_bytes(u64::MAX);
+    read_temp_file_in(&session_dir(session_name), temp_file, limit)
+}
+
+/// Delete the temp file `temp_file` of `dir`, whose edits the user
+/// discarded (T0213). Only a plain name, as in [`read_temp_file_in`].
+pub(crate) fn discard_temp_file_in(dir: &Path, temp_file: &str) -> io::Result<()> {
+    if !is_plain_temp_name(temp_file) {
+        return Ok(());
+    }
+    match fs::remove_file(dir.join(temp_file)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Read the temp file `temp_file` of the session directory `dir`. The name
 /// comes from session.json (untrusted): like the write side
 /// ([`temp_file_name`]), only a plain `*.tmp` name is read; anything else
 /// is skipped with a log line, and the restore goes on without it (T0099).
-fn read_temp_file_in(dir: &Path, temp_file: &str) -> Option<String> {
+///
+/// `Ok(None)`: there is nothing to read. `Err`: the file is there but could
+/// not be read (T0213): not a regular file, longer than `max_bytes`, not
+/// UTF-8, or no permission.
+pub(crate) fn read_temp_file_in(
+    dir: &Path,
+    temp_file: &str,
+    max_bytes: u64,
+) -> io::Result<Option<String>> {
     if !is_plain_temp_name(temp_file) {
         eprintln!("[session] Skipping temp file {temp_file:?}: not a plain .tmp name");
-        return None;
+        return Ok(None);
     }
-    fs::read_to_string(dir.join(temp_file)).ok()
+    match read_whole(&dir.join(temp_file), max_bytes) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.utf8_error())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The temp file holding a document's unsaved text in the session (T0099).
@@ -1019,6 +1113,8 @@ mod tests {
             Saver {
                 instance_id: us,
                 closed: &closed,
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1321,6 +1417,8 @@ mod tests {
             Saver {
                 instance_id: "222",
                 closed: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1392,6 +1490,8 @@ mod tests {
             Saver {
                 instance_id: "333",
                 closed: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1430,12 +1530,51 @@ mod tests {
         let outside = outside.to_str().unwrap();
 
         assert_eq!(
-            read_temp_file_in(&dir, "good.tmp").as_deref(),
+            read_temp_file_in(&dir, "good.tmp", 100).unwrap().as_deref(),
             Some("unsaved")
         );
         for bad in ["../x.tmp", outside, "/etc/hostname"] {
-            assert_eq!(read_temp_file_in(&dir, bad), None, "{bad} must not be read");
+            assert_eq!(
+                read_temp_file_in(&dir, bad, 100).unwrap(),
+                None,
+                "{bad} must not be read"
+            );
         }
+    }
+
+    /// T0213, red first: a temp file that is not a regular file is never
+    /// opened. A FIFO named `*.tmp` in the session folder blocked the
+    /// startup, waiting for a writer.
+    #[cfg(unix)]
+    #[test]
+    fn read_temp_refuses_a_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe.tmp");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_temp_file_in(dir.path(), "pipe.tmp", 100).is_err());
+        });
+        let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(refused, Ok(true), "the FIFO was opened and blocked");
+    }
+
+    /// T0213, red first: a temp file over the limit is not read.
+    #[test]
+    fn read_temp_refuses_more_than_the_buffer_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.tmp"), "12345").unwrap();
+        assert_eq!(
+            read_temp_file_in(dir.path(), "a.tmp", 5)
+                .unwrap()
+                .as_deref(),
+            Some("12345")
+        );
+        assert!(
+            read_temp_file_in(dir.path(), "a.tmp", 4).is_err(),
+            "5 bytes were read under a limit of 4"
+        );
     }
 
     /// Several simulated runs of one session: each run restores the unsaved
@@ -1470,6 +1609,8 @@ mod tests {
                 Saver {
                     instance_id: instance,
                     closed: &HashSet::new(),
+                    unread: &HashSet::new(),
+                    settled: &HashSet::new(),
                 },
             )
             .unwrap();
@@ -1605,6 +1746,8 @@ mod tests {
             Saver {
                 instance_id: "777",
                 closed: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1674,6 +1817,8 @@ mod tests {
             Saver {
                 instance_id: "222",
                 closed: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();
@@ -1739,6 +1884,8 @@ mod tests {
             Saver {
                 instance_id: "222",
                 closed: &HashSet::new(),
+                unread: &HashSet::new(),
+                settled: &HashSet::new(),
             },
         )
         .unwrap();

@@ -363,6 +363,15 @@ impl FileText {
     }
 }
 
+/// Unsaved edits the session restore could not read back (T0213).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadEdits {
+    /// Their temp file in the session folder.
+    pub temp_file: String,
+    /// The name of the tab they were made in.
+    pub tab: String,
+}
+
 /// Describes how a document maps to its source file on disk.
 #[derive(Debug, Clone, Default)]
 pub enum PartialFileInfo {
@@ -440,6 +449,14 @@ pub struct Document {
     pub cached_line_count: usize,
     /// Last-known modification time of the on-disk file (None for untitled docs)
     pub disk_mtime: Option<std::time::SystemTime>,
+    /// The file changed on disk and its Reload failed (T0213): the text is
+    /// from before the change, so a save asks before it replaces the file.
+    /// Cleared by a load and by a save.
+    pub reload_failed: bool,
+    /// The focus check could not even look at the file (its folder cannot
+    /// be read), and the user was told (T0213). `disk_mtime` stays, so the
+    /// check goes on when the file is back, which clears this.
+    pub unreachable_told: Cell<bool>,
     /// For tail/chunk documents: byte offsets into the original file so edits
     /// can be saved back to the correct position.
     pub partial_info: PartialFileInfo,
@@ -461,6 +478,9 @@ pub struct Document {
     /// from (T0099): saving the session writes back to it, so the document
     /// keeps one identity across restarts.
     pub restored_temp_file: Option<String>,
+    /// Unsaved edits of this file that the session restore could not read
+    /// (T0213): closing the tab asks whether to discard them for good.
+    pub unread_edits: Vec<UnreadEdits>,
     /// How the loaded file sat on disk (T0205, T0206): its byte order mark
     /// and NUL placeholder, which every save writes back, see
     /// [`Document::text_for_disk`].
@@ -559,12 +579,15 @@ impl Document {
             cached_tree: None,
             cached_line_count: 0,
             disk_mtime: None,
+            reload_failed: false,
+            unreachable_told: Cell::new(false),
             partial_info: PartialFileInfo::Full,
             current_line,
             text_facts,
             untitled_number: Some(number),
             chosen_line_ending: None,
             restored_temp_file: None,
+            unread_edits: Vec::new(),
             format: DiskFormat::default(),
             modify_cb_data,
         }
@@ -608,6 +631,7 @@ impl Document {
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
         self.format = text.format;
+        self.reload_failed = false;
         self.chosen_line_ending = None;
     }
 
@@ -627,11 +651,32 @@ impl Document {
         self.format.nul
     }
 
+    /// The user was told of a change on disk that this text does not have
+    /// (a Reload that failed, "Keep Mine"): take the file's mtime, so the
+    /// change is told once. Whether there was a change. A deleted file, and
+    /// one that cannot be looked at, keep the old mtime: the focus check
+    /// skips a tab without one (T0213).
+    pub fn change_told(&mut self) -> bool {
+        let Some(path) = &self.file_path else {
+            return false;
+        };
+        match std::fs::metadata(path).and_then(|m| m.modified()) {
+            Ok(mtime) => self.disk_mtime.replace(mtime) != Some(mtime),
+            Err(e) => {
+                self.unreachable_told
+                    .set(e.kind() != std::io::ErrorKind::NotFound);
+                false
+            }
+        }
+    }
+
     /// The text was just written whole to the document's file: the file
     /// holds what the text says now, so no byte of it is shown as U+FFFD
-    /// any more (T0210). Only after a successful write.
+    /// any more (T0210), and no change on disk is left to load (T0213).
+    /// Only after a successful write.
     pub fn written_whole(&mut self) {
         self.format.invalid_bytes = false;
+        self.reload_failed = false;
     }
 
     /// The encoding and byte order mark the next saves write (File > Save
@@ -757,12 +802,15 @@ impl Document {
             cached_tree: None,
             cached_line_count,
             disk_mtime: None,
+            reload_failed: false,
+            unreachable_told: Cell::new(false),
             partial_info: PartialFileInfo::Full,
             current_line,
             text_facts,
             untitled_number: None,
             chosen_line_ending: None,
             restored_temp_file: None,
+            unread_edits: Vec::new(),
             format,
             modify_cb_data,
         }

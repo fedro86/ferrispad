@@ -1,8 +1,7 @@
 //! T0224: the main editor's drawing time, for text the right-to-left work
 //! must leave as it is. Measures, does not gate: `#[ignore]`, run by hand
-//! in release on a private Xvfb, on `master` (before) and on the
-//! right-to-left code, branch `spike/T0224-rtl-code` (after); the numbers
-//! are in the ticket. See `support/draw_timing.rs`.
+//! in release on a private Xvfb, before and after a change to FLTK's text
+//! display; the numbers are in the tickets (T0224, T0226). See `support/draw_timing.rs`.
 //!
 //! One test function on purpose: fltk-rs pins its "UI thread" to the first
 //! thread that creates a window.

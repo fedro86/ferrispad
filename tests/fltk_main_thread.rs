@@ -294,6 +294,57 @@ const CHECKS: &[(&str, fn())] = &[
         file::encoding_a_reload_over_the_limit_is_told_once_per_change,
     ),
     (
+        "reload_of_a_whole_file_over_the_limit_keeps_the_tab",
+        file::reload_of_a_whole_file_over_the_limit_keeps_the_tab,
+    ),
+    (
+        "reload_of_a_whole_large_file_reads_it_as_open_does",
+        file::reload_of_a_whole_large_file_reads_it_as_open_does,
+    ),
+    (
+        "a_failed_reload_of_a_whole_file_is_reported_once",
+        file::a_failed_reload_of_a_whole_file_is_reported_once,
+    ),
+    (
+        "a_save_after_a_failed_reload_asks",
+        file::a_save_after_a_failed_reload_asks,
+    ),
+    #[cfg(unix)]
+    (
+        "a_folder_unreadable_for_a_moment_does_not_lose_the_file",
+        file::a_folder_unreadable_for_a_moment_does_not_lose_the_file,
+    ),
+    #[cfg(unix)]
+    ("a_save_never_opens_a_fifo", file::a_save_never_opens_a_fifo),
+    (
+        "a_save_after_a_failed_reload_asks_only_when_it_would_replace",
+        file::a_save_after_a_failed_reload_asks_only_when_it_would_replace,
+    ),
+    (
+        "closing_a_tab_with_unread_edits_can_discard_them",
+        session::closing_a_tab_with_unread_edits_can_discard_them,
+    ),
+    (
+        "closed_files_leave_the_session_when_an_empty_tab_is_left",
+        session::closed_files_leave_the_session_when_an_empty_tab_is_left,
+    ),
+    (
+        "unread_edits_are_discarded_only_while_they_are_unreadable",
+        session::unread_edits_are_discarded_only_while_they_are_unreadable,
+    ),
+    (
+        "an_opened_file_does_not_replace_the_tab_of_unread_edits",
+        file::an_opened_file_does_not_replace_the_tab_of_unread_edits,
+    ),
+    (
+        "an_entry_whose_temp_file_is_gone_restores_once",
+        session::an_entry_whose_temp_file_is_gone_restores_once,
+    ),
+    (
+        "unreadable_unsaved_edits_are_kept_and_announced",
+        session::unreadable_unsaved_edits_are_kept_and_announced,
+    ),
+    (
         "encoding_a_restored_windows_1252_tab_saves_in_windows_1252",
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),
@@ -302,8 +353,25 @@ const CHECKS: &[(&str, fn())] = &[
         session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
     ),
     (
-        "a_chunk_past_the_last_line_appends_what_is_typed",
-        file::a_chunk_past_the_last_line_appends_what_is_typed,
+        "open_lines_past_the_end_is_refused_with_the_line_count",
+        file::open_lines_past_the_end_is_refused_with_the_line_count,
+    ),
+    (
+        "open_lines_of_no_range_is_refused",
+        file::open_lines_of_no_range_is_refused,
+    ),
+    (
+        "open_lines_partly_past_the_end_names_the_last_line",
+        file::open_lines_partly_past_the_end_names_the_last_line,
+    ),
+    (
+        "reload_of_lines_past_the_end_names_only_lines_that_exist",
+        file::reload_of_lines_past_the_end_names_only_lines_that_exist,
+    ),
+    #[cfg(unix)]
+    (
+        "save_as_of_a_part_over_a_file_it_cannot_compare_says_so",
+        file::save_as_of_a_part_over_a_file_it_cannot_compare_says_so,
     ),
     (
         "a_chunk_after_a_byte_that_is_not_utf8_opens",
@@ -440,6 +508,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "restored_part_recorded_over_the_limit_is_never_bound_to_the_file",
         file::restored_part_recorded_over_the_limit_is_never_bound_to_the_file,
+    ),
+    (
+        "restored_part_recorded_at_exactly_the_limit_stays_the_part",
+        file::restored_part_recorded_at_exactly_the_limit_stays_the_part,
     ),
     (
         "a_restored_bom_file_saves_its_bom_once",
