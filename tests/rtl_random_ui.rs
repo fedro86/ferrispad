@@ -75,6 +75,12 @@ const PARTS: &[&str] = &[
     "Ελ",
     "é",
     "e\u{301}",
+    "ﺍﻟ",
+    "──",
+    "😀",
+    "👍🏽",
+    "🇮🇹",
+    "👨\u{200d}👩\u{200d}👧",
     "\u{200c}",
     "\u{200d}",
     "\u{200e}",
@@ -99,8 +105,16 @@ impl Random {
 
     fn line(&mut self) -> String {
         let mut line = String::new();
+        // One line in four has a few long runs, in which a click is found by
+        // halving: only the parts from the Hebrew ones to the Persian ones.
+        let place = |part| PARTS.iter().position(|p| *p == part).unwrap();
+        let (first, last) = (place("אבג"), place("پژ"));
+        let parts = match self.below(4) {
+            0 => &PARTS[first..=last],
+            _ => PARTS,
+        };
         for _ in 0..2 + self.below(24) {
-            line.push_str(PARTS[self.below(PARTS.len())]);
+            line.push_str(parts[self.below(parts.len())]);
             if self.below(2) == 0 {
                 line.push(' ');
             }
@@ -171,7 +185,9 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         editor.buffer().unwrap().set_text(&line);
         editor.set_insert_position(line.len() as i32);
         check(&editor, &line, &mut seen);
-        if !wrap && i % 5 == 1 {
+        // An emoji can be drawn a little over its own width.
+        let emoji = line.contains(|c| c >= '\u{1F000}');
+        if !wrap && i % 5 == 1 && !emoji {
             no_ink_in_spaces(&mut window, &mut editor, &line, &mut seen);
         }
         if i % 2 == 0 {

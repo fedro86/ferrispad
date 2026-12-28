@@ -152,6 +152,19 @@ that is narrower, and the rows of a wrapped one, still start at the left.
   character, also in a line of box-drawing signs, Arabic presentation forms or
   emoji, and never inside an emoji of several characters.
 
+**A click in a line that is laid out** (T0227's lines, up to 16 KB) had the
+same defect: `bidi_find()` halved a piece only where a letter could not belong
+to an emoji, so in a line of box-drawing signs, emoji or presentation forms it
+measured one letter after the other. Both now share one loop,
+`bidi_halfway()`. So this ticket also speeds up T0227's lines, in both
+directions of text. Two answers changed, both only at the last pixel or inside
+a joined character:
+
+- a click exactly on the edge between two letters of a right-to-left piece
+  always gives the letter whose left edge it is. Before, it depended on where
+  the piece had been halved;
+- the cursor never lands inside letters tied by a zero-width joiner.
+
 **The cache's key did not change.** A layout's places count from zero, before
 scrolling, so scrolling changes no layout.
 
@@ -177,10 +190,11 @@ cursor, and the view follows it. The split view sets the horizontal offset to
 - `Fl_Text_Display_bidi.cxx`: one line each in `bidi_draw`,
   `bidi_handle_vline` (two) and `bidi_x`, and the last lines of
   `cursor_x_from_zero`;
+- and in it `bidi_find`: the halving. `bidi_starts_character` is gone;
 - new there: `x_of_zero`, `fltk_line_zero`, `bidi_find_near`,
-  `bidi_typed_word`.
+  `bidi_typed_word`, `bidi_halfway`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.11` (`5395dc9b`), on its
+FerrisPad pins the fork's tag `1.5.24-ferrispad.12` (`343a0e29`), on its
 branch `T0230-rtl-horizontal-scroll`.
 
 **The red test**, on T0227's code:
@@ -206,6 +220,18 @@ one click in a line of box-drawing signs, 20 KB, debug build:
   ─: 9.124008619s
 ```
 
+**The red tests for the laid-out line**, on the tag `.11`, debug build:
+
+```
+one click at the far end of a line of box-drawing signs, 16000 bytes:
+  tests/rtl_scroll_ui.rs:651:17: ─, 16000 bytes, scrolled by 52280: 9.712790916s
+a click on each edge of 150 Hebrew letters:
+  tests/rtl_scroll_ui.rs:678: א: the letter at 1005
+```
+
+The same test also checks that a click never lands inside letters tied by a
+joiner. That part passed on the old code too: it guards, it was not red.
+
 **Each part was taken out once**, in a build of its own, and a test failed:
 the background left of a line that FLTK draws, the signs of the two scrolls,
 the scrollbar's value and its callback, a click's place, where FLTK's lines
@@ -219,7 +245,17 @@ nothing here.
 **The random check** (`tests/rtl_random_ui.rs`) now also scrolls every second
 line, in both modes, in a narrow window: each cursor place and a click move
 by the offset, nothing is out of reach, and the cursor is scrolled into view.
-No problem in 150, 1500 and 1500 lines (seeds 1, 2, 3).
+It now has lines of box-drawing signs, emoji and presentation forms too, and
+long runs of one direction. No problem in 1500 lines each of the seeds 1 to 5.
+Lines with emoji are left out of one check, that nothing is drawn in a space:
+with seed 2 an emoji reached a little over the space next to it, on the old
+code as well.
+
+**Old and new clicks compared**, `.11` and `.12`: 40 long mixed lines, in both
+directions of paragraph, 304,000 answers (the cursor and the letter at each
+place). 420 differ. The 43 cursor places among them were inside joined letters
+before. Of the 377 letters, 344 were looked at one by one: all exactly on the
+edge of two letters. The others are inside joined letters.
 
 ## With T0231 (PR #479)
 
@@ -280,8 +316,22 @@ right-to-left paragraph, release build, ms:
 | Arabic | 47 | 61 |
 | Latin | 51 | 57 |
 
+**One click at the far end of a line that is laid out**, 16 KB, in a
+right-to-left paragraph, release build, median, ms:
+
+| Line | `.11` | `.12` |
+|---|---|---|
+| box-drawing signs | 10705 | 20 |
+| emoji | 6317 | 17 |
+| Arabic presentation forms | 4370 | 19 |
+| Arabic words | 59 | 61 |
+| Arabic without spaces | 29 | 29 |
+| highlighted Rust code | 0.75 | 0.76 |
+| prose with a Latin word | 0.71 | 0.69 |
+
 **Left-to-right text, against T0227's tag** (`1.5.24-ferrispad.8`), release
-builds of the tag `.9` (`.11` only adds T0227's `.10`), by the review's probe:
+builds of the tag `.9` (before T0227's `.10` and the click in a laid-out
+line), by the review's probe:
 2400 random actions (keys, clicks, wheel, touchpad, scrollbar, edits, resize,
 wrap, zoom; four seeds of 600), with the scrollbar, the cursor, the selection
 and six clicks written down after each: no difference. Drawing a page of code
@@ -296,7 +346,7 @@ with the wheel, End and Home, selected and typed in), `ltr-unchanged.sh` and
 `editor.sh`. 22 pairs are identical. The other two differ in 9 pixels at the
 round corners of the editor's frame. Those pixels also change between two runs
 of one build, by up to 62 levels of 255 in the review's runs. The pairs are
-from the first version; the left-to-right check above is from the last one.
+from the first version, the left-to-right check above from the tag `.9`.
 
 ## What stays as it was
 
@@ -313,7 +363,7 @@ from the first version; the left-to-right check above is from the last one.
 ## Gates and CI
 
 - `scripts/gates.sh`: green, 1355 tests passed, 7 ignored (the timing tests).
-- CI on `3455fdb1` (PR #483): all jobs green: gates on Linux x64 and arm64,
+- CI on `755cec56` (PR #483): all jobs green: gates on Linux x64 and arm64,
   Windows x64 build, build dependencies, harness links. `macos-gates.yml`
   runs by itself only for pull requests to `master`, so it is started on the
   branch by hand.

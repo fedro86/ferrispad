@@ -73,6 +73,7 @@ fn right_to_left_paragraphs_scroll_from_their_right_edge() {
     a_click_in_a_line_fltk_draws(&mut rig);
     tabs_in_a_line_fltk_draws(&mut rig);
     a_click_among_signs_and_emoji(&mut rig);
+    a_click_in_a_long_run(&mut rig);
     nothing_old_stays_on_screen(&mut rig);
     left_to_right_paragraphs(&mut rig);
 }
@@ -623,7 +624,8 @@ fn tabs_in_a_line_fltk_draws(rig: &mut Rig) {
 
 /// None of these has a character that surely begins a new one, the way a
 /// letter does. Letter by letter from the line's other end, one click took
-/// seconds. A flag or a family is several characters, and stays whole.
+/// seconds, in a line FLTK draws (over 16384 bytes) and in one that is laid
+/// out. A flag or a family is several characters, and stays whole.
 fn a_click_among_signs_and_emoji(rig: &mut Rig) {
     for (unit, step) in [
         ("─", 3),
@@ -632,20 +634,55 @@ fn a_click_among_signs_and_emoji(rig: &mut Rig) {
         ("🇮🇹", 8),
         ("👨\u{200D}👩\u{200D}👧", 18),
     ] {
-        load(rig, &unit.repeat(20_000 / unit.len()), true);
-        let (left, right) = area(rig);
-        let y = rig.state.editor.position_to_xy(0).1 + 3;
-        let began = Instant::now();
-        let click = |x| rig.state.editor.xy_to_position(x, y, PositionType::Cursor);
-        let found = click((left + right) / 2);
-        assert!(
-            began.elapsed().as_secs_f32() < 2.0,
-            "{unit}: {:?}",
-            began.elapsed()
-        );
-        assert_eq!(found % step, 0, "{unit}: {found} is inside a character");
-        let at = x(rig, found as usize);
-        assert!((at - (left + right) / 2).abs() < 40, "{unit}: {at}");
+        for bytes in [16_000, 20_000] {
+            load(rig, &unit.repeat(bytes / unit.len()), true);
+            let (left, right) = area(rig);
+            let y = rig.state.editor.position_to_xy(0).1 + 3;
+            let middle = (left + right) / 2;
+            // The first view and the last one: near one end of the line and
+            // near the other.
+            for offset in [0, range(rig)] {
+                rig.state.editor.scroll(1, offset);
+                rig.pump();
+                let began = Instant::now();
+                let editor = &rig.state.editor;
+                let found = editor.xy_to_position(middle, y, PositionType::Cursor);
+                let what = format!("{unit}, {bytes} bytes, scrolled by {offset}");
+                let took = began.elapsed();
+                assert!(took.as_secs_f32() < 2.0, "{what}: {took:?}");
+                assert_eq!(found % step, 0, "{what}: {found} is inside a character");
+                let at = x(rig, found as usize);
+                assert!((at - middle).abs() < 40, "{what}: {at}");
+            }
+        }
+    }
+}
+
+/// The place is found by halving the run, and where it is halved must not show:
+/// - a click on the edge of two letters is always on the one whose left edge
+///   it is, the first of the two;
+/// - letters tied by U+200D are one, as for Left and Right.
+fn a_click_in_a_long_run(rig: &mut Rig) {
+    for unit in ["א", "ب\u{200D}م"] {
+        let line = unit.repeat(150);
+        load(rig, &line, true);
+        let editor = &rig.state.editor;
+        let y = editor.position_to_xy(0).1 + 3;
+        draw::set_font(editor.text_font(), editor.text_size());
+        let whole = draw::width(unit).fract() == 0.0 && draw::width(&line).fract() == 0.0;
+        for pos in (0..line.len() - unit.len()).step_by(unit.len()) {
+            let next = x(rig, pos + unit.len());
+            let letter = editor.xy_to_position(next, y, PositionType::Character);
+            // With other fonts an edge is not on a pixel.
+            if whole {
+                assert_eq!(letter as usize, pos, "{unit}: the letter at {next}");
+            }
+            let middle = (x(rig, pos) + next) / 2;
+            for px in [next, next + 1, middle, middle + 1] {
+                let cursor = editor.xy_to_position(px, y, PositionType::Cursor) as usize;
+                assert_eq!(cursor % unit.len(), 0, "{unit}: {cursor} is inside one");
+            }
+        }
     }
 }
 
