@@ -2,13 +2,14 @@
 //!
 //! All paths are sandboxed to project_root via validate_path().
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::super::security::{PathValidation, validate_path};
 use super::EditorApi;
 use super::sandbox::{WriteKind, resolve_and_validate, resolve_for_write, scan_dir_recursive};
 use crate::app::plugins::Truncated;
-use crate::app::services::disk_state::DiskState;
+use crate::app::services::disk_state::{DiskState, write_whole};
 
 /// Check if a file exists at the given path.
 /// Returns true if the file exists AND is within project root, false otherwise.
@@ -176,7 +177,11 @@ pub fn create_file(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Resul
         .create_new(true)
         .open(&resolved)
     {
-        Ok(_) => Ok((true, String::new())),
+        Ok(_) => {
+            let empty = DiskState::stat(&resolved).holding(b"");
+            this.seen.borrow_mut().insert(resolved, empty);
+            Ok((true, String::new()))
+        }
         Err(e) => Ok((false, e.to_string())),
     }
 }
@@ -231,7 +236,10 @@ pub fn rename(
         Err(e) => return Ok((false, format!("Destination: {}", e))),
     };
     match std::fs::rename(&old_resolved, &new_resolved) {
-        Ok(_) => Ok((true, String::new())),
+        Ok(_) => {
+            moved(this, &old_resolved, &new_resolved);
+            Ok((true, String::new()))
+        }
         Err(e) => Ok((false, e.to_string())),
     }
 }
@@ -259,16 +267,56 @@ pub fn remove(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result<(bo
         return Ok((false, "Path does not exist".to_string()));
     };
     match result {
-        Ok(_) => Ok((true, String::new())),
+        Ok(_) => {
+            forget_below(this, &resolved);
+            Ok((true, String::new()))
+        }
         Err(e) => Ok((false, e.to_string())),
+    }
+}
+
+/// The plugin left nothing at `path`, nor below it when it was a folder: a
+/// file found there later is another program's (T0236). What it had seen
+/// there.
+fn forget_below(this: &EditorApi, path: &Path) -> Vec<(PathBuf, DiskState)> {
+    let mut seen = this.seen.borrow_mut();
+    let taken: Vec<_> = seen.extract_if(|p, _| p.starts_with(path)).collect();
+    let gone = taken.iter().map(|(p, _)| p.clone());
+    seen.extend(
+        gone.chain([path.to_path_buf()])
+            .map(|p| (p, DiskState::NoFile)),
+    );
+    taken
+}
+
+/// The plugin moved `old` to `new`: what it has seen moves along, what it
+/// had seen at `new` is replaced, and nothing is left at `old` (T0236).
+fn moved(this: &EditorApi, old: &Path, new: &Path) {
+    if old == new {
+        return;
+    }
+    let taken = forget_below(this, old);
+    let mut seen = this.seen.borrow_mut();
+    seen.retain(|p, _| !p.starts_with(new));
+    for (path, state) in taken {
+        let Ok(below) = path.strip_prefix(old) else {
+            continue;
+        };
+        // `join("")` would add a slash to a file's own path.
+        let to = if below.as_os_str().is_empty() {
+            new.to_path_buf()
+        } else {
+            new.join(below)
+        };
+        seen.insert(to, state);
     }
 }
 
 /// Write content to a file inside the project root.
 /// Creates the file if it doesn't exist, overwrites if it does.
 /// Also creates any missing parent directories.
-/// A file this hook call has read or written is replaced only while it is
-/// still as it was then: nobody can be asked here, so a change by another
+/// A file this hook call has read, written, created, moved or removed is
+/// replaced only while it is still as the call left it: nobody can be asked here, so a change by another
 /// program is refused (T0236).
 /// Returns (true, "") on success, (false, error_msg) on failure.
 pub fn write_file(
@@ -307,13 +355,18 @@ pub fn write_file(
         }
         Err(e) => return Ok((false, e.to_string())),
     }
-    match std::fs::write(&resolved, &content) {
-        Ok(_) => {
-            let written = DiskState::stat(&resolved).holding(content.as_bytes());
+    match write_whole(&resolved, content.as_bytes()) {
+        Ok(written) => {
             this.seen.borrow_mut().insert(resolved, written);
             Ok((true, String::new()))
         }
-        Err(e) => Ok((false, e.to_string())),
+        Err(e) => {
+            // Its own half-written file, no other program's (T0236).
+            if let Some(left) = e.left {
+                this.seen.borrow_mut().insert(resolved, left);
+            }
+            Ok((false, e.error.to_string()))
+        }
     }
 }
 

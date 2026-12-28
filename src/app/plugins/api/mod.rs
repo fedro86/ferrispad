@@ -67,8 +67,9 @@ pub struct EditorApi {
     /// call), not on every write.
     policy_cache: std::cell::OnceCell<super::security::HomeWritePolicy>,
 
-    /// The files this hook call has read or written, as they were then:
-    /// `write_file` refuses to replace one that changed since (T0236).
+    /// The files this hook call has read, written, created, moved or
+    /// removed, as it left them: `write_file` refuses to replace one that
+    /// changed since (T0236).
     seen: std::cell::RefCell<HashMap<PathBuf, DiskState>>,
 }
 
@@ -1401,6 +1402,94 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// T0236, red first: what the plugin itself removes, creates or renames
+    /// is no other program's change, and what another program does after it
+    /// is one. `theirs` is that program, writing a file.
+    #[test]
+    fn write_file_knows_the_plugins_own_remove_create_and_rename() {
+        let write_ok = "local ok, why = api:write_file('a.txt', 'mine') assert(ok, why)";
+        let write_refused = "assert(not api:write_file('a.txt', 'mine'))";
+        let mut wrong = Vec::new();
+        for (what, script, end) in [
+            (
+                "remove, create",
+                "api:remove('a.txt') api:create_file('a.txt')",
+                write_ok,
+            ),
+            (
+                "create",
+                "api:remove('a.txt') api:create_file('a.txt') theirs('a.txt')",
+                write_refused,
+            ),
+            (
+                "remove",
+                "api:remove('a.txt') theirs('a.txt')",
+                write_refused,
+            ),
+            (
+                "remove its folder",
+                "api:read_file('d/c.txt') api:remove('d') api:create_dir('d')",
+                "local ok, why = api:write_file('d/c.txt', 'mine') assert(ok, why)",
+            ),
+            (
+                "remove its folder, theirs",
+                "api:read_file('d/c.txt') api:remove('d') api:create_dir('d') theirs('d/c.txt')",
+                "assert(not api:write_file('d/c.txt', 'mine'))",
+            ),
+            ("rename over it", "api:rename('b.txt', 'a.txt')", write_ok),
+            (
+                "rename a read file over it",
+                "api:read_file('b.txt') api:rename('b.txt', 'a.txt')",
+                write_ok,
+            ),
+            (
+                "rename a read file, theirs",
+                "api:read_file('b.txt') api:rename('b.txt', 'a.txt') theirs('a.txt')",
+                write_refused,
+            ),
+            (
+                "rename away",
+                "api:rename('a.txt', 'c.txt') api:create_file('a.txt')",
+                write_ok,
+            ),
+            (
+                "rename away, theirs",
+                "api:rename('a.txt', 'c.txt') theirs('a.txt')",
+                write_refused,
+            ),
+            (
+                "rename its folder",
+                "api:read_file('d/c.txt') api:rename('d', 'e') theirs('e/c.txt')",
+                "assert(not api:write_file('e/c.txt', 'mine'))",
+            ),
+            ("rename to itself", "api:rename('a.txt', 'a.txt')", write_ok),
+        ] {
+            let dir = tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            std::fs::create_dir(root.join("d")).unwrap();
+            for file in ["a.txt", "b.txt", "d/c.txt"] {
+                std::fs::write(root.join(file), file).unwrap();
+            }
+            let lua = mlua::Lua::new();
+            lua.scope(|scope| {
+                let globals = lua.globals();
+                globals.set("api", scope.create_userdata(api_with_root(&root))?)?;
+                let theirs = |_: &mlua::Lua, file: String| {
+                    std::fs::write(root.join(file), "another program").unwrap();
+                    Ok(())
+                };
+                globals.set("theirs", scope.create_function(theirs)?)?;
+                let script = format!("api:read_file('a.txt') {script} {end}");
+                if let Err(e) = lua.load(script).exec() {
+                    wrong.push(format!("{what}: {e}"));
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// T0218: a plugin that asks for line `5 / 2` gets line 2, as with mlua

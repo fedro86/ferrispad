@@ -1,7 +1,7 @@
 //! What a tab knows of its file on disk (T0236): the state it was read in or
 //! written in last. A save asks [`DiskState::changed`] before it writes.
 
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -23,6 +23,8 @@ pub enum DiskState {
     #[default]
     NoFile,
     File {
+        /// As the file system gives it, which need not be the file's length:
+        /// `/proc` and some FUSE mounts say 0.
         size: u64,
         #[serde(with = "epoch_nanos")]
         mtime: Option<SystemTime>,
@@ -45,14 +47,30 @@ impl DiskState {
         }
     }
 
-    /// This state, of a file that held `bytes`.
+    /// This state, of a file that held `bytes` when it was read.
     pub fn holding(self, bytes: &[u8]) -> Self {
-        let size = bytes.len() as u64;
+        let len = bytes.len() as u64;
+        let (size, mtime) = match self {
+            Self::File { size, mtime, .. } => (size, mtime),
+            Self::NoFile => (len, None),
+        };
         Self::File {
             size,
-            mtime: self.mtime(),
-            sha256: (size <= COMPARE_LIMIT).then(|| Sha256::digest(bytes).into()),
+            mtime,
+            sha256: (len <= COMPARE_LIMIT).then(|| Sha256::digest(bytes).into()),
         }
+    }
+
+    /// The file at `path`, just written with `bytes`. The size is theirs:
+    /// one the file system gives now may count what another program added
+    /// since.
+    fn written(path: &Path, bytes: &[u8]) -> Self {
+        let state = Self::File {
+            size: bytes.len() as u64,
+            mtime: Self::stat(path).mtime(),
+            sha256: None,
+        };
+        state.holding(bytes)
     }
 
     /// The file now, its bytes read up to [`COMPARE_LIMIT`].
@@ -88,16 +106,43 @@ impl DiskState {
         else {
             return Ok(true);
         };
-        if meta.len() != *size {
-            return Ok(true);
+        if let Some(sha256) = sha256 {
+            match read_whole(path, COMPARE_LIMIT) {
+                Ok(bytes) => return Ok(<[u8; 32]>::from(Sha256::digest(&bytes)) != *sha256),
+                Err(e) if e.kind() == io::ErrorKind::FileTooLarge => return Ok(true),
+                // Not readable now: its size and time are left.
+                Err(_) => {}
+            }
         }
-        if let Some(sha256) = sha256
-            && let Ok(bytes) = read_whole(path, COMPARE_LIMIT)
-        {
-            return Ok(<[u8; 32]>::from(Sha256::digest(&bytes)) != *sha256);
-        }
-        Ok(meta.modified().ok() != *mtime)
+        Ok(meta.len() != *size || meta.modified().ok() != *mtime)
     }
+}
+
+/// A write that failed.
+#[derive(Debug)]
+pub struct NotWritten {
+    pub error: io::Error,
+    /// The file as the write left it, when it stopped half way: cut, or
+    /// partly the new text. `None`: the write never touched the file, which
+    /// holds what it held before.
+    pub left: Option<DiskState>,
+}
+
+/// Replace the file at `path` with `bytes`, as `fs::write` does; the state
+/// of the file written. Every whole write of a tab or a plugin goes through
+/// here, so that what is known of the file after a failed one follows one
+/// rule (T0236): a write that never touched the file changes nothing, and
+/// one that stopped half way leaves FerrisPad's own bytes, no other
+/// program's.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<DiskState, NotWritten> {
+    let mut file = std::fs::File::create(path).map_err(|error| NotWritten { error, left: None })?;
+    // The file is empty now.
+    file.write_all(bytes).map_err(|error| NotWritten {
+        error,
+        left: Some(DiskState::now(path)),
+    })?;
+    drop(file);
+    Ok(DiskState::written(path, bytes))
 }
 
 /// A time as nanoseconds from 1970, for the session file: serde refuses a
@@ -184,6 +229,21 @@ mod tests {
             write(&bytes, 1_000);
             assert!(known.changed(&path).unwrap(), "{len}: another size");
         }
+    }
+
+    /// Red first: a file system that gives a size which is not the file's
+    /// length (`/proc` says 0, and so do some FUSE mounts).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_size_is_not_its_length_is_not_a_changed_one() {
+        let path = Path::new("/proc/version");
+        let bytes = std::fs::read(path).unwrap();
+        assert_ne!(std::fs::metadata(path).unwrap().len(), bytes.len() as u64);
+        let read = DiskState::stat(path).holding(&bytes);
+        assert!(!read.changed(path).unwrap(), "as it was read");
+        assert!(!DiskState::now(path).changed(path).unwrap(), "as it is now");
+        let other = DiskState::stat(path).holding(b"other");
+        assert!(other.changed(path).unwrap(), "another text");
     }
 
     #[test]

@@ -665,11 +665,20 @@ impl Document {
         }
     }
 
+    /// A write of this text stopped half way and left the file as `left`
+    /// (T0236): that is no other program's change, and this text is the only
+    /// whole copy, so it is unsaved, edited before or not. (With no unsaved
+    /// changes, the focus check would load the cut file over it.)
+    pub fn half_written(&mut self, left: DiskState) {
+        self.set_disk(left);
+        self.has_unsaved_changes.set(true);
+    }
+
     /// The user was told of a change on disk that this text does not have
-    /// (a Reload that failed, a save cancelled): take the file's mtime, so the change is told
-    /// once. A save still asks (T0236). A deleted file, and one that cannot
-    /// be looked at, keep the old mtime: the focus check skips a tab
-    /// without one (T0213).
+    /// (a Reload that failed, a save cancelled): take the file's mtime, so
+    /// the change is told once. A save still asks (T0236). A deleted file,
+    /// and one that cannot be looked at, keep the old mtime: the focus check
+    /// skips a tab without one (T0213).
     pub fn change_told(&mut self) {
         let Some(path) = &self.file_path else {
             return;

@@ -1870,7 +1870,7 @@ pub mod main_thread_checks {
     /// A write past it stops there, as on a full disk. It holds for the
     /// whole process: only for a child process that runs one check.
     #[cfg(unix)]
-    fn limit_file_size(bytes: Option<u64>) {
+    pub(crate) fn limit_file_size(bytes: Option<u64>) {
         // SAFETY: plain calls on a local struct; ignoring SIGXFSZ makes the
         // write return an error instead of ending the process.
         unsafe {
@@ -1882,24 +1882,34 @@ pub mod main_thread_checks {
         }
     }
 
+    /// Whether this is the child process that may call [`limit_file_size`]
+    /// for the check `name`. In the parent it runs that child, which must
+    /// pass.
+    #[cfg(unix)]
+    pub(crate) fn in_cut_short_child(name: &str) -> bool {
+        const CHILD: &str = "FERRISPAD_TEST_CUT_SHORT";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let exe = std::env::current_exe().expect("the test program");
+        let mut child = std::process::Command::new(exe);
+        let child = child.args(["--exact", name]).env(CHILD, "1").output();
+        let child = child.expect("run the child");
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        false
+    }
+
     /// T0216, red first: a save whose write is cut short, as on a full disk,
     /// leaves the session on disk and its unsaved edits as they were, and no
     /// file of its own. Run in a child process: see [`limit_file_size`].
     #[cfg(unix)]
     pub fn session_identity_a_save_cut_short_keeps_the_session() {
-        const NAME: &str = "session_identity_a_save_cut_short_keeps_the_session";
-        const CHILD: &str = "FERRISPAD_TEST_CUT_SHORT";
-        if std::env::var_os(CHILD).is_none() {
-            let exe = std::env::current_exe().expect("the test program");
-            let mut child = std::process::Command::new(exe);
-            let child = child.args(["--exact", NAME]).env(CHILD, "1").output();
-            let child = child.expect("run the child");
-            let said = String::from_utf8_lossy(&child.stdout);
-            assert!(
-                child.status.success() && said.contains("1 passed"),
-                "{said}{}",
-                String::from_utf8_lossy(&child.stderr)
-            );
+        if !in_cut_short_child("session_identity_a_save_cut_short_keeps_the_session") {
             return;
         }
         for case in WholeAndTail::all(Some(b"edited\n")) {
@@ -2588,6 +2598,28 @@ pub mod main_thread_checks {
             }
         }
         assert_eq!(wrong, [], "(case, questions asked, the file after Cancel)");
+    }
+
+    /// T0236: a whole file and a part of it, restored: the focus check
+    /// reports a change of the file for both, so both know their file.
+    pub fn restored_tabs_notice_a_change() {
+        for case in WholeAndTail::all(Some(b"edited\n")) {
+            let (dir, data) = whole_file_and_tail_session("t0236-notice", case);
+            let (mut tabs, _) = restore_with_result(&data, &dir);
+            let file = data.documents[0].file_path.clone().expect("a file");
+            std::fs::write(&file, "another text, of another length\n").expect("the other program");
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+            let touched = std::fs::OpenOptions::new().write(true).open(&file);
+            touched
+                .and_then(|f| f.set_modified(time))
+                .expect("another time");
+            let reported =
+                crate::app::controllers::file::FileController::check_external_modifications(
+                    &mut tabs,
+                );
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(reported.len(), 2, "{case:?}: tabs reported");
+        }
     }
 
     /// T0210, red first: a streamed file with a byte that is not UTF-8,

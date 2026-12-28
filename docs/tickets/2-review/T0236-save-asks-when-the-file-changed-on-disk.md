@@ -93,8 +93,8 @@ SHA-256 of the file the tab read or wrote last.
 | Save As onto the tab's own file | only the file's name, which the dialog asks about | compares the state, and asks |
 | Save As onto another file | the dialog's own question | unchanged: no tab state says anything about that file |
 | The first save of a new file (command line) | nothing | the tab knows there was no file: one made meanwhile is asked about |
-| A plugin's `write_file` | nothing | refuses when the file changed since this plugin call read or wrote it, and says why |
-| A plugin's `create_file` | refuses an existing file | unchanged |
+| A plugin's `write_file` | nothing | refuses when the file is not as this plugin call left it (read, wrote, created, moved or removed it), and says why |
+| A plugin's `create_file`, `remove`, `rename` | `create_file` refuses an existing file | write as before; `write_file` knows what they did |
 | A plugin's `modified_content` (save hook, a widget's button) | changes the text to save, or the tab's text | written by Save, so the same as Save |
 | MCP | has no tool that writes a file or asks for a save | unchanged, nothing to refuse |
 | A review that is closed or accepted (`show_diff`, `preview_edit`) | FerrisPad writes no file: it loads the file again, or answers the agent, which writes | unchanged; what the agent wrote is a change like any other |
@@ -107,24 +107,40 @@ No plugin call and no MCP tool saves a tab, so no question can hang one.
   that answers "is this another file than the one the tab knows?". All the
   saves above use it, `write_file` too, and the focus check for a tab with
   edits.
-  - Another size is a change, and nothing is read.
   - Up to **4 MiB** (`COMPARE_LIMIT`) the bytes decide, by SHA-256, whatever
     the time says. So a `touch` or a copy with the same text asks nothing,
     and a write of the same length within one tick of a coarse clock is
     still seen. Always comparing costs a read that "time first" would
     sometimes save, but time alone misses exactly that write.
-  - Above 4 MiB the time decides, and nothing is read. A `touch` of such a
+  - Above 4 MiB the size and the time decide, and nothing is read. A `touch` of such a
     file asks one question too many; a write that keeps both the size and
     the time is not seen.
   - A file that is gone is no change: the save creates it again. A file
     where the tab knew of none is one.
   - A file that cannot be looked at refuses the save, with the error.
+  - The size is compared with the size the file system gave, not with the
+    length of the text: `/proc` and some FUSE mounts say 0 for a file that
+    has bytes. (After a write above 4 MiB it is the length written, so that
+    lines another program added meanwhile count. On such a mount, such a
+    file is asked about at the save after that.)
 - The state is taken before a read and holds the bytes that were read, so a
   write during the load counts as a change. After a save it is the bytes
   written. "Save Anyway" writes, so the tab knows the file as its own again.
   Cancel writes nothing: the next
   Save asks again. The focus check, which runs as soon as the question closes,
   does not ask about the same change a second time (found in the screenshots).
+- **After a save that failed**, one rule for Save, Save As onto the tab's own
+  file and `write_file` (`write_whole` says which case it was):
+  - The file was never touched (read-only, say): the tab knows no more than
+    before. The next save asks again about another program's change, also
+    after "Save Anyway".
+  - The write stopped half way (a full disk): the file holds FerrisPad's own
+    bytes, so nothing is asked about them. The tab has the only whole copy
+    of the text: it is marked as unsaved, edited or not, and the focus check
+    does not load the cut file over it. A part of a file is marked too; its
+    next save refuses, because its lines are not there any more, and Save As
+    keeps them.
+  - Save As onto another file that fails leaves the tab as it was.
 - It replaces T0213's `reload_failed`: a failed Reload leaves the state
   alone, so the save asks. That now also holds after a restart, which T0213
   listed as a limit.
@@ -147,7 +163,7 @@ No plugin call and no MCP tool saves a tab, so no question can hang one.
   answer covers what the file holds when it is given.
 - **Sessions from before this ticket** do not say which file the edits were
   made on: the file is taken as it is at the restore, as before, once.
-- `write_file` knows only what the same plugin call read or wrote. A plugin
+- `write_file` knows only what the same plugin call did. A plugin
   that writes a file it did not read replaces it, as its documentation says.
   No official plugin uses `write_file` (checked in `ferrispad-plugins`:
   file-explorer uses `create_file`, `create_dir`, `rename` and `remove`; the
@@ -177,6 +193,32 @@ a_cancelled_save_is_not_asked_about_again_at_the_focus
   assertion `left == right` failed: at the focus, edited: true
   left: [DocumentId(1)]   right: []
 ```
+
+Found in the review, red on `b03b605a`:
+
+```
+a_save_cut_short_keeps_the_text_and_asks_nothing
+  (unsaved, tab bar drawn again, told at the focus, asked, the file)
+  left: ["Save, edited false: (false, false, 1, 0, \"old text\\n\")",
+         "Save, edited true: (true, false, 0, 0, \"xold text\\n\")",
+         "Save As, edited false: (false, false, 1, 1, \"old \")",
+         "Save As, edited true: (true, false, 1, 1, \"xold\")"]
+  right: []
+a_part_save_cut_short_keeps_the_text
+  assertion failed: o.tabs.active_doc().expect("the part").is_dirty()
+a_save_anyway_that_wrote_nothing_asks_again
+  the next Save replaced it: left: "xold\n"   right: "other text\n"
+a_file_whose_size_is_not_its_length_is_not_a_changed_one
+  panicked: as it was read
+write_file_knows_the_plugins_own_remove_create_and_rename
+  remove, create: The file changed on disk since it was read: nothing was written
+  rename over it: The file changed on disk since it was read: nothing was written
+```
+
+Five more tests or cases hold what no test held: with the refresh after a
+failed save, the link in Save As, the refusal of a file that cannot be looked
+at, a restored part's state, and the reset of a new document taken out, each
+one's test fails.
 
 Two older tests changed with the behaviour: `a_save_after_a_failed_reload_asks`
 expects the new words, and `a_folder_unreadable_for_a_moment_does_not_lose_the_file`
