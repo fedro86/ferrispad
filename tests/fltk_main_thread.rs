@@ -32,6 +32,7 @@ use ferris_pad::ui::dialogs::plugin_config::main_thread_checks as plugin_config;
 use ferris_pad::ui::main_window::main_thread_checks as main_window;
 use ferris_pad::ui::menu::main_thread_checks as menu;
 use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
+use ferris_pad::ui::status_bar::main_thread_checks as status_bar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
 
@@ -619,6 +620,26 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "move_to_group_has_one_item_per_group",
         tab_bar::move_to_group_has_one_item_per_group,
+    ),
+    (
+        "status_bar_position_column_counts_characters",
+        status_bar::status_bar_position_column_counts_characters,
+    ),
+    (
+        "status_bar_position_selection_counts_characters",
+        status_bar::status_bar_position_selection_counts_characters,
+    ),
+    (
+        "status_bar_position_huge_selection_is_capped_and_the_column_is_exact",
+        status_bar::status_bar_position_huge_selection_is_capped_and_the_column_is_exact,
+    ),
+    (
+        "status_bar_position_follows_the_text",
+        status_bar::status_bar_position_follows_the_text,
+    ),
+    (
+        "status_bar_position_is_not_counted_again",
+        status_bar::status_bar_position_is_not_counted_again,
     ),
 ];
 

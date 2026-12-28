@@ -43,7 +43,7 @@ nix develop "$root" --command \
 # heading inside a license text can break out of, and plain text in the app.
 indent() { sed -e 's/\r$//' -e 's/[[:space:]]*$//' -e 's/^/    /' -e 's/^    $//'; }
 
-# Every Cargo.lock package with a registry source, as "name version" (the
+# Every Cargo.lock package with a source (crates.io, or the fltk-sys fork), as "name version" (the
 # root package has none).
 lock_packages() {
   awk '/^\[\[package\]\]/ { if (n != "" && s) print n " " v; n = ""; v = ""; s = 0; next }

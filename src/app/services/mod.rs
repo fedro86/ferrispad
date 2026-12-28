@@ -30,5 +30,6 @@ pub mod system_appearance;
 pub mod terminal;
 pub mod text_ops;
 pub mod updater;
+pub mod viewer_lines;
 pub mod window_geometry;
 pub mod yaml_parser;

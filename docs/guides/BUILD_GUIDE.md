@@ -386,6 +386,131 @@ jobs:
 
 ---
 
+## The FLTK fork
+
+FerrisPad does not build the `fltk-sys` crate of crates.io. It builds its
+own public fork,
+[fedro86/fltk-sys-ferrispad](https://github.com/fedro86/fltk-sys-ferrispad):
+the same crate, with its bundled FLTK, plus the changes to FLTK's text
+display that right-to-left text needs. `Cargo.toml` pins it by a full
+commit under `[patch.crates-io]`, and cargo fetches it like any other
+dependency: a normal build needs no extra step.
+
+The rules:
+
+- **Pin a full commit, never a branch**, and give every pinned commit a tag
+  in the fork, `<fltk-sys version>-ferrispad.<n>`. A commit that no branch
+  or tag reaches can disappear, and old FerrisPad versions must still build.
+- **Never move or delete a tag, never force-push.** A fix is a new commit
+  with the next tag.
+- **A changed FLTK file says so at its top**, with the date of each change:
+  section 2(b) of FLTK's license (LGPL 2, `fltk-sys/cfltk/fltk/COPYING`)
+  asks for "prominent notices stating that you changed the files and the
+  date of any change".
+- **`cfltk/fltk/src/Fl_win32.cxx` stays patched in the fork.** fltk-sys's
+  build script runs `git apply ../fltk.patch` on Windows. In a crates.io
+  copy that works. In cargo's git checkout of the fork it does nothing and
+  still exits 0 ("Skipped patch 'src/Fl_win32.cxx'" with `-v`), because
+  inside a repository `git apply` reads the patch's paths from the
+  repository's root. With the crate's own file, the Windows build would
+  lose the patch with no error.
+
+### Change the fork
+
+1. Clone it outside this repository, and branch from the tag of the commit
+   that `Cargo.toml` pins. Commit with the GitHub noreply address that all
+   the fork's commits have, and no other: the fork is public.
+   ```bash
+   git clone https://github.com/fedro86/fltk-sys-ferrispad && cd fltk-sys-ferrispad
+   git config user.email 7689227+fedro86@users.noreply.github.com
+   git switch -c T<NNNN>-<slug> <the pinned tag>
+   ```
+2. Make the change. To try it before it is pushed, point the patch in
+   FerrisPad's `Cargo.toml` at the clone, and never commit that line:
+   `fltk-sys = { path = "<clone>/fltk-sys" }`.
+
+   **Commit in the clone before any build for Windows**, on Windows or
+   cross-built (the `winvm` skill's `--target x86_64-pc-windows-gnu`).
+   After such a build, fltk-sys's build script (the end of
+   `fltk-sys/build/source.rs`) runs `git reset --hard` to undo its patch.
+   With a path patch that resets your whole clone, and every change you
+   have not committed is lost, with no message.
+3. In each FLTK file you change, add the change and its date to the notice
+   at the top. A file changed for the first time gets the whole notice (copy
+   it from `src/Fl_Text_Display.cxx`), a `cargo:rerun-if-changed` line in
+   `fltk-sys/build/source.rs`, and a mention in
+   `scripts/notices/components.md` here.
+4. Update the fork's `README.md` (what the patch changes, its size), commit,
+   then tag and push:
+   ```bash
+   git tag -a <fltk-sys version>-ferrispad.<n> -m "<what FerrisPad pins it for>"
+   git push origin T<NNNN>-<slug> <fltk-sys version>-ferrispad.<n>
+   ```
+5. In FerrisPad, put the new commit (`git rev-parse HEAD`, 40 characters)
+   in `Cargo.toml`'s `rev`, and the new tag and commit in
+   `scripts/notices/components.md`. Then update the lock, and generate the
+   notices again:
+   ```bash
+   nix develop -c cargo update -p fltk-sys
+   scripts/gen-notices.sh
+   FERRISPAD_GATES_CMD='nix develop -c cargo test --test third_party_notices' scripts/gates.sh
+   ```
+   `fltk_sys_comes_from_the_pinned_fork` checks that `Cargo.lock` takes
+   `fltk-sys` from the fork and that the notices name its commit.
+
+### Move the fork to a new fltk-sys
+
+An `fltk` update (a Dependabot PR, for example) that needs another
+`fltk-sys` version cannot use the pinned fork. Cargo then drops the patch
+with only a warning and takes `fltk-sys` from crates.io, and
+`fltk_sys_comes_from_the_pinned_fork` fails. The fork has to move first.
+
+Start from the pristine `.crate` file, unpacked. Never copy
+`~/.cargo/registry/src/`: a Windows build patches the files there.
+
+```bash
+NEW=<new fltk-sys version>
+OLD_BASE=dcb760a               # the fork's commit that holds the old crate
+OLD_TAG=1.5.24-ferrispad.1     # the tag FerrisPad pins now
+git clone https://github.com/fedro86/fltk-sys-ferrispad && cd fltk-sys-ferrispad
+git config user.email 7689227+fedro86@users.noreply.github.com
+
+# 1. The new crate, checked against the checksum crates.io publishes
+curl -sSL -o ../fltk-sys-$NEW.crate https://static.crates.io/crates/fltk-sys/fltk-sys-$NEW.crate
+sha256sum ../fltk-sys-$NEW.crate                                           # macOS: shasum -a 256
+curl -sS https://index.crates.io/fl/tk/fltk-sys | grep "\"vers\":\"$NEW\"" # its "cksum"
+
+# 2. A commit with the crate as published, plus its own Windows patch
+git switch -c fltk-sys-$NEW $OLD_BASE
+git rm -rq fltk-sys
+tar xzf ../fltk-sys-$NEW.crate && mv fltk-sys-$NEW fltk-sys
+git apply -v --directory=fltk-sys/cfltk/fltk fltk-sys/cfltk/fltk.patch     # must say "Applied patch"
+git add -Af fltk-sys                                                       # -f: its .gitignore files hide some
+git commit -m "fltk-sys $NEW as published on crates.io, with its cfltk/fltk.patch applied"
+
+# 3. FerrisPad's changes on top
+git cherry-pick $OLD_BASE..$OLD_TAG
+```
+
+Then:
+
+1. Solve the conflicts by reading what FLTK changed, not by taking one side.
+   If the new crate has no `fltk.patch`, or it changes other files, the
+   notices in those files change too.
+2. Bring the notices (FLTK's version, the dates) and the fork's `README.md`
+   (the new base commit, the versions, the sizes) up to date. Commit.
+3. Tag it `$NEW-ferrispad.1` and push, as in *Change the fork*, step 4.
+4. In FerrisPad, move `fltk` and `fltk-sys` in `Cargo.toml` to the new
+   versions together with `rev`. Check every "Compiled in by: fltk-sys"
+   entry in `scripts/notices/components.md`, the bundled libraries' versions
+   too. Go on from *Change the fork*, step 5, with
+   `cargo update -p fltk -p fltk-sys`.
+5. Compare the look with `master`: `compare.sh` on `ltr-unchanged.sh`,
+   `rtl-today.sh` and `editor.sh` (the `new-pr` skill). Try the Windows
+   build of the pull request too: the Windows patch shows only there.
+
+---
+
 ## Version Management
 
 Official releases are built, signed and published by CI when a version tag is
