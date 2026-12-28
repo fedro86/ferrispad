@@ -15,7 +15,6 @@
 mod support;
 
 use ferris_pad::app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use ferris_pad::ui::editor_container::install_editor_handler;
 use fltk::enums::Key;
 use fltk::group::{Flex, Group};
@@ -337,7 +336,7 @@ fn a_click_inside_a_selection(rig: &mut Rig) {
 fn scrolled(rig: &mut Rig, n: usize, offset: i32) -> i32 {
     let line = format!("{ARABIC} ").repeat(40);
     rig.load("side.txt", &format!("{line}\n").repeat(n));
-    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.set_rtl(true);
     rig.state.editor.wrap_mode(WrapMode::None, 0);
     rig.pump();
     let start = rig.state.editor.position_to_xy(0).0;
@@ -348,7 +347,7 @@ fn scrolled(rig: &mut Rig, n: usize, offset: i32) -> i32 {
 }
 
 fn not_scrolled(rig: &mut Rig) {
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     rig.pump();
 }
@@ -449,7 +448,7 @@ fn the_column_over_other_lines(rig: &mut Rig) {
     let mut wrong = Vec::new();
     for rtl in [true, false] {
         rig.load("side.txt", &text);
-        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        rig.set_rtl(rtl);
         rig.state.editor.wrap_mode(WrapMode::None, 0);
         rig.state.editor.scroll(1, 1500);
         rig.pump();
@@ -1153,12 +1152,12 @@ fn line_ends_with_cmd(rig: &mut Rig) {
         (true, Key::Left, end),
         (true, Key::Right, 0),
     ] {
-        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        rig.set_rtl(rtl);
         set(rig, WORD);
         rig.state.editor.kf_meta_move(key);
         assert_eq!(rig.state.editor.insert_position(), want, "{rtl}, {key:?}");
     }
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
 }
 
 /// The right pane of the split view is an editor too, with FLTK's own keys.

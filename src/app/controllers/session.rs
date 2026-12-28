@@ -494,6 +494,7 @@ impl SessionController {
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
                 doc.cursor_position = doc_session.cursor_position;
+                doc.reading_order = doc_session.reading_order;
                 doc.group_id = group_id;
                 doc.unread_edits.extend(unread_here);
                 if let Some(path) = doc.file_path.clone() {
@@ -657,6 +658,7 @@ pub mod main_thread_checks {
             owner: None,
             part: None,
             encoding: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -708,6 +710,7 @@ pub mod main_thread_checks {
             owner: None,
             part: None,
             encoding: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -1283,6 +1286,44 @@ pub mod main_thread_checks {
             b"xcaf\xE9\r\nna\xEFve\r\n",
             "the restored tab saved in another encoding",
         );
+    }
+
+    /// T0231: each tab comes back in its own reading order, an untitled one
+    /// too.
+    pub fn reading_order_comes_back_with_each_tab() {
+        use crate::app::domain::reading_order::ReadingOrder;
+        let (dir, file) = bom_fixture("reading-order", b"text\n");
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        let mut open = TabManager::new(sender);
+        open.add_from_file(
+            file.to_string_lossy().into_owned(),
+            &FileText::from_file("text\n".to_string()),
+        );
+        open.add_untitled();
+        type_at(&open, 0, "x");
+        open.active_doc_mut().expect("the untitled").reading_order = ReadingOrder::RightToLeft;
+        let data = write_session(&open, &dir);
+        let restored = restore_full(&data, &dir);
+        let orders: Vec<_> = restored
+            .documents()
+            .iter()
+            .map(|d| d.reading_order)
+            .collect();
+        // The "Saved files" mode keeps the file's tab only, and its order.
+        for id in open.documents().iter().map(|d| d.id).collect::<Vec<_>>() {
+            open.doc_by_id_mut(id).expect("a tab").reading_order = ReadingOrder::RightToLeft;
+        }
+        let mode = SessionRestore::SavedFiles;
+        let (saved, _) =
+            crate::app::services::session::session_documents(&open, mode, &dir, "t0231")
+                .expect("build the session entries");
+        let saved: Vec<_> = saved.iter().map(|d| d.reading_order).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            orders,
+            [ReadingOrder::LeftToRight, ReadingOrder::RightToLeft]
+        );
+        assert_eq!(saved, [ReadingOrder::RightToLeft], "Saved files");
     }
 
     /// Review round 2 of #455: read in the encoding the session recorded,

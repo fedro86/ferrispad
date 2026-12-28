@@ -23,6 +23,7 @@ fn test_session_roundtrip_via_disk() {
                 owner: None,
                 part: None,
                 encoding: None,
+                reading_order: Default::default(),
             },
             DocumentSession {
                 file_path: None,
@@ -34,6 +35,7 @@ fn test_session_roundtrip_via_disk() {
                 owner: None,
                 part: None,
                 encoding: None,
+                reading_order: Default::default(),
             },
         ],
         last_open_directory: Some("/home/user".to_string()),
@@ -81,6 +83,7 @@ fn test_session_with_groups_roundtrip() {
             owner: None,
             part: None,
             encoding: None,
+            reading_order: Default::default(),
         }],
         last_open_directory: None,
         groups: vec![
@@ -155,6 +158,7 @@ fn test_session_unicode_paths() {
                 owner: None,
                 part: None,
                 encoding: None,
+                reading_order: Default::default(),
             },
             DocumentSession {
                 file_path: Some("/tmp/\u{1F600}emoji.md".to_string()),
@@ -166,6 +170,7 @@ fn test_session_unicode_paths() {
                 owner: None,
                 part: None,
                 encoding: None,
+                reading_order: Default::default(),
             },
         ],
         last_open_directory: Some("/home/user/\u{6587}\u{4EF6}\u{5939}".to_string()),
@@ -191,4 +196,43 @@ fn test_session_unicode_paths() {
             .unwrap()
             .contains("\u{6587}\u{4EF6}\u{5939}")
     );
+}
+
+/// T0231: a right-to-left document stays one; the default order writes no
+/// field; an old session without it, an unknown name or a value that is no
+/// name reads as the default and keeps the rest of the session.
+#[test]
+fn reading_order_survives_and_is_read_leniently() {
+    use ferris_pad::app::domain::reading_order::ReadingOrder;
+
+    let load = |field: &str| -> SessionData {
+        let json = format!(
+            r#"{{"active_index":0,"documents":[{{"file_path":"/a.txt","display_name":"a.txt","cursor_position":3,"temp_file":null,"was_dirty":false{field}}}]}}"#
+        );
+        serde_json::from_str(&json).unwrap_or_else(|e| panic!("{field}: {e}"))
+    };
+
+    let mut data = load("");
+    assert_eq!(data.documents[0].reading_order, ReadingOrder::LeftToRight);
+    let json = serde_json::to_string(&data).unwrap();
+    assert!(!json.contains("reading_order"), "{json}");
+
+    data.documents[0].reading_order = ReadingOrder::RightToLeft;
+    let json = serde_json::to_string(&data).unwrap();
+    assert!(
+        json.contains(r#""reading_order":"right-to-left""#),
+        "{json}"
+    );
+    let loaded: SessionData = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded.documents[0].reading_order, ReadingOrder::RightToLeft);
+
+    for value in ["null", "5", "{\"a\":[1]}", "\"\"", "\"boustrophedon\""] {
+        let data = load(&format!(r#","reading_order":{value}"#));
+        assert_eq!(
+            data.documents[0].reading_order,
+            ReadingOrder::LeftToRight,
+            "{value}"
+        );
+        assert_eq!(data.documents[0].cursor_position, 3);
+    }
 }

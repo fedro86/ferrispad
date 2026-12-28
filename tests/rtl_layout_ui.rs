@@ -16,7 +16,7 @@
 
 mod support;
 
-use ferris_pad::app::services::bidi::{level_runs, set_paragraph_rtl};
+use ferris_pad::app::services::bidi::level_runs;
 use fltk::draw;
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextEditor, WrapMode};
@@ -46,9 +46,9 @@ fn right_to_left_lines_follow_the_letters() {
     an_arabic_line(&mut rig);
     every_line_of_the_fixtures(&mut rig);
     the_arrows_go_by_screen(&mut rig, false);
-    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.set_rtl(true);
     the_arrows_go_by_screen(&mut rig, true);
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
     two_spaces_are_two_places(&mut rig);
@@ -394,7 +394,7 @@ fn an_emoji_after_a_space(rig: &mut Rig) {
             for rtl in [false, true] {
                 let line = format!("{before}{emoji}");
                 rig.load("emoji.txt", &format!("{line} word\n"));
-                set_paragraph_rtl(&mut rig.state.editor, rtl);
+                rig.set_rtl(rtl);
                 rig.pump();
                 let editor = &rig.state.editor;
                 draw::set_font(editor.text_font(), editor.text_size());
@@ -408,7 +408,7 @@ fn an_emoji_after_a_space(rig: &mut Rig) {
             }
         }
     }
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
 }
 
 /// The leftmost pixel of a right-to-left run is its last letter's, not that
@@ -483,7 +483,7 @@ fn one_baseline(rig: &mut Rig) {
     );
 }
 
-/// A right-to-left paragraph (nothing in the app sets one yet): every line
+/// A right-to-left paragraph (T0231 sets it): every line
 /// starts at the right edge, a Latin line still reads left to right.
 fn a_right_to_left_paragraph(rig: &mut Rig) {
     rig.load("rtl.txt", &format!("{ARABIC}\nHello world\n\na\tb"));
@@ -491,7 +491,7 @@ fn a_right_to_left_paragraph(rig: &mut Rig) {
     let empty = latin + 12;
     let tabbed = empty + 1;
     let before = x(&rig.state.editor, latin);
-    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.set_rtl(true);
     let editor = &rig.state.editor;
     let right = x(editor, 0);
     assert!(right > before + 500, "at the right edge: {right}");
@@ -505,7 +505,7 @@ fn a_right_to_left_paragraph(rig: &mut Rig) {
     );
     let third = x(editor, latin + 3);
     assert_eq!(click(editor, latin, third), latin + 3);
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
     assert_eq!(x(&rig.state.editor, latin), before);
 }
 
@@ -516,7 +516,7 @@ fn the_end_of_a_long_line_scrolls_into_view(rig: &mut Rig) {
     let text = include_str!("../docs/pr/scenarios/fixtures/rtl-wrap.txt");
     rig.state.editor.wrap_mode(WrapMode::None, 0);
     rig.load("rtl-wrap.txt", text);
-    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.set_rtl(true);
     rig.pump();
     let start = x(&rig.state.editor, 0);
     let end = text.find('\n').unwrap();
@@ -530,7 +530,7 @@ fn the_end_of_a_long_line_scrolls_into_view(rig: &mut Rig) {
         "the cursor at the line's end ({at}) must be in the text area ({left}..{start})"
     );
     rig.state.editor.scroll(1, 0);
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
 }
 
 /// Each visual line of a wrapped Arabic line reads right to left from its own
@@ -539,6 +539,7 @@ fn a_wrapped_line(rig: &mut Rig) {
     let line = format!("{ARABIC} ").repeat(30);
     rig.load("wrapped.txt", &format!("{line}\nend"));
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+    rig.pump(); // the view was at the cursor, far along the line
     let editor = &rig.state.editor;
     let top = editor.position_to_xy(0).1;
     let second = (0..line.len())
