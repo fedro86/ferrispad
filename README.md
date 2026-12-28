@@ -42,7 +42,7 @@ The Flatpak installs the official release binary and updates with `flatpak updat
 
 ## Right-to-Left Text
 
-By default each line reads in its own direction, from its first letter with one. For a document in Arabic, Hebrew or Persian, press **Ctrl + Right Shift** to lay out every line from the right edge, and **Ctrl + Left Shift** to go back; Format → Reading Order does the same. Each document has its own choice, and nothing is written in the file. After a restart FerrisPad remembers it only if **Session Restore** is on in Settings; it is off by default.
+For a document in Arabic, Hebrew or Persian, press **Ctrl + Right Shift** to lay out every line from the right edge, and **Ctrl + Left Shift** to go back; Format → Reading Order → **Right to Left** and **Left to Right** do the same. In Left to Right, the default, every line starts at the left edge and still reads in its own direction, so Arabic words are never turned round. Each document has its own choice, and nothing is written in the file. After a restart FerrisPad remembers it only if **Session Restore** is on in Settings; it is off by default.
 
 On Windows, Ctrl + Shift may also switch the keyboard layout, if more than one is installed, as it does in Notepad. Windows' own settings turn that off (*Advanced keyboard settings → Input language hot keys*).
 

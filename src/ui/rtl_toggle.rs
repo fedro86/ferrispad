@@ -43,7 +43,7 @@ impl ShiftToggle {
                 *self = Self::Waiting(if key == Key::ShiftR || right_shift {
                     ReadingOrder::RightToLeft
                 } else {
-                    ReadingOrder::Automatic
+                    ReadingOrder::LeftToRight
                 });
             }
             Key::ShiftL | Key::ShiftR => *self = Self::Cancelled,
@@ -127,7 +127,7 @@ mod tests {
         );
         assert_eq!(
             press(Key::ShiftL, false, CTRL),
-            Some(ReadingOrder::Automatic)
+            Some(ReadingOrder::LeftToRight)
         );
         // Windows: ShiftL for both, and `event_key_down` knows the right one.
         assert_eq!(

@@ -182,7 +182,7 @@ fn starts_right<D: DisplayExt>(display: &D) -> bool {
 fn the_shortcuts(app: &mut App) {
     app.open("/t0231/a.txt", "\nHello world\n");
     assert!(!app.editor_is_rtl());
-    assert_eq!(app.checked(), [ReadingOrder::Automatic]);
+    assert_eq!(app.checked(), [ReadingOrder::LeftToRight]);
 
     assert_eq!(app.ctrl_shift(SHIFT_R, &[]), RTL, "Ctrl + Right Shift");
     assert!(app.editor_is_rtl());
@@ -193,7 +193,7 @@ fn the_shortcuts(app: &mut App) {
     );
     assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None, "Ctrl + Left Shift");
     assert!(!app.editor_is_rtl());
-    assert_eq!(app.checked(), [ReadingOrder::Automatic]);
+    assert_eq!(app.checked(), [ReadingOrder::LeftToRight]);
 
     // Other shortcuts with Ctrl and Shift: no change.
     for (key, what) in [
@@ -255,7 +255,7 @@ fn each_document_keeps_its_own(app: &mut App) {
     app.state.switch_to_document(second);
     assert!(!app.editor_is_rtl());
     assert_eq!(app.pump(), None);
-    assert_eq!(app.checked(), [ReadingOrder::Automatic]);
+    assert_eq!(app.checked(), [ReadingOrder::LeftToRight]);
 
     // What a session restore does: another active document, then the bind.
     app.state.tab_manager.set_active(first);
@@ -277,9 +277,9 @@ fn the_menu(app: &mut App) {
     assert_eq!(click(app, ReadingOrder::RightToLeft), RTL);
     assert!(app.editor_is_rtl());
     assert_eq!(app.checked(), [ReadingOrder::RightToLeft]);
-    assert_eq!(click(app, ReadingOrder::Automatic), None);
+    assert_eq!(click(app, ReadingOrder::LeftToRight), None);
     assert!(!app.editor_is_rtl());
-    assert_eq!(app.checked(), [ReadingOrder::Automatic]);
+    assert_eq!(app.checked(), [ReadingOrder::LeftToRight]);
 }
 
 /// Word wrap off, the view scrolled right to the end of a long line: the
@@ -377,7 +377,8 @@ fn the_place_in_the_text_stays(app: &mut App) {
 /// and the shortcut works in them.
 fn the_split_view(app: &mut App) {
     let shown = app.open("/t0231/shown.txt", "\nshown\n");
-    app.split.set_document(Some(shown), ReadingOrder::Automatic);
+    app.split
+        .set_document(Some(shown), ReadingOrder::LeftToRight);
     app.split.show_existing();
     let mut parent = fltk::group::Flex::from_dyn_widget(&app.split.container.parent().unwrap())
         .expect("the column of the split view");
@@ -440,14 +441,15 @@ fn the_panes_stay_side_by_side(
         app.ctrl_shift(shift, &[]);
         assert_eq!((left.scroll_col(), right.scroll_col()), (0, 0));
     }
-    app.split.set_document(Some(shown), ReadingOrder::Automatic);
+    app.split
+        .set_document(Some(shown), ReadingOrder::LeftToRight);
     left.scroll(50, 0);
     right.scroll(50, 0);
     app.state
         .tab_manager
         .doc_by_id_mut(shown)
         .unwrap()
-        .reading_order = ReadingOrder::Automatic;
+        .reading_order = ReadingOrder::LeftToRight;
     app.pump();
     assert_eq!((left.scroll_row(), right.scroll_row()), (50, 50));
 }

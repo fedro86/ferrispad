@@ -127,7 +127,7 @@ impl Rig {
             .reading_order = if rtl {
             ReadingOrder::RightToLeft
         } else {
-            ReadingOrder::Automatic
+            ReadingOrder::LeftToRight
         };
         self.state.reading_order_status(&mut self.split_panel);
     }

@@ -213,7 +213,7 @@ fn reading_order_survives_and_is_read_leniently() {
     };
 
     let mut data = load("");
-    assert_eq!(data.documents[0].reading_order, ReadingOrder::Automatic);
+    assert_eq!(data.documents[0].reading_order, ReadingOrder::LeftToRight);
     let json = serde_json::to_string(&data).unwrap();
     assert!(!json.contains("reading_order"), "{json}");
 
@@ -230,7 +230,7 @@ fn reading_order_survives_and_is_read_leniently() {
         let data = load(&format!(r#","reading_order":{value}"#));
         assert_eq!(
             data.documents[0].reading_order,
-            ReadingOrder::Automatic,
+            ReadingOrder::LeftToRight,
             "{value}"
         );
         assert_eq!(data.documents[0].cursor_position, 3);

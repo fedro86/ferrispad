@@ -1174,7 +1174,10 @@ pub mod main_thread_checks {
                 .expect("build the session entries");
         let saved: Vec<_> = saved.iter().map(|d| d.reading_order).collect();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(orders, [ReadingOrder::Automatic, ReadingOrder::RightToLeft]);
+        assert_eq!(
+            orders,
+            [ReadingOrder::LeftToRight, ReadingOrder::RightToLeft]
+        );
         assert_eq!(saved, [ReadingOrder::RightToLeft], "Saved files");
     }
 

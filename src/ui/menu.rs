@@ -84,7 +84,7 @@ pub const BUILTIN_SHORTCUTS: &[(&str, &str)] = &[
 /// them); the Key Shortcuts dialog lists them after the others.
 pub const FIXED_SHORTCUTS: &[(&str, &str)] = &[
     ("Format/Reading Order/Right to Left", "Ctrl+Right Shift"),
-    ("Format/Reading Order/Automatic", "Ctrl+Left Shift"),
+    ("Format/Reading Order/Left to Right", "Ctrl+Left Shift"),
 ];
 
 /// Built-in commands whose menu items exist only when tabs are enabled.

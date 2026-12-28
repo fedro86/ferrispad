@@ -1859,7 +1859,7 @@ pub mod main_thread_checks {
         tabs.active_doc_mut().expect("a document").reading_order = ReadingOrder::RightToLeft;
         FileController::default().file_new(&mut tabs, false);
         let order = tabs.active_doc().expect("a document").reading_order;
-        assert_eq!(order, ReadingOrder::Automatic);
+        assert_eq!(order, ReadingOrder::LeftToRight);
     }
 
     /// With tabs on nothing is replaced: New adds a tab without asking.
