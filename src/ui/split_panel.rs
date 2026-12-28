@@ -679,13 +679,9 @@ impl SplitPanel {
         ]
     }
 
-    /// The height of the first row in the left and the right pane. For tests.
-    pub fn row_heights(&self) -> [i32; 2] {
-        fn first_row<D: DisplayExt>(pane: &Pane<D>) -> i32 {
-            let second = pane.buffer.line_end(0) + 1;
-            pane.display.position_to_xy(second).1 - pane.display.position_to_xy(0).1
-        }
-        [first_row(&self.left), first_row(&self.right)]
+    /// The left and the right pane. For tests.
+    pub fn panes(&self) -> (TextDisplay, TextEditor) {
+        (self.left.display.clone(), self.right.display.clone())
     }
 
     /// Create a new split panel

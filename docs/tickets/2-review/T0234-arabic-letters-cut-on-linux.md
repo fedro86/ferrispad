@@ -66,11 +66,12 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test arabic_rows_ui -- --nocapt
 - [x] Files without these letters have the same line height and the same
       pixels as before.
 - [x] The red test failed before the fix.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
-- The fork: `Fl_Text_Display_arabic.cxx` (new), `Fl_Text_Display.cxx` and
+- The fork: `Fl_Text_Display_arabic.cxx` and `Fl_Small_Map.H` (new),
+  `Fl_Text_Display.cxx` and
   `.H`, `Fl_Graphics_Driver.cxx` and `.H`, `Fl_Cairo_Graphics_Driver.cxx` and
   `.H`, `cfl_text.cpp` and `.h`, `src/text.rs`, `build/source.rs`
 - `src/app/services/bidi.rs`, `src/ui/split_panel.rs`
@@ -136,64 +137,106 @@ into it. The builds on this host have no Wayland.
 
 ### The cure
 
-- A text display whose buffer holds an Arabic letter gets higher rows, all of
-  them alike. The room is what the ink of some words needs, above and below:
-  low letters, high ones and long words. It is measured once per font and
-  size. A buffer with vowel marks gets more.
-- In such a display all text stands on one baseline, also where FLTK draws the
-  line by itself. The line numbers stay next to the text.
-- A buffer without Arabic letters keeps its rows and its pixels, whatever other
-  tab is open. Deleting the last letter brings the rows back.
-- The two sides of a diff scroll together by lines, so they have the same rows
-  when one of them has Arabic letters (`same_rows_as()`).
-- Windows and macOS: the search for letters is compiled only with Pango, and
-  the other drivers ask for no room.
+**The rule:** the rows are as high as the letters in the file need, each one
+measured with its own vowel marks.
 
-Row heights in pixels, without letters / with letters / with vowel marks:
+- All Arabic letters share a least height, that of some measured words (low
+  letters, high ones, long words). A letter with marks, or a letter that reaches
+  further, is measured by itself, in the form it has in its word (first, middle,
+  last, alone), once per font and size. The highest one sets all rows of the
+  file.
+- The display counts how often each letter occurs. An edit changes the counts of
+  the word it is in, so typing and deleting never look through the file.
+- In such a file all text stands on one baseline, also where FLTK draws the line
+  by itself. The line numbers stay next to the text.
+- A file without Arabic letters keeps its rows and its pixels, whatever other
+  tab is open.
+- When an edit changes the rows, the cursor's row stays where it is on screen.
+  FLTK scrolls by whole rows, so it can be off by up to half a row, and that does
+  not add up. With the cursor out of view, the top line stays. Near the start of
+  a file there may be nothing to scroll.
+- The two sides of a diff have the same rows (`same_rows_as()`), and show the
+  same lines when an edit changes them.
+- Windows and macOS: the counting is compiled only with Pango.
+
+**Why not a rule by kind of mark.** The first version gave every file with a mark
+the room for two marks on a high letter: one shadda took the rows from 29 to 42
+px at size 18. The review showed that everyday words fit without it. The next
+idea was "marks over a letter cost nothing, two of them or one below do". Measured
+letter by letter (42 letters, 4 forms, 18 marks and pairs, 7 fonts, 4 sizes), it
+does not hold: one mark fits over a low letter and not over ل, ك or أ, and which
+ones fit changes with the font. كلّ and مثلًا would lose 1 or 2 px at size 18 with
+Noto Sans Arabic. In the other direction, إنَّ has two marks on one letter and
+fits.
+
+Row heights in pixels: without Arabic letters / with them, and with everyday
+words as شكرًا, محمّد, أيضًا, إنَّ / the highest of five vocalised samples:
 
 | Arabic from | 12 | 16 | 18 | 32 |
 |---|---|---|---|---|
-| Vazirmatn (this host's own choice) | 17/20/28 | 22/27/35 | 25/30/40 | 44/51/66 |
-| Noto Sans Arabic | 17/20/30 | 22/26/38 | 25/29/42 | 44/50/71 |
-| Noto Naskh Arabic | 17/21/27 | 22/27/34 | 25/30/38 | 44/51/64 |
-| Droid Arabic Kufi | 17/20/31 | 22/26/39 | 25/29/43 | 44/50/74 |
-| Noto Nastaliq Urdu | – | 22/49/55 | – | 44/96/107 |
+| Vazirmatn (this host's own choice) | 17/20/26 | 22/27/32 | 25/30/36 | 44/51/59 |
+| Noto Sans Arabic | 17/20/26 | 22/26/33 | 25/29/37 | 44/50/62 |
+| Noto Naskh Arabic | 17/21/25 | 22/27/31 | 25/30/35 | 44/51/58 |
+| Droid Arabic Kufi (everyday words at 12: 21) | 17/20/27 | 22/26/33 | 25/29/37 | 44/50/63 |
+| Noto Nastaliq Urdu | 17/39/39 | 22/49/49 | 25/56/56 | 44/96/96 |
+| DejaVu Sans Mono | 14/18/24 | 19/22/29 | 21/25/33 | 38/43/56 |
 
-**Noto Nastaliq Urdu** draws a word like stairs, so its rows are about twice
-as high. It is the most careful choice: the text is whole, in the font the
-system chose. What else could be done, for the user to choose from:
+The samples with Noto Sans Arabic at size 18: كلّ مثلًا 31, أُمّ كُلٌّ 35, بِسْمِ ٱللَّٰهِ
+37, وَلَدٌ صَغِيرٌ فِي بَيْتٍ 29, إِيَّاكَ نَعْبُدُ 30. The first version gave 42 to all of
+them, and to the everyday words.
+
+**Everyday letters of other languages** follow from the same rule, and cost
+nothing to the files that do not have them. At size 18 with Noto Sans Arabic: ې
+(Pashto, Uyghur) 32 px, ڕ and ڵ (Kurdish) 31, Sindhi and Urdu letters 29 as
+Arabic. In Noto Nastaliq Urdu, whose rows are 56 px there, ې takes 58 and the sign ﷺ
+69.
+
+**What is still cut:**
+
+- a fourth mark on one letter, and what comes after 4096 different letters with
+  their marks in one file;
+- a mark on the joined pair لإ or لآ: 1 px with Droid Arabic Kufi at 32, up to 7
+  px with DejaVu Sans Mono at 32;
+- in Noto Nastaliq Urdu, a mark below ر, ز, ژ, ړ or ڕ after a letter with a deep
+  bowl (as سرٍ): 2 to 8 px below. Its words go down like stairs, and a letter is
+  measured alone.
+
+Found by measuring all pairs of 57 letters with 10 marks or pairs of marks, in 6
+fonts and 4 sizes: 100,719 pairs each.
+
+**Noto Nastaliq Urdu** has rows about twice as high. It is the most careful
+choice: the text is whole, in the font the system chose. What else could be done,
+for the user to choose from:
 
 - take another installed Arabic font: the rows stay lower, but it needs
   FerrisPad's own font rules, which also overrule a reader of Urdu who wants
   Nastaliq;
-- give rows the height the font asks for: 34 px with Noto Sans Arabic at 16
-  instead of 26, and long words in Nastaliq are still cut;
 - let letters reach into the rows next to them: rows stay as they are, but
-  every page has to be drawn in two passes;
-- no extra room for vowel marks: lower rows, and the marks are cut.
+  every page has to be drawn in two passes.
+
+**Hebrew with points and Syriac** are not counted. In the reviewer's measurement
+both fit the plain row at sizes 12, 18 and 32; the Syriac phrase is 1 px over at
+32.
 
 **Other scripts.** Chinese, Japanese and Korean stand 1 px low (3 at size 32)
 and are not cut with the default font; Hindi 2–6 px high, emoji 1–5 px high,
 Thai right. In a file without Arabic letters that stays as it was, pixel by
 pixel. In a file with some they now stand on the line's baseline.
 
-**Known limit.** Some rare letters of other languages reach further than the
-words that are measured, by 1–5 px (7 in Nastaliq): U+0672, U+068B, U+0695,
-U+069D, U+06AD, U+06B1, U+06B4 to U+06B9, U+06D0, U+06D1. All letters of
-Arabic, Persian and common Urdu fit: checked one by one, in their four forms,
-with 6 fonts and 4 sizes.
-
 ### Functions of the fork that changed
 
-- New file `Fl_Text_Display_arabic.cxx`: `arabic_letters`, `arabic_modified`,
-  `arabic_rows`, `same_rows_as` and helpers.
-- `Fl_Text_Display.cxx`, one to three lines each: the constructor and the
-  destructor, `buffer()`, `recalc_display`, `buffer_modified_cb`,
-  `draw_string`, `draw_line_numbers`.
-- `arabic_ink()` in `Fl_Graphics_Driver` and `Fl_Cairo_Graphics_Driver`.
+- New file `Fl_Text_Display_arabic.cxx`: `arabic_letters`, `arabic_clear`,
+  `arabic_modified`, `arabic_rows`, `arabic_cursor_row`, `arabic_keep_row`,
+  `same_rows_as` and helpers.
+- New file `Fl_Small_Map.H`: a map from number to number. fltk-sys does not link
+  the C++ runtime, which the standard containers need.
+- `Fl_Text_Display.cxx`, a few lines each: the constructor and the destructor,
+  `buffer()`, `recalc_display`, `buffer_modified_cb`, `draw_string`,
+  `draw_line_numbers`.
+- `text_ink()` in `Fl_Graphics_Driver` and `Fl_Cairo_Graphics_Driver`.
 - Nothing in `Fl_Text_Display_bidi.cxx` or `Fl_Text_Editor.cxx`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.17` (`15d51728`), on its branch
+FerrisPad pins the fork's tag `1.5.24-ferrispad.21` (`21e3e61a`), on its branch
 `T0234-fallback-font-baseline`.
 
 ### The red test
@@ -206,32 +249,67 @@ assertion `left == right` failed: the system's own choice, size 12: rows of ink 
  right: 14
 ```
 
+On this PR's first version, for what the review found:
+
+```
+the system's own choice 12: everyday words [28, 28, 28, 28], letters 20
+a letter: the cursor moved by 55
+assertion `left == right` failed: another buffer on the right
+  left: 27
+ right: 22
+```
+
+- Everyday words with one mark had the rows of the highest marks.
+- The first letter typed in the 12th row moved that row by 55 px.
+- When the right pane of a split view got another buffer, the left one kept the
+  higher rows.
+
 **Each part was taken out once**, in a build of its own, and the test failed:
-the room below, the extra pixel, the room for vowel marks, the search after a
-deleted letter, the text on both sides of the buffer's gap, the same rows in
-both panes of the split view. Without the baseline on lines that FLTK draws by
-itself it still passed. It now has such a line, over T0227's limit, and fails:
-`left: 15, right: 18`. The place of the line numbers has no test, only shots.
+the baseline on lines that FLTK draws by itself, the presentation forms, the
+letters after U+06CC, the news to the other pane after an edit and after a
+change of buffer, the scrolling of the other pane, the memory for the cursor's
+place, the word around an edit, the text on both sides of the buffer's gap, and
+the change of buffer itself. The memory for the cursor's place passed at first:
+the test now makes the rows higher and lower in turn. The place of the line
+numbers has no test, only shots.
 
 **Where it runs.** This Fedora host has Noto Sans Arabic, Vazirmatn, Noto
-Naskh Arabic and Droid Arabic Kufi, so its gates check the cure. Noto Nastaliq
-Urdu was checked in a run of its own, with the fonts of `shoot.sh`. CI's main
-font, DejaVu Sans Mono, holds the letters itself.
+Naskh Arabic and Droid Arabic Kufi. Noto Nastaliq Urdu was checked in a run of
+its own, with the fonts of `shoot.sh`. CI has none of them, and does check the
+cure: the letters of its main font, DejaVu Sans Mono, are higher and lower than
+that font's own rows (18 px and not 14 at size 12), so they were cut too.
 
 ### Time
 
-Release builds, before and after by turns, three times each, private Xvfb, on
-a machine with other builds running. Median, in ms:
+Release builds, T0230 before and this branch after. The machine was busy with
+other builds and its clock went up and down, so the table counts the processor's
+instructions, in millions, which do not depend on that. They came out the same,
+to 0.3 %, in every run.
 
 | | before | after |
 |---|---|---|
-| a page of code | 2.17–2.28 | 2.18–2.26 |
-| a page of Chinese and Japanese | 3.20–3.34 | 3.27–3.81 |
-| a page of Arabic | 1.68–1.73 | 1.47–1.56 |
-| 200 MB of Latin text: show it and leave it | 261–280 | 312–327 |
-| 200 MB of Chinese text: the same | 276–304 | 374–437 |
-| type a letter there | 2.0–2.3 | 2.0–2.4 |
-| type and delete the file's only Arabic letter there | 2.0–2.3 | 50–119 |
+| draw a page of code | 41.9 | 41.9 |
+| a page of Chinese and Japanese | 86.2 | 86.1 |
+| a page of Arabic | 30.4 | 26.6 |
+| a page of vocalised Arabic | 72.9 | 67.1 |
+| show 200 MB of Latin text | 1,830 | 2,187 |
+| show 200 MB of Chinese text | 1,834 | 2,190 |
+| show 1 GB of Latin text | 9,062 | 10,844 |
+| show 20 MB of Arabic | 196 | 1,515 |
+| type a letter at the end of 1 GB | 22.4 | 22.4 |
+| type its only Arabic letter, with two marks | 22.4 | 23.0 |
+| delete it | 22.3 | 26.4 |
 
-A page of Arabic has fewer rows now. Showing a file reads it once more, about
-0.25 to 0.6 ms for each MB. Nothing runs while FerrisPad is idle.
+- **Typing and deleting** cost the same in a file of any size: nothing looks
+  through the file any more. In the review, deleting at the end of 1 GB took
+  274 to 290 ms. The last deletion above costs more because the rows change.
+- **Showing a file** still reads it once. For 1 GB that is 20 % more
+  instructions and 11 % more cycles (2,326 to 2,578 million), about 0.06 s at 4
+  GHz. The first version took about 0.25 s more in the review.
+- **What is still slow:** showing a very large file full of Arabic, about 3 ms
+  for each MB at 4 GHz, since every letter is counted. It happens when the file
+  is opened and each time its tab is shown.
+- A page of Arabic has fewer rows now, so it is drawn faster. On a quiet machine
+  a page of code took 2.2 ms before and after.
+
+Nothing runs while FerrisPad is idle.

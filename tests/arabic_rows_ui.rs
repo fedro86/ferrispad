@@ -4,9 +4,9 @@
 //! The letters come from a fallback font that the system chooses, so the test
 //! starts itself again for each of [`FONTS`], with a fontconfig file that puts
 //! that font next after the main one, and says which ones are missing. The
-//! Fedora host has the first four, and Noto Sans Arabic or Vazirmatn alone
-//! fails without the fix. CI has none of them: its main font, DejaVu Sans Mono,
-//! holds the letters itself, and only the checks with that font run there.
+//! Fedora host has the first four. CI has none of them, and still checks the
+//! fix: the letters of its main font, DejaVu Sans Mono, are higher and lower
+//! than the font's rows, and are cut without it.
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does). Needs a
 //! display, as `tests/rtl_layout_ui.rs`. X11 only. One test function on
@@ -22,6 +22,7 @@ use fltk::draw;
 use fltk::enums::{Color, ColorDepth, Font};
 use fltk::prelude::*;
 use fltk::surface::ImageSurface;
+use fltk::text::{TextDisplay, TextEditor};
 use support::draw_timing::{Rig, rig};
 use support::ui_layout::display_available;
 
@@ -96,8 +97,21 @@ const LETTERS: [&str; 5] = [
     "این پرونده چگونه",
     "فسيكفيكهم",
 ];
-/// The same with marks above and below the letters.
-const MARKS: &str = "بِسْمِ ٱللَّٰهِ إِلَّا كُلٌّ";
+/// Everyday words, each with a mark: they need no higher rows than the letters
+/// alone (one pixel in Droid Arabic Kufi at size 12).
+const EVERYDAY: [&str; 4] = ["شكرًا", "محمّد", "أيضًا", "إنَّ"];
+/// Marks on a high letter, two on one letter, below a letter, and a whole
+/// sentence of an Arabic reader for children.
+const MARKS: [&str; 5] = [
+    "كلّ مثلًا",
+    "أُمّ كُلٌّ",
+    "بِسْمِ ٱللَّٰهِ",
+    "وَلَدٌ صَغِيرٌ فِي بَيْتٍ",
+    "إِيَّاكَ نَعْبُدُ",
+];
+/// Everyday letters of Pashto, Uyghur, Kurdish, Sindhi and Urdu, a letter with a
+/// presentation form of its own, and the last ones of the block's end.
+const OTHER_LANGUAGES: [&str; 7] = ["ټولې", "كېلىدۇ", "ڕۆژ گوڵ", "ڄڻ", "ٹیکنالوجی", "ﷺ", "ۓ ۿ"];
 /// No Arabic letter, but other fallback fonts.
 const OTHERS: &str = "fn main() {}\nÁgjpq_|\nשלום עולם\n日本語 한국어\nहिन्दी\n😀\n";
 
@@ -106,13 +120,7 @@ fn with_font(font: &str) {
         return;
     }
     let mut rig = rig();
-    // Every size once: the others with the font that the machine really uses.
-    let sizes: &[i32] = if FONTS.contains(&font) {
-        &[16, 32]
-    } else {
-        &[12, 16, 18, 32]
-    };
-    for &size in sizes {
+    for size in [12, 16, 18, 32] {
         rig.state.set_font_size(size);
         rig.load("others.txt", OTHERS);
         let plain = row_height(&rig);
@@ -121,20 +129,37 @@ fn with_font(font: &str) {
         }
         let letters = row_height(&rig);
         over_the_limit(&mut rig, font, size, letters);
-        whole(&mut rig, font, size, MARKS);
-        let marks = row_height(&rig);
-        eprintln!("T0234 {font}, size {size}: rows {plain}, letters {letters}, marks {marks}");
+        let mut heights = |lines: &[&str]| -> Vec<i32> {
+            let height = |line: &&str| {
+                whole(&mut rig, font, size, line);
+                row_height(&rig)
+            };
+            lines.iter().map(height).collect()
+        };
+        let (everyday, marks) = (heights(&EVERYDAY), heights(&MARKS));
+        let others = heights(&OTHER_LANGUAGES);
+        eprintln!(
+            "T0234 {font}, size {size}: rows {plain}, letters {letters}, \
+             everyday words {everyday:?}, marks {marks:?}, other languages {others:?}"
+        );
+        assert!(
+            everyday.iter().all(|&row| row <= letters + 1),
+            "{font} {size}: everyday words {everyday:?}, letters {letters}"
+        );
         rig.load("others.txt", OTHERS);
         assert_eq!(row_height(&rig), plain, "{font} {size}: no Arabic letter");
-        if letters > plain && size == 16 {
-            rows_follow_the_text(&mut rig, [plain, letters, marks]);
+        if letters > plain && size == 16 && !FONTS.contains(&font) {
+            rows_follow_the_text(&mut rig, [plain, letters]);
+            counts_stay_right(&mut rig);
+            let editor = rig.state.editor.clone();
+            cursor_stays_in_place(&mut rig, &editor, None);
             both_panes_alike(&mut rig);
         }
     }
 }
 
 /// The height is the one of what the file holds now, after every kind of edit.
-fn rows_follow_the_text(rig: &mut Rig, [plain, letters, marks]: [i32; 3]) {
+fn rows_follow_the_text(rig: &mut Rig, [plain, letters]: [i32; 2]) {
     rig.load("edits.txt", OTHERS);
     let mut buffer = rig.state.editor.buffer().unwrap();
     let edit = |rig: &mut Rig, expected: i32, what: &str| {
@@ -149,9 +174,10 @@ fn rows_follow_the_text(rig: &mut Rig, [plain, letters, marks]: [i32; 3]) {
     edit(rig, letters, "and one at the start");
     buffer.remove(0, 2);
     edit(rig, letters, "one of the two deleted");
-    buffer.insert(4, "بِ");
-    edit(rig, marks, "a vowel mark");
-    buffer.remove(6, 8);
+    buffer.insert(4, "أٌّ");
+    rig.pump();
+    assert!(row_height(rig) > letters, "a vowel mark");
+    buffer.remove(6, 10);
     edit(rig, letters, "only the mark deleted");
     buffer.remove(4, 6);
     buffer.remove(end, end + 2);
@@ -159,6 +185,26 @@ fn rows_follow_the_text(rig: &mut Rig, [plain, letters, marks]: [i32; 3]) {
     buffer.insert(4, "پ");
     buffer.undo().unwrap();
     edit(rig, plain, "a letter typed and undone");
+    for letter in ["\u{FE8F}", "\u{06FF}", "\u{0750}"] {
+        buffer.insert(4, letter);
+        edit(rig, letters, "a letter from an end of a Unicode block");
+        buffer.remove(4, 4 + letter.len() as i32);
+        edit(rig, plain, "and gone");
+    }
+    // One letter in a long line, at every place in a block of 32 bytes.
+    for letter in ["ب", "\u{0750}", "\u{08A0}", "\u{FE8F}"] {
+        for before in 0..33 {
+            buffer.set_text(&format!(
+                "{}{letter}{}\n",
+                "x".repeat(before),
+                "日".repeat(20)
+            ));
+            rig.state.window.redraw();
+            fltk::app::flush();
+            let row = row_height(rig);
+            assert!(row >= letters, "{letter:?} after {before} bytes: {row}");
+        }
+    }
     buffer.set_text("پ\nx\n");
     edit(rig, letters, "the text replaced");
     // Another tab, and back.
@@ -168,6 +214,175 @@ fn rows_follow_the_text(rig: &mut Rig, [plain, letters, marks]: [i32; 3]) {
     edit(rig, plain, "another tab");
     rig.state.editor.set_buffer(buffer);
     edit(rig, letters, "back to the first");
+}
+
+/// The display counts letters edit by edit: after many random ones the rows are
+/// those of the same text loaded at once.
+fn counts_stay_right(rig: &mut Rig) {
+    let bits = [
+        "ب",
+        "ل",
+        "ا",
+        "ُ",
+        "ِ",
+        "ّ",
+        "ې",
+        " ",
+        "x",
+        "日",
+        "ﷺ",
+        "د",
+        "كُلٌّ",
+    ];
+    rig.load("random.txt", "x");
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let mut seed = 234u32;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) as usize % n
+    };
+    for round in 0..60 {
+        for _ in 0..5 {
+            let text = buffer.text();
+            let ends: Vec<i32> = (0..=text.len())
+                .filter(|&i| text.is_char_boundary(i))
+                .map(|i| i as i32)
+                .collect();
+            let at = random(ends.len());
+            if text.len() > 40 || random(3) == 0 {
+                let to = (at + random(6)).min(ends.len() - 1);
+                buffer.remove(ends[at], ends[to]);
+            } else {
+                buffer.insert(ends[at], bits[random(bits.len())]);
+            }
+        }
+        // A last line, whose place says how high the first row is.
+        let text = buffer.text();
+        buffer.insert(0, "\n");
+        rig.state.window.redraw();
+        fltk::app::flush();
+        let edited = row_height(rig);
+        rig.set("random.txt", &format!("\n{text}"));
+        rig.state.window.redraw();
+        fltk::app::flush();
+        assert_eq!(edited, row_height(rig), "round {round}: {text:?}");
+        buffer.set_text(&text);
+    }
+}
+
+/// The first letter and the first mark, typed in the 12th row of a long text,
+/// make the rows higher. The cursor stays where it is on screen, to half a row,
+/// and so it does when they are deleted, undone and redone. `follower`, the
+/// other pane of a split view, shows the same lines.
+fn cursor_stays_in_place(rig: &mut Rig, editor: &TextEditor, follower: Option<&TextDisplay>) {
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut editor = editor.clone();
+    let mut buffer = editor.buffer().unwrap();
+    buffer.set_text(&text);
+    if let Some(other) = follower {
+        other.buffer().unwrap().set_text(&text);
+    }
+    rig.pump();
+    let line = |n: i32| {
+        text.lines()
+            .take(n as usize)
+            .map(|l| l.len() as i32 + 1)
+            .sum()
+    };
+    // The 12th row; the split view is lower, there the 5th.
+    let at = if follower.is_some() { 103 } else { 110 };
+    editor.set_insert_position(line(at));
+    editor.scroll(100, 0);
+    if let Some(other) = follower {
+        other.clone().scroll(100, 0);
+    }
+    rig.pump();
+    let place = |editor: &TextEditor| editor.position_to_xy(editor.insert_position()).1;
+    let start = place(&editor);
+    assert!(start > 0, "the cursor is in view");
+    let row = |d: &dyn Fn(i32) -> i32| d(line(102)) - d(line(101));
+    type Step = fn(&mut TextEditor);
+    let steps: [(&str, Step); 9] = [
+        ("a letter", |e| type_in(e, "ب")),
+        ("a mark", |e| type_in(e, "ٍ")),
+        ("a second mark", |e| type_in(e, "ّ")),
+        ("one deleted", |e| e.kf_backspace()),
+        ("all deleted", |e| (0..2).for_each(|_| e.kf_backspace())),
+        ("undone", |e| e.undo()),
+        ("undone again", |e| e.undo()),
+        ("redone", |e| e.redo()),
+        ("and typed", |e| type_in(e, "كُلٌّ")),
+    ];
+    let mut heights = std::collections::BTreeSet::new();
+    for (what, step) in steps {
+        step(&mut editor);
+        rig.pump();
+        let height = row(&|pos| editor.position_to_xy(pos).1);
+        heights.insert(height);
+        let moved = place(&editor) - start;
+        assert!(
+            2 * moved.abs() <= height + 1,
+            "{what}: the cursor moved by {moved}"
+        );
+        if let Some(other) = follower {
+            let lines = [101, 102, 103].map(|n| {
+                (
+                    editor.position_to_xy(line(n)).1,
+                    other.position_to_xy(line(n)).1,
+                )
+            });
+            assert!(
+                lines.iter().all(|(a, b)| a == b && *a > 0),
+                "{what}: {lines:?}"
+            );
+        }
+    }
+    assert!(heights.len() > 2, "the rows changed: {heights:?}");
+    // What rounding to a row leaves out does not add up. The split view is too
+    // low for these lines.
+    buffer.set_text(&text);
+    let lines = if follower.is_some() { 0..0 } else { 101..104 };
+    for first in lines {
+        editor.set_insert_position(line(first));
+        editor.scroll(94, 0);
+        rig.pump();
+        let start = place(&editor);
+        for _ in 0..2 {
+            for letters in ["ب", "ٍ", "ّ"] {
+                type_in(&mut editor, letters);
+                rig.pump();
+            }
+            // All at once: from the highest rows to the lowest.
+            let at = editor.insert_position();
+            buffer.remove(at - 6, at);
+            rig.pump();
+        }
+        assert_eq!(place(&editor), start, "back and forth in line {first}");
+    }
+    // The cursor out of view: the first line in view stays.
+    editor.set_insert_position(0);
+    editor.scroll(100, 0);
+    rig.pump();
+    let top = |e: &TextEditor| (80..130).find(|&n| e.position_to_xy(line(n)).1 > 0);
+    let before = top(&editor);
+    buffer.set_text(&buffer.text().replace(['ب', 'ك', 'ل', 'ُ', 'ٌ', 'ّ', 'ٍ'], ""));
+    editor.scroll(100, 0);
+    rig.pump();
+    let before_letter = top(&editor);
+    let end = buffer.length();
+    buffer.insert(end, "ب");
+    rig.pump();
+    assert_eq!(
+        top(&editor),
+        before_letter,
+        "the top line, {before:?} at first"
+    );
+}
+
+/// Types as the editor does, and shows the cursor.
+fn type_in(editor: &mut TextEditor, text: &str) {
+    editor.insert(text);
+    editor.show_insert_position();
 }
 
 /// The split view's panes scroll together by lines: Arabic letters in one of
@@ -212,7 +427,7 @@ fn both_panes_alike(rig: &mut Rig) {
         column.recalc();
         rig.state.window.redraw();
         rig.pump();
-        let [l, r] = rig.split_panel.row_heights();
+        let [l, r] = pane_rows(rig);
         assert_eq!(l, r, "the panes' rows");
         if plain == 0 {
             plain = l;
@@ -220,7 +435,39 @@ fn both_panes_alike(rig: &mut Rig) {
             assert!(l > plain, "{l} and {plain}, {left:?} {right:?}");
         }
     }
+    // The right pane can be edited: the left one follows.
+    let (left, mut right) = rig.split_panel.panes();
+    let mut buffer = right.buffer().unwrap();
+    left.buffer().unwrap().set_text("a\nb\n");
+    buffer.set_text("a\nb\n");
+    rig.pump();
+    assert_eq!(pane_rows(rig), [plain; 2], "no letter any more");
+    buffer.insert(0, "ب");
+    rig.pump();
+    let [l, r] = pane_rows(rig);
+    assert!(
+        l == r && l > plain,
+        "a letter typed on the right: {l} and {r}"
+    );
+    let mut other = fltk::text::TextBuffer::default();
+    other.set_text("a\nb\n");
+    right.set_buffer(other);
+    rig.pump();
+    let row = left.position_to_xy(2).1 - left.position_to_xy(0).1;
+    assert_eq!(row, plain, "another buffer on the right");
+    right.set_buffer(buffer);
+    cursor_stays_in_place(rig, &right, Some(&left));
     rig.split_panel.hide();
+}
+
+/// The height of the first row in the left and the right pane.
+fn pane_rows(rig: &Rig) -> [i32; 2] {
+    fn first(pane: &impl DisplayExt) -> i32 {
+        let second = pane.buffer().unwrap().line_end(0) + 1;
+        pane.position_to_xy(second).1 - pane.position_to_xy(0).1
+    }
+    let (left, right) = rig.split_panel.panes();
+    [first(&left), first(&right)]
 }
 
 fn row_height(rig: &Rig) -> i32 {
@@ -251,20 +498,22 @@ fn over_the_limit(rig: &mut Rig, font: &str, size: i32, row: i32) {
 }
 
 /// `line`, above an empty one, has as many rows of ink as the same text drawn
-/// where nothing cuts it.
+/// where nothing cuts it. Spaces around it keep it off the text area's edge.
 fn whole(rig: &mut Rig, font: &str, size: i32, line: &str) {
-    rig.load("arabic.txt", &format!("{line}\n\nend\n"));
-    let end = line.len() as i32;
-    rig.state.editor.set_insert_position(end + 2);
+    rig.set("arabic.txt", &format!("    {line}    \n\nend\n"));
+    let editor = &mut rig.state.editor;
+    let buffer = editor.buffer().unwrap();
+    editor.set_insert_position(buffer.line_end(0) + 2);
     rig.state.window.redraw();
     fltk::app::flush();
     let editor = &rig.state.editor;
-    let (left, y) = editor.position_to_xy(end);
-    let right = editor.position_to_xy(0).0;
+    let end = buffer.line_end(0);
+    let ((one, y), (other, _)) = (editor.position_to_xy(0), editor.position_to_xy(end));
+    let (left, right) = (one.min(other), one.max(other));
     let below = editor.position_to_xy(end + 1).1;
     rig.state.window.make_current();
     let seen = draw::capture_window(&mut rig.state.window).expect("the window's pixels");
-    let seen = ink_rows(&seen, left - 3..right + 6, y..below, right + 5);
+    let seen = ink_rows(&seen, left + 1..right - 1, y..below, left + 1);
     let free = drawn_free(line, right - left + 40, size);
     assert_eq!(
         seen, free,
