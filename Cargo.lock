@@ -16,6 +16,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "libc",
+ "memchr",
  "memmap2",
  "mlua",
  "nix",

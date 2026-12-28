@@ -608,16 +608,16 @@ pub(crate) fn popup_message_lines(
         if left == 0 {
             break;
         }
-        // A visible character is at least 1 px wide, so the lines left hold
-        // fewer characters than this: a huge message is not measured whole.
+        // `wrap_first_lines` stops at the lines left. This only keeps text
+        // that takes no width, or a run of spaces, from being measured
+        // whole: a visible character is at least 1 px wide.
         let room = left.saturating_mul(width.max(1) as usize);
         let shown = match paragraph.char_indices().nth(room) {
             Some((cut, _)) => &paragraph[..cut],
             None => paragraph,
         };
-        lines.extend(wrap_lines(shown, width, &measure));
+        lines.extend(wrap_first_lines(shown, width, left, &measure));
     }
-    lines.truncate(POPUP_MAX_LINES);
     lines
 }
 
@@ -686,38 +686,77 @@ pub(crate) fn fit_text(text: &str, width: i32, size: i32) -> String {
 /// exactly: nothing is dropped or replaced, so text a dialog grants (a
 /// command, a plugin's name) is always shown whole.
 pub(crate) fn wrap_lines(text: &str, width: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    wrap_first_lines(text, width, usize::MAX, measure)
+}
+
+/// The first `max_lines` lines of [`wrap_lines`]: the text after them is
+/// not measured (T0214).
+fn wrap_first_lines(
+    text: &str,
+    width: i32,
+    max_lines: usize,
+    measure: impl Fn(&str) -> i32,
+) -> Vec<String> {
     let fits = |s: &str| measure(s.trim_end()) <= width;
     let mut lines = Vec::new();
-    let mut line = String::new();
+    // The line being filled: `text[start..end]`.
+    let (mut start, mut end) = (0, 0);
     for token in words_with_spaces(text) {
-        let candidate = format!("{line}{token}");
-        if line.is_empty() || fits(&candidate) {
-            line = candidate;
-        } else {
-            lines.push(std::mem::take(&mut line));
-            line = token.to_string();
-        }
-        // A word too wide alone: break it at the longest prefix that fits
-        // (at least one character), found by bisection.
-        while !fits(&line) && line.chars().count() > 1 {
-            let chars: Vec<char> = line.chars().collect();
-            let (mut lo, mut hi) = (1, chars.len() - 1);
-            while lo < hi {
-                let mid = (lo + hi).div_ceil(2);
-                if fits(&chars[..mid].iter().collect::<String>()) {
-                    lo = mid;
-                } else {
-                    hi = mid - 1;
-                }
+        let word = end;
+        end += token.len();
+        let mut fitting = fitting_prefix(&text[start..end], fits);
+        if start < word && start + fitting < end {
+            lines.push(text[start..word].to_string());
+            start = word;
+            if lines.len() >= max_lines {
+                return lines;
             }
-            lines.push(chars[..lo].iter().collect());
-            line = chars[lo..].iter().collect();
+            fitting = fitting_prefix(token, fits);
+        }
+        // A word too wide alone: break it at the longest prefix that fits.
+        while start + fitting < end {
+            lines.push(text[start..start + fitting].to_string());
+            start += fitting;
+            if lines.len() >= max_lines {
+                return lines;
+            }
+            fitting = fitting_prefix(&text[start..end], fits);
         }
     }
-    if !line.is_empty() || lines.is_empty() {
-        lines.push(line);
+    if start < text.len() || lines.is_empty() {
+        lines.push(text[start..].to_string());
     }
     lines
+}
+
+/// Characters [`fitting_prefix`] measures first: more than a line of most
+/// messages holds.
+const WRAP_PROBE: usize = 64;
+
+/// The length in bytes of the longest prefix of `s` that `fits`, at least
+/// one character. It measures `s` whole only when `s` is short or fits: a
+/// prefix of [`WRAP_PROBE`] characters, doubled while it fits, then a
+/// bisection (T0214).
+fn fitting_prefix(s: &str, fits: impl Fn(&str) -> bool) -> usize {
+    let at = |chars: usize| s.char_indices().nth(chars).map_or(s.len(), |(i, _)| i);
+    let (mut lo, mut probe) = (1, WRAP_PROBE);
+    while fits(&s[..at(probe)]) {
+        if at(probe) == s.len() {
+            return s.len();
+        }
+        lo = probe;
+        probe *= 2;
+    }
+    let mut hi = s[..at(probe)].chars().count().saturating_sub(1);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&s[..at(mid)]) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    at(lo)
 }
 
 /// `text` as runs of non-space characters, each with the spaces after it.
@@ -1290,6 +1329,24 @@ mod tests {
         assert_eq!(wrap_lines("short", 700, seven), ["short"]);
     }
 
+    /// T0214 (the review of #470): a word is broken at the last character
+    /// that fits, on either side of the 64 characters measured first.
+    #[test]
+    fn wrap_lines_fills_a_line_around_the_first_probe() {
+        for fit in [WRAP_PROBE - 1, WRAP_PROBE, WRAP_PROBE + 1] {
+            for len in [fit - 1, fit, fit + 1, fit + 2, 200] {
+                let word = "é".repeat(len);
+                let lines = wrap_lines(&word, fit as i32 * 7, seven);
+                let counts: Vec<usize> = lines.iter().map(|l| l.chars().count()).collect();
+                let mut expected = vec![fit; len / fit];
+                if len % fit > 0 {
+                    expected.push(len % fit);
+                }
+                assert_eq!(counts, expected, "{len} characters, {fit} a line");
+            }
+        }
+    }
+
     /// T0105: the user-chosen field border reads at >= 3:1 against the
     /// dialog background (WCAG 1.4.11) on every theme.
     #[test]
@@ -1518,6 +1575,40 @@ mod tests {
             longest.get()
         );
         assert_eq!(lines.concat(), "y".repeat(POPUP_MAX_LINES * 10));
+    }
+
+    /// T0214, red first: a 1 MB paragraph is measured for the lines the
+    /// popup shows, not for all it holds. A line holds `chars` characters.
+    #[test]
+    fn popup_message_lines_measures_only_what_it_shows() {
+        let chars = (POPUP_MESSAGE_WIDTH / 7) as usize;
+        // A word is measured once with its line, and once more alone when it
+        // starts the next one: with words of two characters or more, fewer
+        // measures than characters. A break inside a long word takes about
+        // seven, by bisection.
+        let bound = POPUP_MAX_LINES * chars;
+        for (what, unit) in [("words", "word "), ("one word", "x"), ("letters", "a ")] {
+            let message = unit.repeat(1_000_000 / unit.len());
+            let (calls, measured) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let lines = popup_message_lines(&message, POPUP_MESSAGE_WIDTH, |s| {
+                calls.set(calls.get() + 1);
+                measured.set(measured.get() + s.chars().count());
+                seven(s)
+            });
+            assert_eq!(lines.len(), POPUP_MAX_LINES, "{what}");
+            assert!(
+                calls.get() <= bound,
+                "{what}: {} measures, at most {bound} expected",
+                calls.get()
+            );
+            // Never the whole message, only a line and a probe past it.
+            assert!(
+                measured.get() <= calls.get() * (chars + WRAP_PROBE),
+                "{what}: {} characters in {} measures",
+                measured.get(),
+                calls.get()
+            );
+        }
     }
 
     #[test]
