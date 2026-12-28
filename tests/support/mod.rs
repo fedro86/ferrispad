@@ -3,6 +3,7 @@
 // Each test binary uses only some of these helpers; the rest would warn.
 #![allow(dead_code)]
 
+pub mod caret;
 #[cfg(target_os = "linux")]
 pub mod draw_timing;
 pub mod ui_layout;

@@ -1,6 +1,7 @@
 //! T0226: on a line with right-to-left text, the main editor's cursor,
 //! clicks and selection match the letters on screen, and all its letters
-//! stand on one baseline.
+//! stand on one baseline. T0229: Left always goes left on screen, and Right
+//! right.
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does). Needs a
 //! display: like `tests/line_endings_ui.rs` it is skipped without one unless
@@ -19,8 +20,10 @@ use ferris_pad::app::services::bidi::{level_runs, set_paragraph_rtl};
 use fltk::draw;
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextEditor, WrapMode};
+use support::caret::{Arrow, arrow_problem, caret, letters};
 use support::draw_timing::{Rig, rig};
 use support::ui_layout::display_available;
+use support::x11;
 
 /// 13 characters, 2 bytes each but the space.
 const ARABIC: &str = "مرحبا بالعالم";
@@ -42,13 +45,19 @@ fn right_to_left_lines_follow_the_letters() {
     let mut rig = rig();
     an_arabic_line(&mut rig);
     every_line_of_the_fixtures(&mut rig);
+    the_arrows_go_by_screen(&mut rig, false);
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    the_arrows_go_by_screen(&mut rig, true);
+    set_paragraph_rtl(&mut rig.state.editor, false);
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
     two_spaces_are_two_places(&mut rig);
+    an_emoji_after_a_space(&mut rig);
     the_far_edge_is_the_last_letters(&mut rig);
     a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
     a_right_to_left_paragraph(&mut rig);
+    the_end_of_a_long_line_scrolls_into_view(&mut rig);
     a_wrapped_line(&mut rig);
     a_very_long_line_is_fltks(&mut rig);
     prose_is_laid_out_and_a_patchwork_is_not(&mut rig);
@@ -176,6 +185,84 @@ fn every_line_of(rig: &mut Rig, text: &str, right_to_left: usize) {
     assert_eq!(laid_out, right_to_left, "lines with right-to-left text");
 }
 
+/// T0229: on each line of the fixtures, in both paragraph directions (`rtl`),
+/// real key presses: from the right end
+/// Left goes to the left end, always left on screen and over every place, and
+/// Right goes the same way back. With Shift the selection follows the cursor.
+/// Before, on the second line, Left moved the cursor right.
+fn the_arrows_go_by_screen(rig: &mut Rig, rtl: bool) {
+    let mixed = include_str!("../docs/pr/scenarios/fixtures/rtl-mixed.txt");
+    let signs = include_str!("../docs/pr/scenarios/fixtures/rtl-signs.txt");
+    let _ = rig.state.editor.take_focus();
+    for line in mixed.lines().chain(signs.lines()) {
+        rig.load("rtl.txt", line);
+        // To the right end, which can be a place that no position alone has:
+        // "1. " in front of an Arabic line.
+        walk(rig, line, rtl, Arrow::Right, 0);
+        for shift in [0, x11::SHIFT_MASK] {
+            let there = walk(rig, line, rtl, Arrow::Left, shift);
+            for at in letters(line) {
+                let place = x(&rig.state.editor, at);
+                assert!(there.contains(&place), "{line}: {at} at {place} is skipped");
+            }
+            let mut back = walk(rig, line, rtl, Arrow::Right, shift);
+            back.reverse();
+            assert_eq!(
+                back, there,
+                "{line}: Right and Left stop at the same places"
+            );
+        }
+        let there = walk(rig, line, rtl, Arrow::WordLeft, 0);
+        let back = walk(rig, line, rtl, Arrow::WordRight, 0);
+        let words = line.split(|c: char| c == '_' || c.is_ascii() && !c.is_ascii_alphanumeric());
+        let words = words.filter(|word| !word.is_empty()).count();
+        for stops in [there, back] {
+            assert!(
+                (words..=words + 2).contains(&stops.len()),
+                "{line}: {stops:?}, {words} words"
+            );
+        }
+    }
+}
+
+/// Presses `arrow` until the cursor stays where it is; returns its xs. With
+/// Shift, checks that the selection goes from the first position to the
+/// cursor's.
+fn walk(rig: &mut Rig, line: &str, rtl: bool, arrow: Arrow, shift: u32) -> Vec<i32> {
+    let xid = rig.state.window.raw_handle() as u64;
+    let (key, ctrl) = match arrow {
+        Arrow::Left => (x11::XK_LEFT, 0),
+        Arrow::Right => (x11::XK_RIGHT, 0),
+        Arrow::WordLeft => (x11::XK_LEFT, x11::CONTROL_MASK),
+        Arrow::WordRight => (x11::XK_RIGHT, x11::CONTROL_MASK),
+    };
+    rig.state.editor.buffer().unwrap().unselect();
+    let anchor = rig.state.editor.insert_position();
+    let mut before = caret(&rig.state.editor).unwrap();
+    let mut xs = vec![before.x];
+    loop {
+        x11::key(xid, key, ctrl | shift);
+        rig.wait();
+        let editor = &rig.state.editor;
+        let after = caret(editor).unwrap();
+        if let Some(problem) = arrow_problem(editor, line, rtl, arrow, before, after) {
+            panic!("{line}: {problem}");
+        }
+        if shift != 0 {
+            let selected = editor.buffer().unwrap().selection_position();
+            let pos = after.pos as i32;
+            let want = (anchor != pos).then(|| (anchor.min(pos), anchor.max(pos)));
+            assert_eq!(selected.filter(|(a, b)| a != b), want, "{line}");
+        }
+        if after == before {
+            return xs;
+        }
+        xs.push(after.x);
+        assert!(xs.len() < 200, "{line}: {arrow:?} never ends");
+        before = after;
+    }
+}
+
 /// "left ZYXW right": the letters inside an override are drawn, and so
 /// selected and clicked, in the order the bidi algorithm gives them.
 fn an_override_shows_reversed(rig: &mut Rig) {
@@ -291,6 +378,39 @@ fn two_spaces_are_two_places(rig: &mut Rig) {
     }
 }
 
+/// The space before an emoji of several characters is measured with all of it:
+/// with half a flag it came out too wide, and the cursor before the flag stood
+/// in the middle of it.
+fn an_emoji_after_a_space(rig: &mut Rig) {
+    for emoji in [
+        "😀",
+        "🇮🇹",
+        "👍🏽",
+        "1\u{FE0F}\u{20E3}",
+        "👨\u{200D}👩\u{200D}👧",
+        "❤\u{FE0F}\u{200D}🔥",
+    ] {
+        for before in ["مرحبا word 😀 ", "مرحبا word "] {
+            for rtl in [false, true] {
+                let line = format!("{before}{emoji}");
+                rig.load("emoji.txt", &format!("{line} word\n"));
+                set_paragraph_rtl(&mut rig.state.editor, rtl);
+                rig.pump();
+                let editor = &rig.state.editor;
+                draw::set_font(editor.text_font(), editor.text_size());
+                let whole = draw::width(emoji);
+                let (left, right) = (x(editor, before.len()), x(editor, line.len()));
+                let places = format!("{line}, rtl {rtl}: {left} to {right}, {whole} wide");
+                assert!(f64::from(right - left) > whole * 0.75, "{places}");
+                let y = editor.position_to_xy(0).1 + 2;
+                let first = editor.xy_to_position(left + 1, y, PositionType::Character);
+                assert_eq!(first as usize, before.len(), "{places}");
+            }
+        }
+    }
+    set_paragraph_rtl(&mut rig.state.editor, false);
+}
+
 /// The leftmost pixel of a right-to-left run is its last letter's, not that
 /// of what follows the run in the text.
 fn the_far_edge_is_the_last_letters(rig: &mut Rig) {
@@ -387,6 +507,30 @@ fn a_right_to_left_paragraph(rig: &mut Rig) {
     assert_eq!(click(editor, latin, third), latin + 3);
     set_paragraph_rtl(&mut rig.state.editor, false);
     assert_eq!(x(&rig.state.editor, latin), before);
+}
+
+/// T0230, the red test: word wrap off, the end of a right-to-left paragraph
+/// wider than the window could not be reached. `tests/rtl_scroll_ui.rs` has
+/// the other ways to scroll.
+fn the_end_of_a_long_line_scrolls_into_view(rig: &mut Rig) {
+    let text = include_str!("../docs/pr/scenarios/fixtures/rtl-wrap.txt");
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.load("rtl-wrap.txt", text);
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.pump();
+    let start = x(&rig.state.editor, 0);
+    let end = text.find('\n').unwrap();
+    rig.state.editor.set_insert_position(end as i32);
+    rig.state.editor.show_insert_position();
+    rig.pump();
+    let editor = &rig.state.editor;
+    let (left, at) = (editor.x() + editor.linenumber_width(), x(editor, end));
+    assert!(
+        (left..start).contains(&at),
+        "the cursor at the line's end ({at}) must be in the text area ({left}..{start})"
+    );
+    rig.state.editor.scroll(1, 0);
+    set_paragraph_rtl(&mut rig.state.editor, false);
 }
 
 /// Each visual line of a wrapped Arabic line reads right to left from its own

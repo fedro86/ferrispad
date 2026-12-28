@@ -120,16 +120,12 @@ pub fn install_editor_handler(
             let Ok(s) = settings.try_borrow() else {
                 return false;
             };
-            if let Some(mut buf) = editor.buffer() {
-                let pos = editor.insert_position();
-                if s.use_spaces {
-                    let spaces = " ".repeat(s.tab_size as usize);
-                    buf.insert(pos, &spaces);
-                    editor.set_insert_position(pos + s.tab_size as i32);
-                } else {
-                    buf.insert(pos, "\t");
-                    editor.set_insert_position(pos + 1);
-                }
+            // As FLTK types a letter: the cursor stays next to what it typed,
+            // also between two directions (T0229).
+            if s.use_spaces {
+                editor.insert(&" ".repeat(s.tab_size as usize));
+            } else {
+                editor.insert("\t");
             }
             return true;
         }
