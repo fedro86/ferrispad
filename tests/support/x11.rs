@@ -100,3 +100,10 @@ pub fn key(window: u64, keysym: u64, state: u32) {
     send(window, KEY_PRESS, 10, 10, state, u32::from(code));
     send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
 }
+
+/// A press and release of `button` (1 left, 2 middle, 3 right) at (`x`, `y`)
+/// in `window`.
+pub fn click_button(window: u64, x: i32, y: i32, button: u32) {
+    send(window, BUTTON_PRESS, x, y, 0, button);
+    send(window, BUTTON_RELEASE, x, y, 0, button);
+}
