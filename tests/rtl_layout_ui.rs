@@ -44,6 +44,7 @@ fn right_to_left_lines_follow_the_letters() {
     every_line_of_the_fixtures(&mut rig);
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
+    two_spaces_are_two_places(&mut rig);
     the_far_edge_is_the_last_letters(&mut rig);
     a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
@@ -243,6 +244,49 @@ fn a_selection_colours_its_letters(rig: &mut Rig) {
         }
         assert!(coloured > 20, "{line}: {coloured}");
         buffer.unselect();
+    }
+}
+
+/// Two spaces in a run take the empty place between the ink on their two
+/// sides, half of it each: the cursor between them stands in the middle, and
+/// a selection of the first one colours the right half.
+fn two_spaces_are_two_places(rig: &mut Rig) {
+    // The second line's spaces come before its first letter.
+    for line in ["مرحبا  بالعالم", "//  مرحبا"] {
+        rig.load("spaces.txt", &format!("{line}\nend\n"));
+        let first = line.find("  ").unwrap();
+        rig.state.editor.set_insert_position(line.len() as i32 + 2);
+        let plain = Pixels::of_window(rig);
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.select(first as i32, first as i32 + 1);
+        let selected = Pixels::of_window(rig);
+        buffer.unselect();
+        let editor = &rig.state.editor;
+        let (right, middle, left) = (x(editor, first), x(editor, first + 1), x(editor, first + 2));
+        let y = editor.position_to_xy(0).1;
+        let height = editor.position_to_xy(line.len() as i32 + 1).1 - y;
+        let empty = |px: i32| {
+            (y..y + height).all(|py| plain.at(px, py) == plain.at(editor.x() + editor.w() - 60, py))
+        };
+        // The empty columns around the middle of the two spaces.
+        let centre = (left + right) / 2;
+        assert!(empty(centre), "{line}: ink at {centre}, in the spaces");
+        let ink_left = (0..centre).rev().find(|px| !empty(*px)).unwrap();
+        let ink_right = (centre..editor.w()).find(|px| !empty(*px)).unwrap();
+        let space = (right - left) / 2;
+        assert!(space >= 3, "{line}: a space is {space} wide");
+        let places = format!("{line}: {right}, {middle}, {left}; ink {ink_left}, {ink_right}");
+        // A letter's own margin, or its ink over it, is less than half a space.
+        assert!((ink_right - right).abs() <= space / 2 + 1, "{places}");
+        assert!((ink_left - left).abs() <= space / 2 + 1, "{places}");
+        assert!((middle - centre).abs() <= 1, "{places}");
+        assert_eq!(click(editor, 0, middle), first + 1, "{places}");
+        for px in left + 1..right {
+            if (px - middle).abs() > 1 {
+                let coloured = selected.at(px, y + 1) != plain.at(px, y + 1);
+                assert_eq!(coloured, px > middle, "{places}: at {px}");
+            }
+        }
     }
 }
 
