@@ -1,7 +1,7 @@
 ---
 id: T0227
 title: Cache the right-to-left layout per line and stay responsive on huge lines
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -425,3 +425,7 @@ runs of T0226's own build differ in the same pixels.
 
 - By hand, by the user: the 10 MB file and a long paragraph.
 - Wayland, Windows and macOS on screen (CI builds and tests them).
+
+## Approved (2026-12-28)
+
+The user approved the PR, with the look of long lines, and its merge.

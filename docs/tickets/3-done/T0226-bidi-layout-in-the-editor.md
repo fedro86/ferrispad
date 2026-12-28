@@ -1,7 +1,7 @@
 ---
 id: T0226
 title: Lay out mixed right-to-left lines correctly: cursor, clicks, selection, one baseline
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -91,7 +91,7 @@ look needs the user's OK.
       (`ltr-unchanged.sh`, `AE 0`), and no slower beyond noise
       (`tests/draw_timing.rs`, numbers below).
 - [x] The red test failed before the fix.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 - [ ] By hand, by the user: X11 and Wayland; the changed look.
 
 ## Affected files
@@ -311,3 +311,8 @@ itself is drawn right.
 ## Not checked
 
 - Wayland, Windows and macOS on screen (CI builds and tests them).
+
+## Approved (2026-12-28)
+
+The user approved the PR, with the changed look, and its merge. A check by
+hand on Wayland was not reported: it stays open in the list above.
