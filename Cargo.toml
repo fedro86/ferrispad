@@ -39,6 +39,9 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 toml = "1.1"
 serde_yaml = "0.9"
 memmap2 = "0.9"
+# Already in the tree through syntect and others: the read-only viewer's line
+# searches (T0214)
+memchr = "2.7.6"
 ed25519-dalek = { version = "2.1", features = ["std"] }
 sha2 = "0.11"
 # No `simd-unsafe` (a default since 0.23): FerrisPad decodes a signature
