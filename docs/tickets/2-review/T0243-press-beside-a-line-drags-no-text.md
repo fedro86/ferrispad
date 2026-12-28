@@ -121,6 +121,7 @@ a_text_drag_starts_on_selected_text, :512
   clicks, Shift+clicks and drags, five series, with wrapped rows, tabs, empty
   lines and a view scrolled sideways. The text, the selection and the cursor are
   the same after each one. In 1,662 of them the press met the selection.
+- Draft PR #498, on top of #479.
 - `scripts/gates.sh`: 1383 tests passed, 0 failed, zero warnings.
 - `docs/pr/scenarios/press-beside-a-line.sh`, light and dark, before and after.
 
