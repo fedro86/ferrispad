@@ -7,12 +7,14 @@
 //! Updated on every event loop iteration but short-circuits when nothing
 //! has changed (0% CPU when idle).
 
+use crate::app::domain::document::TextVersion;
+use crate::app::infrastructure::buffer::text_range_bytes_no_leak;
 use crate::ui::color::fltk_rgb;
 use fltk::{
     enums::{Align, Font, FrameType},
     frame::Frame,
     prelude::*,
-    text::TextEditor,
+    text::{TextBuffer, TextEditor},
 };
 
 use super::dialogs::DialogTheme;
@@ -78,6 +80,9 @@ pub struct StatusBar {
     last_pos: i32,
     /// Cached selection range.
     last_selection: Option<(i32, i32)>,
+    /// The text the position was counted in: the same byte offset in
+    /// another text can be another character (T0223).
+    last_text: Option<TextVersion>,
     /// Cached file path string.
     last_file_path: Option<String>,
     /// Cached frame width to detect resizes.
@@ -111,6 +116,7 @@ impl StatusBar {
             last_label: String::new(),
             last_pos: -1,
             last_selection: None,
+            last_text: None,
             last_file_path: None,
             last_width: 0,
             pos_text: String::new(),
@@ -124,10 +130,12 @@ impl StatusBar {
     }
 
     /// Recompute cursor position, selection info, and file path.
-    /// Short-circuits when nothing has changed.
+    /// Short-circuits when nothing has changed. `text` is the version of the
+    /// text shown (`Document::text_version`), `None` without a document.
     pub fn update(
         &mut self,
         editor: &TextEditor,
+        text: Option<TextVersion>,
         file_path: Option<&str>,
         project_root: Option<&str>,
         info: &StatusInfo,
@@ -138,7 +146,8 @@ impl StatusBar {
         let current_width = self.frame.w();
 
         let path_changed = file_path != self.last_file_path.as_deref();
-        let pos_changed = pos != self.last_pos || sel != self.last_selection;
+        let pos_changed =
+            text != self.last_text || pos != self.last_pos || sel != self.last_selection;
         let width_changed = current_width != self.last_width;
         let info_changed = self.last_info.as_ref() != Some(info);
 
@@ -153,22 +162,9 @@ impl StatusBar {
         if pos_changed {
             self.last_pos = pos;
             self.last_selection = sel;
+            self.last_text = text;
 
-            let line = buf.count_lines(0, pos) + 1;
-            let line_start = buf.line_start(pos);
-            let col = pos - line_start + 1;
-
-            self.pos_text = if let Some((start, end)) = sel {
-                let sel_lines = buf.count_lines(start, end) + 1;
-                if sel_lines > 1 {
-                    format!("Ln {}, Col {}    {} lines selected", line, col, sel_lines)
-                } else {
-                    let chars = end - start;
-                    format!("Ln {}, Col {}    {} chars selected", line, col, chars)
-                }
-            } else {
-                format!("Ln {}, Col {}", line, col)
-            };
+            self.pos_text = position_text(&buf, pos, sel);
         }
 
         // --- File path text (left side) ---
@@ -214,6 +210,58 @@ impl StatusBar {
             }
         }
     }
+}
+
+/// The most characters a selection's count says; past it, "999999+".
+const MAX_COUNTED_CHARS: usize = 999_999;
+
+/// Bytes read from the buffer at a time when counting characters.
+const COUNT_CHUNK: i32 = 64 * 1024;
+
+/// The characters in `[start, end)`: Unicode code points, as the bytes that
+/// do not continue a UTF-8 character (T0223). Read in pieces, so a very long
+/// line is never copied whole.
+fn count_chars(buf: &TextBuffer, start: i32, end: i32) -> usize {
+    let mut chars = 0;
+    let mut from = start;
+    while from < end {
+        let to = end.min(from.saturating_add(COUNT_CHUNK));
+        chars += text_range_bytes_no_leak(buf, from, to)
+            .iter()
+            .filter(|&&b| b & 0xC0 != 0x80)
+            .count();
+        from = to;
+    }
+    chars
+}
+
+/// "N chars" for the selection `[start, end)`. Reads no more than it needs
+/// to know that there are more than [`MAX_COUNTED_CHARS`].
+fn selected_chars(buf: &TextBuffer, start: i32, end: i32) -> String {
+    // A character is at most 4 bytes: past this many, there are too many.
+    let enough = 4 * (MAX_COUNTED_CHARS as i32 + 1);
+    let chars = count_chars(buf, start, end.min(start.saturating_add(enough)));
+    if chars > MAX_COUNTED_CHARS {
+        format!("{MAX_COUNTED_CHARS}+ chars")
+    } else {
+        format!("{chars} chars")
+    }
+}
+
+/// "Ln X, Col Y" for the cursor at `pos`, then what the selection `sel`
+/// holds, if any.
+fn position_text(buf: &TextBuffer, pos: i32, sel: Option<(i32, i32)>) -> String {
+    let line = buf.count_lines(0, pos) + 1;
+    let col = count_chars(buf, buf.line_start(pos), pos) + 1;
+    let Some((start, end)) = sel else {
+        return format!("Ln {line}, Col {col}");
+    };
+    let sel_lines = buf.count_lines(start, end) + 1;
+    if sel_lines > 1 {
+        return format!("Ln {line}, Col {col}    {sel_lines} lines selected");
+    }
+    let chars = selected_chars(buf, start, end);
+    format!("Ln {line}, Col {col}    {chars} selected")
 }
 
 /// Columns a character takes in the status bar: 2 for East Asian wide and
@@ -378,6 +426,159 @@ impl Themeable for StatusBar {
         let dialog = DialogTheme::from_theme_bg(theme.bg);
         self.frame.set_color(dialog.bg);
         self.frame.set_label_color(dialog.text_dim);
+    }
+}
+
+/// Checks run by `tests/fltk_main_thread.rs`, on the main thread.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::domain::document::{Document, DocumentId, FileText};
+    use crate::app::domain::messages::Message;
+
+    /// T0223: `Col` counts characters from the line's start, not bytes, on
+    /// every script; a tab, a combining mark and each code point of a joined
+    /// emoji count 1.
+    pub fn status_bar_position_column_counts_characters() {
+        for (line, col) in [
+            ("", 1),
+            ("cafe", 5),
+            ("café", 5),
+            ("مرحبا بالعالم", 14),
+            ("שלום עולם", 10),
+            ("Привет", 7),
+            ("日本語", 4),
+            ("\ta", 3),
+            ("cafe\u{301}", 6),
+            ("👍", 2),
+            ("👩\u{200D}💻", 4),
+        ] {
+            let mut buf = TextBuffer::default();
+            buf.set_text(&format!("é first\n{line}\nlast"));
+            let pos = ("é first\n".len() + line.len()) as i32;
+            assert_eq!(
+                position_text(&buf, pos, None),
+                format!("Ln 2, Col {col}"),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// T0223: the selection on one line counts characters; over several
+    /// lines it counts lines.
+    pub fn status_bar_position_selection_counts_characters() {
+        let mut buf = TextBuffer::default();
+        buf.set_text("café\nمرحبا\n");
+        assert_eq!(
+            position_text(&buf, 5, Some((3, 5))),
+            "Ln 1, Col 5    1 chars selected"
+        );
+        assert_eq!(
+            position_text(&buf, 16, Some((6, 16))),
+            "Ln 2, Col 6    5 chars selected"
+        );
+        assert_eq!(
+            position_text(&buf, 16, Some((0, 16))),
+            "Ln 2, Col 6    2 lines selected"
+        );
+    }
+
+    /// T0223: a selection past the cap says so, whatever its characters'
+    /// size, and the column stays exact in a line longer than one piece,
+    /// with characters cut by the pieces' edges.
+    pub fn status_bar_position_huge_selection_is_capped_and_the_column_is_exact() {
+        for c in ["a", "é", "日", "👍"] {
+            for (n, shown) in [(999_999, "999999"), (1_000_000, "999999+")] {
+                let mut buf = TextBuffer::default();
+                buf.set_text(&c.repeat(n));
+                let end = buf.length();
+                assert_eq!(
+                    position_text(&buf, end, Some((0, end))),
+                    format!("Ln 1, Col {}    {shown} chars selected", n + 1),
+                    "{c}"
+                );
+            }
+        }
+    }
+
+    /// The main window's editor and status bar, alone in a window.
+    fn editor_and_bar() -> (fltk::window::Window, TextEditor, StatusBar) {
+        let window = fltk::window::Window::default().with_size(800, 100);
+        let editor = TextEditor::default().with_size(800, 80);
+        let mut bar = StatusBar::new();
+        window.end();
+        bar.frame.set_size(800, STATUS_BAR_HEIGHT);
+        (window, editor, bar)
+    }
+
+    /// T0223: the position follows the text, not only the cursor's byte
+    /// offset: another tab, an undo, a load and a rewrite can each put
+    /// another character at the same offset, in a text of the same length.
+    pub fn status_bar_position_follows_the_text() {
+        let (window, mut editor, mut bar) = editor_and_bar();
+        let (sender, _receiver) = fltk::app::channel::<Message>();
+        // The position shown with the cursor at byte 6 of `doc`.
+        let mut show = |doc: &Document| {
+            editor.set_buffer(doc.buffer.clone());
+            editor.set_insert_position(6);
+            let info = StatusInfo::default();
+            bar.update(&editor, Some(doc.text_version()), None, None, &info);
+            bar.pos_text.clone()
+        };
+
+        let mut first = Document::new_untitled(DocumentId(1), 1, sender);
+        first.buffer.set_text("cities");
+        assert_eq!(show(&first), "Ln 1, Col 7");
+
+        let mut doc = Document::new_untitled(DocumentId(2), 2, sender);
+        doc.buffer.set_text("città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "another tab");
+        assert_eq!(show(&first), "Ln 1, Col 7", "back to the first tab");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "and to the second");
+
+        doc.buffer.replace(0, 6, "cities");
+        assert_eq!(show(&doc), "Ln 1, Col 7", "a replacement");
+        doc.buffer.undo().unwrap();
+        assert_eq!(doc.buffer.text(), "città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "an undo");
+
+        // Reload and Reopen with Encoding both load the text this way.
+        doc.load_text(&FileText {
+            text: "cities".into(),
+            ..FileText::default()
+        });
+        assert_eq!(show(&doc), "Ln 1, Col 7", "a load");
+        // A plugin's rewrite sets the buffer's text.
+        doc.buffer.set_text("città");
+        assert_eq!(show(&doc), "Ln 1, Col 6", "a rewrite");
+        fltk::window::Window::delete(window);
+    }
+
+    /// T0223: nothing is counted again when neither the text, the cursor nor
+    /// the selection changed, even when the rest of the bar did. The text is
+    /// changed here behind the bar's back, with the version kept: a new
+    /// count would show it.
+    pub fn status_bar_position_is_not_counted_again() {
+        let (window, mut editor, mut bar) = editor_and_bar();
+        let mut buf = TextBuffer::default();
+        editor.set_buffer(buf.clone());
+        let mut show = |text: &str, version: u64, path: Option<&str>, zoom_percent: u32| {
+            buf.set_text(text);
+            editor.set_insert_position(6);
+            let info = StatusInfo {
+                zoom_percent,
+                ..StatusInfo::default()
+            };
+            let version = Some((DocumentId(1), version));
+            bar.update(&editor, version, path, None, &info);
+            bar.pos_text.clone()
+        };
+        assert_eq!(show("cities", 1, None, 100), "Ln 1, Col 7");
+        assert_eq!(show("città", 1, None, 100), "Ln 1, Col 7", "no change");
+        assert_eq!(show("città", 1, None, 110), "Ln 1, Col 7", "the zoom");
+        assert_eq!(show("città", 1, Some("/a"), 110), "Ln 1, Col 7", "the path");
+        assert_eq!(show("città", 2, Some("/a"), 110), "Ln 1, Col 6", "an edit");
+        fltk::window::Window::delete(window);
     }
 }
 

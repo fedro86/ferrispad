@@ -20,6 +20,9 @@ use crate::app::services::text_ops::{DiskFormat, NulBytes, extract_filename};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
 
+/// A document and how many edits its text had ([`Document::text_version`]).
+pub type TextVersion = (DocumentId, u64);
+
 /// The closure type stored behind the FFI `void* cbArg`.
 type ModifyCb = dyn FnMut(i32, i32, i32, i32, *const std::ffi::c_char);
 
@@ -187,6 +190,26 @@ fn line_endings_after_edit(
     Some(counts.replaced(old.finish(), new.finish()))
 }
 
+/// What the modify callback keeps about a document's text, so the status bar
+/// never reads the buffer while idle.
+#[derive(Debug, Clone, Copy)]
+struct TextFacts {
+    /// How many of each line ending the text holds (T0220).
+    line_endings: LineEndingCounts,
+    /// How many edits the text had: typing, undo, a load, a plugin's
+    /// rewrite (T0223).
+    edits: u64,
+}
+
+impl TextFacts {
+    fn new(buf: &TextBuffer) -> Self {
+        Self {
+            line_endings: count_line_endings(buf),
+            edits: 0,
+        }
+    }
+}
+
 /// Box the closure and register it via FFI.  Returns the `cbArg` pointer
 /// that must be stored for later cleanup.
 fn register_modify_callback(
@@ -194,13 +217,13 @@ fn register_modify_callback(
     style_buffer: &TextBuffer,
     has_unsaved_changes: &Rc<Cell<bool>>,
     current_line: &Rc<Cell<CurrentLineTwin>>,
-    line_endings: &Rc<Cell<LineEndingCounts>>,
+    text_facts: &Rc<Cell<TextFacts>>,
     doc_id: DocumentId,
     sender: Sender<Message>,
 ) -> *mut c_void {
     let changes = has_unsaved_changes.clone();
     let current_line = current_line.clone();
-    let line_endings = line_endings.clone();
+    let text_facts = text_facts.clone();
     let text_buf = buffer.clone();
     let mut style_buf = style_buffer.clone();
 
@@ -211,10 +234,9 @@ fn register_modify_callback(
               _restyled: i32,
               deleted_text: *const std::ffi::c_char| {
             if inserted > 0 || deleted > 0 {
-                // The status bar's line ending (T0220), kept up to date
-                // here, so it never reads the buffer while idle.
+                let facts = text_facts.get();
                 let counts = line_endings_after_edit(
-                    line_endings.get(),
+                    facts.line_endings,
                     &text_buf,
                     pos,
                     inserted,
@@ -222,7 +244,10 @@ fn register_modify_callback(
                     deleted_text,
                 )
                 .unwrap_or_else(|| count_line_endings(&text_buf));
-                line_endings.set(counts);
+                text_facts.set(TextFacts {
+                    line_endings: counts,
+                    edits: facts.edits + 1,
+                });
                 // Report the clean -> dirty flip once, so the window title
                 // and the tab bar show it (T0093); later edits don't.
                 let was_clean = !changes.get();
@@ -420,9 +445,10 @@ pub struct Document {
     pub partial_info: PartialFileInfo,
     /// Current-line twin state (T0081), shared with the modify callback.
     pub current_line: Rc<Cell<CurrentLineTwin>>,
-    /// How many of each line ending the text holds (T0220), kept by the
-    /// modify callback: see [`Document::line_ending_style`].
-    line_endings: Rc<Cell<LineEndingCounts>>,
+    /// The line endings and the number of edits of the text, kept by the
+    /// modify callback: see [`Document::line_ending_style`] and
+    /// [`Document::text_version`].
+    text_facts: Rc<Cell<TextFacts>>,
     /// The `n` of "Untitled n" this document was created with (T0091). It
     /// only counts while the document has no path: see
     /// [`Document::untitled_number`].
@@ -505,14 +531,14 @@ impl Document {
         let style_buffer = TextBuffer::default();
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
-        let line_endings = Rc::new(Cell::new(count_line_endings(&buffer)));
+        let text_facts = Rc::new(Cell::new(TextFacts::new(&buffer)));
 
         let modify_cb_data = register_modify_callback(
             &buffer,
             &style_buffer,
             &has_unsaved_changes,
             &current_line,
-            &line_endings,
+            &text_facts,
             id,
             sender,
         );
@@ -535,7 +561,7 @@ impl Document {
             disk_mtime: None,
             partial_info: PartialFileInfo::Full,
             current_line,
-            line_endings,
+            text_facts,
             untitled_number: Some(number),
             chosen_line_ending: None,
             restored_temp_file: None,
@@ -556,6 +582,12 @@ impl Document {
         doc.file_path = Some(path);
         doc.load_text(text);
         doc
+    }
+
+    /// Which text this is: the same value means the same document with no
+    /// edit in between (T0223). Reads a counter, never the buffer.
+    pub fn text_version(&self) -> TextVersion {
+        (self.id, self.text_facts.get().edits)
     }
 
     /// Put a file's text in this document, as it is on disk: the one load
@@ -686,14 +718,14 @@ impl Document {
         let mut style_buffer = TextBuffer::default();
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
-        let line_endings = Rc::new(Cell::new(count_line_endings(&buffer)));
+        let text_facts = Rc::new(Cell::new(TextFacts::new(&buffer)));
 
         let modify_cb_data = register_modify_callback(
             &buffer,
             &style_buffer,
             &has_unsaved_changes,
             &current_line,
-            &line_endings,
+            &text_facts,
             id,
             sender,
         );
@@ -727,7 +759,7 @@ impl Document {
             disk_mtime: None,
             partial_info: PartialFileInfo::Full,
             current_line,
-            line_endings,
+            text_facts,
             untitled_number: None,
             chosen_line_ending: None,
             restored_temp_file: None,
@@ -739,7 +771,7 @@ impl Document {
     /// Which line ending the text uses (T0220), from counts the modify
     /// callback keeps: reading it costs nothing.
     pub fn line_ending_style(&self) -> LineEndingStyle {
-        self.line_endings.get().style()
+        self.text_facts.get().line_endings.style()
     }
 
     /// Make every line ending of the text `to` (T0220, Format → Line
@@ -780,7 +812,7 @@ impl Document {
             return LineEndingConversion::Unchanged;
         }
         let len = u64::try_from(self.buffer.length()).unwrap_or(0);
-        let bytes = self.line_endings.get().converted_len(len, to);
+        let bytes = self.text_facts.get().line_endings.converted_len(len, to);
         // A text that grows past the editable limit is refused; one that
         // shrinks (CRLF to LF or CR) never is, even above the limit. Past
         // FLTK's own buffer limit nothing goes.
@@ -952,7 +984,7 @@ pub mod main_thread_checks {
         let (sender, _receiver) = fltk::app::channel::<Message>();
         let mut doc = Document::new_untitled(DocumentId(930_220), 1, sender);
         let mut buf = doc.buffer.clone();
-        let counts = |doc: &Document| doc.line_endings.get();
+        let counts = |doc: &Document| doc.text_facts.get().line_endings;
         let check = |doc: &Document, what: &str| {
             let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
             assert_eq!(
