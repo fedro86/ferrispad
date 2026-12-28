@@ -179,7 +179,7 @@ words as شكرًا, محمّد, أيضًا, إنَّ / the highest of five voca
 | Noto Naskh Arabic | 17/21/25 | 22/27/31 | 25/30/35 | 44/51/58 |
 | Droid Arabic Kufi (everyday words at 12: 21) | 17/20/27 | 22/26/33 | 25/29/37 | 44/50/63 |
 | Noto Nastaliq Urdu | 17/39/39 | 22/49/49 | 25/56/56 | 44/96/96 |
-| DejaVu Sans Mono | 14/18/24 | 19/22/29 | 21/25/33 | 38/43/56 |
+| DejaVu Sans Mono (on this host; on CI 23 and not 22 at size 16) | 14/18/24 | 19/22/29 | 21/25/33 | 38/43/56 |
 
 The samples with Noto Sans Arabic at size 18. The first version gave 42 px to all
 of them, and to the everyday words.

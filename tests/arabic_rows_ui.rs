@@ -300,7 +300,11 @@ fn cursor_stays_in_place(rig: &mut Rig, editor: &TextEditor, follower: Option<&T
     let place = |editor: &TextEditor| editor.position_to_xy(editor.insert_position()).1;
     let start = place(&editor);
     assert!(start > 0, "the cursor is in view");
-    let row = |d: &dyn Fn(i32) -> i32| d(line(102)) - d(line(101));
+    // The cursor's row and the next one are in view, whatever the height.
+    let row = |editor: &TextEditor| {
+        let next = editor.buffer().unwrap().line_end(editor.insert_position()) + 1;
+        editor.position_to_xy(next).1 - place(editor)
+    };
     type Step = fn(&mut TextEditor);
     let steps: [(&str, Step); 9] = [
         ("a letter", |e| type_in(e, "ب")),
@@ -317,12 +321,12 @@ fn cursor_stays_in_place(rig: &mut Rig, editor: &TextEditor, follower: Option<&T
     for (what, step) in steps {
         step(&mut editor);
         rig.pump();
-        let height = row(&|pos| editor.position_to_xy(pos).1);
+        let height = row(&editor);
         heights.insert(height);
         let moved = place(&editor) - start;
         assert!(
             2 * moved.abs() <= height + 1,
-            "{what}: the cursor moved by {moved}"
+            "{what}: the cursor moved by {moved}, rows of {height}"
         );
         if let Some(other) = follower {
             let lines = [101, 102, 103].map(|n| {

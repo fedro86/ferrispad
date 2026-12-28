@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0234</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>25</strong> files · +1184 / −17</span>
+    <span class="chip"><strong>25</strong> files · +1193 / −17</span>
     <span class="chip green">gates green: 1359 passed</span>
     <span class="chip warn">higher rows in files with Arabic letters</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/487">PR #487 on GitHub</a></span>
@@ -111,8 +111,8 @@
       <td>The first version: the test, the split view's rows, five screenshot scenarios, the notices and the ticket.</td></tr>
     <tr><td><code class="sha">5f556330</code></td>
       <td>After the review: rows only as high as the marks in the file need, the cursor's row stays in place, typing never looks through the file, letters of other languages whole.</td></tr>
-    <tr><td>the last ones</td>
-      <td>Docs only: this page.</td></tr>
+    <tr><td>the next ones</td>
+      <td>The test measures the row's height where the cursor is: with CI's font the rows it measured before had scrolled away. And this page.</td></tr>
   </table>
   </div>
   <p>In the fork: three commits on the new branch <code>T0234-fallback-font-baseline</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.15...1.5.24-ferrispad.21">compared with T0230's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.21</code> (<code class="sha">21e3e61a</code>). The fork's <code>main</code> was not touched.</p>
@@ -232,12 +232,12 @@
     <tr><td>Noto Naskh Arabic</td><td class="n">17/21/25</td><td class="n">22/27/31</td><td class="n">25/30/35</td><td class="n">44/51/58</td></tr>
     <tr><td>Droid Arabic Kufi</td><td class="n">17/20/27</td><td class="n">22/26/33</td><td class="n">25/29/37</td><td class="n">44/50/63</td></tr>
     <tr><td>Noto Nastaliq Urdu</td><td class="n">17/39/39</td><td class="n">22/49/49</td><td class="n">25/56/56</td><td class="n">44/96/96</td></tr>
-    <tr><td>DejaVu Sans Mono (CI)</td><td class="n">14/18/24</td><td class="n">19/22/29</td><td class="n">21/25/33</td><td class="n">38/43/56</td></tr>
+    <tr><td>DejaVu Sans Mono (CI's font, drawn on this host)</td><td class="n">14/18/24</td><td class="n">19/22/29</td><td class="n">21/25/33</td><td class="n">38/43/56</td></tr>
   </table>
   </div>
   <p>The five samples with Noto Sans Arabic at size 18: <bdi>كلّ مثلًا</bdi> 31, <bdi>أُمّ كُلٌّ</bdi> 35, <bdi>بِسْمِ ٱللَّٰهِ</bdi> 37, <bdi>وَلَدٌ صَغِيرٌ فِي بَيْتٍ</bdi> 29, <bdi>إِيَّاكَ نَعْبُدُ</bdi> 30. This PR's first version gave 42 to all of them, and to every file with a single mark.</p>
   <p><strong>What did not change:</strong> the text of 28 pictures without Arabic letters is the same as before, pixel by pixel, light and dark. (In one of them nine corner pixels of the frame differ by 5 of 255; they also differ between two runs of the same build.) They show the editor, menus, tabs, the status bar, the Find dialog, the terminal, the split view at three zoom levels, and Chinese, Hindi, Thai and emoji in a file of their own, also after visiting a tab with Arabic.</p>
-  <p><strong>CI:</strong> on <code class="sha">5f556330</code> the macOS gates are green. The pull request itself starts no checks while it conflicts with <code>master</code>, so CI was <a href="https://github.com/fedro86/ferrispad/actions/workflows/ci.yml?query=branch%3Aticket%2FT0234">started on this branch</a>, and so was <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0234">macOS</a>.</p>
+  <p><strong>CI:</strong> the pull request itself starts no checks while it conflicts with <code>master</code>. CI (Linux x64 and arm64, Windows x64) was <a href="https://github.com/fedro86/ferrispad/actions/workflows/ci.yml?query=branch%3Aticket%2FT0234">started on this branch</a>, and so were the <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0234">macOS gates</a>.</p>
   <p><strong>Pending user on native Wayland:</strong> the shots and the tests on screen are X11. Both use the same text code (Pango and Cairo), which was only read for Wayland. Look at the same dots, and at the row under a line with letters.</p>
   <div class="bad"><strong class="tag">The red tests.</strong> The test counts the rows of pixels of a word in the editor, and of the same word drawn where nothing cuts it. On T0230's code: <code>size 12: rows of ink of "<bdi>ي إلي</bdi>" in the editor, and drawn free — left: 11, right: 14</code>. On this PR's first version, for what the review found: <code>everyday words [28, 28, 28, 28], letters 20</code>, <code>a letter: the cursor moved by 55</code>, and <code>another buffer on the right — left: 27, right: 22</code>.</div>
   <div class="why"><strong class="tag">Why each letter is measured.</strong> The height the font itself asks for is much more than the letters use: 34 px and not 26 with Noto Sans Arabic at size 16. A rule by kind of mark does not hold either: one mark fits over a low letter and not over <bdi>ل</bdi>, <bdi>ك</bdi> or <bdi>أ</bdi>, and which ones fit changes with the font. So each letter is measured with its marks, once per font and size.</div>
