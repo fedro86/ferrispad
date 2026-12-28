@@ -1,0 +1,4 @@
+short
+fn scrolled(offset: i32) -> i32 { offset + 1 } // a line of code longer than the window, fn scrolled(offset: i32) -> i32 { offset + 1 } // a line of code longer than the window, fn scrolled(offset: i32) -> i32 { offset + 1 } // a line of code longer than the window, its end
+	tabs	in	it: Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 Größe Ελληνικά 日本語 	its end
+short again

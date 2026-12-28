@@ -48,6 +48,7 @@ fn right_to_left_lines_follow_the_letters() {
     a_carriage_return_is_no_letter(&mut rig);
     one_baseline(&mut rig);
     a_right_to_left_paragraph(&mut rig);
+    the_end_of_a_long_line_scrolls_into_view(&mut rig);
     a_wrapped_line(&mut rig);
     a_very_long_line_is_fltks(&mut rig);
     prose_is_laid_out_and_a_patchwork_is_not(&mut rig);
@@ -343,6 +344,30 @@ fn a_right_to_left_paragraph(rig: &mut Rig) {
     assert_eq!(click(editor, latin, third), latin + 3);
     set_paragraph_rtl(&mut rig.state.editor, false);
     assert_eq!(x(&rig.state.editor, latin), before);
+}
+
+/// T0230, the red test: word wrap off, the end of a right-to-left paragraph
+/// wider than the window could not be reached. `tests/rtl_scroll_ui.rs` has
+/// the other ways to scroll.
+fn the_end_of_a_long_line_scrolls_into_view(rig: &mut Rig) {
+    let text = include_str!("../docs/pr/scenarios/fixtures/rtl-wrap.txt");
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.load("rtl-wrap.txt", text);
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.pump();
+    let start = x(&rig.state.editor, 0);
+    let end = text.find('\n').unwrap();
+    rig.state.editor.set_insert_position(end as i32);
+    rig.state.editor.show_insert_position();
+    rig.pump();
+    let editor = &rig.state.editor;
+    let (left, at) = (editor.x() + editor.linenumber_width(), x(editor, end));
+    assert!(
+        (left..start).contains(&at),
+        "the cursor at the line's end ({at}) must be in the text area ({left}..{start})"
+    );
+    rig.state.editor.scroll(1, 0);
+    set_paragraph_rtl(&mut rig.state.editor, false);
 }
 
 /// Each visual line of a wrapped Arabic line reads right to left from its own

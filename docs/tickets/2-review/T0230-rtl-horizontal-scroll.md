@@ -1,0 +1,266 @@
+---
+id: T0230
+title: Scroll horizontally in right-to-left paragraphs
+status: review
+created: 2026-12-27
+severity: ~
+area: ui
+release: 1.0.0
+depends-on: [T0227]
+issue: 481
+---
+
+## Goal
+
+With word wrap off, a right-aligned line wider than the window runs off the
+left edge and cannot be reached: FLTK's horizontal scrolling starts from
+the left. After this ticket the whole line can be scrolled to, and the
+view follows the cursor.
+
+## In scope
+
+- In a right-to-left paragraph the scroll offset counts from the right
+  edge, and the scrollbar starts at its right end.
+- The view follows the cursor when typing, with the arrows and with
+  Home/End.
+- Shift+wheel and a horizontal touchpad scroll move the text the way the
+  fingers go.
+- The scrollbar's range comes from the longest line, as today.
+
+## Out of scope
+
+- Switching the direction: T0231. The tests set it directly.
+- Moving the vertical scrollbar or the line numbers to the other side: they
+  stay where they are, as in Notepad.
+
+## How to test
+
+### Regression test (red first)
+
+In `tests/rtl_layout_ui.rs`: word wrap off, a right-to-left paragraph with
+the long line of `rtl-wrap.txt`, the cursor at its end. The other ways to
+scroll are in `tests/rtl_scroll_ui.rs`, many random lines in
+`tests/rtl_random_ui.rs`.
+
+```bash
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_scroll_ui --test rtl_random_ui' scripts/gates.sh
+```
+
+- Before: the first one fails, the cursor's x is left of the text area.
+  After: all pass.
+- Shots: `docs/pr/scenarios/rtl-nowrap.sh`, light and dark. It uses the
+  shortcut of T0231 (PR #479), so it needs a build that has both tickets.
+- By hand, on such a build: open `rtl-wrap.txt`, turn word wrap off, press
+  Ctrl + Right Shift, hold the Left arrow to the end of the line.
+
+## Acceptance criteria
+
+- [x] Every part of a long right-to-left line can be reached with the
+      keyboard, the scrollbar and the wheel.
+- [x] Left-to-right documents scroll as before.
+- [x] The red test failed before the fix.
+- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+
+## Affected files
+
+- The fork: `Fl_Text_Display.cxx`, `Fl_Text_Display.H`,
+  `Fl_Text_Display_bidi.cxx`, `README.md`
+- `Cargo.toml` (the rev), `Cargo.lock`, `THIRD-PARTY-NOTICES.md`,
+  `scripts/notices/components.md`, `docs/guides/BUILD_GUIDE.md` (the tag)
+- `tests/rtl_scroll_ui.rs` (new), `tests/rtl_layout_ui.rs`,
+  `tests/rtl_random_ui.rs`, `tests/draw_timing_rtl.rs`, `tests/support/x11.rs`
+- `docs/pr/scenarios/rtl-nowrap.sh`, `ltr-nowrap.sh` and its fixture (new)
+
+## Notes
+
+- Size: M (S up to a day, M 2–4 days, L 1–2 weeks).
+- T0224's ticket 4.
+- FLTK is changed in the public fork `fedro86/fltk-sys-ferrispad`, by the
+  recipe T0225 wrote in `docs/guides/BUILD_GUIDE.md`: a branch there, then a
+  new tagged rev pinned in `Cargo.toml`.
+- Background: `docs/tickets/3-done/T0224-rtl-option-c-spike.md` (the
+  spike: how it works, measurements, what does not work, the user's
+  decisions) and `docs/tickets/3-done/T0222-rtl-reading-order-study.md`.
+  The spike's code is branch `spike/T0224-rtl-code` (`82eb485b`, no PR).
+- Issue #446: this ticket's own issue says "Part of #446" and never closes
+  or comments on #446.
+
+## What was done
+
+**FLTK's offset keeps its meaning.** `mHorizOffset` says how far the view is
+from the edge where the lines start. For left-to-right paragraphs that is the
+left edge, as always. For right-to-left ones it is the right edge. Its range
+is the same, 0 to the longest line in view less the text area. So the code
+that limits the offset, and what reads or restores it, did not change. Only
+three things differ in a right-to-left paragraph:
+
+- where zero is on screen (`x_of_zero()`): the text moves right as it is
+  scrolled;
+- the scrollbar's value: it shows where the view is on screen, so it starts at
+  its right end;
+- the sign, when the view is scrolled by an amount on screen: to show the
+  cursor, and while a selection is dragged out of the window.
+
+The start of the lines therefore stays at the right edge when the window, the
+line numbers or the longest line change.
+
+**What follows from it, each checked by a test** (`tests/rtl_scroll_ui.rs`,
+with real X keys, wheel notches and drags):
+
+| Way or event | In a right-to-left paragraph |
+|---|---|
+| End, Home, an arrow held along the whole line | the cursor stays in view |
+| typing at the line's end | the cursor and the word typed stay in view |
+| the slider dragged to each end | the line's last and first letter |
+| Shift + wheel, touchpad | up and left go to the left, down and right to the right, as in a left-to-right text |
+| a selection dragged out of the window | scrolls on by itself, both ways |
+| the window resized, line numbers on or off | the text stays at the right edge, at the same offset; both ends still in reach |
+| zoom | both ends still in reach |
+| word wrap on, then off | on: nothing to scroll. Off: the start of the lines |
+| the longest line grows | what is in view stays; there is more to scroll to |
+| it shrinks, or is deleted, while its end is in view | the view goes back, with no empty space |
+
+**A Latin word typed at the end of the line.** The screenshots showed this
+one. After a Latin word the cursor stands at its right end, and the word grows
+to the left: the cursor was in view and the word was not. So the word before
+the cursor is now scrolled into view with it, when both fit
+(`bidi_typed_word()`). The test, before that change:
+
+```
+tests/rtl_scroll_ui.rs:191:9:
+the word typed begins at 5, not in view
+```
+
+**Above the limits of T0227** FLTK still draws the line, from its left end,
+with its own wrong cursor inside right-to-left words. In a right-to-left
+paragraph such a line now ends at the right edge when it is wider than the
+text area, and it scrolls with the others, so both its ends can be seen. For
+this the line is measured once more at each draw, cursor move and click. One
+that is narrower, and the rows of a wrapped one, still start at the left.
+
+FLTK finds the letter under a click by measuring the line from its first
+letter, one letter at a time. With such a line at the right edge a click is
+far from the first letter, and in 32 KB it took about a minute. The place is
+now first narrowed down by halving (`bidi_find_near()`), in right-to-left
+paragraphs only: 0.1 s. The test, before that change, in a debug build:
+
+```
+tests/rtl_scroll_ui.rs:411:9:
+19.005409472s
+```
+
+**The cache's key did not change.** A layout's places count from zero, before
+scrolling, so scrolling changes no layout.
+
+**The default mode did not change.** There the offset and the scrollbar count
+from the left for every line. A long Arabic line starts at its right end,
+which is out of view until the cursor goes there: opening the file does that,
+since the cursor is at the start of the line. Then End, the scrollbar, the
+wheel or the arrows go left to the line's end. A short line next to it is out
+of view meanwhile, since it starts at the left.
+
+**What FerrisPad stores.** It never stores the horizontal position. A
+session, a tab switch, a changed line ending and a search store or set the
+cursor, and the view follows it. The split view sets the horizontal offset to
+0 when it scrolls: in a right-to-left paragraph that is the right edge.
+
+**Functions of the fork that changed**, for the merge with T0229:
+
+- `Fl_Text_Display.cxx`: `position_to_xy`, `display_insert`, `handle_vline`,
+  `update_h_scrollbar`, `h_scrollbar_cb`, `scroll_timer_cb`, `find_x`;
+- `Fl_Text_Display_bidi.cxx`: one line each in `bidi_draw`,
+  `bidi_handle_vline` (two) and `bidi_x`, and the last lines of
+  `cursor_x_from_zero`;
+- new there: `x_of_zero`, `fltk_line_zero`, `bidi_find_near`,
+  `bidi_typed_word`.
+
+FerrisPad pins the fork's tag `1.5.24-ferrispad.7` (`424b9a18`), on its
+branch `T0230-rtl-horizontal-scroll`.
+
+**The red test**, on T0227's code:
+
+```
+tests/rtl_layout_ui.rs:366:5:
+the cursor at the line's end (-493) must be in the text area (40..1095)
+```
+
+**Each part was taken out once**, in a build of its own, and a test failed:
+the background left of a line that FLTK draws, the signs of the two scrolls,
+the scrollbar's value and its callback, a click's place, where FLTK's lines
+begin, and Up onto such a line. Not seen failing: two roundings (`floor` in
+`bidi_x`, `ceil` for the line's width). With this machine's fonts all widths
+are whole pixels, so they change nothing here. Down from a line that FLTK draws
+was not covered at first; its test was added then, and seen failing too.
+
+**The random check** (`tests/rtl_random_ui.rs`) now also scrolls every second
+line, in both modes, in a narrow window: each cursor place and a click move
+by the offset, nothing is out of reach, and the cursor is scrolled into view.
+No problem in 150, 1500 and 1500 lines (seeds 1, 2, 3).
+
+## With T0231 (PR #479)
+
+A throwaway merge of `ticket/T0231`, T0227 and this branch, never pushed. The
+conflict is the list of scenarios. Its `tests/reading_order_ui.rs` passes as
+it is. What has to change there:
+
+- `bidi::set_paragraph_rtl` shows the cursor only in the default order. With
+  this ticket it can for both: the `if !rtl` and the comparison of x go, and
+  what is left is `show_insert_position()` when the cursor's row is in view.
+  With that, a cursor at the end of a 2000-character line is in view after
+  Ctrl + Right Shift too (tried, with a test, in that merge);
+- its doc comment and T0231's "What stays as it is" say that the view cannot
+  go there yet: both sentences go;
+- `tests/rtl_scroll_ui.rs` sets the direction on the editor. There it has to
+  set the document's `reading_order` (in `load()`), or the next bind of the
+  buffer puts back the document's own.
+
+## Measurements
+
+`tests/draw_timing_rtl.rs`, release builds, T0227's code and this branch by
+turns, on a desktop that other work was using: read the ranges, not the single
+numbers. Fastest round, ms per page:
+
+| Text | T0227 | This branch |
+|---|---|---|
+| left-to-right code | 6.5–10.1 | 6.4–7.2 |
+| Chinese and Japanese | 11.7–14.2 | 11.0–13.7 |
+| the Arabic fixture, default mode | 4.6–5.5 | 4.1–5.8 |
+| the Arabic fixture, right-to-left paragraph | 2.9–4.2 | 2.4–3.3 |
+
+No text is slower beyond the noise. One Arabic line in a right-to-left
+paragraph, no word wrap, ms each:
+
+| Line | | T0227 | This branch |
+|---|---|---|---|
+| 4 KB | draw | 2.1 | 1.5–3.6 |
+| | cursor move | 0.6 | 0.4–1.05 |
+| | click | 2.1 | 1.4–2.4 |
+| 32 KB, over T0227's limit | draw | 69–109 | 71 |
+| | cursor move | 3–4.6 | 9.8 |
+| | click | 7–11 | 102 |
+| | typing | 74–119 | 103 |
+
+Over the limit a cursor move and a click cost more: the line is measured first.
+The click is also not the same one: before, it could only land near the line's
+first letters.
+
+**Pixels**, `compare.sh` against `master` (`463c7bff`), font 18, light and
+dark, 24 pairs: `ltr-nowrap.sh` (long left-to-right lines with tabs, scrolled
+with the wheel, End and Home, selected and typed in), `ltr-unchanged.sh` and
+`editor.sh`. 22 pairs are identical. The other two differ in 9 pixels each, by
+3 or 4 levels of 255, at the round corners of the editor's frame, as T0227
+found between two runs of one build.
+
+## What stays as it was
+
+- In the default mode an Arabic word typed at the end of a long left-to-right
+  line grows to the right of the cursor, out of view.
+- FLTK's horizontal scrolling looks at the lines in view only: scrolling up or
+  down to shorter lines brings the view back, in both directions of text.
+- A line over T0227's limits keeps the wrong cursor inside right-to-left words.
+
+## Not checked
+
+- By hand, by the user.
+- A real touchpad: the test sends X's buttons for it. Wayland, Windows and
+  macOS on screen (CI builds and tests them).

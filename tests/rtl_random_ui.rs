@@ -6,7 +6,10 @@
 //! - a click on a letter gives that letter;
 //! - the cursor put back where a click left it does not move;
 //! - the widths of the letters add up to the width of the text as drawn, and
-//!   a space's place on screen has no ink in it.
+//!   a space's place on screen has no ink in it;
+//! - word wrap off, in both paragraph modes, scrolling sideways moves every
+//!   cursor place and every click by the offset, all of the line can be
+//!   scrolled to, and the view follows the cursor (T0230).
 //!
 //! The lines are the same on every run. Needs a display, as
 //! `tests/rtl_layout_ui.rs`; X11 only.
@@ -119,6 +122,8 @@ struct Seen {
     /// there are not inverse: two positions share that place, or one position
     /// has two places (T0229).
     not_inverse_at_an_edge: usize,
+    /// Lines wider than the text area, scrolled, in either paragraph mode.
+    scrolled: usize,
     problems: Vec<String>,
 }
 
@@ -169,11 +174,16 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         if !wrap && i % 5 == 1 {
             no_ink_in_spaces(&mut window, &mut editor, &line, &mut seen);
         }
+        if i % 2 == 0 {
+            editor.wrap_mode(WrapMode::None, 0);
+            editor.resize(0, 0, 150 + random.below(500) as i32, h);
+            scrolling(&mut editor, &line, &mut random, &mut seen);
+        }
     }
     let problems = std::mem::take(&mut seen.problems);
     eprintln!("RANDOM {seen:?}, problems {}", problems.len());
     assert!(
-        seen.rows > lines / 2 && seen.clicked > 10 * lines,
+        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
         "{seen:?}"
     );
     assert!(
@@ -182,6 +192,77 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         problems.len(),
         problems[..problems.len().min(25)].join("\n")
     );
+}
+
+/// `line` in a text area it does not fit in, scrolled to a random place, to its
+/// end, and to random cursor positions: in the default mode the offset counts
+/// from the left edge, in a right-to-left paragraph from the right one.
+fn scrolling(editor: &mut TextEditor, line: &str, random: &mut Random, seen: &mut Seen) {
+    // The empty first line starts at the start edge.
+    editor.buffer().unwrap().set_text(&format!("\n{line}"));
+    let scroll = |editor: &mut TextEditor, offset: i32| {
+        editor.scroll(1, offset);
+        fltk::app::flush(); // FLTK scrolls when it draws
+    };
+    let x = |editor: &TextEditor, at: usize| editor.position_to_xy(at as i32).0;
+    let mut edges = [0; 2];
+    for (rtl, edge) in [false, true].into_iter().zip(&mut edges) {
+        bidi::set_paragraph_rtl(editor, rtl);
+        scroll(editor, 0);
+        *edge = x(editor, 0);
+    }
+    let [left, right] = edges;
+    let places: Vec<usize> = line.char_indices().map(|(i, _)| 1 + i).collect();
+    let y = editor.position_to_xy(1).1 + 2;
+    for rtl in [false, true] {
+        bidi::set_paragraph_rtl(editor, rtl);
+        let start_edge = if rtl { right } else { left };
+        let sign = if rtl { 1 } else { -1 };
+        scroll(editor, 0);
+        let before: Vec<i32> = places.iter().map(|&at| x(editor, at)).collect();
+        let click = |editor: &TextEditor, px| editor.xy_to_position(px, y, PositionType::Cursor);
+        // FLTK takes no more than there is to scroll.
+        scroll(editor, 1_000_000);
+        let range = sign * (x(editor, 0) - start_edge);
+        if range == 0 {
+            continue;
+        }
+        seen.scrolled += 1;
+        let mut problem = |what: String| {
+            seen.problems
+                .push(format!("SCROLL {line:?} rtl {rtl} range {range}: {what}"));
+        };
+        // The end of the line is in view, right at the other edge, and
+        // nothing is beyond it.
+        let far = places.iter().map(|&at| x(editor, at));
+        if rtl && far.clone().any(|px| px < left) || !rtl && far.clone().any(|px| px > right + 1) {
+            problem("something is out of reach".to_string());
+        }
+        for offset in [range, 1 + random.below(range as usize) as i32] {
+            let px = left + random.below((right - left) as usize) as i32;
+            scroll(editor, 0);
+            let expected = click(editor, px - sign * offset);
+            scroll(editor, offset);
+            for (&at, x0) in places.iter().zip(&before) {
+                if x(editor, at) != x0 + sign * offset {
+                    problem(format!("{at} at {offset}: {}, was {x0}", x(editor, at)));
+                    break;
+                }
+            }
+            if click(editor, px) != expected {
+                problem(format!("a click at {px}, {offset}, not {expected}"));
+            }
+            let cursor = places[random.below(places.len())];
+            editor.set_insert_position(cursor as i32);
+            editor.show_insert_position();
+            fltk::app::flush();
+            if !(left..=right + 1).contains(&x(editor, cursor)) {
+                problem(format!("the cursor, {cursor}, is out of view"));
+            }
+        }
+    }
+    bidi::set_paragraph_rtl(editor, false);
+    scroll(editor, 0);
 }
 
 /// The byte ranges of the visual lines of `line`, with their y.

@@ -61,6 +61,10 @@ fn draw_timing_rtl() {
 
     let (pages, lines, rounds) = (200, 25, 3);
     set_paragraph_rtl(&mut rig.state.editor, true);
+    // Above the limit such a line is measured to end at the right edge (T0230).
+    for bytes in [4_000, 32_000] {
+        long_line(&mut rig, "arabic, rtl paragraph", "كلمة ", bytes);
+    }
     rig.load("timing-rtl.txt", &rtl_fixture(750));
     let ms = rig.draw_pages(pages, lines, rounds);
     report("rtl-fixture-rtl-paragraph", pages, &ms);
