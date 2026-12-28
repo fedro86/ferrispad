@@ -95,7 +95,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0236</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>17</strong> files · +1101 / −127</span>
+    <span class="chip"><strong>18</strong> files · +1662 / −159</span>
     <span class="chip warn">a new question at Save</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/497">PR #497 on GitHub</a></span>
@@ -114,6 +114,10 @@
       <td>Merge of master: brings #480 (T0227). No conflict.</td></tr>
     <tr><td><code class="sha">33a10b2e</code></td>
       <td>Found in the screenshots: after Cancel, the focus check asked about the same change a second time. Red test first.</td></tr>
+    <tr><td><code class="sha">b93137c1</code></td>
+      <td>From the review: what a tab knows after a save that failed, files whose size is not their length, and the plugin's own remove, create and rename. Red tests first.</td></tr>
+    <tr><td><code class="sha">265179b8</code></td>
+      <td>Merge of master: brings #483 (T0230), #484 (T0229) and #492 (T0238). No conflict.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -131,7 +135,7 @@
     <tr><td>Save As onto the tab's own file</td><td>the dialog asked about the name only</td><td>compares and asks</td></tr>
     <tr><td>Save As onto another file</td><td>left to the file dialog</td><td>unchanged</td></tr>
     <tr><td>First save of a new file from the command line</td><td>knew nothing</td><td>asks if somebody created the file meanwhile</td></tr>
-    <tr><td>A plugin's <code>write_file</code></td><td>knew nothing</td><td>refuses when the file changed since the same plugin call read or wrote it</td></tr>
+    <tr><td>A plugin's <code>write_file</code></td><td>knew nothing</td><td>refuses when the file is not as the same plugin call left it (it read, wrote, created, moved or removed it)</td></tr>
     <tr><td>MCP, a review that is accepted</td><td>FerrisPad writes no file there</td><td>unchanged: what the agent writes is a change like any other</td></tr>
   </table>
   </div>
@@ -144,11 +148,11 @@
     <div><strong>After</strong> · The tab keeps the file's size, time and, up to 4 MiB, a SHA-256 of its bytes. Every save above asks the same function.</div>
   </div>
   <ul>
-    <li><strong>Another size</strong> is a change. Nothing is read.</li>
     <li><strong>Up to 4 MiB</strong> the bytes decide, whatever the time says. A <code>touch</code> asks nothing, and a write of the same length within one tick of a coarse clock is still seen.</li>
-    <li><strong>Above 4 MiB</strong> the time decides, and nothing is read. A <code>touch</code> of such a file asks one question too many.</li>
+    <li><strong>Above 4 MiB</strong> the size and the time decide, and nothing is read. A <code>touch</code> of such a file asks one question too many.</li>
     <li><strong>A file that is gone</strong> is created again without a question, as before. One deleted and created again counts as changed, unless it holds the same bytes.</li>
     <li><strong>After Save Anyway</strong> the tab knows the file as its own again. After Cancel the next Save asks again, but the focus check does not repeat the question.</li>
+    <li><strong>After a save that failed</strong> and never touched the file (it is read-only), the next Save asks again. After one that stopped half way (a full disk), the tab is marked as unsaved, edited or not, because it holds the only whole copy; the focus check does not load the cut file over it, and Save does not ask about FerrisPad's own bytes.</li>
     <li><strong>"Keep Mine"</strong> in the focus question is an answer too: Save does not ask about that change again, but it does about a later one.</li>
   </ul>
   <figure>
@@ -192,6 +196,18 @@ write_file_refuses_a_change_made_since_the_plugin_read_the_file
     <pre>a_cancelled_save_is_not_asked_about_again_at_the_focus
   at the focus, edited: true
   left: [DocumentId(1)]  right: []</pre></div>
+  <div class="bad"><strong class="tag">Found in the review, red on b03b605a.</strong> A clean tab whose save was cut short was loaded again from the cut file, and "Save Anyway" on a read-only file made the next Save silent.
+    <pre>a_save_cut_short_keeps_the_text_and_asks_nothing
+  (unsaved, tab bar drawn again, told at the focus, asked, the file)
+  left: ["Save, edited false: (false, false, 1, 0, "old text\n")", ...]
+  right: []
+a_save_anyway_that_wrote_nothing_asks_again
+  the next Save replaced it: left: "xold\n"  right: "other text\n"
+a_file_whose_size_is_not_its_length_is_not_a_changed_one
+  as it was read
+write_file_knows_the_plugins_own_remove_create_and_rename
+  remove, create: The file changed on disk since it was read: nothing was written</pre>
+    These fixes add no new look: the tab gets the mark for unsaved changes it always had. No new shot was taken.</div>
   <div class="why"><strong>Why the bytes, and not the time first.</strong> The time alone misses the write that matters most here: another program that writes the same length in the same tick. Reading a small file again costs a few milliseconds.</div>
   <div class="why"><strong>The gap that is left.</strong> Another program can still write between the look and the write. The two calls follow each other, and the plugins' save hooks run before the look. There is no lock.</div>
   <div class="why"><strong>This replaces T0213's mark for a refused Reload.</strong> A Reload that fails leaves the tab's knowledge alone, so Save asks by the same rule, now also after a restart.</div>
