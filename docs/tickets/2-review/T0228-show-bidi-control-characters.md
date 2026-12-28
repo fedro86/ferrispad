@@ -218,9 +218,8 @@ other builds ran, and the differences are within that noise.
   page.
 - In a line that FLTK draws, the sign is text and has the color of the text
   around it.
-- These places still show nothing for the characters, as before: the Find and
-  Replace fields and other one-line fields, tab titles, the file name in the status bar, tooltips and menus, the
-  terminal. Dialogs that already wrote a character's code (`<U+202E>`) still do.
+- This is about the editor's text, the split view and the viewer; other parts of
+  the window are as before.
 
 ### Not checked
 

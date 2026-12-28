@@ -209,7 +209,7 @@
   <div class="bad"><strong class="tag">The red test.</strong> <code>bidi_signs_ui</code> on T0229's build: <code>the cursor before and after the RLO: left: 55, right: 55</code>.</div>
   <div class="bad"><strong class="tag">Fixed too: a joiner before a space.</strong> "ه" with a zero-width joiner and a space after it was measured 7 pixels wide and drawn 11 wide, so the cursor after it was 4 to 5 pixels off.</div>
   <div class="bad"><strong class="tag">Fixed too: Arabic text inside an override.</strong> Some places of the cursor were in the wrong order, a few pixels back: <code>[45, 50, 63, 59, 69, 72, 92, …, 123, 119, 129, 132]</code>. Now they go one way.</div>
-  <div class="followup"><strong class="tag">Known limits.</strong> A sign inside an Arabic word parts its letters. With word wrap, a row with signs can end a little early. These places still show nothing for the characters, as before: the Find and Replace fields and other one-line fields, tab titles, the file name in the status bar, tooltips and menus, and the terminal.</div>
+  <div class="followup"><strong class="tag">Known limits.</strong> A sign inside an Arabic word parts its letters. With word wrap, a row with signs can end a little early. This is about the editor's text, the split view and the viewer; other parts of the window are as before.</div>
   <p><strong>Pending user on native Wayland, Windows and macOS:</strong> the shots are Linux, X11. Look at the boxes there: the name has to stand inside its border.</p>
   <h3>How to test T0228</h3>
   <ol class="steps">
