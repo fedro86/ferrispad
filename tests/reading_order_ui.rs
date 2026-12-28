@@ -59,6 +59,7 @@ fn the_reading_order_follows_each_document() {
     each_document_keeps_its_own(&mut app);
     the_menu(&mut app);
     a_long_line_scrolled_to_its_end(&mut app);
+    the_cursor_comes_into_view(&mut app);
     the_place_in_the_text_stays(&mut app);
     the_split_view(&mut app);
 }
@@ -319,6 +320,31 @@ fn a_long_line_scrolled_to_its_end(app: &mut App) {
     assert!(x > app.state.editor.w(), "scrolled away from the cursor");
     assert_eq!(app.ctrl_shift(SHIFT_L, &[]), None);
     assert_eq!(cursor_x(app), x, "no change, no scrolling");
+}
+
+/// Word wrap off, the cursor at either end of a long line, Latin or Arabic:
+/// it is in view after each change of order.
+fn the_cursor_comes_into_view(app: &mut App) {
+    let mut wrong = Vec::new();
+    for word in ["word ", "كلمة "] {
+        let long = word.repeat(400);
+        app.open("/t0231/ends.txt", &format!("{long}\n"));
+        for at in [0, long.len() as i32] {
+            app.state.editor.set_insert_position(at);
+            app.state.editor.show_insert_position();
+            for (shift, status) in [(SHIFT_R, RTL), (SHIFT_L, None)] {
+                assert_eq!(app.ctrl_shift(shift, &[]), status);
+                let editor = &app.state.editor;
+                let left = editor.x() + editor.linenumber_width();
+                let right = editor.x() + editor.w();
+                let x = editor.position_to_xy(at).0;
+                if !(left..=right).contains(&x) {
+                    wrong.push(format!("{word}at {at}, {status:?}: {x}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not in view: {wrong:#?}");
 }
 
 /// A change of order keeps the lines in view, and a tab shows its cursor's

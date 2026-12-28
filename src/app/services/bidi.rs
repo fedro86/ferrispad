@@ -148,10 +148,9 @@ pub fn free_layouts() {
 
 /// Lays the paragraphs of an editor or a text display out right to left,
 /// from the right edge (`true`), or each line in its own direction, from the
-/// left (`false`, the default). A change goes back to the lines' start edge:
-/// scrolled sideways, the view would show none of the text. In the default
-/// order a cursor on a row in view, further along a long line, is then
-/// scrolled to; right to left the view cannot go there yet (T0230).
+/// left (`false`, the default). A change goes back to the lines' start edge,
+/// as scrolled sideways the view could show none of the text, and from there
+/// to the cursor when its row is in view.
 pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
     let widget = display.as_widget_ptr().cast();
     // SAFETY: `widget` is the live widget of `display`. For an editor that is
@@ -170,13 +169,9 @@ pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) {
         fltk_sys::text::Fl_Text_Editor_set_paragraph_rtl(widget, c_int::from(rtl));
     }
     display.scroll(display.scroll_row(), 0);
-    if !rtl {
-        // (0, 0), above the display, for a row that is not in view.
-        let (x, y) = display.position_to_xy(display.insert_position());
-        let right = display.x() + display.w() - fltk::app::scrollbar_size();
-        if y >= display.y() && x > right {
-            display.show_insert_position();
-        }
+    // (0, 0), above the display, for a row that is not in view.
+    if display.position_to_xy(display.insert_position()).1 >= display.y() {
+        display.show_insert_position();
     }
 }
 
