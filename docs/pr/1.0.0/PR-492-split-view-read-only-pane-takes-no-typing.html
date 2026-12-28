@@ -92,7 +92,7 @@
     <li>Ctrl+F and the menu's other shortcuts now work from that pane; before, they did nothing.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0238</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0238</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>7</strong> files · +697 / −6</span>
     <span class="chip warn">no <code>read_only</code> field = read only</span>
     <span class="chip green">gates green at every commit</span>
@@ -113,6 +113,8 @@
     <tr><td><code class="sha">b5004cd3</code> <code class="sha">ae6fa9bd</code></td><td>Docs only. This page.</td></tr>
     <tr><td><code class="sha">d1c7508c</code></td><td>Review fix. Ctrl+Shift+X, V and Y go on to the menu; the test covers more and takes 0.7 s, was 12.9 s; the known limits.</td></tr>
     <tr><td>this commit</td><td>Merge of master (#467, FerrisPad's fork of fltk-sys), no conflict.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -160,8 +162,8 @@ menu Cut: changed, first at Some(("proposed line ", "proposed line 2"))</code></
   left: false
  right: true</code></pre></div>
   <div class="why"><strong>Why still an editor widget.</strong> FLTK's plain text display has no keyboard cursor and no selection with Shift and the arrows. The ticket keeps both.</div>
-  <div class="followup"><strong class="tag">To confirm: the right-click menu.</strong> It looks as before, so it still lists Cut and Paste. In a read-only pane they leave the text alone; Cut copies. Greying them, as in the left pane, needs a menu of our own. The executor's choice, because the ticket excludes a new look.</div>
-  <div class="followup"><strong class="tag">To confirm: Ctrl+F.</strong> It opens Find, which searches the document, not the pane, as from the left pane.</div>
+  <div class="followup"><strong class="tag">Approved with the PR: the right-click menu.</strong> It looks as before, so it still lists Cut and Paste. In a read-only pane they leave the text alone; Cut copies. Greying them, as in the left pane, needs a menu of our own. The executor's choice, because the ticket excludes a new look.</div>
+  <div class="followup"><strong class="tag">Approved with the PR: Ctrl+F.</strong> It opens Find, which searches the document, not the pane, as from the left pane.</div>
   <p>Pending user on Windows, macOS and native Wayland: typing in the pane, and an input method if one is used. The key presses are tested on X11 only.</p>
   <h3>How to test T0238</h3>
   <ol class="steps">
@@ -221,7 +223,7 @@ menu Cut: changed, first at Some(("proposed line ", "proposed line 2"))</code></
 
 <footer>
   Presentation of PR #492 · branch <code>ticket/T0238</code> · commits <code>8bbf2109</code> → the merge of master ·
-  ticket <code>docs/tickets/2-review/T0238-split-view-read-only-pane-takes-no-typing.md</code> · issue #490.
+  ticket <code>docs/tickets/3-done/T0238-split-view-read-only-pane-takes-no-typing.md</code> · issue #490.
 </footer>
 </div>
 </body>

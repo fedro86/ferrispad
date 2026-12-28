@@ -4,10 +4,8 @@
 //! other, timed from the redraw to the X server's reply (`XSync`), so the
 //! server's own rendering counts too.
 //!
-//! Used by `tests/draw_timing.rs`, and by the right-to-left
-//! code (branch `spike/T0224-rtl-code`, whose
-//! `tests/draw_timing_rtl.rs` times its right-to-left paragraphs). It is
-//! `#[ignore]`: it measures, it does not gate. Run it in release (an
+//! Used by `tests/draw_timing.rs` and `tests/draw_timing_rtl.rs`, which are
+//! `#[ignore]`: they measure, they do not gate. Run them in release (an
 //! optimized FLTK), on a private Xvfb as the gates do (the ticket has the
 //! command).
 
@@ -23,6 +21,7 @@ use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::app::state::AppState;
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::menu::build_menu;
+use ferris_pad::ui::split_panel::SplitPanel;
 use fltk::prelude::*;
 
 unsafe extern "C" {
@@ -31,6 +30,7 @@ unsafe extern "C" {
 
 pub struct Rig {
     pub state: AppState,
+    pub split_panel: SplitPanel,
     receiver: fltk::app::Receiver<Message>,
 }
 
@@ -70,13 +70,17 @@ pub fn rig() -> Rig {
     state.apply_settings(settings, false);
     w.wind.end();
     w.wind.show();
-    let mut rig = Rig { state, receiver };
+    let mut rig = Rig {
+        state,
+        split_panel: w.split_panel,
+        receiver,
+    };
     rig.pump();
     rig
 }
 
 impl Rig {
-    fn pump(&mut self) {
+    pub fn pump(&mut self) {
         for _ in 0..20 {
             let _ = fltk::app::wait_for(0.01);
             while self.receiver.recv().is_some() {}
@@ -128,6 +132,21 @@ impl Rig {
     }
 }
 
+/// The fastest of up to 3 runs, and of no more than a second in all.
+pub fn millis(mut run: impl FnMut()) -> f64 {
+    let begin = Instant::now();
+    let mut best = f64::INFINITY;
+    for _ in 0..3 {
+        let start = Instant::now();
+        run();
+        best = best.min(start.elapsed().as_secs_f64() * 1000.0);
+        if begin.elapsed().as_secs() >= 1 {
+            break;
+        }
+    }
+    best
+}
+
 /// One line for the ticket: the median and the fastest round, per page.
 pub fn report(label: &str, pages: i32, rounds: &[f64]) {
     let mut sorted = rounds.to_vec();
@@ -144,7 +163,7 @@ pub fn report(label: &str, pages: i32, rounds: &[f64]) {
 }
 
 /// Rust source with no right-to-left character: code, numbers, comments
-/// with accented Latin (bytes under 0xD6: FLTK's fast check alone).
+/// with accented Latin.
 pub fn ltr_code(lines: usize) -> String {
     (0..lines)
         .map(|i| match i % 4 {
@@ -156,8 +175,8 @@ pub fn ltr_code(lines: usize) -> String {
         .collect()
 }
 
-/// Text with no right-to-left character but bytes over 0xD6 on every
-/// line (CJK, symbols): FLTK asks the hook, which says "today's path".
+/// Text with no right-to-left character but wide characters on every line
+/// (CJK, symbols), whose bytes FLTK looks at one step longer (T0226).
 pub fn ltr_cjk(lines: usize) -> String {
     (0..lines)
         .map(|i| format!("{i}: 日本語のノート — プレゼンテーション資料 ★ Ελληνικά\n"))

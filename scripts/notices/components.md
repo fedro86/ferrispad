@@ -47,14 +47,19 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.1,
-commit 2fbcb1cac5be77821e50f04f7efeb40dff222265. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.10,
+commit e50a4f785e40092e7efbfa90938e4acd51bd414f. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 
 - src/Fl_Text_Display.cxx, FL/Fl_Text_Display.H and src/Fl_Text_Editor.cxx,
-  changed by FerrisPad: a line's layout in visual runs, and right-to-left
-  paragraphs;
+  changed by FerrisPad: lines with right-to-left text, and right-to-left
+  paragraphs, have a layout of their own, in the new file
+  src/Fl_Text_Display_bidi.cxx;
+- src/Fl_Graphics_Driver.cxx, FL/Fl_Graphics_Driver.H and
+  Fl_Cairo_Graphics_Driver.cxx and .H in src/drivers/Cairo, changed by
+  FerrisPad: draw_on_baseline(), which keeps the letters of a fallback font on
+  the main font's baseline;
 - src/Fl_win32.cxx, compiled on Windows only, changed by the fltk-rs
   project's cfltk/fltk.patch: it comments out the Windows cleanup that FLTK
   runs when the program exits, and sends FL_ENTER to the top-level window on
