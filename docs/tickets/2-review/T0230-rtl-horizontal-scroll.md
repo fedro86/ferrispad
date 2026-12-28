@@ -59,7 +59,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_layout_ui --test rtl_s
       keyboard, the scrollbar and the wheel.
 - [x] Left-to-right documents scroll as before.
 - [x] The red test failed before the fix.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -264,3 +264,11 @@ found between two runs of one build.
 - By hand, by the user.
 - A real touchpad: the test sends X's buttons for it. Wayland, Windows and
   macOS on screen (CI builds and tests them).
+
+## Gates and CI
+
+- `scripts/gates.sh`: green, 1351 tests passed, 7 ignored (the timing tests).
+- CI on `4b96630c` (PR #483): all jobs green: gates on Linux x64 and arm64,
+  Windows x64 build, build dependencies, harness links. `macos-gates.yml`,
+  which runs by itself only for pull requests to `master`, was started on the
+  branch: green (run 52208336372).
