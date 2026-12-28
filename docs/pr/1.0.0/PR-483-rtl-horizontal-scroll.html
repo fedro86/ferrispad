@@ -92,7 +92,7 @@
     <li>files with left-to-right text look the same as on <code>master</code>.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>15</strong> files · +1242 / −10</span>
+    <span class="chip"><strong>15</strong> files · +1349 / −12</span>
     <span class="chip green">gates green: 1355 passed</span>
     <span class="chip warn">needs T0231 to be seen</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/483">PR #483 on GitHub</a></span>
@@ -114,12 +114,14 @@
     <tr><td><code class="sha">cca07351</code></td>
       <td>The tests for what the review found.</td></tr>
     <tr><td><code class="sha">3455fdb1</code></td>
-      <td>Merge of <code>ticket/T0227</code> again (what a kept line is compared with), and the fork's last tag.</td></tr>
+      <td>Merge of <code>ticket/T0227</code> again (what a kept line is compared with), and a new tag of the fork.</td></tr>
+    <tr><td><code class="sha">fc5ac605</code></td>
+      <td>A click in a long line of signs or emoji that is laid out: the fork's last tag and its tests.</td></tr>
     <tr><td>the last ones</td>
       <td>Docs only: the ticket's record and this page.</td></tr>
   </table>
   </div>
-  <p>In the fork: two commits and two merges of T0227's tags, on the new branch <code>T0230-rtl-horizontal-scroll</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.10...1.5.24-ferrispad.11">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.11</code> (<code class="sha">5395dc9b</code>). The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: three commits and two merges of T0227's tags, on the new branch <code>T0230-rtl-horizontal-scroll</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.10...1.5.24-ferrispad.12">compared with T0227's tag here</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.12</code> (<code class="sha">343a0e29</code>). The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -200,7 +202,7 @@
   </table>
   </div>
   <p><strong>Left-to-right text:</strong> 24 pairs of pictures against <code>master</code>, light and dark. 22 are identical. Two differ in 9 pixels at the round corners of the editor's frame; those pixels change between two runs of one build too. And 2400 random actions (keys, clicks, wheel, edits, resize, zoom) gave the same scrollbar, cursor and selection as T0227's build after every one.</p>
-  <p><strong>CI on <code class="sha">3455fdb1</code>:</strong> green on Linux x64 and arm64, and Windows x64. The macOS job runs by itself only on pull requests to <code>master</code>, so it was <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0230">started on this branch</a>.</p>
+  <p><strong>CI on <code class="sha">fc5ac605</code>:</strong> green on Linux x64 and arm64, and Windows x64. The macOS job runs by itself only on pull requests to <code>master</code>, so it was <a href="https://github.com/fedro86/ferrispad/actions/workflows/macos-gates.yml?query=branch%3Aticket%2FT0230">started on this branch</a>.</p>
   <p><strong>Pending user on native Wayland, Windows and macOS, and with a real touchpad:</strong> the shots and the tests on screen are Linux, X11.</p>
   <div class="why"><strong class="tag">Why it is a small change.</strong> The offset keeps its meaning: how far the view is from the edge where the lines start. So its limits did not change. Only three things differ: where zero is on screen, the scrollbar's value, and the sign when the view moves by an amount on screen.</div>
   <div class="bad"><strong class="tag">The red test.</strong> The cursor at the end of the long line, on T0227's code: <code>the cursor at the line's end (-493) must be in the text area (40..1095)</code>.</div>
@@ -208,8 +210,9 @@
   <div class="bad"><strong class="tag">Found by timing.</strong> In a line over T0227's limit (16384 bytes), a click at the right edge took about a minute: FLTK measured the line letter by letter from its far end. The place is now found by halving: 0.1 s.</div>
   <div class="bad"><strong class="tag">Found by the review: beside the line.</strong> A line over the limit can begin in the middle of the window, when a longer one is scrolled. A click in the empty space left of it, or Down to there, put the cursor inside the line or at its far end. Now it goes to the line's first letter, the nearest end. The test before the fix: <code>45, left of 145 left: 11 right: 0</code>.</div>
   <div class="bad"><strong class="tag">Found by the review: lines of signs.</strong> The halving gave up on box-drawing signs, some Arabic letter forms and emoji: 4 to 8 seconds for a click in 20 KB. Now 23 to 35 ms, and never in the middle of an emoji.</div>
+  <div class="bad"><strong class="tag">The same in T0227's lines, so this PR speeds them up too.</strong> In a line up to 16 KB, one click at the far end took 10.7 s with box-drawing signs, 6.3 s with emoji and 4.4 s with Arabic letter forms. Now 17 to 20 ms: both searches share one loop. The test before the fix (debug build): <code>─, 16000 bytes, scrolled by 52280: 9.712790916s</code>. A click exactly on the edge of two right-to-left letters now always gives the same one of the two; before, it depended on the line's length.</div>
   <div class="bad"><strong class="tag">Found by the review: tabs.</strong> Up or Down to a line over the limit with tabs lost the cursor's column. Now it keeps it.</div>
-  <div class="why"><strong class="tag">Each part was taken out once, to see a test fail.</strong> The review found three parts that no test saw; each has one now. Two still cannot fail: the roundings to a whole pixel, since all widths are whole pixels with this machine's fonts. The random test scrolls every second line too: 3150 lines, no problem.</div>
+  <div class="why"><strong class="tag">Each part was taken out once, to see a test fail.</strong> The review found three parts that no test saw; each has one now. Two still cannot fail: the roundings to a whole pixel, since all widths are whole pixels with this machine's fonts. The random test scrolls every second line too: 7500 lines, no problem.</div>
   <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> Shift + wheel up goes to the left, as in left-to-right text: the direction is the one on screen, not of reading. A line over T0227's limits now ends at the right edge when it is wider than the window; a narrower or a wrapped one still starts at the left.</div>
   <div class="followup"><strong class="tag">The default mode.</strong> There every line starts from the left, as before. A long Arabic line begins at its right end, which comes into view when the cursor goes there, as it does when the file opens. End, the scrollbar or the wheel then go left to the line's end. One thing is new, proposed by the reviewer: an Arabic word typed at the end of a long left-to-right line stays in view. Before, it grew to the right of the cursor, out of sight.</div>
   <div class="followup"><strong class="tag">For T0231.</strong> Its test passes on the trial merge as it is. It can now show the cursor after switching the direction in both modes; the ticket lists the lines to change there.</div>
@@ -257,6 +260,19 @@
     <tr><td>emoji</td><td class="n">3939</td><td class="n">23</td></tr>
     <tr><td>Arabic</td><td class="n">47</td><td class="n">61</td></tr>
     <tr><td>Latin</td><td class="n">51</td><td class="n">57</td></tr>
+  </table>
+  </div>
+  <p>One click at the far end of a line of 16 KB, which T0227 lays out, in a right-to-left paragraph, in ms:</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Line</th><th class="n">before</th><th class="n">now</th></tr>
+    <tr><td>box-drawing signs</td><td class="n">10705</td><td class="n">20</td></tr>
+    <tr><td>emoji</td><td class="n">6317</td><td class="n">17</td></tr>
+    <tr><td>Arabic letter forms</td><td class="n">4370</td><td class="n">19</td></tr>
+    <tr><td>Arabic words</td><td class="n">59</td><td class="n">61</td></tr>
+    <tr><td>Arabic without spaces</td><td class="n">29</td><td class="n">29</td></tr>
+    <tr><td>highlighted Rust code</td><td class="n">0.75</td><td class="n">0.76</td></tr>
+    <tr><td>prose with a Latin word</td><td class="n">0.71</td><td class="n">0.69</td></tr>
   </table>
   </div>
 </section>
@@ -314,7 +330,7 @@
 </section>
 
 <footer>
-  Presentation of PR #483 · branch <code>ticket/T0230</code> · commits <code>4b96630c</code> → <code>3455fdb1</code> and the docs ·
+  Presentation of PR #483 · branch <code>ticket/T0230</code> · commits <code>4b96630c</code> → <code>fc5ac605</code> and the docs ·
   ticket <code>docs/tickets/2-review/T0230-rtl-horizontal-scroll.md</code> · issue #481.
 </footer>
 </div>

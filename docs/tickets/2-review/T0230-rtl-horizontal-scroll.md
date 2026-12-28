@@ -363,7 +363,7 @@ from the first version, the left-to-right check above from the tag `.9`.
 ## Gates and CI
 
 - `scripts/gates.sh`: green, 1355 tests passed, 7 ignored (the timing tests).
-- CI on `755cec56` (PR #483): all jobs green: gates on Linux x64 and arm64,
+- CI on `fc5ac605` (PR #483): all jobs green: gates on Linux x64 and arm64,
   Windows x64 build, build dependencies, harness links. `macos-gates.yml`
   runs by itself only for pull requests to `master`, so it is started on the
   branch by hand.
