@@ -180,6 +180,7 @@ Coordinates are relative to the main window.
 | `rtl-code.sh` | `fixtures/rtl-code.rs`, Rust with an Arabic comment and string, and `fixtures/rtl-wrap.txt`, a long wrapped Arabic line: as opened and with a selection (T0226) | `_rtl-arabic-font.sh`: Noto Sans Arabic as the Arabic font of the run |
 | `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
 | `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
+| `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |
 
 Scenarios in `windows/` run in the Windows test VM, not with `shoot.sh`:
 `.claude/skills/winvm/winvm.sh scenario <scenario.sh> <outdir> --app <FerrisPad.exe>`

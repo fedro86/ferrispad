@@ -46,6 +46,8 @@ unsafe extern "C" {
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
 
+pub const XK_LEFT: u64 = 0xff51;
+pub const XK_RIGHT: u64 = 0xff53;
 pub const SHIFT_MASK: u32 = 1;
 pub const CONTROL_MASK: u32 = 1 << 2;
 /// Mod1, Alt.
@@ -54,6 +56,7 @@ const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
+const BUTTON1_MASK: u32 = 1 << 8;
 
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
@@ -99,4 +102,11 @@ pub fn key(window: u64, keysym: u64, state: u32) {
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
     send(window, KEY_PRESS, 10, 10, state, u32::from(code));
     send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
+}
+
+/// A press and release of the left button at (`x`, `y`) in `window`. FLTK
+/// counts one after the other at the same place as a double click.
+pub fn click(window: u64, x: i32, y: i32, state: u32) {
+    send(window, BUTTON_PRESS, x, y, state, 1);
+    send(window, BUTTON_RELEASE, x, y, state | BUTTON1_MASK, 1);
 }

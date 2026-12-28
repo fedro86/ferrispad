@@ -1,6 +1,7 @@
 //! T0226: on a line with right-to-left text, the main editor's cursor,
 //! clicks and selection match the letters on screen, and all its letters
-//! stand on one baseline.
+//! stand on one baseline. T0229: Left always goes left on screen, and Right
+//! right.
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does). Needs a
 //! display: like `tests/line_endings_ui.rs` it is skipped without one unless
@@ -19,8 +20,10 @@ use ferris_pad::app::services::bidi::{level_runs, set_paragraph_rtl};
 use fltk::draw;
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextEditor, WrapMode};
+use support::caret::{Arrow, arrow_problem, caret, letters};
 use support::draw_timing::{Rig, rig};
 use support::ui_layout::display_available;
+use support::x11;
 
 /// 13 characters, 2 bytes each but the space.
 const ARABIC: &str = "مرحبا بالعالم";
@@ -42,6 +45,10 @@ fn right_to_left_lines_follow_the_letters() {
     let mut rig = rig();
     an_arabic_line(&mut rig);
     every_line_of_the_fixtures(&mut rig);
+    the_arrows_go_by_screen(&mut rig, false);
+    set_paragraph_rtl(&mut rig.state.editor, true);
+    the_arrows_go_by_screen(&mut rig, true);
+    set_paragraph_rtl(&mut rig.state.editor, false);
     an_override_shows_reversed(&mut rig);
     a_selection_colours_its_letters(&mut rig);
     the_far_edge_is_the_last_letters(&mut rig);
@@ -173,6 +180,84 @@ fn every_line_of(rig: &mut Rig, text: &str, right_to_left: usize) {
         line_start += line.len() + 1;
     }
     assert_eq!(laid_out, right_to_left, "lines with right-to-left text");
+}
+
+/// T0229: on each line of the fixtures, in both paragraph directions (`rtl`),
+/// real key presses: from the right end
+/// Left goes to the left end, always left on screen and over every place, and
+/// Right goes the same way back. With Shift the selection follows the cursor.
+/// Before, on the second line, Left moved the cursor right.
+fn the_arrows_go_by_screen(rig: &mut Rig, rtl: bool) {
+    let mixed = include_str!("../docs/pr/scenarios/fixtures/rtl-mixed.txt");
+    let signs = include_str!("../docs/pr/scenarios/fixtures/rtl-signs.txt");
+    let _ = rig.state.editor.take_focus();
+    for line in mixed.lines().chain(signs.lines()) {
+        rig.load("rtl.txt", line);
+        // To the right end, which can be a place that no position alone has:
+        // "1. " in front of an Arabic line.
+        walk(rig, line, rtl, Arrow::Right, 0);
+        for shift in [0, x11::SHIFT_MASK] {
+            let there = walk(rig, line, rtl, Arrow::Left, shift);
+            for at in letters(line) {
+                let place = x(&rig.state.editor, at);
+                assert!(there.contains(&place), "{line}: {at} at {place} is skipped");
+            }
+            let mut back = walk(rig, line, rtl, Arrow::Right, shift);
+            back.reverse();
+            assert_eq!(
+                back, there,
+                "{line}: Right and Left stop at the same places"
+            );
+        }
+        let there = walk(rig, line, rtl, Arrow::WordLeft, 0);
+        let back = walk(rig, line, rtl, Arrow::WordRight, 0);
+        let words = line.split(|c: char| c == '_' || c.is_ascii() && !c.is_ascii_alphanumeric());
+        let words = words.filter(|word| !word.is_empty()).count();
+        for stops in [there, back] {
+            assert!(
+                (words..=words + 2).contains(&stops.len()),
+                "{line}: {stops:?}, {words} words"
+            );
+        }
+    }
+}
+
+/// Presses `arrow` until the cursor stays where it is; returns its xs. With
+/// Shift, checks that the selection goes from the first position to the
+/// cursor's.
+fn walk(rig: &mut Rig, line: &str, rtl: bool, arrow: Arrow, shift: u32) -> Vec<i32> {
+    let xid = rig.state.window.raw_handle() as u64;
+    let (key, ctrl) = match arrow {
+        Arrow::Left => (x11::XK_LEFT, 0),
+        Arrow::Right => (x11::XK_RIGHT, 0),
+        Arrow::WordLeft => (x11::XK_LEFT, x11::CONTROL_MASK),
+        Arrow::WordRight => (x11::XK_RIGHT, x11::CONTROL_MASK),
+    };
+    rig.state.editor.buffer().unwrap().unselect();
+    let anchor = rig.state.editor.insert_position();
+    let mut before = caret(&rig.state.editor).unwrap();
+    let mut xs = vec![before.x];
+    loop {
+        x11::key(xid, key, ctrl | shift);
+        rig.wait();
+        let editor = &rig.state.editor;
+        let after = caret(editor).unwrap();
+        if let Some(problem) = arrow_problem(editor, line, rtl, arrow, before, after) {
+            panic!("{line}: {problem}");
+        }
+        if shift != 0 {
+            let selected = editor.buffer().unwrap().selection_position();
+            let pos = after.pos as i32;
+            let want = (anchor != pos).then(|| (anchor.min(pos), anchor.max(pos)));
+            assert_eq!(selected.filter(|(a, b)| a != b), want, "{line}");
+        }
+        if after == before {
+            return xs;
+        }
+        xs.push(after.x);
+        assert!(xs.len() < 200, "{line}: {arrow:?} never ends");
+        before = after;
+    }
 }
 
 /// "left ZYXW right": the letters inside an override are drawn, and so
