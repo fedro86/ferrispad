@@ -795,6 +795,11 @@ impl SplitPanel {
         ]
     }
 
+    /// The left and the right pane. For tests.
+    pub fn panes(&self) -> (TextDisplay, TextEditor) {
+        (self.left.display.clone(), self.right.display.clone())
+    }
+
     /// Create a new split panel
     pub fn new(sender: Sender<Message>) -> Self {
         let mut container = Flex::default().column();
@@ -847,6 +852,9 @@ impl SplitPanel {
 
         container.end();
         container.hide();
+
+        // The panes scroll by lines, so a line has to be at one height in both.
+        crate::app::services::bidi::same_rows(&left.display, &right.display);
 
         // Read-only flag shared between SplitPanel and the right pane's handle closure
         let right_read_only = Rc::new(Cell::new(true));

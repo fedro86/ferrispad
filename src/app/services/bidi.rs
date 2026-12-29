@@ -26,6 +26,7 @@ use std::ffi::{c_char, c_int};
 use std::ops::Range;
 
 use fltk::prelude::*;
+use fltk::text::{TextDisplay, TextEditor};
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 /// Bytes `start..end` of a logical line at one bidi embedding `level` (odd:
@@ -213,6 +214,20 @@ pub fn set_paragraph_rtl<D: DisplayExt>(display: &mut D, rtl: bool) -> bool {
     }
     display.scroll(display.scroll_row(), 0);
     true
+}
+
+/// Gives two text displays that stand side by side rows of the same height: on
+/// Linux a text with Arabic letters has higher ones (T0234), and the other side
+/// has to follow.
+pub fn same_rows(left: &TextDisplay, right: &TextEditor) {
+    // SAFETY: `as_widget_ptr` is the live Fl_Text_Display, or the Fl_Text_Editor
+    // that is one; each forgets the other when it is deleted.
+    unsafe {
+        fltk_sys::text::Fl_Text_Display_same_rows_as(
+            left.as_widget_ptr().cast(),
+            right.as_widget_ptr().cast(),
+        );
+    }
 }
 
 #[cfg(test)]
