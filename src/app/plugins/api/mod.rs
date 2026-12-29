@@ -635,7 +635,6 @@ mod tests {
         (dir, root, outside)
     }
 
-    #[cfg(unix)]
     fn call2(api: EditorApi, method: &str, a: &str, b: &str) -> (bool, String) {
         let lua = mlua::Lua::new();
         lua.scope(|scope| {
@@ -802,6 +801,135 @@ mod tests {
         );
         assert!(ok2, "rename under the root alias must succeed: {err2}");
         assert!(real_root.join("nested/renamed").is_dir());
+    }
+
+    // ── T0252: rename never replaces what has the new name ────────────
+
+    /// The names in `dir`, sorted, as the file system stores them.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn plugin_rename_keeps_an_existing_file() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.txt"), "text of a").unwrap();
+        std::fs::write(root.join("b.txt"), "text of b").unwrap();
+
+        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "b.txt");
+
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+        assert_eq!(read("b.txt").as_deref(), Some("text of b"), "b.txt is lost");
+        assert_eq!(read("a.txt").as_deref(), Some("text of a"));
+        assert!(!ok, "rename onto an existing file returned true");
+        assert_eq!(err, "'b.txt' already exists");
+
+        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "c.txt");
+        assert!(ok, "a new name: {err}");
+        assert_eq!(names_in(root), ["b.txt", "c.txt"]);
+        assert_eq!(read("c.txt").as_deref(), Some("text of a"));
+    }
+
+    #[test]
+    fn plugin_rename_keeps_an_existing_folder() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.txt"), "text of a").unwrap();
+        for folder in ["src", "empty", "full"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        std::fs::write(root.join("full/x"), "x").unwrap();
+
+        for (old, new) in [
+            ("src", "empty"),
+            ("src", "full"),
+            ("src", "a.txt"),
+            ("a.txt", "empty"),
+            ("a.txt", "full"),
+        ] {
+            let (ok, err) = call2(api_with_root(root), "rename", old, new);
+            assert!(!ok, "{old} replaced {new}");
+            assert_eq!(err, format!("'{new}' already exists"));
+        }
+        assert_eq!(names_in(root), ["a.txt", "empty", "full", "src"]);
+        assert_eq!(names_in(&root.join("full")), ["x"]);
+
+        // Into a folder, under a name that is free there: the explorer's move.
+        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "full/a.txt");
+        assert!(ok, "a move: {err}");
+        assert_eq!(names_in(&root.join("full")), ["a.txt", "x"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plugin_rename_keeps_an_existing_link() {
+        use std::os::unix::fs::symlink;
+        let (_d, root, _outside) = root_and_outside();
+        std::fs::write(root.join("a.txt"), "text of a").unwrap();
+        std::fs::write(root.join("b.txt"), "text of b").unwrap();
+        std::fs::hard_link(root.join("a.txt"), root.join("hard")).unwrap();
+        symlink("a.txt", root.join("to-a")).unwrap();
+        symlink("b.txt", root.join("to-b")).unwrap();
+        symlink("missing", root.join("dangling")).unwrap();
+        let before = names_in(&root);
+
+        for new in ["hard", "to-a", "to-b", "dangling"] {
+            let (ok, _) = call2(api_with_root(&root), "rename", "a.txt", new);
+            assert!(!ok, "a.txt replaced {new}");
+            assert_eq!(names_in(&root), before, "{new}");
+        }
+        for link in ["to-a", "to-b", "dangling"] {
+            assert!(root.join(link).is_symlink(), "{link}");
+        }
+        let b = std::fs::read_to_string(root.join("b.txt")).unwrap();
+        assert_eq!(b, "text of b");
+    }
+
+    /// The Rename dialog confirmed without a change.
+    #[test]
+    fn plugin_rename_to_the_same_name_changes_nothing() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.txt"), "text of a").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
+        let before = names_in(root);
+        for name in &before {
+            let (ok, err) = call2(api_with_root(root), "rename", name, name);
+            assert!(ok, "{name}: {err}");
+            assert_eq!(names_in(root), before);
+        }
+        let (ok, _) = call2(api_with_root(root), "rename", "none", "none");
+        assert!(!ok, "a missing file was renamed");
+    }
+
+    /// `readme` to `README`: one file on macOS and Windows, a new name on
+    /// Linux; the stored name changes on each.
+    #[test]
+    fn plugin_rename_changes_only_the_case() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("readme"), "text").unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        for (old, new) in [("readme", "README"), ("docs", "Docs")] {
+            let (ok, err) = call2(api_with_root(root), "rename", old, new);
+            assert!(ok, "{old} to {new}: {err}");
+        }
+        assert_eq!(names_in(root), ["Docs", "README"]);
+
+        // Another file's name in another case is taken where case is ignored.
+        std::fs::write(root.join("other"), "other").unwrap();
+        if root.join("OTHER").exists() {
+            let (ok, _) = call2(api_with_root(root), "rename", "README", "OTHER");
+            assert!(!ok, "README replaced other");
+            assert_eq!(names_in(root), ["Docs", "README", "other"]);
+        }
     }
 
     // ── T0092: no writes into executables or under .git ───────────────
