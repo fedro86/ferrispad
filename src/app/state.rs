@@ -1623,6 +1623,7 @@ impl AppState {
         if font != self.editor.text_font()
             || zoomed != self.editor.text_size()
             || new_settings.tab_size != prev_tab_size
+            || new_settings.line_numbers_enabled != self.view.show_linenumbers
         {
             self.view.keep_cursor_in_view();
         }

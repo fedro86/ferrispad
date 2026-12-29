@@ -35,18 +35,23 @@ enum Step {
 enum Change {
     Nothing,
     WordWrap,
+    /// On or off, from the other.
+    LineNumbers(bool),
+    FontFamily,
     FontSize,
     TabWidth,
 }
 
-const SETTINGS: [Step; 4] = [
+const SETTINGS: [Step; 6] = [
     Step::Settings(Change::Nothing),
     Step::Settings(Change::WordWrap),
     Step::Settings(Change::FontSize),
     Step::Settings(Change::TabWidth),
+    Step::Settings(Change::FontFamily),
+    Step::Settings(Change::LineNumbers(true)),
 ];
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 7] = [
     Step::Zoom(ZoomStep::In),
     Step::Zoom(ZoomStep::In),
     Step::Zoom(ZoomStep::In),
@@ -54,10 +59,6 @@ const STEPS: [Step; 11] = [
     Step::Zoom(ZoomStep::Reset),
     Step::WordWrap,
     Step::WordWrap,
-    SETTINGS[0],
-    SETTINGS[1],
-    SETTINGS[2],
-    SETTINGS[3],
 ];
 
 #[test]
@@ -82,11 +83,12 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
         .collect();
     load(&mut rig, "lines.txt", &text);
     for wrap in [true, false] {
-        for step in STEPS {
+        for step in STEPS.into_iter().chain(SETTINGS) {
             // The cursor at the end of the last whole row in view, and at
             // the end of the text with the view near the start.
             for far in [false, true] {
                 set_word_wrap(&mut rig, wrap);
+                line_numbers_before(&mut rig, step);
                 rig.state.editor.scroll(41, 0);
                 draw(&mut rig);
                 let at = if far {
@@ -156,6 +158,8 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
     }
 
     other_tabs(&mut rig, &mut wrong);
+    tab_width(&mut rig, &mut wrong);
+    full_rows(&mut rig, &mut wrong);
     big_files(&mut rig, &mut wrong);
     jumps(&mut rig, &mut wrong);
     sideways(&mut rig, &mut wrong);
@@ -201,6 +205,54 @@ fn other_tabs(rig: &mut Rig, wrong: &mut Vec<String>) {
     }
 }
 
+/// Another tab width is drawn: a tab is that many letters wide.
+fn tab_width(rig: &mut Rig, wrong: &mut Vec<String>) {
+    load(rig, "tab.txt", "\t|\n12345678\n");
+    for _ in 0..2 {
+        take(rig, Step::Settings(Change::TabWidth));
+        draw(rig);
+        let editor = &rig.state.editor;
+        let width = rig.state.settings.borrow().tab_size as i32;
+        let after_tab = editor.position_to_xy(1).0;
+        // Line 2 starts at 3.
+        let letters = editor.position_to_xy(3 + width).0;
+        if (after_tab - letters).abs() > 1 {
+            wrong.push(format!(
+                "tab width {width}: the tab ends at x {after_tab}, {width} letters at {letters}"
+            ));
+        }
+    }
+}
+
+/// Lines that just fill the window: when the line numbers take a part of it, or in
+/// a font with wider letters, each takes two rows or more.
+fn full_rows(rig: &mut Rig, wrong: &mut Vec<String>) {
+    set_word_wrap(rig, true);
+    for change in [Change::LineNumbers(true), Change::FontFamily] {
+        let step = Step::Settings(change);
+        if matches!(change, Change::FontFamily) {
+            // From Helvetica to Courier.
+            take(rig, step);
+        }
+        line_numbers_before(rig, step);
+        load(rig, "full-rows.txt", &"i".repeat(20_000));
+        let letters = row_start(rig, 1) as usize - 1;
+        let text = format!("{}\n", "i".repeat(letters)).repeat(200);
+        load(rig, "full-rows.txt", &text);
+        rig.state.editor.scroll(41, 0);
+        draw(rig);
+        let at = last_row_end(rig);
+        rig.state.editor.set_insert_position(at);
+        assert!(in_view(rig), "the start, full rows, {step:?}");
+        take(rig, step);
+        draw(rig);
+        wrong.extend(cursor_moved(rig, at, "full rows"));
+        if !in_view(rig) {
+            wrong.push(format!("full rows, {step:?}"));
+        }
+    }
+}
+
 /// Files over 16 KB, where FLTK estimates the numbers of the wrapped rows: the
 /// view in the middle, and line numbers whose width changes with the zoom.
 fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
@@ -220,11 +272,10 @@ fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
             Step::Zoom(ZoomStep::Out),
             Step::WordWrap,
             Step::LineNumbers,
-            SETTINGS[0],
-            SETTINGS[1],
-            SETTINGS[2],
-            SETTINGS[3],
-        ] {
+        ]
+        .into_iter()
+        .chain(SETTINGS[..4].iter().copied())
+        {
             for far in [false, true] {
                 let what = format!("{name}, {step:?}, far {far}");
                 set_word_wrap(rig, true);
@@ -406,6 +457,15 @@ fn set_word_wrap(rig: &mut Rig, on: bool) {
     draw(rig);
 }
 
+/// The line numbers shown, but for a step that switches them on.
+fn line_numbers_before(rig: &mut Rig, step: Step) {
+    let on = !matches!(step, Step::Settings(Change::LineNumbers(true)));
+    if rig.state.view.show_linenumbers != on {
+        rig.state.view.toggle_line_numbers(&rig.state.tab_manager);
+    }
+    draw(rig);
+}
+
 fn take(rig: &mut Rig, step: Step) {
     match step {
         Step::Zoom(step) => {
@@ -421,6 +481,11 @@ fn take(rig: &mut Rig, step: Step) {
             match change {
                 Change::Nothing => {}
                 Change::WordWrap => settings.word_wrap_enabled ^= true,
+                Change::LineNumbers(on) => settings.line_numbers_enabled = on,
+                Change::FontFamily => {
+                    let other = ["Courier", "Helvetica"];
+                    settings.font = other[usize::from(settings.font == other[0])].to_string();
+                }
                 // 16 and 20, 4 and 8: there and back.
                 Change::FontSize => settings.font_size = 36 - settings.font_size,
                 Change::TabWidth => settings.tab_size = 12 - settings.tab_size,

@@ -31,8 +31,8 @@ cursor out of view to the side.
 ## Out of scope
 
 - Word wrap in the split view. Showing the cursor after a font size from the
-  Format menu, a window resize or the line numbers' switch: there only the text
-  stays.
+  Format menu, a window resize or the line numbers' switch in the View menu: there
+  only the text stays.
 
 ## How to test
 
@@ -114,8 +114,8 @@ in, and switch word wrap on and off.
 Cause 1 is FerrisPad's: `ViewController::keep_cursor_in_view`, called before a
 change, asks for the cursor if its row is in view. It is the rule T0231 had in
 `apply_reading_order`, which now calls it, as `zoom` and the word wrap switch
-do. A Save in Settings calls it when the font, its size, the tab width or word
-wrap changes.
+do. A Save in Settings calls it when the font, its size, the tab width, the
+line numbers or word wrap changes.
 
 **A first version** did all of it in FerrisPad, by telling FLTK the top row's new
 number. The review found that it still lost the place when the line numbers
@@ -130,11 +130,13 @@ wrap on and off, the cursor on the last row in view and far away; files of 2,000
 and 10,000 lines with the view in the middle and line numbers that change width;
 two bytes a letter; the line numbers' switch; jumps to near and far lines; an
 edit above the view; a view scrolled sideways, with zoom, Page Down and a paste. A
-Save in Settings with nothing changed, with word wrap, with the font size and with
-the tab width: the cursor and the selection stay in the text, the same in a big
-file; a tab behind keeps its cursor; the file is not modified, and Undo and Redo
-work. It takes 9 to 11 s in the debug gates (43 s before the files were made
-smaller).
+Save in Settings with nothing changed, with word wrap, with the font, its size, the
+line numbers and the tab width: the cursor and the selection stay in the text, for
+most of them in a big file too; lines that just fill the window, where the line
+numbers or a font with wider letters make each row two; a tab is as wide as the
+new tab width; a tab behind keeps its cursor; the file is not modified, and Undo and
+Redo work. It takes about 12 s in the debug gates on a quiet machine (43 s before the
+files were made smaller), more when other builds run.
 
 On the code before T0246 its first form, with files of 20,000 and 100,000 lines,
 had 125 failures, for example:
@@ -161,10 +163,21 @@ before cause 6 was cured:
 "580 bytes, Settings(TabWidth), far true: line 9997 was at the top, now line 8479",
 ```
 
-Each part of the fix was taken out or changed in turn (21 changes): the test fails
-for 18. The other three change no result in FerrisPad: two are about the time of a
-jump, and one is the tab width not reported at all, where a Save lays the text out
-again anyway.
+The third review found the line numbers switched on in Settings: "full rows,
+Settings(LineNumbers(true))" failed before they were in the condition.
+
+Each part of the fix was taken out or changed in turn (25 changes): the test fails
+for 21. That it passes for the other four does not prove that they change nothing,
+only that this test does not see it:
+
+- two are about how a jump goes to the cursor's row (always by the estimate first,
+  or never). The first is the slow jump under *The time*;
+- the new tab width stored but not reported: a Save in Settings lays the text out
+  again anyway, so the rows are right there. Another caller would need the report;
+- the same tab width reported as a new look: only a layout more.
+
+A tab width that is never stored passed until the test measured a tab; now it fails.
+Nine of the 25 were run on the last version, the others on the one before it.
 
 To run it:
 `FERRISPAD_GATES_CMD='nix develop -c cargo test --test cursor_in_view_ui' scripts/gates.sh`
@@ -197,9 +210,9 @@ To run it:
 
 ### Not covered
 
-- After the line numbers' switch, a resize or a font size from the Format menu the
-  text at the top stays, but a cursor on the last rows can still go out of the
-  window.
+- After the line numbers' switch in the View menu, a resize or a font size from the
+  Format menu the text at the top stays, but a cursor on the last rows can still go
+  out of the window. In Settings the line numbers and the font size follow the rule.
 - An edit above the view that adds or removes rows, by a plugin for example, moves
   the text in a wrapped file, as before.
 - The cursor of an editable split view pane on zoom.

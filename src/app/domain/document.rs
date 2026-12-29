@@ -95,8 +95,7 @@ unsafe extern "C" {
 
 // A `DirtyChanged` is queued and not yet handled (T0093). Every document's
 // modify callback runs on the UI thread and shares it, so N clean -> dirty
-// flips in one step (e.g. a tab-size change touching every buffer) queue one
-// refresh, not N.
+// flips in one step queue one refresh, not N.
 thread_local! {
     static DIRTY_REFRESH_QUEUED: Cell<bool> = const { Cell::new(false) };
 }
@@ -1333,8 +1332,8 @@ pub mod main_thread_checks {
     /// T0093: the first edit of a clean document reports the clean → dirty
     /// flip once, so the title and the tab bar can show it; later edits do
     /// not; after a save (mark_clean) and the handler run, the next edit does
-    /// again. N documents flipping in one step (a tab-size change touches
-    /// every buffer) queue ONE refresh, i.e. one tab-bar rebuild, not N.
+    /// again. N documents flipping in one step queue ONE refresh, i.e. one
+    /// tab-bar rebuild, not N.
     pub fn dirty_flip_is_reported_once() {
         let (sender, receiver) = fltk::app::channel::<Message>();
         dirty_refresh_handled();
