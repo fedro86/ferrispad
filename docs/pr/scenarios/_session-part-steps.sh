@@ -8,19 +8,20 @@ printf '%s\n' 'first line' 'second line' 'third line' 'last line' > "$notes"
 whole_entry="{\"file_path\": \"$notes\", \"display_name\": \"notes.log\",
    \"cursor_position\": 0, \"temp_file\": null, \"was_dirty\": false, \"group_index\": null}"
 
-# tail_entry [TEMP]: the last two lines of notes.log, as FerrisPad records
-# a tail; its unsaved edits, if any, are in the temp file TEMP.
+# tail_entry [TEMP]: the last two lines of notes.log (or $tail_lines of
+# them), as FerrisPad records a tail; its unsaved edits, if any, are in the
+# temp file TEMP.
 tail_entry() {
-  local hex sha="" i size start
+  local hex sha="" i size start n=${tail_lines:-2}
   size=$(stat -c %s "$notes")
-  start=$((size - $(tail -n 2 "$notes" | wc -c)))
-  hex=$(tail -n 2 "$notes" | sha256sum | cut -d' ' -f1)
+  start=$((size - $(tail -n "$n" "$notes" | wc -c)))
+  hex=$(tail -n "$n" "$notes" | sha256sum | cut -d' ' -f1)
   for ((i = 0; i < 64; i += 2)); do sha+="${sha:+,}$((16#${hex:i:2}))"; done
   echo "{\"file_path\": \"$notes\", \"display_name\": \"notes.log (tail)\",
    \"cursor_position\": 0, \"temp_file\": ${1:+\"}${1:-null}${1:+\"},
    \"was_dirty\": $([ -n "${1:-}" ] && echo true || echo false), \"group_index\": null,
    \"part\": {\"start\": $start, \"end\": $size, \"sha256\": [$sha],
-            \"kind\": {\"Tail\": {\"lines\": 2}}}}"
+            \"kind\": {\"Tail\": {\"lines\": $n}}}}"
 }
 
 # write_session ENTRY...: a session left by an instance that is gone.

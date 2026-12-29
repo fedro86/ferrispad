@@ -3,6 +3,8 @@
 use fltk::prelude::DisplayExt;
 use serde_json::{Value, json};
 
+use crate::app::controllers::file::FileController;
+use crate::app::domain::document::{DocumentId, FileText, PartialFileInfo};
 use crate::app::domain::messages::Message;
 use crate::app::infrastructure::buffer::{buffer_text_no_leak, selection_text_no_leak};
 use crate::app::plugins::diff::compute_aligned_diff;
@@ -10,6 +12,8 @@ use crate::app::plugins::widgets::split_view::{
     HighlightColor, IntralineSpan as SplitIntralineSpan, LineHighlight, SplitDisplayMode,
     SplitPane, SplitViewAction, SplitViewRequest,
 };
+use crate::app::services::disk_state::DiskState;
+use crate::app::services::file_size::{FilePart, PartKind, part_now};
 use crate::app::state::AppState;
 
 use super::protocol::{json_rpc_error, json_rpc_result};
@@ -93,7 +97,7 @@ pub fn handle_list(id: &Value) -> String {
             },
             {
                 "name": "show_diff",
-                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them.",
+                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -275,9 +279,7 @@ fn tool_open_file(state: &mut AppState, args: &Value) -> Result<String, String> 
     );
     // The recent-files list is the user's history: a file an agent opens
     // through MCP is not added to it (T0116, orchestrator's decision).
-    state.dispatch_file_actions(
-        crate::app::controllers::file::FileController::without_recent(actions),
-    );
+    state.dispatch_file_actions(FileController::without_recent(actions));
 
     // With tabs off the user may have kept their unsaved text (T0138), and
     // a large-file dialog can be cancelled or answered with a part (T0241):
@@ -425,7 +427,7 @@ fn show_diff_view(
 /// what the editor holds, and shown in a diff.
 fn read_disk_text(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path)
-        .map(|raw| crate::app::domain::document::FileText::from_file(raw).text)
+        .map(|raw| FileText::from_file(raw).text)
         .map_err(|e| format!("Cannot read file: {}", e))
 }
 
@@ -447,6 +449,10 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
             .tab_manager
             .doc_by_id(doc_id)
             .ok_or("Document not found")?;
+        if let PartialFileInfo::Part(part) = &doc.partial_info {
+            let part = part.clone();
+            return show_part_diff(state, path, doc_id, &part);
+        }
         buffer_text_no_leak(&doc.buffer)
     };
 
@@ -476,6 +482,78 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
     state.dispatch_file_actions(actions);
 
     Ok(json!({"shown": true, "path": path}).to_string())
+}
+
+/// `show_diff` when the tab holds only `part` of the file (T0254): the
+/// tab's text next to the same part of the file now, which the tab then
+/// holds. When that part cannot be told, nothing is shown and the tab stays
+/// as it is.
+fn show_part_diff(
+    state: &mut AppState,
+    path: &str,
+    doc_id: DocumentId,
+    part: &FilePart,
+) -> Result<String, String> {
+    let file = std::path::Path::new(path);
+    let doc = state
+        .tab_manager
+        .doc_by_id(doc_id)
+        .ok_or("Document not found")?;
+    let old_size = match doc.disk {
+        DiskState::File { size, .. } => Some(size),
+        DiskState::NoFile => None,
+    };
+    let before = buffer_text_no_leak(&doc.buffer);
+    let held = doc.text_for_session_copy();
+
+    let disk = DiskState::stat(file);
+    let found = part_now(file, part, &held, old_size, state.max_editable_bytes())
+        .map_err(|e| format!("Cannot read file: {}", e))?;
+    let Some((raw, now)) = found else {
+        let info = part_json(part, &held);
+        return Ok(json!({"shown": false, "reason": PART_NOT_FOUND, "part": info}).to_string());
+    };
+    let info = part_json(&now, &raw);
+    let text = FileText::from_range(raw, now.start == 0);
+    if text.text == before {
+        return Ok(json!({"shown": false, "reason": "no changes", "part": info}).to_string());
+    }
+
+    show_diff_view(
+        state,
+        path,
+        &before,
+        &text.text,
+        &format!("Before ({})", part.kind.label()),
+        &format!("After ({})", now.kind.label()),
+        None,
+    );
+    let actions = FileController::loaded_again(
+        doc_id,
+        &mut state.tab_manager,
+        (path.to_string(), disk),
+        text,
+        Some(now),
+    );
+    state.dispatch_file_actions(actions);
+
+    Ok(json!({"shown": true, "path": path, "part": info}).to_string())
+}
+
+/// Why `show_diff` compared nothing: [`part_now`] could not tell the part.
+const PART_NOT_FOUND: &str = "only a part of the file is open, and where that part is now cannot be told: the file changed before the part, or at its first or last line. Use reload_file to load the part again";
+
+/// The part of the file that `text` is, for an MCP client.
+fn part_json(part: &FilePart, text: &str) -> Value {
+    let mut info = match part.kind {
+        PartKind::Tail { .. } => json!({"kind": "tail", "lines": text.lines().count()}),
+        PartKind::Lines { first, last } => {
+            json!({"kind": "lines", "first_line": first, "last_line": last})
+        }
+    };
+    info["start_byte"] = json!(part.start);
+    info["end_byte"] = json!(part.end);
+    info
 }
 
 fn tool_preview_edit(state: &mut AppState, args: &Value) -> Result<String, String> {

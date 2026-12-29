@@ -1439,6 +1439,19 @@ impl FileController {
             ))];
         }
 
+        Self::loaded_again(doc_id, tab_manager, (path, disk), text, part)
+    }
+
+    /// Puts `text`, just read from the file at `path`, in its tab again: the
+    /// whole file, or this `part` of it. A Reload, and MCP's `show_diff` with
+    /// a part open (T0254).
+    pub(crate) fn loaded_again(
+        doc_id: DocumentId,
+        tab_manager: &mut TabManager,
+        (path, disk): (String, DiskState),
+        text: FileText,
+        part: Option<FilePart>,
+    ) -> Vec<FileAction> {
         if let Some(doc) = tab_manager.doc_by_id_mut(doc_id) {
             doc.load_text(&text);
             doc.set_disk(disk);
