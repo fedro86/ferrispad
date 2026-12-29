@@ -217,9 +217,14 @@ pub fn keysym_of(c: char) -> u64 {
 
 /// Gives each of `chars` a key of its own, on keys that have no symbol or are
 /// for media players and the like (`XF86...`): a test can then type them with
-/// [`key`] and [`keysym_of`]. Only on the private display of the tests: it
-/// changes the X server's keyboard.
+/// [`key`] and [`keysym_of`]. It changes the X server's keyboard, so it refuses
+/// any display but the private one of the gates and CI.
 pub fn add_keys(chars: &[char]) {
+    assert!(
+        super::ui_layout::private_display(),
+        "only on a private display: run the test with scripts/gates.sh"
+    );
+    super::ui_layout::assert_private_display_when_required("UI tests");
     let display = fltk::app::display();
     let (mut min, mut max, mut per_key) = (0, 0, 0);
     // SAFETY: FLTK's open X connection. The mapping holds `per_key` symbols

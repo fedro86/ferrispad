@@ -97,77 +97,117 @@ all messages with the code of the app's loop, `src/dispatch.rs`. Nothing in
   same texts and actions everywhere. The highlighting that the app starts 50 ms
   after an edit runs at once in the test: with the wait, a run could not be
   repeated.
-- **Eight rules**: STATUS, INSIDE, VIEW, CLICK and ARROW after each action; UNDO,
-  REDO and SAVE at the end, in each tab.
+- **Ten rules**: STATUS, INSIDE, VIEW, CLICK, ARROW, EDIT and PANIC after each
+  action; UNDO, REDO and SAVE at the end, in each tab.
+- EDIT: Cut, Copy, Paste and Select All, by key and from the menu, do to the text
+  and the selection what their names say.
+- PANIC: fltk-rs catches a panic in a callback and drops it, so the test records
+  every panic with a hook and looks for one after each action.
 - ARROW is `arrow_problem` from T0229 ("Left always goes left on screen"). T0229
   landed first, so its rule is used here.
 - CLICK is checked twice: with real clicks at the cursor, and after each action
   with FLTK's function that says where a click would go.
 - **A failure is made shorter** by leaving out actions, lines and characters, for
-  at most a minute, and is printed with its seed.
+  at most a minute, and is printed with its seed. The whole list is printed
+  before that, so that nothing that happens while it is made shorter can lose it.
+- **Nothing runs for ever**: 200 undos in a tab and 10,000 messages for one action
+  are failures.
 - The generator of random lines and the steps of composed characters moved from
   `tests/rtl_random_ui.rs` to `tests/support/`, where both tests use them.
-- The gates run 30 sequences (1500 actions). `rules_hold_after_many_random_actions`
+- **Only on a private display**: without FERRISPAD_REQUIRE_UI_TESTS=1, which the
+  gates and CI set, the test is skipped, and `add_keys` refuses to run: it changes
+  the keyboard of the X server.
+- The gates run 30 sequences (1500 actions), and CI, where the variable CI is set,
+  100. `rules_hold_after_many_random_actions`
   is ignored, and takes FERRISPAD_RANDOM_SEQUENCES and FERRISPAD_RANDOM_SEED.
 
 **What is left out** has a comment at its place in the test, with the ticket's
 number where there is one: T0239 (the cursor of a new tab), T0242 (Undo and Redo
-of the menu) and T0243 (a press beside a line). The reading order of T0231 stays
+of the menu) and T0243 (a press beside a line). An exemption goes when its ticket
+lands. The end of a line with right-to-left text or with some emoji may be up to
+two rows' heights beside the view: how much depends on the fonts. It holds with
+this host's fonts, with those of CI, and with Noto Sans and Noto Sans Mono alone. The reading order of T0231 stays
 left to right here; the right-to-left one is left for later.
+
+**What no rule sees:** that a key does nothing (the menu's Undo, for one), that
+Enter types LF in a CRLF file, or that Enter leaves the selected text. The rules
+compare the parts of the app with each other; only EDIT knows what a command is
+for.
 
 ### Each rule was seen failing
 
 Each break was a change of one place in the app, undone after the run. The
-output is that of `rules_hold_after_random_actions`.
+output is that of `rules_hold_after_random_actions`, on the final test.
 
 | Rule | The break | Seed | What it printed, shortened by the test |
 |------|-----------|------|------------------------------|
 | STATUS | the column counts bytes (`status_bar.rs`) | 1 | `Type('،')`: "Ln 1, Col 3", not "Ln 1, Col 2" |
 | INSIDE | Enter puts the cursor one byte too far (`editor_container.rs`) | 7 | text "ـ"; `Key("Ctrl+Tab")`, `Key("Return")`: 2 is not between two of the 3 bytes |
+| INSIDE | a tab opens with its cursor one byte too far (`state.rs`) | 1 | text "\u{1f3fd}", no action; opening the files: 3 is not between two of the 4 bytes |
 | VIEW | Enter does not scroll to the cursor | 30 | 7 empty lines; `Return`, `WordWrap`, `Shift+Page_Down`, `Return`, `Ctrl+z`, `Return`: the row of the cursor, at 9, is out of view |
 | CLICK | releasing the button moves the cursor right | 1 | text "e"; `ClickCursor`: a click on the cursor, at 0, puts it at 1 |
-| ARROW | Left is FLTK's own move, in the file's order | 2 | text "\u{64f}ح"; `Key("Left")`: Left goes from position 0 to 2, both at x 56 |
+| ARROW | Left is FLTK's own move, in the file's order | 2 | text "با"; `Key("Left")`: Left ends the line at position 0, before position 2 |
+| EDIT | the menu's Cut only copies (`dispatch.rs`) | 23 | text "\nد"; `Drag(...)`, `MenuCut`: the text is "\nد", not "\n" |
+| EDIT | Select All leaves the last byte out (`dispatch.rs`) | 3 | text "\""; `MenuSelectAll`: selected None, not Some((0, 1)) |
 | UNDO | Enter is not recorded | 1 | `Key("Return")`: the text is "\n", not "" |
+| UNDO | Ctrl+Z does nothing | 1 | `Type('"')`: something to undo after 200 times |
 | REDO | Ctrl+Shift+Z does nothing | 1 | `Type('"')`: the text is "", not "\"" |
 | SAVE | saving writes LF for CRLF (`text_ops.rs`) | 1 | text "\r\n", no action: the text is "\n", not "\r\n" |
 
+**Panics, one of each kind.** Before the review the first left the test green, the
+second and the third printed no seed, and with Ctrl+Z dead (above) the test never
+ended.
+
+| Where | The break | Seed | What it printed |
+|-------|-----------|------|-----------------|
+| in a callback | `panic!` in the editor's handler, on Page Down | 2 | PANIC, after action 1: panicked at src/ui/editor_container.rs:96:13: in a callback. `Key("Page_Down")` |
+| in the app's own code | `assert!` in the status bar, for a cursor at 7 | 1 | PANIC, after action 5: panicked at src/ui/status_bar.rs:151:9: outside a callback. `Ctrl+v`, `BackSpace`, `Ctrl+z`, `Type('(')`, `Type('ة')` |
+| while a failure is made shorter | a wrong column in texts over 100 bytes, and an `assert!` that fails in the shorter ones | 1 | STATUS, the failure found first, kept: "Ln 1, Col 1", not "Ln 1, Col 2". A text of just over 100 bytes, `Type('"')` |
+| where nothing can unwind | `assert!` in FLTK's event hook (`layout_shortcut.rs`), on Page Down | 2 | the process ends: "a panic in seed 2: panicked at src/ui/layout_shortcut.rs:70:5". No list: the seed gives it |
+| messages without end | Word Wrap sends itself again | 2 | PANIC, after action 1: the messages never end: ToggleWordWrap. `WordWrap` |
+
+A crash inside FLTK ends the process with no message of the test. With
+`--nocapture` the last seed printed is the one that ran.
+
 **A real one, found alone.** With the status bar's refresh of T0223 reduced to the
-text's length (`(id, buf.length())` in place of the text's version), the long run
-from seed 1 found the undo case at sequence 161, about 8,000 actions:
+text's length (`(id, buf.length())` in place of the text's version), the run from
+seed 1 finds the undo case at sequence 42, after about 2,100 actions: within the
+100 of CI, not within the 30 of the gates.
 
 ```
-STATUS, seed 161: after action 6: "... Ln 1, Col 3 ...", not "Ln 2, Col 2"
+STATUS, seed 42: after action 4: "... Ln 1, Col 2 ...", not "Ln 2, Col 1"
   a.txt: ""
-  b.rs: "\u{200f}\n"
-  1. DoubleClick(74, 435)
-  2. Type('(')
-  3. Key("Right")
-  4. ShiftClick(8, 898)
-  5. Type('ם')
-  6. Key("Ctrl+z")
+  b.rs: ""
+  1. Key("Return")
+  2. Key("BackSpace")
+  3. Key("Tab")
+  4. Key("Ctrl+z")
 ```
 
-It then found it again at seeds 314 and 326.
+It finds it again at seeds 161, 314 and 326. (An earlier version of this ticket
+gave 161 as the first: that run was made with an earlier version of the test.)
 
 ### Long runs
 
-On the committed test, with `master` at 34d23641 merged in, on the Linux host under
-a 4 GB memory limit, while other builds ran on the same machine:
+On the final test, with `master` at 34d23641, on the Linux host under a 4 GB
+memory limit, while other builds ran on the same machine:
 
 | Seeds | Actions | By Left and Right | Time | Failures |
 |-------|---------|-------------------|------|----------|
-| 31001–31600 | 30,000 | 2,379 | 674 s | 0 |
-| 32001–32600 | 30,000 | 2,394 | 576 s | 0 |
-| 33001–33600 | 30,000 | 2,359 | 902 s | 0 |
+| 601–1200 | 30,000 | 3,030 | 418 s | 0 |
+| 51001–51600 | 30,000 | 2,932 | 243 s | 0 |
+| 52001–52600 | 30,000 | 2,992 | 427 s | 0 |
+| 53001–53600 | 30,000 | 2,999 | 324 s | 0 |
+| 1–250, only Noto Sans and Noto Sans Mono installed | 12,500 | 1,353 | 78 s | 0 |
+| 1–250, only DejaVu installed | 12,500 | 1,353 | 132 s | 0 |
 
-Before them the test ran for about two hours on earlier versions of itself, in
-runs of a few minutes to half an hour. What those runs found is reported to the
-coordinator, for tickets of their own. The test leaves these cases out, each
+The versions before it ran for about three hours. What they found is reported to
+the coordinator, for tickets of their own. The test leaves these cases out, each
 with a comment. The case of seed 26 (the cursor beyond the edge in a scrolled
 line with right-to-left text) is gone with T0230.
 
-The 1500 actions of the gates took 12 s with the machine free, and 16 to 50 s
-with other builds running. Two runs in a row did the same 1500 actions.
+The 1500 actions of the gates took 6 to 9 s, and up to a minute with many other
+builds running. Two runs in a row did the same 1500 actions.
 
 ## Notes
 

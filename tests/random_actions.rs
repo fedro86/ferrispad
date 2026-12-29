@@ -14,7 +14,10 @@
 //! - CLICK: a click at the cursor's place puts it back there, or at the other
 //!   position that shares that place;
 //! - ARROW: Left always goes left on screen, and Right right
-//!   (`tests/support/caret.rs`).
+//!   (`tests/support/caret.rs`);
+//! - EDIT: Cut, Copy, Paste and Select All, by key or from the menu, do what
+//!   their names say to the text and the selection;
+//! - PANIC: no code panics, also in a callback, where fltk-rs drops the panic.
 //!
 //! At the end of a sequence, in each tab:
 //! - UNDO: undoing everything gives the first text back, and REDO the last one;
@@ -42,9 +45,13 @@ mod dispatch;
 mod support;
 
 use std::cell::RefCell;
+use std::io::Write;
 use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 // `dispatch.rs` finds them at the root of its crate, as in `main.rs`.
@@ -63,21 +70,24 @@ use fltk::text::PositionType;
 use support::caret::{Arrow, arrow_problem, caret};
 use support::composed::stops;
 use support::random::Random;
-use support::ui_layout::display_available;
+use support::ui_layout::{display_available, private_display};
 use support::x11;
 use ui::main_window::{LayoutWidgets, build_main_window};
 use ui::status_bar::StatusInfo;
 use unicode_bidi::{BidiClass, bidi_class};
 
-/// Sequences in the gates: about 20 seconds at most.
+/// Sequences in the gates: about 20 seconds on a free machine.
 const SEQUENCES: u64 = 30;
+/// In CI, which sets the variable CI: about as long.
+const SEQUENCES_IN_CI: u64 = 100;
 /// Actions in a sequence.
 const ACTIONS: usize = 50;
 /// Pixels between two places that count as one: some letters are as narrow.
 const SAME_PLACE: i32 = 3;
-/// How far beside the text area the end of a line with right-to-left text can
-/// be.
-const MEASURED_SHORT: i32 = 10;
+/// Messages handled for one action: more means that they never end.
+const MOST_MESSAGES: usize = 10_000;
+/// Undos in a sequence: an action makes three at most, and more never end.
+const MOST_UNDOS: usize = 4 * ACTIONS;
 /// How long a failure may take to be made shorter.
 const SHRINK_TIME: Duration = Duration::from_secs(60);
 
@@ -111,10 +121,23 @@ enum Action {
     ClickCursor,
     MenuUndo,
     MenuRedo,
+    MenuCut,
+    MenuCopy,
+    MenuPaste,
+    MenuSelectAll,
     WordWrap,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// The commands of the EDIT rule.
+#[derive(Clone, Copy)]
+enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Sequence {
     /// The lines of the text in each of the two tabs, with their ends.
     texts: [Vec<String>; 2],
@@ -126,6 +149,9 @@ type Failure = (&'static str, String);
 
 /// A position in the text, and its place when it is in view.
 type Spot = (usize, Option<(i32, i32)>);
+
+/// The text, the cursor and the selection.
+type Whole = (String, usize, Option<(usize, usize)>);
 
 fn one_of<T: Copy>(random: &mut Random, all: &[T]) -> T {
     all[random.below(all.len())]
@@ -208,10 +234,16 @@ fn random_action(random: &mut Random) -> Action {
         79..=85 => key(one_of(random, &[UNDO, UNDO, REDO])),
         86 => Action::MenuUndo,
         87 => Action::MenuRedo,
-        88..=91 => key(one_of(
-            random,
-            &["Ctrl+x", "Ctrl+c", "Ctrl+v", "Ctrl+v", "Ctrl+a"],
-        )),
+        88..=91 => match random.below(10) {
+            0 => key("Ctrl+x"),
+            1 => key("Ctrl+c"),
+            2..=3 => key("Ctrl+v"),
+            4 => key("Ctrl+a"),
+            5 => Action::MenuCut,
+            6 => Action::MenuCopy,
+            7..=8 => Action::MenuPaste,
+            _ => Action::MenuSelectAll,
+        },
         92..=93 => key("Ctrl+Tab"),
         94..=96 => key(one_of(random, &["Ctrl+equal", "Ctrl+minus", "Ctrl+0"])),
         _ => Action::WordWrap,
@@ -269,8 +301,58 @@ struct Shown {
     version: Option<TextVersion>,
     cursor: usize,
     selected: bool,
+    /// The line of the cursor.
+    line: usize,
     /// The view is scrolled sideways.
     sideways: bool,
+}
+
+fn edit_of(name: &str) -> Option<Edit> {
+    match name {
+        "Ctrl+x" => Some(Edit::Cut),
+        "Ctrl+c" => Some(Edit::Copy),
+        "Ctrl+v" => Some(Edit::Paste),
+        "Ctrl+a" => Some(Edit::SelectAll),
+        _ => None,
+    }
+}
+
+/// The first panic since [`take_panic`], of any thread: fltk-rs catches and
+/// drops the ones in its callbacks.
+static PANIC: Mutex<Option<String>> = Mutex::new(None);
+/// The sequence that runs, 0 for none.
+static SEED: AtomicU64 = AtomicU64::new(0);
+/// While a failure is made shorter its panics come by the hundred.
+static SHRINKING: AtomicBool = AtomicBool::new(false);
+
+fn take_panic() -> Option<String> {
+    PANIC.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn panicked() -> bool {
+    PANIC.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// To the terminal at once: the harness would keep it to itself until the end
+/// of the test, which an abort or a hang never reaches.
+fn say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn record_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let mut first = PANIC.lock().unwrap_or_else(|e| e.into_inner());
+        first.get_or_insert_with(|| info.to_string());
+        drop(first);
+        if !SHRINKING.load(Ordering::Relaxed) {
+            let seed = SEED.load(Ordering::Relaxed);
+            if seed != 0 {
+                say(&format!("a panic in seed {seed}: {info}"));
+            }
+            print(info);
+        }
+    }));
 }
 
 /// The app, built and run as `main.rs` does.
@@ -286,6 +368,10 @@ struct Rig {
     last: Shown,
     /// The tabs where Redo is stale ([`Rig::redo_is_stale`]).
     stale_redo: Vec<DocumentId>,
+    /// What the clipboard holds.
+    clip: String,
+    /// What the sequence is doing, for a failure's message.
+    step: String,
     actions: usize,
     /// Uses of Left and Right that the ARROW rule looked at.
     arrows: usize,
@@ -370,6 +456,8 @@ impl Rig {
             runs: 0,
             last: Shown::default(),
             stale_redo: Vec::new(),
+            clip: String::new(),
+            step: String::new(),
             actions: 0,
             arrows: 0,
         };
@@ -428,11 +516,14 @@ impl Rig {
     /// Runs the loop until every event sent and every message is handled, and
     /// the window is drawn.
     fn settle(&mut self) {
+        let mut messages = 0;
         loop {
             x11::sync();
             fltk::app::check();
             let mut idle = true;
             while let Some(msg) = self.receiver.recv() {
+                messages += 1;
+                assert!(messages < MOST_MESSAGES, "the messages never end: {msg:?}");
                 self.dispatch(msg);
                 idle = false;
             }
@@ -544,10 +635,15 @@ impl Rig {
         let seen = height.min(bottom - y);
         let text = self.text();
         let line = &text[line_of(&text, pos)];
-        // The end of a line with right-to-left text can be measured a little
-        // short: known.
-        let short = if has_rtl(line) { MEASURED_SHORT } else { 0 };
-        let beside = !(left - short..=right + short).contains(&x) && !wider_than_measured(line);
+        // The end of a line with right-to-left text, or with some emoji, can be
+        // measured short, by an amount that depends on the fonts: known. Two rows'
+        // heights are more than was seen.
+        let short = if has_rtl(line) || wider_than_measured(line) {
+            2 * height
+        } else {
+            0
+        };
+        let beside = !(left - short..=right + short).contains(&x);
         if !beside && y >= top && seen > 0 {
             Ok((x, y + seen / 2))
         } else {
@@ -579,13 +675,21 @@ impl Rig {
             }
             Action::Paste(text) => {
                 fltk::app::copy(text);
-                self.press("Ctrl+v");
+                self.clip.clone_from(text);
+                self.edit(Edit::Paste, |rig| rig.press("Ctrl+v"))?;
+            }
+            Action::MenuCut => self.edit(Edit::Cut, |rig| rig.send(Message::EditCut))?,
+            Action::MenuCopy => self.edit(Edit::Copy, |rig| rig.send(Message::EditCopy))?,
+            Action::MenuPaste => self.edit(Edit::Paste, |rig| rig.send(Message::EditPaste))?,
+            Action::MenuSelectAll => {
+                self.edit(Edit::SelectAll, |rig| rig.send(Message::SelectAll))?;
             }
             Action::Key(name) if name == REDO && self.redo_is_stale() => return Ok(()),
             Action::MenuRedo if self.redo_is_stale() => return Ok(()),
-            Action::Key(name) => match arrow_of(name) {
-                Some(arrow) => self.press_arrow(name, arrow)?,
-                None => self.press(name),
+            Action::Key(name) => match (arrow_of(name), edit_of(name)) {
+                (Some(arrow), _) => self.press_arrow(name, arrow)?,
+                (_, Some(edit)) => self.edit(edit, |rig| rig.press(name))?,
+                _ => self.press(name),
             },
             Action::Click(x, y) => self.click((*x, *y), 1, 0),
             Action::DoubleClick(x, y) => self.click((*x, *y), 2, 0),
@@ -602,6 +706,7 @@ impl Rig {
                 };
                 x11::click(self.window, x, y, 0);
                 self.settle();
+                self.inside()?;
                 self.same_place(before, self.spot(self.cursor()), true)?;
             }
             // Undo and Redo of the menu can leave a selection that ends in the
@@ -615,7 +720,31 @@ impl Rig {
             }
             Action::WordWrap => self.send(Message::ToggleWordWrap),
         }
-        self.check(action)
+        self.check(Some(action))
+    }
+
+    /// Does `edit` with `how`, and looks at what became of the text.
+    fn edit(&mut self, edit: Edit, how: impl FnOnce(&mut Self)) -> Result<(), Failure> {
+        let (text, pos, selection) = self.inside()?;
+        let (start, end) = selection.unwrap_or((pos, pos));
+        how(self);
+        let (found, _, selected) = self.inside()?;
+        let replaced = |by: &str| [&text[..start], by, &text[end..]].concat();
+        let (expected, expected_selection) = match edit {
+            Edit::Cut => (replaced(""), None),
+            Edit::Copy => (text.clone(), selection),
+            Edit::Paste => (replaced(&self.clip), None),
+            Edit::SelectAll => (text.clone(), Some((0, text.len())).filter(|s| s.1 > 0)),
+        };
+        if matches!(edit, Edit::Cut | Edit::Copy) && start < end {
+            self.clip = text[start..end].to_string();
+        }
+        same_text("EDIT", &found, &expected)?;
+        if selected != expected_selection {
+            let what = format!("selected {selected:?}, not {expected_selection:?}");
+            return Err(("EDIT", what));
+        }
+        Ok(())
     }
 
     fn press_arrow(&mut self, name: &str, arrow: Arrow) -> Result<(), Failure> {
@@ -623,12 +752,18 @@ impl Rig {
         let extends = name.starts_with("Shift+") && self.state.active_buffer().selected();
         let before = caret(&self.state.editor).filter(|_| !extends);
         self.press(name);
+        let (text, ..) = self.inside()?;
         let (Some(before), Some(after)) = (before, caret(&self.state.editor)) else {
             return Ok(());
         };
-        let text = self.text();
         // The rule takes a joiner in Latin text for a character: known.
-        if text[line_of(&text, before.pos)].contains('\u{200d}') {
+        let line = &text[line_of(&text, before.pos)];
+        if line.contains('\u{200d}') && !has_rtl(line) {
+            return Ok(());
+        }
+        // FLTK can cut a wrapped line in two directions in another place when it
+        // scrolls: known. The cursor was in a row that is no more.
+        if self.state.editor.line_start(before.pos as i32) as usize != before.row {
             return Ok(());
         }
         self.arrows += 1;
@@ -644,8 +779,9 @@ impl Rig {
         self.settle();
     }
 
-    fn check(&mut self, action: &Action) -> Result<(), Failure> {
-        let mut buffer = self.state.active_buffer();
+    /// The text, the cursor and the selection, or why they are not whole.
+    fn inside(&self) -> Result<Whole, Failure> {
+        let buffer = self.state.active_buffer();
         let text = String::from_utf8(text_range_bytes_no_leak(&buffer, 0, buffer.length()))
             .map_err(|e| ("INSIDE", format!("half a character in the text: {e}")))?;
         let pos = self.cursor();
@@ -662,6 +798,12 @@ impl Rig {
                 ));
             }
         }
+        Ok((text, pos, selection))
+    }
+
+    /// The rules that hold after `action`, or after opening the files.
+    fn check(&mut self, action: Option<&Action>) -> Result<(), Failure> {
+        let (text, pos, selection) = self.inside()?;
 
         let label = self.lw.status_bar.widget().label();
         let shown = label.find("Ln ").map_or("", |at| &label[at..]);
@@ -677,12 +819,13 @@ impl Rig {
             version: doc.map(|d| d.text_version()),
             cursor: pos,
             selected: selection.is_some(),
+            line: text[..pos].matches('\n').count(),
             sideways: self.state.editor.scroll_col() > 0,
         };
-        let from_undo = matches!(action, Action::MenuUndo | Action::MenuRedo)
-            || matches!(action, Action::Key(name) if [UNDO, REDO].contains(&name.as_str()));
+        let from_undo = matches!(action, Some(Action::MenuUndo | Action::MenuRedo))
+            || matches!(action, Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()));
         if let (Some((id, edits)), Some((last_id, last_edits))) = (now.version, self.last.version) {
-            if !buffer.can_redo() {
+            if !self.state.active_buffer().can_redo() {
                 self.stale_redo.retain(|&stale| stale != id);
             } else if id == last_id && edits != last_edits && !from_undo {
                 self.stale_redo.push(id);
@@ -691,20 +834,26 @@ impl Rig {
         let last = &self.last;
         let exempt = match action {
             // Undo and Redo of the menu leave the cursor and the view: T0242.
-            Action::MenuUndo | Action::MenuRedo => true,
+            Some(Action::MenuUndo | Action::MenuRedo) => true,
             // The Tab key does not scroll to the cursor: known.
-            Action::Key(name) if name == "Tab" => true,
+            Some(Action::Key(name)) if name == "Tab" => true,
             // Scrolled sideways, these do not scroll to a cursor beside the
-            // text area, at the end of a shorter line: known.
-            Action::ShiftClick(..) | Action::Drag(..) => !self.state.view.word_wrap,
-            Action::Click(..) | Action::ClickCursor => last.selected && !self.state.view.word_wrap,
+            // text area, at the end of a shorter line: known. A wrapped row
+            // that is wider than measured scrolls sideways too.
+            Some(Action::ShiftClick(..) | Action::Drag(..)) => {
+                !self.state.view.word_wrap || now.sideways
+            }
+            Some(Action::Click(..) | Action::ClickCursor) => {
+                last.selected && (!self.state.view.word_wrap || now.sideways)
+            }
             // In wrapped text, these can stop a row short of the cursor: known.
-            Action::Key(name) if [UNDO, REDO].contains(&name.as_str()) => {
+            Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()) => {
                 (self.state.view.word_wrap || last.sideways) && self.place(pos).is_none()
             }
-            // Scrolled sideways, no key scrolls down to rows that are all shorter
-            // (Page Down): known.
-            _ => last.sideways && self.place(pos).is_none(),
+            // Scrolled sideways, a cursor that goes to rows out of view (Page
+            // Down, a paste of many lines) can stay above, below or beside the
+            // view: known.
+            _ => last.sideways && last.line != now.line,
         };
         let changed = (last.version, last.cursor) != (now.version, now.cursor);
         self.last = now;
@@ -722,8 +871,11 @@ impl Rig {
     /// A click at the first spot gave the second one: with the cursor there if
     /// it was `clicked`, or else only its position.
     fn same_place(&self, (from, a): Spot, (found, b): Spot, clicked: bool) -> Result<(), Failure> {
+        let editor = &self.state.editor;
+        // Rows cut again above them move two positions that share a row.
+        let same_row = editor.line_start(from as i32) == editor.line_start(found as i32);
         let same = match (a, b) {
-            (Some(a), Some(b)) => a.1 == b.1 && (a.0 - b.0).abs() <= SAME_PLACE,
+            (Some(a), Some(b)) => (a.1 == b.1 || same_row) && (a.0 - b.0).abs() <= SAME_PLACE,
             _ => false,
         };
         if from == found || same {
@@ -752,7 +904,6 @@ impl Rig {
         }
         // At the edge of a run one position has two places, and only the cursor
         // knows which is its own. The end of a wrapped row makes runs of its own.
-        let editor = &self.state.editor;
         let row_start = (editor.line_start(from as i32) as usize).clamp(line.start, from);
         let row_end = (editor.line_end(from as i32, false) as usize).clamp(from, line.end);
         let edge = |row: Range<usize>| {
@@ -804,8 +955,10 @@ impl Rig {
             self.send(Message::ToggleWordWrap);
         }
         fltk::app::copy("clip");
+        self.clip = "clip".to_string();
         let _ = self.state.editor.take_focus();
         self.settle();
+        self.last = Shown::default();
         opened
     }
 
@@ -817,17 +970,37 @@ impl Rig {
     }
 
     fn run(&mut self, sequence: &Sequence) -> Result<(), Failure> {
+        self.step = "opening the files".to_string();
         let opened = self.open(sequence);
+        self.check(None)?;
         for (i, action) in sequence.actions.iter().enumerate() {
-            self.act(action)
-                .map_err(|(rule, what)| (rule, format!("after action {}: {what}", i + 1)))?;
+            self.step = format!("after action {}", i + 1);
+            self.act(action)?;
+            if panicked() {
+                return Ok(()); // in a callback: `failure` reports it
+            }
         }
         for ((id, path), lines) in opened.into_iter().zip(&sequence.texts) {
+            self.step = format!("at the end, {}", path.file_name().unwrap().display());
             self.send(Message::TabSwitch(id));
-            self.finish(id, &path, &lines.concat())
-                .map_err(|(rule, what)| (rule, format!("in {:?}: {what}", path.file_name())))?;
+            self.finish(id, &path, &lines.concat())?;
+            if panicked() {
+                break;
+            }
         }
         Ok(())
+    }
+
+    /// Runs `sequence` and says what broke. A panic comes before a rule that it
+    /// broke too.
+    fn failure(&mut self, sequence: &Sequence) -> Option<Failure> {
+        let result = catch_unwind(AssertUnwindSafe(|| self.run(sequence)));
+        let (rule, what) = match (take_panic(), result) {
+            (Some(panic), _) => ("PANIC", panic),
+            (None, Ok(result)) => result.err()?,
+            (None, Err(_)) => ("PANIC", "with no message".to_string()),
+        };
+        Some((rule, format!("{}: {what}", self.step)))
     }
 
     /// The rules at the end of a sequence, for the tab that shows.
@@ -835,6 +1008,9 @@ impl Rig {
         let last = self.text();
         let mut undone = 0;
         while self.state.active_buffer().get_can_undo() {
+            if undone == MOST_UNDOS {
+                return Err(("UNDO", format!("something to undo after {undone} times")));
+            }
             self.press(UNDO);
             undone += 1;
         }
@@ -853,17 +1029,25 @@ impl Rig {
         same_text("SAVE", &self.text(), &last)
     }
 
+    /// Whether a sequence of nothing breaks no rule.
+    fn works(&mut self) -> bool {
+        self.failure(&Sequence::default()).is_none()
+    }
+
     /// `sequence`, that breaks `failure`'s rule, without the actions, lines and
-    /// characters it does not need to break it.
+    /// characters it does not need to break it. It stays as it is from the
+    /// moment that a panic leaves the app broken: any other would fail too.
     fn shrink(&mut self, mut sequence: Sequence, mut failure: Failure) -> (Sequence, Failure) {
         let start = Instant::now();
+        let mut works = failure.0 != "PANIC" || self.works();
         let mut fails = |shorter: &Sequence| {
-            if start.elapsed() > SHRINK_TIME {
+            if !works || start.elapsed() > SHRINK_TIME {
                 return false;
             }
-            match self.run(shorter) {
-                Err(found) if found.0 == failure.0 => {
+            match self.failure(shorter) {
+                Some(found) if found.0 == failure.0 => {
                     failure = found;
+                    works = failure.0 != "PANIC" || self.works();
                     true
                 }
                 _ => false,
@@ -1022,22 +1206,37 @@ fn random_actions(sequences: u64, failures: usize) {
     if !display_available() {
         return;
     }
+    if !private_display() {
+        eprintln!("skipping the random actions: run them with scripts/gates.sh");
+        return;
+    }
+    record_panics();
     let mut rig = Rig::new(root.path());
+    let panic = take_panic();
+    assert!(panic.is_none(), "while the app starts: {}", panic.unwrap());
     let first = number_from("FERRISPAD_RANDOM_SEED", 1);
     let start = Instant::now();
     let mut reports = Vec::new();
     for seed in first..first + sequences {
+        SEED.store(seed, Ordering::Relaxed);
+        eprintln!("seed {seed}"); // the last one, when FLTK crashes
         let sequence = Sequence::new(seed);
-        if let Err(failure) = rig.run(&sequence) {
+        if let Some(failure) = rig.failure(&sequence) {
+            say(&report(seed, &sequence, &failure));
+            say("Making it shorter:\n");
+            SHRINKING.store(true, Ordering::Relaxed);
             let (sequence, failure) = rig.shrink(sequence, failure);
+            let works = rig.works();
+            SHRINKING.store(false, Ordering::Relaxed);
             let report = report(seed, &sequence, &failure);
             eprintln!("{report}");
             reports.push(report);
-            if reports.len() == failures {
-                break;
+            if reports.len() == failures || !works {
+                break; // or every one after it would fail
             }
         }
     }
+    SEED.store(0, Ordering::Relaxed);
     eprintln!(
         "RANDOM ACTIONS: {} actions in {} runs, {} by Left and Right, {:?}",
         rig.actions,
@@ -1050,7 +1249,8 @@ fn random_actions(sequences: u64, failures: usize) {
 
 #[test]
 fn rules_hold_after_random_actions() {
-    random_actions(SEQUENCES, 1);
+    let ci = std::env::var_os("CI").is_some_and(|ci| !ci.is_empty());
+    random_actions(if ci { SEQUENCES_IN_CI } else { SEQUENCES }, 1);
 }
 
 /// For long runs by hand: FERRISPAD_RANDOM_SEQUENCES says how many.

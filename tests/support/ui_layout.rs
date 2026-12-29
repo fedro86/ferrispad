@@ -45,6 +45,12 @@ pub fn display_available() -> bool {
     has_display
 }
 
+/// Whether [`display_available`] has checked that the display is a private one,
+/// as under the gates and CI: a test may change its keyboard and its clipboard.
+pub fn private_display() -> bool {
+    std::env::var("FERRISPAD_REQUIRE_UI_TESTS").as_deref() == Ok("1")
+}
+
 /// Under the gates and CI (`FERRISPAD_REQUIRE_UI_TESTS=1`) the UI tests must
 /// run on the private X display they were given, never on the user's screen
 /// (T0122): FLTK must not be on Wayland (fltk is built with `use-wayland`,
