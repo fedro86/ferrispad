@@ -177,7 +177,7 @@ and the test then fails with its default size:
 
 | Taken out | What fails |
 |---|---|
-| the distance before the pointer (1 pixel instead) | line 18, Tamil: 116, not 113 |
+| the distance before the pointer (1 pixel instead) | the wide line, 1,743,506 px: 120695, not 35532; before that line was in the test, line 18, Tamil: 116, not 113 |
 | the first letter's side | line 27, 16 spaces before the first letter: 50, not 32 |
 | halving when the guess is before the start | Hindi, then JSON: 714 measurements |
 | the limit on a step in a very wide line | 1,743,506 px: a place far beyond, 120695 and not 35532 |

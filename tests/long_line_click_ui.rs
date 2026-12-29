@@ -106,6 +106,10 @@ fn a_click_in_a_long_line() {
         fltk::app::wait_for(0.02).unwrap(); // until the window is drawn
     }
     far_along_a_very_long_line(&mut editor);
+    // The search keeps a row's height away from the pointer: with the large
+    // font set above, that would hide a mistake.
+    editor.set_text_font(Font::Courier);
+    editor.set_text_size(16);
     the_letter_a_plain_walk_finds(&mut editor);
 }
 
