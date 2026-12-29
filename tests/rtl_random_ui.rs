@@ -223,7 +223,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         problems[..problems.len().min(25)].join("\n")
     );
     assert!(
-        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 12,
+        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
         "{seen:?}"
     );
 }

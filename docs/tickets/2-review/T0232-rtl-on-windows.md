@@ -81,6 +81,7 @@ As planned at first:
   the GDI driver (`Fl_GDI_Graphics_Driver_font.cxx` and `.H`)
 - `Cargo.toml` (the rev), `Cargo.lock`, `THIRD-PARTY-NOTICES.md`,
   `scripts/notices/components.md`, `docs/guides/BUILD_GUIDE.md` (the tag)
+- `src/ui/rtl_toggle.rs`
 - `tests/rtl_random_ui.rs`, `tests/support/ui_layout.rs`,
   `.github/workflows/ci.yml`
 - `docs/pr/scenarios/` and `docs/pr/scenarios/windows/`
@@ -139,16 +140,27 @@ Windows can tell where each character of a text stands
 (`GetTextExtentExPointW`), also inside a ligature. The fork has a new driver
 function, `Fl_Graphics_Driver::place_in_text()`; only the GDI driver answers,
 and `bidi_advance()` uses the answer. Linux and macOS measure as before.
-Branch `T0232-gdi-rtl` of the fork, one commit, tag `1.5.24-ferrispad.31`.
+Branch `T0232-gdi-rtl` of the fork, tag `1.5.24-ferrispad.37` (`.31` was the
+first version).
+
+The fork's `BIDI_TEXT` is `BIDI_TEXT_PIECE` now. Windows' `winspool.h` has a
+`BIDI_TEXT` of its own, so the build for `x86_64-pc-windows-gnu`
+(`docs/guides/BUILD_GUIDE.md`, the `winvm` skill) failed since T0226. It works
+again; the key table and the counts below are from such a build.
 
 After it, on the VM, 150 random lines each: Courier New, Segoe UI, Arial and
 Consolas have **0 problems**.
 
-At a screen scale of 150% the test still fails on Windows, by one pixel: the
-two sides of one place are rounded each on its own (228 and 229). With Courier
-New it has 16 of these, and 258 problems without the fix. With Segoe UI it has
-9 both with and without it. It is not a wrong letter; the test compares exact
-pixels.
+The test also wants enough lines that had to scroll, more than an eighth of
+all. A narrow font can give fewer: Consolas with seed 7 had 14 of the 19
+needed, so that run by hand ends red with 0 problems. CI's run, in the
+default font, has 36.
+
+At a screen scale of 125% or 150% the test still fails on Windows, by one
+pixel: the two sides of one place are rounded each on its own (228 and 229).
+Courier New, seed 3: 8 problems at 125% (247 without the fix), 16 at 150%
+(258 without). Segoe UI at 150%: 9 with it and 9 without. It is not a wrong
+letter; the test compares exact pixels.
 
 ### Ctrl + Right Shift with real keys
 
@@ -159,12 +171,27 @@ pixels.
 | Ctrl + Right Shift, Ctrl + Left Shift, quick | switches, each side its own |
 | both held a second, Shift up first | switches |
 | both held, a click or the wheel, held on, up | no switch |
-| both held a second, Ctrl up first | no switch, as on Linux |
+| both held a second, Ctrl up first | switches (no switch before the fix below) |
+| the same, and a click, a letter or the left Shift while the right one repeats | no switch |
 | quick, Ctrl up first | switches |
 | both Shifts, a click, the left one up, the right one repeats, up | no switch |
+| a click cancels, all up, then the right Shift alone | no switch |
 
 With both Shifts down, Windows sends no release for the first one that comes
 up, only for the last.
+
+*A difference from Linux, fixed here* (found in review). Windows goes on
+repeating a held Shift after Ctrl came up; X11 repeats no modifier.
+`src/ui/rtl_toggle.rs` took that repeat for a new press without Ctrl, and
+cancelled. Now a Shift that goes down again with the same key name and the same
+Shift keys down is a repeat, and changes nothing. A press of the other Shift
+differs in one of the two, on every platform. The red test, on the old code:
+
+```
+a_shift_that_repeats_after_ctrl_came_up_is_one_press ... FAILED
+  left: None
+ right: Some(RightToLeft)
+```
 
 ### The sign in the font of the letters before it
 
@@ -181,13 +208,16 @@ not measured by that rule. Consolas is clean before and after.
   corners of the editor's frame differ by a few pixels.
 - *Linux*: 26 of the 28 shots of `rtl-layout.sh` have no different pixel, and
   two differ only in the rounded corners of the editor's frame.
-- *Time*: the same within the noise of the runs. On Windows (debug build, in
-  the VM, two runs of each build), a redraw of a window of Arabic and Latin
-  lines took 19 and 12 ms before, 10 and 16 ms after; of 16 KB lines of Arabic
-  and Latin 697 and 754 ms before, 691 ms after (the second run was not
-  read). On Linux (`draw_timing_keys`, release), the Left key took 2.5 ms
-  before and 2.6 ms after in such lines, 25.5 and 25.5 to 26.2 ms in 16 KB
-  ones.
+- *Time*: the same within the noise of the runs. Windows is a debug build in
+  the VM, two runs of each; Linux is `draw_timing_keys`, release, medians.
+
+  | Case | Before | After |
+  |---|---|---|
+  | Windows, redraw, lines of Arabic and Latin | 19, 12 ms | 10, 16 ms |
+  | Windows, redraw, 16 KB lines of Arabic | 176, 121 ms | 109, 150 ms |
+  | Windows, redraw, 16 KB lines of Arabic and Latin | 697, 754 ms | 691 ms (second run not read) |
+  | Linux, Left, right-to-left lines | 2.5 ms | 2.7, 2.6 ms |
+  | Linux, Left, 16 KB lines of Arabic and Latin | 25.5 ms | 25.5, 26.2 ms |
 - *The signs of T0228*, a local build with its tag on top: the boxes and the
   flags are drawn and stand right. One is wrong: in a line that has no
   right-to-left letter, the sign of U+200E is drawn between two small dashed

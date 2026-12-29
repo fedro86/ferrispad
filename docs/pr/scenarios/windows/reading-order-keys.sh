@@ -12,10 +12,15 @@
 #                    then back to the default;
 #   4-click          both held, a click, held on, up: still the default;
 #   5-wheel          the same with a notch of the wheel;
-#   6-ctrl-first     both held, Ctrl up, Shift held on, up: the default;
+#   6-ctrl-first     both held, Ctrl up, Shift held on, up: Right to Left; then
+#                    back to the default;
 #   7-both-shifts    Ctrl and both Shifts, a click, the left one up, the right
 #                    one held on, up: the default;
-#   8-quick-ctrl-first   quick, Ctrl up first: Right to Left.
+#   8-quick-ctrl-first   quick, Ctrl up first: Right to Left; then back;
+#   9-ctrl-first-click   as 6, with a click while Shift is held on: the default;
+#   10-ctrl-first-letter   as 6, with an S typed there: the default;
+#   11-other-shift   both held, Ctrl up, the left Shift down too, up: the default;
+#   12-shift-alone   a click cancels, all up, the right Shift alone: the default.
 
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/_rtl-helpers.sh"
@@ -36,8 +41,18 @@ scenario() {
   shot 5-wheel
   press +ctrl +rshift 300 '~rshift' -ctrl '~rshift' -rshift
   shot 6-ctrl-first
+  ctrl_lshift
   press +ctrl +lshift +rshift 300 click -lshift 100 '~rshift' -rshift -ctrl
   shot 7-both-shifts
   press +ctrl +rshift -ctrl -rshift
   shot 8-quick-ctrl-first
+  ctrl_lshift
+  press +ctrl +rshift 300 '~rshift' -ctrl '~rshift' click '~rshift' -rshift
+  shot 9-ctrl-first-click
+  press +ctrl +rshift 300 '~rshift' -ctrl '~rshift' +s -s '~rshift' -rshift
+  shot 10-ctrl-first-letter
+  press +ctrl +rshift 300 '~rshift' -ctrl '~rshift' +lshift '~lshift' -lshift -rshift
+  shot 11-other-shift
+  press +ctrl +rshift click -ctrl -rshift 100 +rshift '~rshift' -rshift
+  shot 12-shift-alone
 }
