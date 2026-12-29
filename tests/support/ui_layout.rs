@@ -25,28 +25,30 @@ const ALIGN_INSIDE: i32 = 16;
 const ALIGN_CLIP: i32 = 64;
 const ALIGN_WRAP: i32 = 128;
 
-/// Whether a display is available. Without one the caller should skip,
-/// unless `FERRISPAD_REQUIRE_UI_TESTS=1` (CI), where this panics instead.
+/// Whether a private display is available. The gates and CI give one, and say
+/// so with `FERRISPAD_REQUIRE_UI_TESTS=1`: this then panics when it is missing
+/// or not private. Without the variable a display is the user's own, where no
+/// test may open a window or send keys: the caller should skip.
 pub fn display_available() -> bool {
+    if !private_display() {
+        eprintln!("skipping UI tests: not on a private display, run scripts/gates.sh");
+        return false;
+    }
     let has_display = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
         .any(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()));
-    if !has_display {
-        assert!(
-            std::env::var("FERRISPAD_REQUIRE_UI_TESTS").as_deref() != Ok("1"),
-            "UI tests required but no display (set DISPLAY, e.g. run under xvfb-run)"
-        );
-        eprintln!("skipping UI construction tests: no DISPLAY or WAYLAND_DISPLAY");
-    } else {
-        // Opens the display, which measuring text needs.
-        let _ = fltk::app::screen_size();
-        assert_private_display_when_required("UI tests");
-    }
-    has_display
+    assert!(
+        has_display,
+        "UI tests required but no display (set DISPLAY, e.g. run under xvfb-run)"
+    );
+    // Opens the display, which measuring text needs.
+    let _ = fltk::app::screen_size();
+    assert_private_display_when_required("UI tests");
+    true
 }
 
-/// Whether [`display_available`] has checked that the display is a private one,
-/// as under the gates and CI: a test may change its keyboard and its clipboard.
+/// Whether the display is said to be a private one, as under the gates and CI:
+/// a test may change its keyboard and its clipboard.
 pub fn private_display() -> bool {
     std::env::var("FERRISPAD_REQUIRE_UI_TESTS").as_deref() == Ok("1")
 }

@@ -70,7 +70,7 @@ use fltk::text::PositionType;
 use support::caret::{Arrow, arrow_problem, caret};
 use support::composed::stops;
 use support::random::Random;
-use support::ui_layout::{display_available, private_display};
+use support::ui_layout::display_available;
 use support::x11;
 use ui::main_window::{LayoutWidgets, build_main_window};
 use ui::status_bar::StatusInfo;
@@ -82,6 +82,8 @@ const SEQUENCES: u64 = 30;
 const SEQUENCES_IN_CI: u64 = 100;
 /// Actions in a sequence.
 const ACTIONS: usize = 50;
+/// Random lines in a line that is wider than the view.
+const LONG_LINE: usize = 3;
 /// Pixels between two places that count as one: some letters are as narrow.
 const SAME_PLACE: i32 = 3;
 /// Messages handled for one action: more means that they never end.
@@ -166,13 +168,13 @@ fn random_line(random: &mut Random) -> String {
     }
 }
 
-fn random_text(random: &mut Random) -> Vec<String> {
+/// Lines made of `parts` random ones each.
+fn random_text(random: &mut Random, parts: usize) -> Vec<String> {
+    let line = |random: &mut Random| (0..parts).map(|_| random_line(random)).collect::<String>();
     let end = one_of(random, &["\n", "\r\n"]);
-    let mut lines: Vec<String> = (0..random.below(16))
-        .map(|_| random_line(random) + end)
-        .collect();
+    let mut lines: Vec<String> = (0..random.below(16)).map(|_| line(random) + end).collect();
     if random.below(2) == 0 {
-        lines.push(random_line(random));
+        lines.push(line(random));
     }
     lines
 }
@@ -184,7 +186,7 @@ fn random_action(random: &mut Random) -> Action {
         0..=17 => Action::Type(one_of(random, TYPED)),
         18..=23 => Action::Paste(match random.below(4) {
             0 => one_of(random, EMOJI).to_string(),
-            1 => random_text(random).concat(),
+            1 => random_text(random, 1).concat(),
             _ => random.line(),
         }),
         24..=34 => key(one_of(
@@ -253,10 +255,16 @@ fn random_action(random: &mut Random) -> Action {
 impl Sequence {
     fn new(seed: u64) -> Self {
         let mut random = Random::new(seed);
-        Self {
-            texts: [random_text(&mut random), random_text(&mut random)],
-            actions: (0..ACTIONS).map(|_| random_action(&mut random)).collect(),
+        // One in four starts with wrap off and long lines: the others almost
+        // never scroll sideways.
+        let sideways = seed.is_multiple_of(4);
+        let parts = if sideways { LONG_LINE } else { 1 };
+        let texts = [(); 2].map(|()| random_text(&mut random, parts));
+        let mut actions: Vec<_> = (0..ACTIONS).map(|_| random_action(&mut random)).collect();
+        if sideways {
+            actions[0] = Action::WordWrap;
         }
+        Self { texts, actions }
     }
 }
 
@@ -314,6 +322,19 @@ fn edit_of(name: &str) -> Option<Edit> {
         "Ctrl+v" => Some(Edit::Paste),
         "Ctrl+a" => Some(Edit::SelectAll),
         _ => None,
+    }
+}
+
+/// Whether `action` can take the cursor to rows out of view in one step: a page
+/// up or down, a paste of many lines, or the cursor of the other tab.
+fn goes_far(action: &Action) -> bool {
+    match action {
+        Action::Paste(_) | Action::MenuPaste => true,
+        Action::Key(name) => {
+            let name = name.strip_prefix("Shift+").unwrap_or(name);
+            ["Page_Up", "Page_Down", "Ctrl+v", "Ctrl+Tab"].contains(&name)
+        }
+        _ => false,
     }
 }
 
@@ -375,6 +396,8 @@ struct Rig {
     actions: usize,
     /// Uses of Left and Right that the ARROW rule looked at.
     arrows: usize,
+    /// Actions after which the view was scrolled sideways.
+    sideways: usize,
 }
 
 impl Rig {
@@ -460,6 +483,7 @@ impl Rig {
             step: String::new(),
             actions: 0,
             arrows: 0,
+            sideways: 0,
         };
         let _ = rig.state.editor.take_focus();
         for c in TYPED {
@@ -620,6 +644,17 @@ impl Rig {
     fn row_height(&self) -> i32 {
         fltk::draw::set_font(self.state.editor.text_font(), self.state.editor.text_size());
         fltk::draw::height()
+    }
+
+    /// Whether the row of `pos` is out of view, by three rows at most.
+    fn just_out_of_view(&self, pos: usize) -> bool {
+        let mut editor = self.state.editor.clone();
+        let start = editor.line_start(pos as i32);
+        let near = [
+            editor.rewind_lines(start, 3),
+            editor.skip_lines(start, 3, true),
+        ];
+        self.place(pos).is_none() && near.iter().any(|&at| self.place(at as usize).is_some())
     }
 
     /// The middle of the part of the cursor that is in view. The text area can
@@ -850,11 +885,16 @@ impl Rig {
             Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()) => {
                 (self.state.view.word_wrap || last.sideways) && self.place(pos).is_none()
             }
-            // Scrolled sideways, a cursor that goes to rows out of view (Page
-            // Down, a paste of many lines) can stay above, below or beside the
-            // view: known.
-            _ => last.sideways && last.line != now.line,
+            // Scrolled sideways, these can leave the cursor above, below or
+            // beside the view, and in wrapped text up to three rows out of it:
+            // known.
+            Some(action) if goes_far(action) => {
+                last.sideways && last.line != now.line
+                    || self.state.view.word_wrap && self.just_out_of_view(pos)
+            }
+            _ => false,
         };
+        self.sideways += usize::from(now.sideways);
         let changed = (last.version, last.cursor) != (now.version, now.cursor);
         self.last = now;
         if changed && !exempt {
@@ -1206,10 +1246,6 @@ fn random_actions(sequences: u64, failures: usize) {
     if !display_available() {
         return;
     }
-    if !private_display() {
-        eprintln!("skipping the random actions: run them with scripts/gates.sh");
-        return;
-    }
     record_panics();
     let mut rig = Rig::new(root.path());
     let panic = take_panic();
@@ -1238,10 +1274,11 @@ fn random_actions(sequences: u64, failures: usize) {
     }
     SEED.store(0, Ordering::Relaxed);
     eprintln!(
-        "RANDOM ACTIONS: {} actions in {} runs, {} by Left and Right, {:?}",
+        "RANDOM ACTIONS: {} actions in {} runs, {} by Left and Right, {} scrolled sideways, {:?}",
         rig.actions,
         rig.runs,
         rig.arrows,
+        rig.sideways,
         start.elapsed()
     );
     assert!(reports.is_empty(), "{}", reports.join("\n"));

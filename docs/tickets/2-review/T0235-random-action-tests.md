@@ -114,9 +114,13 @@ all messages with the code of the app's loop, `src/dispatch.rs`. Nothing in
   are failures.
 - The generator of random lines and the steps of composed characters moved from
   `tests/rtl_random_ui.rs` to `tests/support/`, where both tests use them.
-- **Only on a private display**: without FERRISPAD_REQUIRE_UI_TESTS=1, which the
-  gates and CI set, the test is skipped, and `add_keys` refuses to run: it changes
-  the keyboard of the X server.
+- **Only on a private display**: `display_available()` now says no without
+  FERRISPAD_REQUIRE_UI_TESTS=1, which the gates and CI set, so a bare `cargo test`
+  on a desktop skips every UI test that asks it instead of opening windows there.
+  `add_keys` refuses to run too: it changes the keyboard of the X server.
+- **One sequence in four starts with word wrap off and long lines** (the seeds that
+  divide by 4). Without them the 30 sequences of the gates never scrolled the view
+  sideways; now it is scrolled after 50 of their 1500 actions.
 - The gates run 30 sequences (1500 actions), and CI, where the variable CI is set,
   100. `rules_hold_after_many_random_actions`
   is ignored, and takes FERRISPAD_RANDOM_SEQUENCES and FERRISPAD_RANDOM_SEED.
@@ -124,9 +128,12 @@ all messages with the code of the app's loop, `src/dispatch.rs`. Nothing in
 **What is left out** has a comment at its place in the test, with the ticket's
 number where there is one: T0239 (the cursor of a new tab), T0242 (Undo and Redo
 of the menu) and T0243 (a press beside a line). An exemption goes when its ticket
-lands. The end of a line with right-to-left text or with some emoji may be up to
-two rows' heights beside the view: how much depends on the fonts. It holds with
-this host's fonts, with those of CI, and with Noto Sans and Noto Sans Mono alone. The reading order of T0231 stays
+lands. While the view is scrolled sideways, only a page up or down, a paste and a
+change of tab may leave the cursor out of view when they change its line; in
+wrapped text, they may leave it up to three rows out. The end of a line with right-to-left text or with some emoji may be up to
+two rows' heights beside the view: how much depends on the fonts. The 100
+sequences of CI hold with this host's fonts, with those of CI, with DejaVu alone,
+and with Noto Sans and Noto Sans Mono alone. The reading order of T0231 stays
 left to right here; the right-to-left one is left for later.
 
 **What no rule sees:** that a key does nothing (the menu's Undo, for one), that
@@ -137,7 +144,8 @@ for.
 ### Each rule was seen failing
 
 Each break was a change of one place in the app, undone after the run. The
-output is that of `rules_hold_after_random_actions`, on the final test.
+output is that of `rules_hold_after_random_actions`, or for seed 32 of the ignored
+variant: CI's 100 sequences include it, the 30 of the gates do not.
 
 | Rule | The break | Seed | What it printed, shortened by the test |
 |------|-----------|------|------------------------------|
@@ -145,6 +153,8 @@ output is that of `rules_hold_after_random_actions`, on the final test.
 | INSIDE | Enter puts the cursor one byte too far (`editor_container.rs`) | 7 | text "ـ"; `Key("Ctrl+Tab")`, `Key("Return")`: 2 is not between two of the 3 bytes |
 | INSIDE | a tab opens with its cursor one byte too far (`state.rs`) | 1 | text "\u{1f3fd}", no action; opening the files: 3 is not between two of the 4 bytes |
 | VIEW | Enter does not scroll to the cursor | 30 | 7 empty lines; `Return`, `WordWrap`, `Shift+Page_Down`, `Return`, `Ctrl+z`, `Return`: the row of the cursor, at 9, is out of view |
+| VIEW | Enter does not scroll when the view is scrolled sideways | 32 | a long line; `Key("Ctrl+Tab")`, `Type('ح')`, `Key("Return")`: the cursor, at 3, is at x -5, out of 40..640 |
+| VIEW | a change of tab does not scroll to the cursor (`state.rs`) | 3 | no action; opening the files: the row of the cursor, at 0, is out of view |
 | CLICK | releasing the button moves the cursor right | 1 | text "e"; `ClickCursor`: a click on the cursor, at 0, puts it at 1 |
 | ARROW | Left is FLTK's own move, in the file's order | 2 | text "با"; `Key("Left")`: Left ends the line at position 0, before position 2 |
 | EDIT | the menu's Cut only copies (`dispatch.rs`) | 23 | text "\nد"; `Drag(...)`, `MenuCut`: the text is "\nد", not "\n" |
@@ -192,21 +202,24 @@ gave 161 as the first: that run was made with an earlier version of the test.)
 On the final test, with `master` at 34d23641, on the Linux host under a 4 GB
 memory limit, while other builds ran on the same machine:
 
-| Seeds | Actions | By Left and Right | Time | Failures |
-|-------|---------|-------------------|------|----------|
-| 601–1200 | 30,000 | 3,030 | 418 s | 0 |
-| 51001–51600 | 30,000 | 2,932 | 243 s | 0 |
-| 52001–52600 | 30,000 | 2,992 | 427 s | 0 |
-| 53001–53600 | 30,000 | 2,999 | 324 s | 0 |
-| 1–250, only Noto Sans and Noto Sans Mono installed | 12,500 | 1,353 | 78 s | 0 |
-| 1–250, only DejaVu installed | 12,500 | 1,353 | 132 s | 0 |
+| Seeds | Actions | By Left and Right | Scrolled sideways | Failures |
+|-------|---------|-------------------|-------------------|----------|
+| 601–1800 | 60,000 | 5,984 | 2,211 | 0 |
+| 51001–52200 | 60,000 | 5,928 | 2,260 | 0 |
+| 1–400, only DejaVu installed | 20,000 | 2,084 | 1,048 | 0 |
+| 1–400, only Noto Sans and Noto Sans Mono installed | 20,000 | | | 2 (seeds 324 and 356) |
+
+Each run was split in eight parts at the same time, of three minutes at most.
+The two failures are of the VIEW rule, in sequences with long lines: with these two
+fonts alone, FLTK measures some lines of mixed scripts much shorter than it draws
+them. So a long run needs fonts for the scripts it types.
 
 The versions before it ran for about three hours. What they found is reported to
 the coordinator, for tickets of their own. The test leaves these cases out, each
 with a comment. The case of seed 26 (the cursor beyond the edge in a scrolled
 line with right-to-left text) is gone with T0230.
 
-The 1500 actions of the gates took 6 to 9 s, and up to a minute with many other
+The 1500 actions of the gates took 9 s, and up to a minute with many other
 builds running. Two runs in a row did the same 1500 actions.
 
 ## Notes
