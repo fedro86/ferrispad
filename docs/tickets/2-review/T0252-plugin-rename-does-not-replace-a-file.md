@@ -47,9 +47,9 @@ A test of `rename` with two files.
 ## Acceptance criteria
 
 - [x] Files, folders and links as destination; a new name still works.
-- [ ] A case-only rename works on macOS and Windows.
+- [x] A case-only rename works on macOS and Windows.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -121,8 +121,14 @@ plugin_rename_keeps_an_existing_link: a.txt replaced hard
   fallback did the work.
 - A new name and a taken one on another file system, tried by hand with the same call:
   "Invalid cross-device link" for both.
-- `scripts/gates.sh`, before the last two merges of master came in: 1483 tests passed,
-  0 failed, 8 ignored, zero warnings.
+- `scripts/gates.sh`, with master at `695e7cce`: 1487 tests passed, 0 failed, 8 ignored,
+  zero warnings.
+- The first CI run was red on Windows, in the tests only: the temp folder there is in
+  `AppData`, where no plugin may write. The tests now give the plugin a user whose home
+  is elsewhere.
+- CI on `9d5c0b4e` is green on Linux (x64, arm64), Windows and macOS. The rename tests,
+  the case-only one among them, ran on all three systems.
+- Draft PR #517.
 - `docs/pr/scenarios/plugin-rename-taken.sh`, light and dark, before and after.
 
 ## Not checked
