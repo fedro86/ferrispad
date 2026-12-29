@@ -267,6 +267,26 @@ fn sideways(rig: &mut Rig, wrong: &mut Vec<String>) {
         wrong.push("the same settings saved again: the view moved".to_string());
     }
 
+    // Short lines pasted above a long one, the cursor at its start: the rows in
+    // view are too short for the sideways offset, and the cursor's is not.
+    rig.state.editor.scroll(1, 0);
+    draw(rig);
+    rig.state.editor.scroll(1, 600);
+    draw(rig);
+    assert_eq!(rig.state.editor.scroll_col(), 600);
+    let pasted = "short line\n".repeat(100);
+    rig.state.editor.set_insert_position(0);
+    rig.state.editor.insert(&pasted);
+    rig.state.editor.show_insert_position();
+    draw(rig);
+    assert_eq!(rig.state.editor.insert_position(), pasted.len() as i32);
+    if !in_view(rig) {
+        let (x, _) = rig.state.editor.position_to_xy(pasted.len() as i32);
+        wrong.push(format!(
+            "lines pasted, scrolled sideways: the cursor at x {x}"
+        ));
+    }
+
     // Only the first row is that wide.
     let text = format!("{}\n{}", "x".repeat(300), "short line\n".repeat(200));
     load(rig, "one-long-line.txt", &text);

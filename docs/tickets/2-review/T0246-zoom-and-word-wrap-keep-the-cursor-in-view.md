@@ -60,7 +60,7 @@ in, and switch word wrap on and off.
 - `src/app/state.rs` (`zoom`, `apply_reading_order`, `apply_settings`),
   `src/app/controllers/view.rs` (`toggle_word_wrap`)
 - the fork of FLTK: `Fl_Text_Display` (`recalc_display`, `wrap_mode`,
-  `display_insert`), tag `1.5.24-ferrispad.27`; `Cargo.toml` and the notices
+  `display_insert`), tag `1.5.24-ferrispad.28`; `Cargo.toml` and the notices
 
 ## Notes
 
@@ -82,15 +82,19 @@ in, and switch word wrap on and off.
 4. With word wrap off and the view scrolled sideways, FLTK goes down to the
    cursor, then finds the rows there too short for the sideways offset, and
    goes back to the old top row to correct it. A plain Page Down has it too.
+5. In the same place, when the rows in view limit the sideways offset, FLTK goes
+   on with the offset from before: after lines were pasted, the cursor at the
+   start of a long line was 600 pixels left of the view.
 
-**The fix.** Causes 2, 3 and 4 are cured where they are, in our fork of FLTK
-(tag `1.5.24-ferrispad.27`, from `1.5.24-ferrispad.19` of T0243):
+**The fix.** Causes 2 to 5 are cured where they are, in our fork of FLTK
+(tag `1.5.24-ferrispad.28`, from `1.5.24-ferrispad.19` of T0243):
 
 - when no scroll was asked for, a new layout keeps the text at the top of the
   view and works out the row's number from it. The position is remembered until
   the next scroll or edit, so steps there and back end at the same row;
 - if the estimate misses the cursor, the view goes to the cursor's row;
-- the sideways correction stays at the rows the view has come to.
+- the sideways correction stays at the rows the view has come to, and starts
+  from the offset the view has.
 
 Cause 1 is FerrisPad's: `ViewController::keep_cursor_in_view`, called before a
 change, asks for the cursor if its row is in view. It is the rule T0231 had in
@@ -107,7 +111,7 @@ changed width too, and that it gave up the sideways position.
 wrap on and off, the cursor on the last row in view and far away; files of 20,000
 and 100,000 lines with the view in the middle and line numbers that change width;
 two bytes a letter; the line numbers' switch; jumps to near and far lines; an
-edit above the view; a view scrolled sideways, with zoom and with Page Down.
+edit above the view; a view scrolled sideways, with zoom, Page Down and a paste.
 
 On the code before T0246 it has 125 failures, for example:
 
@@ -123,10 +127,11 @@ On the code before T0246 it has 125 failures, for example:
 
 `far false` alone is the cursor out of view after the step. On the first version
 it failed too, on the big files, the two-byte text, the sideways position and
-Page Down.
+Page Down. The paste (cause 5) failed before its own line was added: "lines
+pasted, scrolled sideways: the cursor at x -555".
 
-Each part of the fix was taken out in turn (14 changes): the test fails for 13.
-The last only matters when the estimate is of no rows at all.
+Each other part of the fix was taken out in turn (14 changes): the test fails for
+13. The last only matters when the estimate is of no rows at all.
 
 To run it:
 `FERRISPAD_GATES_CMD='nix develop -c cargo test --test cursor_in_view_ui' scripts/gates.sh`
