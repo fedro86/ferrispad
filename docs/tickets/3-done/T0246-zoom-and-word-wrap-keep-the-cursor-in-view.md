@@ -1,7 +1,7 @@
 ---
 id: T0246
 title: Zoom and the word wrap switch keep the cursor in view
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: ui
@@ -59,7 +59,7 @@ in, and switch word wrap on and off.
 - [x] No extra layout pass on a big file: the time of a zoom step is measured
       before and after.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -68,7 +68,7 @@ in, and switch word wrap on and off.
   `src/app/controllers/tabs.rs` (`set_all_tab_distance`)
 - the fork of FLTK: `Fl_Text_Display` (`recalc_display`, `wrap_mode`,
   `display_insert`) and `Fl_Text_Buffer` (`tab_distance`), tag
-  `1.5.24-ferrispad.30`; `Cargo.toml` and the notices
+  `1.5.24-ferrispad.30`, joined in `1.5.24-ferrispad.35`; `Cargo.toml` and the notices
 
 ## Notes
 
@@ -98,7 +98,10 @@ in, and switch word wrap on and off.
    went to Ln 1, Col 1, and a wrapped text to another place.
 
 **The fix.** Causes 2 to 6 are cured where they are, in our fork of FLTK
-(tag `1.5.24-ferrispad.30`, from `1.5.24-ferrispad.19` of T0243):
+(tag `1.5.24-ferrispad.30`, from `1.5.24-ferrispad.19` of T0243). For the merge it was
+joined with T0228, T0234 and T0237, which landed first: FerrisPad pins the tag
+`1.5.24-ferrispad.35`. The regression test also runs with Arabic letters in every file
+since then, whose rows are higher (T0234). The cures:
 
 - when no scroll was asked for, a new layout keeps the text at the top of the
   view and works out the row's number from it. The position is remembered until
@@ -218,3 +221,7 @@ To run it:
 - The cursor of an editable split view pane on zoom.
 - One line of 200,000 characters, word wrap off, the cursor in its middle: zoom
   in still loses the cursor sideways, as before.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.

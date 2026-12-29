@@ -76,94 +76,115 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
         return;
     }
     let mut rig = rig();
+    let plain = every_layout(&mut rig);
+    // Again with higher rows: Arabic letters with vowel marks in the last line of
+    // each file (T0234).
+    ARABIC.set(true);
+    let arabic = every_layout(&mut rig);
+    let mut wrong = Vec::new();
+    typing_makes_rows_higher(&mut rig, &mut wrong);
+    assert!(
+        plain.is_empty() && arabic.is_empty() && wrong.is_empty(),
+        "the cursor or the view: {plain:#?}, with Arabic letters: {arabic:#?}, typing them: {wrong:#?}"
+    );
+}
+
+thread_local! {
+    /// Whether [`load`] puts an Arabic line at the end of a file.
+    static ARABIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+const LAST_LINE: &str = "إِيَّاكَ نَعْبُدُ\n";
+
+/// Every kind of change, in every kind of file.
+fn every_layout(rig: &mut Rig) -> Vec<String> {
     let mut wrong = Vec::new();
     // Lines of about three windows, and short ones between them, with tabs.
     let text: String = (0..100)
         .map(|n| format!("{n} {}\nshort\t{n}\n", "word\tand ".repeat(50)))
         .collect();
-    load(&mut rig, "lines.txt", &text);
+    load(rig, "lines.txt", &text);
     for wrap in [true, false] {
         for step in STEPS.into_iter().chain(SETTINGS) {
             // The cursor at the end of the last whole row in view, and at
             // the end of the text with the view near the start.
             for far in [false, true] {
-                set_word_wrap(&mut rig, wrap);
-                line_numbers_before(&mut rig, step);
+                set_word_wrap(rig, wrap);
+                line_numbers_before(rig, step);
                 rig.state.editor.scroll(41, 0);
-                draw(&mut rig);
+                draw(rig);
                 let at = if far {
                     text.len() as i32
                 } else {
-                    last_row_end(&rig)
+                    last_row_end(rig)
                 };
                 rig.state.editor.set_insert_position(at);
                 let mut buffer = rig.state.editor.buffer().unwrap();
                 buffer.select(at - 3, at);
-                assert_eq!(in_view(&rig), !far, "the start, {step:?}, wrap {wrap}");
+                assert_eq!(in_view(rig), !far, "the start, {step:?}, wrap {wrap}");
                 let what = format!("{step:?}, word wrap {wrap}, far {far}");
-                let first = first_row(&rig);
-                take(&mut rig, step);
-                draw(&mut rig);
-                if in_view(&rig) == far {
+                let first = first_row(rig);
+                take(rig, step);
+                draw(rig);
+                if in_view(rig) == far {
                     wrong.push(what.clone());
                 }
-                wrong.extend(cursor_moved(&rig, at, &what));
+                wrong.extend(cursor_moved(rig, at, &what));
                 if buffer.selection_position() != Some((at - 3, at)) {
                     wrong.push(format!("{what}: the selection is lost"));
                 }
                 if far {
-                    wrong.extend(moved(&rig, first, &what));
+                    wrong.extend(moved(rig, first, &what));
                 }
             }
         }
         // Three steps in the same turn of the main loop, before any drawing.
-        set_word_wrap(&mut rig, wrap);
-        let at = last_row_end(&rig);
+        set_word_wrap(rig, wrap);
+        let at = last_row_end(rig);
         rig.state.editor.set_insert_position(at);
         for step in &STEPS[..3] {
-            take(&mut rig, *step);
+            take(rig, *step);
         }
-        draw(&mut rig);
-        if !in_view(&rig) {
+        draw(rig);
+        if !in_view(rig) {
             wrong.push(format!("three steps at once, word wrap {wrap}"));
         }
-        take(&mut rig, Step::Zoom(ZoomStep::Reset));
+        take(rig, Step::Zoom(ZoomStep::Reset));
     }
 
     // Steps there and back, the cursor far away: rounding to the start of a
     // row does not add up.
-    set_word_wrap(&mut rig, true);
+    set_word_wrap(rig, true);
     rig.state.editor.set_insert_position(0);
     rig.state.editor.scroll(100, 0);
-    draw(&mut rig);
-    let first = first_row(&rig);
+    draw(rig);
+    let first = first_row(rig);
     for step in [ZoomStep::In, ZoomStep::In, ZoomStep::Out, ZoomStep::Out] {
-        take(&mut rig, Step::Zoom(step));
-        draw(&mut rig);
+        take(rig, Step::Zoom(step));
+        draw(rig);
     }
-    if first_row(&rig) != first {
+    if first_row(rig) != first {
         wrong.push("zoom in twice and out twice: another row at the top".to_string());
     }
 
     // An edit above the view that makes no new row.
-    let was = first_row(&rig);
+    let was = first_row(rig);
     let mut buffer = rig.state.editor.buffer().unwrap();
     buffer.insert(
         buffer.line_end(text.find('\n').unwrap() as i32 + 1),
         " and more",
     );
-    draw(&mut rig);
-    if first_row(&rig) != (was.start + 9..was.end + 9) {
+    draw(rig);
+    if first_row(rig) != (was.start + 9..was.end + 9) {
         wrong.push("an edit above the view: other text at the top".to_string());
     }
 
-    other_tabs(&mut rig, &mut wrong);
-    tab_width(&mut rig, &mut wrong);
-    full_rows(&mut rig, &mut wrong);
-    big_files(&mut rig, &mut wrong);
-    jumps(&mut rig, &mut wrong);
-    sideways(&mut rig, &mut wrong);
-    assert!(wrong.is_empty(), "the cursor or the view: {wrong:#?}");
+    other_tabs(rig, &mut wrong);
+    tab_width(rig, &mut wrong);
+    full_rows(rig, &mut wrong);
+    big_files(rig, &mut wrong);
+    jumps(rig, &mut wrong);
+    sideways(rig, &mut wrong);
+    wrong
 }
 
 /// Settings saved with another tab width while a file is in a tab behind: its
@@ -437,7 +458,8 @@ fn sideways(rig: &mut Rig, wrong: &mut Vec<String>) {
 /// Loads `text` with its line count, as opening a file does: the width of the
 /// line numbers depends on it.
 fn load(rig: &mut Rig, name: &str, text: &str) {
-    rig.load(name, text);
+    let last = if ARABIC.get() { LAST_LINE } else { "" };
+    rig.load(name, &format!("{text}{last}"));
     let doc = rig.state.tab_manager.active_doc_mut().unwrap();
     doc.cached_line_count = text.lines().count();
     rig.state.bind_active_buffer();
@@ -510,7 +532,7 @@ fn bottom(rig: &Rig) -> i32 {
 /// The last position in the window's width on the last whole row in view.
 fn last_row_end(rig: &Rig) -> i32 {
     let editor = &rig.state.editor;
-    let y = bottom(rig) - 2 * editor.text_size();
+    let y = bottom(rig) - 3 * row_height(rig) / 2;
     let x = editor.x() + editor.w() - 2 * fltk::app::scrollbar_size();
     editor.xy_to_position(x, y, PositionType::Cursor)
 }
@@ -527,8 +549,15 @@ fn row_start(rig: &Rig, n: i32) -> i32 {
 
 fn row_height(rig: &Rig) -> i32 {
     let editor = &rig.state.editor;
-    fltk::draw::set_font(editor.text_font(), editor.text_size());
-    fltk::draw::height()
+    let x = editor.x() + editor.linenumber_width() + 4;
+    let top = |y| {
+        editor
+            .position_to_xy(editor.xy_to_position(x, y, PositionType::Cursor))
+            .1
+    };
+    let first = top(editor.y() + editor.text_size() / 2);
+    let second = (first..).step_by(2).map(top).find(|&y| y > first);
+    second.expect("a second row") - first
 }
 
 /// The part of the text that is in the first row in view.
@@ -562,4 +591,89 @@ fn in_view(rig: &Rig) -> bool {
     let (x, y) = editor.position_to_xy(editor.insert_position());
     (editor.x() + editor.linenumber_width()..=editor.x() + editor.w()).contains(&x)
         && (editor.y()..=bottom(rig) - editor.text_size()).contains(&y)
+}
+
+/// The first Arabic letter and its marks, typed in a wrapped text between two
+/// zooms: the cursor's row stays where it is on screen, to half a row, and there and
+/// back does not add up. Far from the cursor, the text at the top stays.
+fn typing_makes_rows_higher(rig: &mut Rig, wrong: &mut Vec<String>) {
+    ARABIC.set(false);
+    let text: String = (0..150)
+        .map(|n| format!("{n} {}\n", "some words ".repeat(30 + n % 7)))
+        .collect();
+    load(rig, "typed.txt", &text);
+    set_word_wrap(rig, true);
+    take(rig, Step::Zoom(ZoomStep::Reset));
+    let y = |rig: &Rig| {
+        rig.state
+            .editor
+            .position_to_xy(rig.state.editor.insert_position())
+            .1
+    };
+    for zoom in [ZoomStep::In, ZoomStep::Out] {
+        rig.state.editor.scroll(200, 0);
+        draw(rig);
+        take(rig, Step::Zoom(zoom)); // the text at the top is remembered
+        draw(rig);
+        let at = row_start(rig, 6);
+        rig.state.editor.set_insert_position(at);
+        let (start, low) = (y(rig), row_height(rig));
+        for _ in 0..3 {
+            for letter in ["ب", "ٍ", "ّ"] {
+                rig.state.editor.insert(letter);
+                rig.state.editor.show_insert_position();
+                draw(rig);
+                let (moved, row) = ((y(rig) - start).abs(), row_height(rig));
+                if 2 * moved > row + 1 {
+                    wrong.push(format!(
+                        "{zoom:?}, {letter:?}: moved by {moved}, rows of {row}"
+                    ));
+                }
+            }
+            if row_height(rig) <= low {
+                wrong.push(format!("{zoom:?}: the rows are not higher"));
+            }
+            rig.state.editor.buffer().unwrap().remove(at, at + 6);
+            draw(rig);
+        }
+        if y(rig) != start {
+            wrong.push(format!("{zoom:?}: back, moved by {}", y(rig) - start));
+        }
+        // The rows change far from the view and the cursor; then zoom steps.
+        rig.state.editor.set_insert_position(0);
+        rig.state.editor.scroll(200, 0);
+        draw(rig);
+        let first = first_row(rig);
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        let end = buffer.length();
+        buffer.insert(end, LAST_LINE);
+        draw(rig);
+        let what = format!("{zoom:?}, a letter at the end");
+        if row_height(rig) <= low {
+            wrong.push(format!("{what}: the rows are not higher"));
+        }
+        wrong.extend(moved(rig, first.clone(), &what));
+        for step in [ZoomStep::In, ZoomStep::In, ZoomStep::Out, ZoomStep::Out] {
+            take(rig, Step::Zoom(step));
+            draw(rig);
+        }
+        if first_row(rig) != first {
+            wrong.push(format!(
+                "{what}, zoom there and back: another row at the top"
+            ));
+        }
+        // Both in one turn of the main loop, before any drawing.
+        let at = row_start(rig, 6);
+        rig.state.editor.set_insert_position(at);
+        buffer.remove(end, buffer.length());
+        rig.state.editor.show_insert_position();
+        take(rig, Step::Zoom(ZoomStep::In));
+        draw(rig);
+        if !in_view(rig) {
+            wrong.push(format!(
+                "{what} deleted, and a zoom at once: the cursor is not in view"
+            ));
+        }
+        take(rig, Step::Zoom(ZoomStep::Reset));
+    }
 }
