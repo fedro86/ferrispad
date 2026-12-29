@@ -1683,6 +1683,7 @@ mod edit_menu_tests {
     use super::support::x11::{self, CONTROL_MASK, SHIFT_MASK, XK_RIGHT};
     use crate::app::domain::messages::Message;
     use crate::app::plugins::widgets::{SplitPane, SplitViewRequest};
+    use crate::ui::menu::menu_bar_label_widths;
 
     /// The text, the cursor's position, its place on screen ((0, 0) when out
     /// of view) and the first line shown.
@@ -1878,6 +1879,9 @@ mod edit_menu_tests {
     /// split view keeps its text, its undo list and its modified mark.
     fn menu_acts_on_the_text_with_the_focus(rig: &mut Rig) {
         let xid = rig.state.window.raw_handle() as u64;
+        // The middle of the title "Edit": 16 px around each label.
+        let labels = menu_bar_label_widths(&rig.state.menu);
+        let edit_title = labels[0] + 16 + (labels[1] + 16) / 2;
         let mut failures = Vec::new();
         for place in ["editor", "left pane", "read-only pane", "editable pane"] {
             let mut document = rig.state.active_buffer();
@@ -1910,7 +1914,7 @@ mod edit_menu_tests {
                 fltk::app::copy("clip");
 
                 // Edit, the menu bar's second title, then down to the item.
-                x11::button(xid, 60, 12, 1);
+                x11::button(xid, edit_title, 12, 1);
                 for _ in 0..=n {
                     x11::key(xid, XK_DOWN, 0);
                 }

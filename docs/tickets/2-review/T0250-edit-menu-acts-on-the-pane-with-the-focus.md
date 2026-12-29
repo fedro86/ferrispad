@@ -119,6 +119,10 @@ editable pane, Select All: the document: "(\"one two\", \"one two\")", not "(\"o
 left pane, Ctrl+Z: the document: ("one", "")
 ```
 
+The first CI run failed: the test clicked "Edit" at a fixed place, which is
+"File" with CI's wider font. It now measures the titles, and also passes with
+the menu's text at 26 px.
+
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad edit_menu' scripts/gates.sh`
 
 ## Not checked
