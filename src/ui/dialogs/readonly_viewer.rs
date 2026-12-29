@@ -249,32 +249,7 @@ impl ViewerState {
             let found_pos = search_start + rel_pos;
             self.search_pos = found_pos + query_bytes.len();
 
-            // Navigate to the page containing this match
-            let target_page = found_pos / PAGE_SIZE;
-            self.current_page = target_page;
-            self.load_current_page(View::SameRow, display, pos_label);
-
-            // Position cursor at the match in the prefixed buffer.
-            // We need to account for the line-number prefixes added to each line.
-            let page_start = self.current_page * PAGE_SIZE;
-            let local_byte_pos = found_pos - page_start;
-
-            // Count how many newlines precede local_byte_pos in the raw page text
-            let page_end = (page_start + PAGE_SIZE).min(self.file_size);
-            let page_slice = &self.mmap[page_start..page_end];
-            let newlines_before = page_slice[..local_byte_pos.min(page_slice.len())]
-                .iter()
-                .filter(|&&b| b == b'\n')
-                .count();
-
-            // Each line gets a prefix of current_prefix_width bytes.
-            // First line has 1 prefix, each newline adds another prefix for the next line.
-            let prefix_bytes_added = (newlines_before + 1) * self.current_prefix_width;
-            let adjusted_pos = (local_byte_pos + prefix_bytes_added) as i32;
-
-            display.set_insert_position(adjusted_pos);
-            display.show_insert_position();
-
+            self.show_match(found_pos, display, pos_label);
             return true;
         }
         false
@@ -305,29 +280,27 @@ impl ViewerState {
         {
             self.search_pos = rel_pos;
 
-            let target_page = rel_pos / PAGE_SIZE;
-            self.current_page = target_page;
-            self.load_current_page(View::SameRow, display, pos_label);
-
-            let page_start = self.current_page * PAGE_SIZE;
-            let local_byte_pos = rel_pos - page_start;
-
-            let page_end = (page_start + PAGE_SIZE).min(self.file_size);
-            let page_slice = &self.mmap[page_start..page_end];
-            let newlines_before = page_slice[..local_byte_pos.min(page_slice.len())]
-                .iter()
-                .filter(|&&b| b == b'\n')
-                .count();
-
-            let prefix_bytes_added = (newlines_before + 1) * self.current_prefix_width;
-            let adjusted_pos = (local_byte_pos + prefix_bytes_added) as i32;
-
-            display.set_insert_position(adjusted_pos);
-            display.show_insert_position();
-
+            self.show_match(rel_pos, display, pos_label);
             return true;
         }
         false
+    }
+
+    /// Put the cursor on the match at byte `found` of the file, and bring it
+    /// into view: a match in view does not move (T0244).
+    fn show_match(&mut self, found: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
+        let shown = self.current_span;
+        self.current_page = found / PAGE_SIZE;
+        let Some((start, end)) = self.select_current_page() else {
+            return;
+        };
+        let page = &self.mmap[start..end];
+        let at = shown_position(page, found - start, self.current_prefix_width) as i32;
+        if shown != (start, end) || !in_view(display, at) {
+            let row = line_at(&self.mmap, found, (start, 1));
+            self.load_current_page(View::Line(row as i32), display, pos_label);
+        }
+        show_cursor_at(display, at);
     }
 
     /// Calculate the byte width of a line-number prefix for a given max line number.
@@ -368,6 +341,23 @@ impl ViewerState {
     }
 }
 
+/// Where byte `at` of `page`, the first byte of a character, is in the text
+/// shown for the page: after the line-number prefixes, `prefix_width` bytes
+/// each, of its line and of the lines before, and with U+FFFD, three bytes,
+/// for each sequence that is not UTF-8, as `from_utf8_lossy` has it (T0244).
+fn shown_position(page: &[u8], at: usize, prefix_width: usize) -> usize {
+    let before = &page[..at];
+    let newlines = before.iter().filter(|b| **b == b'\n').count();
+    let text: usize = before
+        .utf8_chunks()
+        .map(|chunk| match chunk.invalid() {
+            [] => chunk.valid().len(),
+            _ => chunk.valid().len() + char::REPLACEMENT_CHARACTER.len_utf8(),
+        })
+        .sum();
+    text + (newlines + 1) * prefix_width
+}
+
 /// What a new text shows first (T0240).
 #[derive(Clone, Copy)]
 enum View {
@@ -378,9 +368,6 @@ enum View {
     /// This line of the text (1-based) on the first row, or the last
     /// windowful when less than one is left from there.
     Line(i32),
-    /// The row number the old text was scrolled to, for Find: a match in
-    /// view does not move.
-    SameRow,
 }
 
 /// Show `text` in the viewer's `display`, scrolled to `view`. When a wrapped
@@ -428,7 +415,6 @@ fn show_text(display: &mut TextDisplay, text: &str, view: View) {
                 show_end(display);
             }
         }
-        View::SameRow => {}
     }
 }
 
@@ -446,6 +432,28 @@ fn show_end(display: &mut TextDisplay) {
 /// draw scrolls by the difference.
 fn hold_first_row(display: &mut TextDisplay) {
     display.scroll(display.scroll_row(), 0);
+}
+
+/// Whether the text at `position` is on a row in view.
+fn in_view(display: &TextDisplay, position: i32) -> bool {
+    display.position_to_xy(position).1 > 0
+}
+
+/// Put the cursor at `position`, on a row in view or in the line the text
+/// was just scrolled to, and scroll on to it when that line is longer than
+/// the window (T0244). FLTK counts every row of a line in view, but it goes
+/// to a row near the text's end by counting back from there, and the lines
+/// after are estimated: that can miss the match, and the next scroll, from
+/// nearer, finds it.
+fn show_cursor_at(display: &mut TextDisplay, position: i32) {
+    display.set_insert_position(position);
+    for _ in 0..4 {
+        display.show_insert_position();
+        lay_out(display);
+        if in_view(display, position) {
+            break;
+        }
+    }
 }
 
 /// Scroll `display` now, as its next draw would, without a trace on the
@@ -1329,6 +1337,34 @@ mod tests {
     /// T0210, red first: the label's last line is the line holding the
     /// page's last byte, the line Open gives last: a page that ends with a
     /// newline ends at that line, not one after it.
+    /// Find's match is at the same place in the shown text as in the page,
+    /// whatever bytes that are not UTF-8 come before it (T0244).
+    #[test]
+    fn a_match_is_where_the_shown_text_has_it() {
+        let mut failures = Vec::new();
+        for (what, before) in [
+            ("the page's start", &b""[..]),
+            ("UTF-8", "caf\u{e9} \u{20ac}\n\u{1f600} ".as_bytes()),
+            ("U+FFFD itself", "\u{fffd}\n\u{fffd}".as_bytes()),
+            ("Latin-1", b"caf\xe9 1\ncaf\xe9\xe9 2\n\xe9"),
+            ("a page from inside a character", b"\x82\xac euro\n"),
+            ("a character cut short", b"\xe2\x82\n\xf0\x9f\x98"),
+            ("bytes in no character", b"\xff\xc0\xaf\n\xed\xa0\x80"),
+        ] {
+            let page = [before, b"match\n\xe9 after"].concat();
+            let last = 98 + page.iter().filter(|b| **b == b'\n').count();
+            let text = String::from_utf8_lossy(&page);
+            let shown = ViewerState::prepend_line_numbers(&text, 98, last);
+            let width = ViewerState::line_number_prefix_width(last);
+            let position = shown_position(&page, before.len(), width);
+            let expected = shown.find("match").unwrap();
+            if position != expected {
+                failures.push(format!("{what}: {position}, not {expected}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     #[test]
     fn the_viewers_label_ends_at_the_pages_last_line() {
         let mut bytes = Vec::new();
