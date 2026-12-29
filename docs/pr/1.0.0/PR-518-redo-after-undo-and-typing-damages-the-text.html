@@ -93,8 +93,8 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0248</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>11</strong> files · +477 / −8</span>
-    <span class="chip green">gates green: 1488 passed</span>
+    <span class="chip"><strong>11</strong> files · +478 / −8</span>
+    <span class="chip green">gates green: 1492 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/518">PR #518 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/515">issue #515</a></span>
   </div>
@@ -111,6 +111,8 @@
       <td>Merge of master, with #488, which also changes the fork: the pin is now the tag that joins both.</td></tr>
     <tr><td><code class="sha">4055e371</code></td>
       <td>Merge of master, with #505 (Undo and Redo of the Edit menu). No conflict.</td></tr>
+    <tr><td><code class="sha">7f14c5eb</code></td>
+      <td>Merge of master, with #487 (rows for Arabic letters), which changes the fork too: the pin is the tag that joins both.</td></tr>
     <tr><td>the others</td>
       <td>Docs only: this page and the ticket's record.</td></tr>
   </table>
@@ -153,7 +155,7 @@ undo_and_redo_give_back_every_text
   In 73 of the 3000, Undo or Redo gave a text that was never there.</div>
   <div class="why"><strong class="tag">The rule.</strong> Undo and Redo close the current step, and nothing joins a closed step. The next change then begins a step of its own, and FLTK already forgets the redo steps there. Only forgetting them would be shorter, but the new typing would still join the older step, and one Undo would skip the text in between.</div>
   <ul>
-    <li><strong>The fork:</strong> tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.38"><code>1.5.24-ferrispad.38</code></a>, which joins this change (<code>.36</code>) with master's <code>.32</code>. Only <code>Fl_Text_Buffer.cxx</code> changes: +22 / −6 lines, the notice included.</li>
+    <li><strong>The fork:</strong> tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.40"><code>1.5.24-ferrispad.40</code></a>, which joins this change (<code>.36</code>) with master's <code>.33</code>. Only <code>Fl_Text_Buffer.cxx</code> changes: +22 / −6 lines, the notice included.</li>
     <li><strong>The random test:</strong> 3,000 short sequences of insertions, removals, replacements, undos and redos, with characters of one to four bytes, against a model that keeps every text whole. The same on every run; a failure prints its seed. CI runs it on Linux and macOS; on Windows it only builds FerrisPad.</li>
     <li><strong>Undo and Redo in the menu</strong> stay always enabled, as before.</li>
   </ul>
@@ -217,7 +219,7 @@ undo_and_redo_give_back_every_text
 </section>
 
 <footer>
-  Presentation of PR #518 · branch <code>ticket/T0248</code> · head of the code <code>4055e371</code> ·
+  Presentation of PR #518 · branch <code>ticket/T0248</code> · head of the code <code>7f14c5eb</code> ·
   ticket <code>docs/tickets/2-review/T0248-redo-after-undo-and-typing-damages-the-text.md</code> · issue #515.
 </footer>
 </div>

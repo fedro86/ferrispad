@@ -126,7 +126,7 @@ seed 2708: from "helo é\nworld"
   step (57).
 - The random actions test of T0235 (PR #509), merged here only to try it, with its
   exception for this case taken out: 600 sequences, 30,000 actions, no failure.
-- `scripts/gates.sh`: 1488 tests passed, 0 failed, zero warnings.
+- `scripts/gates.sh`: 1492 tests passed, 0 failed, zero warnings.
 - `docs/pr/scenarios/redo-after-undo.sh`, light and dark, before and after, with the
   key and from the menu.
 - Draft PR #518.
