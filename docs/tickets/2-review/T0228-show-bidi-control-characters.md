@@ -90,8 +90,8 @@ After this ticket the user can see where they are.
 
 ## What was done
 
-The drawing is in the fork, on the branch `T0228-show-bidi-controls`: two commits
-on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.22`, which
+The drawing is in the fork, on the branch `T0228-show-bidi-controls`: three commits
+on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.24`, which
 FerrisPad pins. In FerrisPad only `src/app/services/bidi.rs` changed.
 
 Each of the 12 characters is shown as a sign:
