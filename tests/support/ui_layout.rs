@@ -27,7 +27,11 @@ const ALIGN_WRAP: i32 = 128;
 
 /// Whether a display is available. Without one the caller should skip,
 /// unless `FERRISPAD_REQUIRE_UI_TESTS=1` (CI), where this panics instead.
+/// Windows always has one, if only the invisible one of a service.
 pub fn display_available() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
     let has_display = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
         .any(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()));

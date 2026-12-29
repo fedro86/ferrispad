@@ -179,3 +179,9 @@ jobs:
       - name: cargo test single_instance
         timeout-minutes: 10
         run: cargo test --locked --lib single_instance
+
+      # The cursor, clicks and widths in right-to-left text, on random lines
+      # with Windows' own fonts and text drawing (T0232).
+      - name: cargo test rtl_random_ui
+        timeout-minutes: 10
+        run: cargo test --locked --test rtl_random_ui
