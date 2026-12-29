@@ -463,8 +463,8 @@ fn line_starts_at(file: &mut std::fs::File, at: u64) -> io::Result<bool> {
 
 /// The part of the file at `path`, as the file is now, that is the same
 /// place as `part` (T0254): its text and where it is. `Ok(None)` when that
-/// cannot be told, never a guess. `held` is the tab's text of the part, as
-/// it goes to the file; `old_size` the file's size when the part was read.
+/// cannot be told. `held` is the tab's text of the part, as it goes to the
+/// file; `old_size` the file's size when the part was read.
 ///
 /// Reload reads the same line numbers, or as many last lines, again: other
 /// lines, once some were added or removed before the part, or after a tail.
@@ -472,8 +472,14 @@ fn line_starts_at(file: &mut std::fs::File, at: u64) -> io::Result<bool> {
 /// end of the file, so lines added there are part of it; a range ends where
 /// as much of the file follows it as before, or after as many lines.
 ///
-/// The part's own bytes, still there, show the place. When they changed,
-/// [`same_place`] compares the lines, and says no when it cannot be sure.
+/// The part's own bytes, still there, show the place. When they changed, the
+/// part must still start at a line start, and [`same_place`] compares its
+/// lines with `held`, unless that has unsaved edits: then it is not told.
+///
+/// Only the bytes and the lines are known, not what the other program did.
+/// When a line at an edge has an equal one just outside, removing either
+/// leaves the same file, and it counts as the one that leaves the part as it
+/// was.
 ///
 /// Reads the part, the byte before it, and what a tail grew by; for a range
 /// at most `max_bytes` from its start. Nothing else before the part, however
@@ -505,15 +511,27 @@ pub fn part_now(
         Ok(Some((text, now)))
     };
 
+    let starts_there = line_starts_at(&mut file, start)?;
     // Its bytes are still there. A last line without its line end may have
     // gone on, and no bytes at all are found anywhere.
-    let ends_there = tail || part.end >= size || line_starts_at(&mut file, part.end)?;
-    let holds_some = part.end > start || start == 0 || old_size == Some(size);
-    if ends_there && holds_some && holds_part(&mut file, size, part)? {
-        let end = if tail { size } else { part.end };
+    let end = if tail { size } else { part.end };
+    let ends_there = tail || end >= size || line_starts_at(&mut file, end)?;
+    let holds_some = part.end > start || old_size == Some(size);
+    // More lines than its own are the tail's only if they follow whole ones.
+    if ends_there
+        && holds_some
+        && (starts_there || end == part.end)
+        && holds_part(&mut file, size, part)?
+    {
         return found(range_text(read(&mut file, end)?)?, part.kind);
     }
 
+    // Lines typed or deleted in the tab show nothing about the file's; a
+    // tail from the file's start is the whole file, and needs no line.
+    let whole = tail && start == 0;
+    if !starts_there || !(whole || part.was_read_as(held.as_bytes())) {
+        return Ok(None);
+    }
     let PartKind::Lines { first, .. } = part.kind else {
         let text = range_text(read(&mut file, size)?)?;
         let same = same_place(held, &text, start == 0, true);
@@ -528,35 +546,39 @@ pub fn part_now(
         let last = first.saturating_add(text.split_inclusive('\n').count().saturating_sub(1));
         found(text, PartKind::Lines { first, last })
     };
-    // As many lines as before.
+    // As many lines as before: `held` is the part as it was read.
     let mut bytes = Vec::new();
     file.seek(SeekFrom::Start(start))?;
     let mut reader = io::BufReader::new(&mut file).take(max_bytes.saturating_add(1));
     for _ in held.split_inclusive('\n') {
         io::BufRead::read_until(&mut reader, b'\n', &mut bytes)?;
     }
-    if bytes.len() as u64 > max_bytes {
-        return Err(part_too_large(max_bytes));
+    let by_lines = if bytes.len() as u64 > max_bytes {
+        Err(part_too_large(max_bytes))
+    } else {
+        range_text(bytes)
+    };
+    if let Ok(text) = &by_lines {
+        // Nothing followed the part, and nothing does.
+        let to_end =
+            !text.is_empty() && old_size == Some(part.end) && start + text.len() as u64 == size;
+        if same_place(held, text, start == 0, to_end) {
+            return lines_from(text.clone());
+        }
     }
-    // Up to where as much of the file follows as before.
+    // Up to where as much of the file follows as before: the line after a
+    // range that lost one may be what could not be read above.
     let by_size = old_size
         .and_then(|old| part.end.checked_add(size)?.checked_sub(old))
-        .filter(|end| (start..=size).contains(end));
-    let text = range_text(bytes)?;
-    // Nothing followed the part, and nothing does.
-    let to_end =
-        !text.is_empty() && old_size == Some(part.end) && start + text.len() as u64 == size;
-    if same_place(held, &text, start == 0, to_end) {
-        return lines_from(text);
-    }
-    // Other bytes than the part's may be in there: not UTF-8 is not it.
-    if let Some(end) = by_size.filter(|end| end - start <= max_bytes)
+        .filter(|end| (start..=size).contains(end) && end - start <= max_bytes);
+    if let Some(end) = by_size
+        && (end == size || line_starts_at(&mut file, end)?)
         && let Ok(text) = range_text(read(&mut file, end)?)
         && same_place(held, &text, start == 0, false)
     {
         return lines_from(text);
     }
-    Ok(None)
+    by_lines.map(|_| None)
 }
 
 /// Whether `now` is the part whose text was `held`, edited in between
@@ -564,8 +586,8 @@ pub fn part_now(
 /// `to_end`: the part starts, or ends, with the file, so that edge is known.
 ///
 /// Another edge is known by an unchanged line, with only unchanged lines
-/// between it and the edge, that each text holds once: had lines moved over
-/// the edge, it would be further in, or there twice. A part whose first
+/// between it and the edge, that each text holds once: had whole lines moved
+/// over the edge, it would be further in, or there twice. A part whose first
 /// line itself was edited is therefore not told from one that moved: with
 /// lines of the same length, both look the same.
 fn same_place(held: &str, now: &str, from_start: bool, to_end: bool) -> bool {
@@ -1033,20 +1055,23 @@ mod tests {
         file.write_all(b"line 3\n").unwrap();
         let old = Some(part.end);
 
-        let before = bytes_read();
+        // The count's own read of /proc is not the file's.
+        let (first, before) = (bytes_read(), bytes_read());
         let now = part_now(file.path(), &part, &held, old, 1000).unwrap();
-        let read = bytes_read() - before;
+        let read = bytes_read() - before - (before - first);
         assert_eq!(now.unwrap().0, "line 1\nline 2\nline 3\n");
         println!("read {read} bytes of a file of {hole}");
-        assert!(read < 1000, "read {read} bytes");
+        assert!(read < 50, "read {read} bytes");
 
         let over = part_now(file.path(), &part, &held, old, 20).unwrap_err();
         assert_eq!(over.kind(), io::ErrorKind::FileTooLarge);
     }
 
-    /// T0254: random changes to a file of lines that are all different.
-    /// What is found is the part with its own changes, nothing from outside
-    /// it, and with every line of the part that the file still has.
+    /// T0254: random changes to a file with blank and repeated lines among its
+    /// own. What is found is the part with its own changes, nothing from
+    /// outside it, and with every line of the part that the file still has.
+    /// Of equal lines only the number is checked: the file does not say
+    /// which one is which.
     #[test]
     fn part_now_never_takes_a_line_from_outside() {
         let mut seed = 1u64;
@@ -1059,7 +1084,14 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         let (mut found, mut wrong) = (0, Vec::new());
         for round in 0..20_000 {
-            let mut lines: Vec<String> = (0..12).map(|n| format!("line {n:02}\n")).collect();
+            let mut lines: Vec<String> = (0..12)
+                .map(|n| match random(6) {
+                    0 => "\n".to_string(),
+                    1 => "same 00\n".to_string(),
+                    _ => format!("line {n:02}\n"),
+                })
+                .collect();
+            let original = lines.clone();
             let before = lines.concat();
             std::fs::write(file.path(), &before).unwrap();
             let (kind, inside) = match round % 3 {
@@ -1068,9 +1100,14 @@ mod tests {
                 _ => (PartKind::Lines { first: 9, last: 12 }, 8..12),
             };
             let (held, part) = read_part(file.path(), kind, 1000).unwrap();
-            let mut log = Vec::new();
+            let (mut log, mut added) = (Vec::new(), Vec::new());
             for i in 0..1 + random(3) {
-                let new = format!("new{:02}{}\n", i, "x".repeat(2 * random(2)));
+                let new = match random(8) {
+                    0 => "\n".to_string(),
+                    1 => "same 00\n".to_string(),
+                    n => format!("new{i:02}{}\n", "x".repeat(n % 2 * 2)),
+                };
+                added.push(new.clone());
                 let at = random(lines.len());
                 let what = random(3);
                 log.push((what, at, new.clone()));
@@ -1086,22 +1123,172 @@ mod tests {
             let now = part_now(file.path(), &part, &held, old, 1000).unwrap();
             let Some((text, _)) = now else { continue };
             found += 1;
-            let outside = |line: &str| {
-                let n = line
-                    .strip_prefix("line ")
-                    .and_then(|n| n.trim_end().parse().ok());
-                n.is_some_and(|n: usize| !inside.contains(&n))
-            };
-            let lost = lines
-                .iter()
-                .any(|l| held.contains(l.as_str()) && !text.contains(l.as_str()));
-            if text.split_inclusive('\n').any(outside) || lost {
-                wrong.push((kind, log, text));
+            let text: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+            let times = |lines: &[String], line| lines.iter().filter(|l| *l == line).count();
+            let bad = lines.iter().chain(&text).any(|line| {
+                let (own, new) = (times(&original[inside.clone()], line), times(&added, line));
+                let outside = times(&original, line) - own;
+                let shown = times(&text, line);
+                shown > own + new || times(&lines, line).saturating_sub(shown) > outside + new
+            });
+            if bad {
+                wrong.push((original, kind, log, text));
             }
         }
         println!("{found} found");
-        assert!(found > 5_000, "{found} found");
+        assert!(found > 3_000, "{found} found");
         assert!(wrong.is_empty(), "{} wrong: {:?}", wrong.len(), wrong[0]);
+    }
+
+    /// T0254, review of #530: a part that no longer starts at a line start
+    /// is not told by its lines. A blank first line is equal to what is left
+    /// of the line whose line end the start fell on.
+    #[test]
+    fn part_now_starts_at_a_line_start() {
+        let line = |n: usize| match n {
+            11 => "\n".to_string(),
+            n => format!("line {n:03}\n"),
+        };
+        let lines = |from: usize, to: usize| (from..=to).map(line).collect::<String>();
+        let tail = |lines| PartKind::Tail { lines };
+        let range = PartKind::Lines {
+            first: 11,
+            last: 15,
+        };
+        assert_eq!(found_now(&lines(1, 20), tail(10), &lines(2, 20)), None);
+        assert_eq!(found_now(&lines(1, 20), range, &lines(2, 20)), None);
+        // The same at a range's end, one byte short of a line's own.
+        let before = "a\nb\nsame\n\nline\nc\n";
+        let range = PartKind::Lines { first: 1, last: 3 };
+        assert_eq!(found_now(before, range, "a\nb\n+++\nsame\nsame\nc\n"), None);
+        let before = "aaa\n}\nbbb\nccc\n";
+        assert_eq!(found_now(before, tail(3), "xx{ }\nzzz\n"), None);
+        // One that began inside a line, as only a session file can name it:
+        // its bytes are there, or what follows them is not told.
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "one two\nthree\n").unwrap();
+        for kind in [tail(2), PartKind::Lines { first: 1, last: 2 }] {
+            let part = FilePart::new(4, b"two\nthree\n", kind);
+            let now = |held: &str| part_now(file.path(), &part, held, Some(14), 1000).unwrap();
+            assert_eq!(now("two\nthree\n").unwrap().1, part);
+            assert_eq!(now("edited\nthree\n").unwrap().1, part);
+        }
+        std::fs::write(file.path(), "one two\nthree\nfour\n").unwrap();
+        let part = FilePart::new(4, b"two\nthree\n", tail(2));
+        let now = part_now(file.path(), &part, "two\nthree\n", Some(14), 1000).unwrap();
+        assert_eq!(now, None);
+    }
+
+    /// T0254, review of #530: a line that is also just outside the part does
+    /// not show where the part is, whichever text it is twice in.
+    #[test]
+    fn part_now_is_not_told_by_a_line_that_is_there_twice() {
+        let tail = PartKind::Tail { lines: 3 };
+        let range = |first, last| PartKind::Lines { first, last };
+        // Twice in the file now: "same" came in from above, or from below.
+        assert_eq!(
+            found_now("a\nsame\nsame\nb\nc\n", tail, "+\n+\nsame\nsame\nb\nC\n"),
+            None
+        );
+        let before = "a\nsame\nsame\nb\nc\n";
+        assert_eq!(found_now(before, tail, "+\na\nsame\nsame\nb\nC\n"), None);
+        assert_eq!(
+            found_now("a\nb\nsame\nsame\n", range(1, 3), "a\nsame\nsame\n+\n"),
+            None
+        );
+        // Twice in the part as it was: "same" is its second line now.
+        let before = "a\nb\nsame\nsame\nc\nd\n";
+        let tail = PartKind::Tail { lines: 4 };
+        assert_eq!(found_now(before, tail, "b\nsame\nsame\nc\nD\n"), None);
+    }
+
+    /// T0254, review of #530: with unsaved edits, the tab's lines are not
+    /// the part's, and do not show where it ends or starts.
+    #[test]
+    fn part_now_is_not_told_by_unsaved_lines() {
+        let before = "a\nb\nu\nm\nv\nw\nx\ny\n";
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let now = |kind, held: &str, after: &str| {
+            std::fs::write(file.path(), before).unwrap();
+            let (_, part) = read_part(file.path(), kind, 1000).unwrap();
+            std::fs::write(file.path(), after).unwrap();
+            let old = Some(before.len() as u64);
+            let now = part_now(file.path(), &part, held, old, 1000).unwrap();
+            now.map(|(text, _)| text)
+        };
+        let range = PartKind::Lines { first: 3, last: 6 };
+        let edited = before.replace('m', "m2");
+        // "w" deleted in the tab; "x" typed, which is the next line outside.
+        assert_eq!(now(range, "u\nm\nv\n", &edited), None);
+        assert_eq!(now(range, "u\nm\nv\nw\nx\n", &edited), None);
+        let removed = before.replace("m\n", "");
+        assert_eq!(now(range, "u\nm\nv\nw\nx\n", &removed), None);
+        // "b" typed at the top of a tail, and a line added before it.
+        let tail = PartKind::Tail { lines: 6 };
+        let added = "+\n".to_string() + before;
+        assert_eq!(now(tail, "b\nu\nm\nv\nw\nx\ny\n", &added), None);
+        // The part's bytes are there, or it is the whole file: no need.
+        assert_eq!(now(range, "u\n", before).as_deref(), Some("u\nm\nv\nw\n"));
+        let all = PartKind::Tail { lines: 9 };
+        assert_eq!(now(all, "u\n", &edited), Some(edited.clone()));
+    }
+
+    /// T0254, review of #530: a line removed in a range brings the next line
+    /// into as many lines as before. That one may be not UTF-8, or longer
+    /// than the limit; the range is found all the same. In the range itself,
+    /// both are refused, with the reason.
+    #[test]
+    fn part_now_does_not_need_the_line_after_a_range() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut long = vec![b'y'; 200];
+        long.push(b'\n');
+        for after in [b"caf\xe9\n".to_vec(), long] {
+            let write = |lines: &str| {
+                let mut bytes = lines.as_bytes().to_vec();
+                bytes.extend(&after);
+                std::fs::write(file.path(), &bytes).unwrap();
+                Some(bytes.len() as u64)
+            };
+            let old = write("a\nb\nc\nd\n");
+            let kind = PartKind::Lines { first: 2, last: 4 };
+            let (held, part) = read_part(file.path(), kind, 100).unwrap();
+            write("a\nb\nd\n");
+            let (text, now) = part_now(file.path(), &part, &held, old, 100)
+                .unwrap()
+                .unwrap();
+            assert_eq!(text, "b\nd\n");
+            assert_eq!(now.kind, PartKind::Lines { first: 2, last: 3 });
+        }
+        let refused = |c: &[u8]| {
+            let old = b"a\nb\nc\nd\ne\n";
+            std::fs::write(file.path(), old).unwrap();
+            let kind = PartKind::Lines { first: 2, last: 4 };
+            let (held, part) = read_part(file.path(), kind, 100).unwrap();
+            std::fs::write(file.path(), [b"a\nb\n", c, b"\nd\ne\n"].concat()).unwrap();
+            let size = Some(old.len() as u64);
+            part_now(file.path(), &part, &held, size, 100).map_err(|e| e.kind())
+        };
+        assert_eq!(refused(b"caf\xe9"), Err(io::ErrorKind::InvalidData));
+        assert_eq!(refused(&[b'y'; 200]), Err(io::ErrorKind::FileTooLarge));
+    }
+
+    /// T0254, review of #530: a part with nothing in it, saved so, is
+    /// anywhere: it is the same only while the file is.
+    #[test]
+    fn part_now_of_an_empty_part() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for kind in [
+            PartKind::Tail { lines: 2 },
+            PartKind::Lines { first: 2, last: 3 },
+        ] {
+            let part = FilePart::new(2, b"", kind);
+            let now = |text: &str| {
+                std::fs::write(file.path(), text).unwrap();
+                part_now(file.path(), &part, "", Some(2), 100).unwrap()
+            };
+            assert_eq!(now("a\n"), Some((String::new(), part.clone())));
+            assert_eq!(now("+\na\n"), None);
+        }
     }
 
     /// T0211: a tail or a range up to the cap is read; one byte more is

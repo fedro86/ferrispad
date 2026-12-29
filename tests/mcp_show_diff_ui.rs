@@ -299,6 +299,30 @@ fn run(root: &Path) {
         }
     }
 
+    // Review of #530: the tail's first line is blank, and the line removed
+    // before it leaves its start on a line end (lines of one length).
+    let blank = |from, to| lines(from, to).replace("line 011", "");
+    app.open(blank(1, 20).as_bytes(), TAIL);
+    let tab = app.tab();
+    std::fs::write(&app.file, blank(2, 20)).unwrap();
+    let shown = app.show_diff();
+    assert!(shown.rows.is_empty(), "{:?}", shown.rows);
+    assert!(
+        shown
+            .reason()
+            .ends_with("Use reload_file to load the part again")
+    );
+    assert_eq!(app.tab(), tab);
+    // With unsaved edits, the answer says what reload_file does to them.
+    app.state.active_buffer().append("typed");
+    let reason = app.show_diff().reason();
+    assert!(reason.contains("unsaved edits"), "{reason}");
+    assert!(
+        reason.contains("reload_file would replace them"),
+        "{reason}"
+    );
+    assert_eq!(app.tab().1, tab.1 + "typed");
+
     // Lines that are not UTF-8, a folder in its place, a file that is gone:
     // an error, and the tab stays as it is.
     app.open(hundred.as_bytes(), TAIL);

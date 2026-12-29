@@ -97,7 +97,7 @@ pub fn handle_list(id: &Value) -> String {
             },
             {
                 "name": "show_diff",
-                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which.",
+                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which: its kind, its lines, and its bytes from start_byte up to but not including end_byte. When the same part cannot be told in the changed file, nothing is shown ('shown' is false) and 'reason' says why.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -511,7 +511,13 @@ fn show_part_diff(
         .map_err(|e| format!("Cannot read file: {}", e))?;
     let Some((raw, now)) = found else {
         let info = part_json(part, &held);
-        return Ok(json!({"shown": false, "reason": PART_NOT_FOUND, "part": info}).to_string());
+        let what_next = if doc.is_dirty() {
+            "The tab has unsaved edits, and reload_file would replace them: ask the user first"
+        } else {
+            "Use reload_file to load the part again"
+        };
+        let reason = format!("{PART_NOT_FOUND}. {what_next}");
+        return Ok(json!({"shown": false, "reason": reason, "part": info}).to_string());
     };
     let info = part_json(&now, &raw);
     let text = FileText::from_range(raw, now.start == 0);
@@ -541,7 +547,7 @@ fn show_part_diff(
 }
 
 /// Why `show_diff` compared nothing: [`part_now`] could not tell the part.
-const PART_NOT_FOUND: &str = "only a part of the file is open, and where that part is now cannot be told: the file changed before the part, or at its first or last line. Use reload_file to load the part again";
+const PART_NOT_FOUND: &str = "only a part of the file is open, and where that part is in the changed file cannot be told from its lines";
 
 /// The part of the file that `text` is, for an MCP client.
 fn part_json(part: &FilePart, text: &str) -> Value {
