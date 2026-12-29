@@ -434,9 +434,12 @@ fn hold_first_row(display: &mut TextDisplay) {
     display.scroll(display.scroll_row(), 0);
 }
 
-/// Whether the text at `position` is on a row in view.
+/// Whether the text at `position` is on a row in view, not cut by the
+/// window's edge.
 fn in_view(display: &TextDisplay, position: i32) -> bool {
-    display.position_to_xy(position).1 > 0
+    let (_, y) = display.position_to_xy(position);
+    draw::set_font(display.text_font(), display.text_size());
+    y > 0 && y + draw::height() <= display.y() + display.h()
 }
 
 /// Put the cursor at `position`, on a row in view or in the line the text
@@ -444,21 +447,15 @@ fn in_view(display: &TextDisplay, position: i32) -> bool {
 /// the window (T0244). FLTK counts every row of a line in view, but it goes
 /// to a row near the text's end by counting back from there, and the lines
 /// after are estimated: that can miss the match, and the next scroll, from
-/// nearer, finds it. Then the first row is numbered anew, as `show_text`
-/// does, or the next draw would scroll away.
+/// nearer, finds it.
 fn show_cursor_at(display: &mut TextDisplay, position: i32) {
     display.set_insert_position(position);
-    let row = display.scroll_row();
     for _ in 0..4 {
         display.show_insert_position();
         lay_out(display);
         if in_view(display, position) {
             break;
         }
-    }
-    if display.scroll_row() != row {
-        display.wrap_mode(WrapMode::AtBounds, 0);
-        hold_first_row(display);
     }
 }
 

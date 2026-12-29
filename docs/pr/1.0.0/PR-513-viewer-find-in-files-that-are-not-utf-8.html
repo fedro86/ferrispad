@@ -92,7 +92,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0244</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +420 / −52</span>
+    <span class="chip"><strong>5</strong> files · +419 / −52</span>
     <span class="chip warn">a match out of view opens at the top</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/513">PR #513 on GitHub</a></span>
@@ -109,8 +109,10 @@
       <td>The fix, its tests, a screenshot scenario and the ticket.</td></tr>
     <tr><td><code class="sha">381410d</code></td>
       <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">140a269</code></td>
+      <td>A first try at the CI failure, on a wrong reading of it. Undone by the next one.</td></tr>
     <tr><td>this commit</td>
-      <td>CI fix: a match far along a very long line stays in view at the next draw. The ticket and this page.</td></tr>
+      <td>CI fix: a row cut by the window's edge does not count as in view. The ticket and this page.</td></tr>
   </table>
   </div>
   <p>The branch starts from <code>ticket/T0240</code> (PR #491, <code class="sha">e356cfb</code>) and uses its way to show a line. It lands after #491.</p>
@@ -161,9 +163,9 @@ Find "row 20000": the cursor is on "2│ caf�" in line 18462, not in line 2000
 Find "{"id":1713,": line 1713 asked for, None to Some(1733) in view, the end not
 @&lt; "{"id":5000,": line 5000 asked for, None to Some(4996) in view, the end not</pre></div></div>
   <div class="why"><strong>Why it may scroll twice.</strong> FLTK goes to a row near the text's end by counting back from there, and it only estimates the lines after a very long one. The first scroll can miss, and the next, from nearer, finds the match. In 48 finds in lines of 750 KB, 3 checks failed without the second scroll and none with it. A test covers it.</div>
-  <div class="bad"><strong class="tag">The first push failed in CI.</strong> With CI's font, the draw after a scroll along a very long line estimated the first row's number again and scrolled away from the match:
+  <div class="bad"><strong class="tag">The first two pushes failed in CI.</strong> With CI's font, the first scroll along a very long line left the match on the last row, cut by the window's edge, and the viewer took that for in view:
   <div class="scroll"><pre>Find "needle three": line 1 asked for, None to None in view, the end not</pre></div>
-  The number is now taken anew after that scroll, as #491 does for Go to Line. Reproduced with the same font family, DejaVu, at 16 points: 239 of 240 finds were in view without this step, and 240 with it.</div>
+  The second push rested on a wrong reading of this failure, and its change is gone. The viewer now asks for the whole row. Reproduced with CI's font, DejaVu Sans Mono, at 14 points. With the right check, 120 of 120 finds near the end of a long line are in view, at six font sizes.</div>
   <div class="followup"><strong class="tag">For the user to confirm: the place.</strong> A match that was out of view now has its line at the top of the window, as after Go to Line. Before, FLTK put it at the top or at the bottom of the window, by its estimate. The ticket asked for Go to Line's way; the place follows from it.</div>
   <div class="followup"><strong class="tag">Not changed.</strong> The match is not highlighted, and the text's cursor is drawn only when the text has the focus. After a click on Find the focus stays in the toolbar. Searching for accented letters in a file that is not UTF-8 is out of the ticket's scope.</div>
   <h3>How to test T0244</h3>
@@ -180,17 +182,17 @@ Find "{"id":1713,": line 1713 asked for, None to Some(1733) in view, the end not
   <div class="scroll">
   <table>
     <tr><th>Match found to drawn</th><th class="n">finds</th><th class="n">before</th><th class="n">now</th><th class="n">failed before</th><th class="n">now</th></tr>
-    <tr><td>Latin-1 lines, 24 bytes</td><td class="n">24</td><td class="n">45 ms</td><td class="n">54 ms</td><td class="n">0</td><td class="n">0</td></tr>
-    <tr><td>Lines of about 90 bytes</td><td class="n">24</td><td class="n">25 ms</td><td class="n">42 ms</td><td class="n">22</td><td class="n">0</td></tr>
-    <tr><td>Lines of 300 bytes</td><td class="n">24</td><td class="n">29 ms</td><td class="n">31 ms</td><td class="n">25</td><td class="n">0</td></tr>
-    <tr><td>Lines of 1000 bytes</td><td class="n">24</td><td class="n">34 ms</td><td class="n">37 ms</td><td class="n">24</td><td class="n">0</td></tr>
-    <tr><td>Lines of 10 KB</td><td class="n">24</td><td class="n">111 ms</td><td class="n">94 ms</td><td class="n">45</td><td class="n">0</td></tr>
-    <tr><td>Lines of 100 KB</td><td class="n">8</td><td class="n">411 ms</td><td class="n">878 ms</td><td class="n">10</td><td class="n">0</td></tr>
-    <tr><td>One line of 3 MB</td><td class="n">3</td><td class="n">797 ms</td><td class="n">1490 ms</td><td class="n">0</td><td class="n">0</td></tr>
-    <tr><td>One line of 750 KB, then log lines</td><td class="n">24</td><td class="n">434 ms</td><td class="n">810 ms</td><td class="n">16</td><td class="n">0</td></tr>
+    <tr><td>Latin-1 lines, 24 bytes</td><td class="n">24</td><td class="n">49 ms</td><td class="n">55 ms</td><td class="n">0</td><td class="n">0</td></tr>
+    <tr><td>Lines of about 90 bytes</td><td class="n">24</td><td class="n">39 ms</td><td class="n">42 ms</td><td class="n">22</td><td class="n">0</td></tr>
+    <tr><td>Lines of 300 bytes</td><td class="n">24</td><td class="n">41 ms</td><td class="n">45 ms</td><td class="n">25</td><td class="n">0</td></tr>
+    <tr><td>Lines of 1000 bytes</td><td class="n">24</td><td class="n">45 ms</td><td class="n">50 ms</td><td class="n">24</td><td class="n">0</td></tr>
+    <tr><td>Lines of 10 KB</td><td class="n">24</td><td class="n">117 ms</td><td class="n">122 ms</td><td class="n">45</td><td class="n">0</td></tr>
+    <tr><td>Lines of 100 KB</td><td class="n">8</td><td class="n">439 ms</td><td class="n">840 ms</td><td class="n">10</td><td class="n">0</td></tr>
+    <tr><td>One line of 3 MB</td><td class="n">3</td><td class="n">770 ms</td><td class="n">1188 ms</td><td class="n">0</td><td class="n">0</td></tr>
+    <tr><td>One line of 750 KB, then log lines</td><td class="n">24</td><td class="n">341 ms</td><td class="n">583 ms</td><td class="n">16</td><td class="n">0</td></tr>
   </table>
   </div>
-  <p>Release build without LTO, Linux, private Xvfb, medians, matches at random places, both codes in one binary. The time of the search itself is not in it. Other programs ran at the same time (load about 4), so the numbers are rough. "Before" has the corrected position with the old scroll, so it shows the scroll alone. "Failed" counts the checks that the match is in view, two to four for each find.</p>
+  <p>Release build without LTO, Linux, private Xvfb, medians, matches at random places, both codes in one binary. The time of the search itself is not in it. Other programs ran at the same time (load about 4), so the numbers are rough. Measured at <code>ac4c52c</code>. "Before" has the corrected position with the old scroll, so it shows the scroll alone. "Failed" counts the checks that the match is in view, two to four for each find.</p>
   <p>Find is slower with lines of 100 KB and more, where FLTK wraps the long line again for each scroll.</p>
 </section>
 
@@ -207,7 +209,7 @@ Find "{"id":1713,": line 1713 asked for, None to Some(1733) in view, the end not
   <ul>
     <li><strong>The user's verification</strong>, with one choice: the place of a match that was out of view.</li>
     <li><strong>The merge of master</strong>, after #491 has landed.</li>
-    <li><strong>The window test runs on Linux only</strong> (x64 and arm64 in CI). The shots are from <code>ac4c52c</code>: the last commit only changes finds far along a very long line. The code has no platform-specific part. Pending user on macOS and Windows: the scenario below.</li>
+    <li><strong>The window test runs on Linux only</strong> (x64 and arm64 in CI). The shots are from <code>ac4c52c</code>: the commits after it only change a match on a row cut by the window's edge. The code has no platform-specific part. Pending user on macOS and Windows: the scenario below.</li>
   </ul>
 </section>
 
@@ -238,7 +240,7 @@ Find "{"id":1713,": line 1713 asked for, None to Some(1733) in view, the end not
 </section>
 
 <footer>
-  Presentation of PR #513 · branch <code>ticket/T0244</code> · commits <code>ac4c52c</code> → <code>381410d</code> → this commit ·
+  Presentation of PR #513 · branch <code>ticket/T0244</code> · commits <code>ac4c52c</code> → <code>140a269</code> → this commit ·
   ticket <code>docs/tickets/2-review/T0244-viewer-find-in-files-that-are-not-utf-8.md</code> · issue #511.
 </footer>
 </div>
