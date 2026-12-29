@@ -4567,7 +4567,14 @@ pub mod main_thread_checks {
                     };
                     if window.shown() {
                         let enter = fltk::app::focus().map(|w| w.label());
-                        log.borrow_mut().push((title, enter));
+                        let mut log = log.borrow_mut();
+                        // With its preview on (FLTK's default) the chooser
+                        // handles events while it is still opening, and
+                        // shows itself again if OK comes then: OK is
+                        // pressed until it closes.
+                        if title != "Save As" || log.is_empty() {
+                            log.push((title, enter));
+                        }
                         assert!(press(&window, button), "no button {button}");
                         return;
                     }

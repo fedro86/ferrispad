@@ -1,6 +1,6 @@
 ---
 id: T0251
-title: Save As asks before it replaces another file on Linux
+title: Save As asks before it replaces another file
 status: review
 created: 2026-12-29
 severity: severe
@@ -46,9 +46,9 @@ chooser: a file that exists, Save As onto it, No.
 
 ## Acceptance criteria
 
-- [ ] One question with GTK, zenity and FerrisPad's own chooser; none for a new name.
-- [ ] A name to which FerrisPad adds an extension is checked with the extension.
-- [ ] The regression test failed before the fix, for the bug's reason.
+- [x] One question with GTK, zenity and FerrisPad's own chooser; none for a new name.
+- [x] A name to which FerrisPad adds an extension is checked with the extension.
+- [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
@@ -59,3 +59,95 @@ chooser: a file that exists, Save As onto it, No.
 
 - Read in the code in the review of T0236 (PR #497).
 - In 1.0.0 by the user's decision of 2026-12-29.
+
+## What each dialog did before this ticket
+
+FLTK 1.4.5 tells a dialog to ask only when its `SAVEAS_CONFIRM` option is set, and
+FerrisPad never set it.
+
+| Dialog | Onto an existing file | How it was found |
+|--------|-----------------------|------------------|
+| GTK 3 | replaced, no question: FLTK calls `gtk_file_chooser_set_do_overwrite_confirmation(FALSE)` | FLTK's source; @GTK@ |
+| zenity 4 (GTK 4) | zenity asks, always. `--confirm-overwrite` is "DEPRECATED; does nothing" | `zenity --help-file-selection` of 4.2.2; @ZEN@ |
+| zenity 3 (GTK 3) | replaced, no question without `--confirm-overwrite`, which FLTK leaves out | FLTK's source; not run |
+| FerrisPad's own chooser | replaced, no question: `Fl_File_Chooser` has none | the red test; @THEMED@ |
+| Windows | **replaced, no question** for the name the dialog returns. FerrisPad asked only when it had added `.txt` | run in the Windows VM on master `a2cd624d`: `a.rs` held "old", then "first" |
+| macOS | **replaced, no question**: without the option FLTK gives the panel another name, so that it does not ask, and takes it back afterwards | FLTK's source (`Fl_Native_File_Chooser_MAC.mm`); not run |
+
+So the Goal is wrong about Windows and macOS: they did not ask either. The fix is the
+same line of code for all of them, so it covers all of them.
+
+## What was done
+
+- `may_replace_existing` in `controllers/file.rs`: FerrisPad's own question, after the
+  dialog returned and right before the write. It is the question Windows had for an added
+  `.txt`, with its words and buttons: "Confirm Save As", "a.txt already exists. Do you want
+  to replace it?", Replace and Cancel. Enter is Cancel. The Windows copy of it is gone.
+- One question of FerrisPad's own, and not the dialogs' own: they would come in five looks
+  and in the desktop's language, FerrisPad's own chooser has none, and Windows' would be
+  asked before `.txt` is added, for the wrong name.
+- zenity 4 cannot be told not to ask. FerrisPad then does not repeat the question
+  (`save_dialog_confirms`, from the version the zenity probe reads already). A version it
+  cannot read counts as one that does not ask.
+- **The tab's own file.** Unchanged since the tab read it: the same question. T0236's
+  table took for granted that the dialog asks there, and every desktop does. Changed by
+  another program: only T0236's question, which says more. Never both.
+- **The name that is checked is the one that is written.** With the added `.txt`; through a
+  link, the file it leads to (a link to a file that is gone asks nothing); in a folder that
+  ignores case, the file under another spelling, since the file system is asked and not a
+  list of names. A folder or a FIFO is refused before, as it was. A file that cannot be read
+  is there, so it is asked about. Where it cannot be told (a folder that cannot be entered),
+  nothing is written and the error is shown.
+- **After No** Save As is cancelled, as Windows' question here did, and as Cancel in T0236's
+  does. Nothing is written, the tab keeps its name and its unsaved text, and the next Save
+  As starts in the folder that was chosen.
+
+## Every caller of a save dialog
+
+`native_save_dialog` has three callers, all in `controllers/file.rs`, and all of them reach
+the one place that asks, `save_as_with`:
+
+| Caller | Now |
+|--------|-----|
+| File > Save As | asks |
+| File > Save of a document without a file, also from the questions at closing a tab and at quitting | asks; No leaves the tab unsaved, so the closing or quitting stops |
+| File > Save with Encoding of a document without a file | asks; No also keeps the old encoding |
+
+Nothing else asks for a name to save to: the theme manager only opens files, a session has
+no file dialog, and there is no export.
+
+## Limits, on purpose
+
+- With zenity 4 and the tab's own file changed by another program, zenity asks about the
+  name and then FerrisPad says that the file changed. zenity's question cannot be turned
+  off, and it does not say that there are changes to lose. This was so before the ticket.
+- A document with bytes that are not UTF-8 still asks about those before the dialog (T0210).
+- Another program can create the file between the look and the write, as in T0236.
+
+## The red tests (on `a2cd624d`, before the fix)
+
+```
+a_save_as_onto_a_file_that_exists_asks_once
+  assertion `left == right` failed: Save As onto an existing file
+  left: ["other, false: asked [], file Some(\"xmine\\n\")", "other, true: asked [], ...",
+         "own, false: asked [], ...", "own, true: ...", "link, false: ...", "link, true: ..."]
+  right: []
+a_save_as_in_ferrispads_own_chooser_asks
+  assertion `left == right` failed: Cancel: what a.txt holds
+  left: "xmine\n"   right: "old\n"
+```
+
+The second one opens FerrisPad's own chooser and the real question on the private display
+and presses their buttons. Its first version failed in CI, where the preferences are new:
+with its preview on, the chooser handles events while it is still opening, and an OK
+pressed then does not close it. The check now presses OK until it closes; it was run with
+an empty `HOME` too.
+
+Two older checks changed with the behaviour: `a_save_as_onto_its_own_changed_file_asks`
+and `a_save_cut_short_keeps_the_text_and_asks_nothing` now answer the new question.
+
+## How to test (as run)
+
+1. `FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread a_save_as' scripts/gates.sh`
+   and `... cargo test --lib backend_prefers`.
+2. By hand, as above.
