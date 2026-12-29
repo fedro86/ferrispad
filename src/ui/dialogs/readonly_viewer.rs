@@ -16,6 +16,7 @@ use fltk::{
 use memmap2::Mmap;
 use std::cell::RefCell;
 use std::fs::File;
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -39,7 +40,9 @@ struct ViewerState {
     file_size: usize,
     total_pages: usize,
     current_page: usize,
-    search_pos: usize,
+    /// The bytes of the match found last, where the next search starts;
+    /// empty, at the file's start, before the first one (T0244).
+    current_match: Range<usize>,
     /// First line number of the currently displayed content (1-based)
     current_start_line: usize,
     /// Its last line number: the line holding its last byte (T0210).
@@ -60,7 +63,7 @@ impl ViewerState {
             file_size,
             total_pages,
             current_page: 0,
-            search_pos: 0,
+            current_match: 0..0,
             current_start_line: 1,
             current_end_line: 1,
             current_span: (0, 0),
@@ -234,7 +237,11 @@ impl ViewerState {
         }
 
         let query_bytes = query.as_bytes();
-        let search_start = if from_start { 0 } else { self.search_pos };
+        let search_start = if from_start {
+            0
+        } else {
+            self.current_match.end
+        };
 
         if search_start >= self.file_size {
             return false;
@@ -246,10 +253,8 @@ impl ViewerState {
             .windows(query_bytes.len())
             .position(|w| w == query_bytes)
         {
-            let found_pos = search_start + rel_pos;
-            self.search_pos = found_pos + query_bytes.len();
-
-            self.show_match(found_pos, display, pos_label);
+            let found = search_start + rel_pos;
+            self.show_match(found..found + query_bytes.len(), display, pos_label);
             return true;
         }
         false
@@ -261,46 +266,44 @@ impl ViewerState {
         pos_label: &mut Frame,
         display: &mut TextDisplay,
     ) -> bool {
-        if query.is_empty() || self.search_pos == 0 {
+        if query.is_empty() {
             return false;
         }
 
         let query_bytes = query.as_bytes();
-        // Search backward from just before the current match
-        let search_end = self.search_pos.saturating_sub(query_bytes.len());
-        if search_end == 0 {
-            return false;
-        }
-
-        let slice = &self.mmap[..search_end];
-        // Find the LAST occurrence by scanning backward
-        if let Some(rel_pos) = slice
+        // Find the LAST occurrence before the current match by scanning backward
+        let slice = &self.mmap[..self.current_match.start];
+        if let Some(found) = slice
             .windows(query_bytes.len())
             .rposition(|w| w == query_bytes)
         {
-            self.search_pos = rel_pos;
-
-            self.show_match(rel_pos, display, pos_label);
+            self.show_match(found..found + query_bytes.len(), display, pos_label);
             return true;
         }
         false
     }
 
-    /// Put the cursor on the match at byte `found` of the file, and bring it
-    /// into view: a match in view does not move (T0244).
-    fn show_match(&mut self, found: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
+    /// Put the cursor on `found`, the match at these bytes of the file, and
+    /// bring it into view: a match in view does not move (T0244).
+    fn show_match(
+        &mut self,
+        found: Range<usize>,
+        display: &mut TextDisplay,
+        pos_label: &mut Frame,
+    ) {
         let shown = self.current_span;
-        self.current_page = found / PAGE_SIZE;
+        self.current_page = found.start / PAGE_SIZE;
         let Some((start, end)) = self.select_current_page() else {
             return;
         };
         let page = &self.mmap[start..end];
-        let at = shown_position(page, found - start, self.current_prefix_width) as i32;
-        if shown != (start, end) || !in_view(display, at) {
-            let row = line_at(&self.mmap, found, (start, 1));
+        let at = shown_position(page, found.start - start, self.current_prefix_width) as i32;
+        if shown != (start, end) || display.position_to_xy(at).1 == 0 {
+            let row = line_at(&self.mmap, found.start, (start, 1));
             self.load_current_page(View::Line(row as i32), display, pos_label);
         }
         show_cursor_at(display, at);
+        self.current_match = found;
     }
 
     /// Calculate the byte width of a line-number prefix for a given max line number.
@@ -411,8 +414,10 @@ fn show_text(display: &mut TextDisplay, text: &str, view: View) {
             lay_out(display);
             if display.scroll_row() < row {
                 // Less than a windowful was left: FLTK scrolled up to fill
-                // it, by an estimate that can put the line below it.
+                // it, by an estimate that can put the line below it. Laid out
+                // for Find, which looks where its match is.
                 show_end(display);
+                lay_out(display);
             }
         }
     }
@@ -434,28 +439,24 @@ fn hold_first_row(display: &mut TextDisplay) {
     display.scroll(display.scroll_row(), 0);
 }
 
-/// Whether the text at `position` is on a row in view, not cut by the
-/// window's edge.
-fn in_view(display: &TextDisplay, position: i32) -> bool {
-    let (_, y) = display.position_to_xy(position);
-    draw::set_font(display.text_font(), display.text_size());
-    y > 0 && y + draw::height() <= display.y() + display.h()
-}
-
-/// Put the cursor at `position`, on a row in view or in the line the text
-/// was just scrolled to, and scroll on to it when that line is longer than
-/// the window (T0244). FLTK counts every row of a line in view, but it goes
-/// to a row near the text's end by counting back from there, and the lines
-/// after are estimated: that can miss the match, and the next scroll, from
-/// nearer, finds it.
+/// Put the cursor at `position`, and scroll until it is on a row in view, not
+/// cut by the window's edge (T0244). Nothing is laid out when it already is.
+/// FLTK scrolls to a row out of view, but it can stop with it cut on the last
+/// row, or, near the end of a very long line, miss it: it counts back from the
+/// text's end, by an estimate. From nearer, the next scroll finds it.
 fn show_cursor_at(display: &mut TextDisplay, position: i32) {
     display.set_insert_position(position);
     for _ in 0..4 {
-        display.show_insert_position();
-        lay_out(display);
-        if in_view(display, position) {
+        let (_, y) = display.position_to_xy(position);
+        draw::set_font(display.text_font(), display.text_size());
+        if y == 0 {
+            display.show_insert_position();
+        } else if y + draw::height() > display.y() + display.h() {
+            display.scroll(display.scroll_row() + 1, 0);
+        } else {
             break;
         }
+        lay_out(display);
     }
 }
 
@@ -891,7 +892,7 @@ pub fn show_readonly_viewer(
         );
         if !found {
             show_themed_message(theme_bg, "Search", "No more matches found.");
-            state_search_next.borrow_mut().search_pos = 0;
+            state_search_next.borrow_mut().current_match = 0..0;
         }
     });
 
@@ -1337,9 +1338,6 @@ mod tests {
         assert_eq!(state.range_label(2, last), "Lines 2-3 | Windows (CRLF)");
     }
 
-    /// T0210, red first: the label's last line is the line holding the
-    /// page's last byte, the line Open gives last: a page that ends with a
-    /// newline ends at that line, not one after it.
     /// Find's match is at the same place in the shown text as in the page,
     /// whatever bytes that are not UTF-8 come before it (T0244).
     #[test]
@@ -1368,6 +1366,9 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// T0210, red first: the label's last line is the line holding the
+    /// page's last byte, the line Open gives last: a page that ends with a
+    /// newline ends at that line, not one after it.
     #[test]
     fn the_viewers_label_ends_at_the_pages_last_line() {
         let mut bytes = Vec::new();

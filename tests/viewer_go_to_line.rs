@@ -27,6 +27,7 @@ use ferris_pad::ui::dialogs::readonly_viewer::show_readonly_viewer;
 use fltk::{
     app,
     button::Button,
+    draw,
     enums::Font,
     input::Input,
     prelude::*,
@@ -181,7 +182,8 @@ impl Viewer {
             |viewer| {
                 let d = &viewer.display;
                 let (_, y) = d.position_to_xy(at);
-                y > 0 && y + d.text_size() <= d.y() + d.h()
+                draw::set_font(d.text_font(), d.text_size());
+                y > 0 && y + draw::height() <= d.y() + d.h()
             },
         );
     }
@@ -224,6 +226,11 @@ fn settle() {
 /// Open `bytes` in the viewer, drive it with `steps`, and return what went
 /// wrong.
 fn drive(bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) -> Vec<String> {
+    drive_at(14, bytes, steps)
+}
+
+/// The same with a text of `size` points.
+fn drive_at(size: i32, bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rows.txt");
     std::fs::write(&path, bytes).unwrap();
@@ -237,7 +244,7 @@ fn drive(bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) -> Vec<String>
         *seen.borrow_mut() = Some(std::mem::take(&mut viewer.failures));
         viewer.window.hide();
     });
-    let opened = show_readonly_viewer(&path, (30, 30, 30), Font::Courier, 14);
+    let opened = show_readonly_viewer(&path, (30, 30, 30), Font::Courier, size);
     assert!(opened.is_none());
     failures.take().expect("the viewer was driven to the end")
 }
@@ -368,8 +375,13 @@ fn find_in_latin1(failures: &mut Vec<String>) {
         viewer.find_match("Find", "row 20000", 20_000, "row 20000");
         viewer.find_match("@>", "row 90000", 90_000, "row 90000");
         viewer.find_match("@<", "row 60000", 60_000, "row 60000");
-        // On the page shown, far above.
+        // On the page shown, far above: its line is the first one in view.
         viewer.find_match("@<", "row 58000", 58_000, "row 58000");
+        let top = viewer.starts_in_view().first().copied().flatten();
+        if top != Some(58_000) {
+            let other = format!("a match out of view: line {top:?} is at the top, not 58000");
+            viewer.failures.push(other);
+        }
         // In view: the text does not move.
         let row = viewer.display.scroll_row();
         viewer.find_match("@>", "row 58003", 58_003, "row 58003");
@@ -388,9 +400,9 @@ fn find_across_pages(failures: &mut Vec<String>) {
     let euro = "\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}\u{20ac}";
     // Page 2 begins at the second byte of the second one.
     bytes[PAGE - 4..PAGE - 4 + euro.len()].copy_from_slice(euro.as_bytes());
-    bytes[PAGE + 1000..PAGE + 1006].copy_from_slice(b"needle");
+    bytes[PAGE + 200..PAGE + 206].copy_from_slice(b"needle");
     let line = line_at(&bytes, PAGE - 4);
-    let needle = line_at(&bytes, PAGE + 1000);
+    let needle = line_at(&bytes, PAGE + 200);
     failures.extend(drive(&bytes, move |viewer| {
         viewer.find_match("Find", "\u{20ac}\u{20ac}\u{20ac}", line, "\u{20ac}");
         viewer.find_match("@>", "needle", needle, "needle");
@@ -400,6 +412,49 @@ fn find_across_pages(failures: &mut Vec<String>) {
             line,
             "\u{20ac}\u{20ac}\u{20ac}",
         );
+        // On another page, where the text in view has other lines.
+        viewer.go_to("1");
+        viewer.find_match("Find", "needle", needle, "needle");
+    }));
+}
+
+/// Find Previous and Find Next go from the match the cursor is on, to the
+/// one that ends where it begins and back: none is skipped, none found twice.
+fn find_from_match_to_match(failures: &mut Vec<String>) {
+    let mut bytes = b"0123456789abcde\n".repeat(1000);
+    let at = |line: usize| (line - 1) * 16;
+    // Two more than looked for: with none left, a message would wait.
+    for line in [20, 50, 100, 300, 500] {
+        bytes[at(line)..at(line) + 6].copy_from_slice(b"needle");
+    }
+    // Two that touch, in line 300.
+    bytes[at(300) + 6..at(300) + 12].copy_from_slice(b"needle");
+    failures.extend(drive(&bytes, move |viewer| {
+        for (button, line, column) in [
+            ("Find", 20, 0),
+            ("@>", 50, 0),
+            ("@>", 100, 0),
+            ("@>", 300, 0),
+            ("@>", 300, 6),
+            ("@>", 500, 0),
+            ("@<", 300, 6),
+            ("@<", 300, 0),
+            ("@<", 100, 0),
+            ("@>", 300, 0),
+        ] {
+            viewer.find_match(button, "needle", line, "needle");
+            let d = &viewer.display;
+            let start = d
+                .buffer()
+                .expect("the buffer")
+                .line_start(d.insert_position());
+            // After the line's number, four digits, and "│ ".
+            let found = d.insert_position() - start - 8;
+            if found != column {
+                let other = format!("{button}: the match at {found} of line {line}, not {column}");
+                viewer.failures.push(other);
+            }
+        }
     }));
 }
 
@@ -453,6 +508,44 @@ fn find_near_the_end(failures: &mut Vec<String>) {
     }));
 }
 
+/// Find in long records of long words: where the window's last whole row
+/// breaks inside a word, FLTK scrolls by no row to a match on the cut row
+/// after it. Which records break there depends on the font, so a match is
+/// looked for in many, at two sizes.
+fn find_on_the_cut_row(failures: &mut Vec<String>) {
+    let letters = "0123456789abcdefABCDEFghijklmnopqrstuvwxyz";
+    let mut text = String::new();
+    for n in 0..12 * 40 {
+        let token: String = letters
+            .chars()
+            .cycle()
+            .skip(n * 7 % 40)
+            .take(150 + n * 11 % 97)
+            .collect();
+        let end = if n % 40 == 39 { "}\n" } else { ", " };
+        write!(text, "\"key{n:04}\": {{\"token\": \"{token}\"}}{end}").unwrap();
+    }
+    for size in [14, 33] {
+        failures.extend(drive_at(size, text.as_bytes(), |viewer| {
+            for record in 0..12 {
+                // From the page's start each time.
+                viewer.go_to("1");
+                // Farther in the record than a windowful.
+                let query = format!("key{:04}", record * 40 + 30);
+                viewer.find_match("Find", &query, 1 + record, &query);
+            }
+            // A few rows into its record, which is on the first row.
+            viewer.go_to("1");
+            viewer.find_match("Find", "key0162", 5, "key0162");
+            let top = viewer.starts_in_view().first().copied().flatten();
+            if top != Some(5) {
+                let other = format!("a match in a long line: line {top:?} is at the top, not 5");
+                viewer.failures.push(other);
+            }
+        }));
+    }
+}
+
 /// The X errors FLTK's calls made: it only prints them.
 static X_ERRORS: AtomicUsize = AtomicUsize::new(0);
 
@@ -498,6 +591,8 @@ fn the_line_asked_for_is_in_view() {
     find_across_pages(&mut failures);
     find_in_long_lines(&mut failures);
     find_near_the_end(&mut failures);
+    find_on_the_cut_row(&mut failures);
+    find_from_match_to_match(&mut failures);
     zoomed_out(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

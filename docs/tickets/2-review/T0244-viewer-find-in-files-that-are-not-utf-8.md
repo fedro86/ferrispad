@@ -28,6 +28,9 @@ for the text of row 20000 stops at row 16497.
 - The match is in view also on a page of long wrapped lines: Find still scrolls by
   FLTK's estimated row count, which T0240 replaced for Go to Line. Reproduce it
   first; if it is so, use T0240's way.
+- Find Previous and Find Next start from the match shown last, and skip none and
+  find none twice (added in the review: it is the same two functions, which each
+  had their own idea of where that match is).
 
 ## Out of scope
 
@@ -88,23 +91,34 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 - **The match in view.** Reproduced first: in log lines of 300 bytes, in plain
   UTF-8, Find left the match out of view. FLTK only estimates the number of
   rows far from the window. Find now goes to the match's line as Go to Line
-  does since T0240, then on to the match when the line is longer than the
-  window: FLTK counts every row of a line in view.
-- **A second scroll, sometimes.** FLTK goes to a row near the text's end by
-  counting back from there, and it only estimates the lines after a very long
-  one. The first scroll can miss, and the next, from nearer, finds the match.
-  In 48 finds in lines of 750 KB, 3 checks failed without it, none with it.
-- **A row cut by the window's edge is not in view.** CI found it, with its own
-  font: the first scroll left the match on the last row, cut (`Find "needle
-  three": line 1 asked for, None to None in view`), and the check took that
-  for in view. It now asks for the whole row. A first correction, which
-  numbered the first row anew, rested on a wrong reading of the failure and is
-  gone. Reproduced with CI's font, DejaVu Sans Mono, at 14 points; with the
-  right check, 120 of 120 finds near the end of a long line are in view, at
-  six font sizes.
+  does since T0240. When the match is then on a whole row in view, nothing
+  more is laid out.
+- **Then one rule, `show_cursor_at`**, until the match is on a row in view and
+  not cut by the window's edge: out of view, FLTK scrolls to it; on the cut
+  last row, one row down.
+  - A line longer than the window needs the first step. It can miss: FLTK goes
+    to a row near the text's end by counting back from there, by an estimate.
+    From nearer, the next scroll finds it.
+  - FLTK's scroll often stops with the match on the cut row, and by itself it
+    can stay there: where the last whole row breaks inside a word, FLTK counts
+    no row to scroll. CI's font showed the cut row first. The review found that
+    asking FLTK again does not leave it: 22 of 100 finds in one-line JSON
+    records of 9 KB, at 14 points, and 25 of 100 at 33 points.
+  - So a find can need three scrolls (one in the test does), and the loop stops
+    at four. With two, the test fails.
+- **The current match** is kept as the bytes it covers. Find Next searches after
+  it and Find Previous before it. Before, only one position was kept, the
+  match's end after Find Next and its start after Find Previous, and Find
+  Previous always took it for the end: it skipped a match just before the
+  current one, and Find Next then found the current one again.
+- **Finds checked**, each for the whole row, on the final code: 700 in the JSON
+  records, at seven font sizes from 12 to 96, and 825 at random places in lines
+  of 5 bytes to 120 KB, at eleven sizes from 13 to 96: all in view. On the code
+  before the review, 8 of 375 of the same random finds were on the cut row.
 - **A changed place.** A match that was out of view now has its line at the
   top of the window, as after Go to Line. Before, FLTK put it at the top or
-  at the bottom, by its estimate. A match in view still does not move.
+  at the bottom, by its estimate. A match in view still does not move, and one
+  on the cut last row moves up by one row.
 - **The red run**, on the code before the fix (the sum moved to one function,
   not changed); some of its lines:
 
@@ -120,22 +134,36 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   @< "{\"id\":5000,": line 5000 asked for, None to Some(4996) in view, the end not
   ```
 
-- **Cost**, from the match found to the window drawn, without the search.
-  Release build without LTO, both codes in one binary, matches at random
-  places, on a machine with other work. "Before" has the new position with
-  the old scroll, so it shows the scroll alone. "Failed" counts the checks
-  that the match is in view, two to four for each find:
+- **The red run of the review's fixes**, on the code before them:
 
-  | Lines | finds | median before | median now | failed before | now |
-  |---|---|---|---|---|---|
-  | Latin-1, 24 bytes | 24 | 49 ms | 55 ms | 0 | 0 |
-  | about 90 bytes | 24 | 39 ms | 42 ms | 22 | 0 |
-  | 300 bytes | 24 | 41 ms | 45 ms | 25 | 0 |
-  | 1000 bytes | 24 | 45 ms | 50 ms | 24 | 0 |
-  | 10 KB | 24 | 117 ms | 122 ms | 45 | 0 |
-  | 100 KB | 8 | 439 ms | 840 ms | 10 | 0 |
-  | one line of 3 MB | 3 | 770 ms | 1188 ms | 0 | 0 |
-  | one line of 750 KB, then log lines | 24 | 341 ms | 583 ms | 16 | 0 |
+  ```
+  Find "key0030": line 1 asked for, None to None in view, the end not
+  Find "key0070": line 2 asked for, None to None in view, the end not
+  @< "needle": the cursor is on "needle" in line 100, not in line 300
+  @> "needle": the cursor is on "needle" in line 50, not in line 300
+  ```
+
+  The long records fail with CI's font too, and when only the check for a cut
+  row is taken out.
+- **Cost**, from the match found to the window drawn, without the search: the
+  processor instructions of the same 12 finds at random places, average for one
+  find, in millions. Counted, not timed, because other builds ran on the
+  machine. Release build without LTO. "Before" is master:
+
+  | Lines | before | now | |
+  |---|---|---|---|
+  | about 90 bytes | 403 | 377 | -7% |
+  | 300 bytes | 416 | 369 | -11% |
+  | 1000 bytes | 442 | 395 | -11% |
+  | 10 KB | 960 | 1070 | +11% |
+  | 100 KB | 3516 | 6725 | +91% |
+  | one line of 3 MB | 8090 | 11123 | +37% |
+
+  In very long lines Find is slower: FLTK wraps the whole line again for each
+  scroll, and a match beyond the first windowful of its line needs one or two
+  more. In lines of 100 KB a find took about 0.5 s before and 1 s now, on the
+  busy machine. Go to Line to a page's last windowful also lays the text out
+  once more, because Find uses it and then looks where the match is.
 
 ## Notes
 
