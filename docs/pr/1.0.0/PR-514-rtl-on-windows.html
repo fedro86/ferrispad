@@ -85,7 +85,7 @@
     <div><strong>Before</strong> · in the default font, one press of Left jumped over the whole word الله, and a click in it went to the wrong letter. Nobody had looked at the new layout on Windows.</div>
     <div><strong>After</strong> · Left stops four times in the word, once per letter, and clicks go where you point. The rest was compared with Linux and was right already.</div>
   </div>
-  <p>Issue #446 comes from a Windows Notepad user, so Windows matters most here. The ticket was to look first and to change only what is wrong. One thing was. Nothing runs while FerrisPad is idle.</p>
+  <p>Issue #446 comes from a Windows Notepad user, so Windows matters most here. The ticket was to look first and to change only what is wrong. Two things were: the cursor inside one word, and Ctrl + Right Shift held for a while. Nothing runs while FerrisPad is idle.</p>
   <ul>
     <li>holding Ctrl + Right Shift for a while and releasing Ctrl first switches the reading order, as on Linux;</li>
     <li>one function more in FerrisPad's fork of FLTK, which asks Windows where a letter stands;</li>
@@ -111,8 +111,10 @@
       <td>The fork's new tag, the test on Windows, the scenarios, the ticket.</td></tr>
     <tr><td><code class="sha">c8c77606</code></td>
       <td>Docs only: this page.</td></tr>
-    <tr><td>the last one</td>
+    <tr><td><code class="sha">3830fba7</code></td>
       <td>After the review: a held Shift's repeats, the fork's next tag, corrections to the ticket and this page.</td></tr>
+    <tr><td>the last one</td>
+      <td>Docs only: wording of this page.</td></tr>
   </table>
   </div>
   <p>In the fork: two commits on the new branch <code>T0232-gdi-rtl</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.16...1.5.24-ferrispad.37">compared with the tag pinned before</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.37</code>. A second commit makes that code simpler, and renames <code>BIDI_TEXT</code>, a name Windows' <code>winspool.h</code> has too: with it the cross-build of <code>docs/guides/BUILD_GUIDE.md</code> (<code>x86_64-pc-windows-gnu</code>) had failed since T0226. It works again. The fork's <code>main</code> was not touched.</p>
@@ -172,7 +174,7 @@
     <tr><td>the same, with a click, a letter or the left Shift while the right one is held on</td><td>nothing</td></tr>
     <tr><td>quick, Ctrl released first</td><td>switches</td></tr>
     <tr><td>Ctrl and both Shifts, a click, the left one released, then the right one</td><td>nothing</td></tr>
-    <tr><td>after all that, the right Shift alone</td><td>nothing</td></tr>
+    <tr><td>a click while both are held, all released, then the right Shift alone</td><td>nothing</td></tr>
   </table>
   </div>
   <div class="bad"><strong class="tag">A difference from Linux, fixed.</strong> Windows goes on repeating a held Shift, also when Ctrl has come up. FerrisPad took that repeat for a new press of Shift alone and gave up the switch. Now a repeat of the same Shift changes nothing. The new test <code>a_shift_that_repeats_after_ctrl_came_up_is_one_press</code> failed before the fix; the table is from the test VM, with a held key's repeats.</div>
@@ -205,7 +207,7 @@
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG (proposed):</strong> "On Windows, the cursor and clicks work inside Arabic words that the font draws as one shape, such as الله." Ctrl + Right Shift is new in 1.0.0, so its fix needs no line. It is not in this PR: the release-prep ticket writes the 1.0.0 entry.</li>
+    <li><strong>CHANGELOG (proposed):</strong> "On Windows, the cursor and clicks work inside Arabic words that the font draws as one shape, such as الله." It is not in this PR: the release-prep ticket writes the 1.0.0 entry. Ctrl + Right Shift is new in 1.0.0, so its fix needs no line.</li>
     <li><strong>Existing files:</strong> no file, setting, session, plugin or theme changes.</li>
   </ul>
 </section>
@@ -216,7 +218,7 @@
     <li><strong>At a screen scale of 125% or 150%</strong> the random test still fails on Windows, by single pixels: the two sides of one place are rounded each on its own. With Courier New it finds 8 problems at 125% (247 without this PR) and 16 at 150% (258 without). No letter is missed by it. The test runs at 100%.</li>
     <li><strong>The family emoji</strong> (👨‍👩‍👧): Windows draws its parts over each other and over the text after it. The ticket leaves emoji out.</li>
     <li><strong>T0228</strong> (signs for control characters), tried on Windows with a local build on top of this one: the signs are drawn and stand right, but the one of U+200E in a line with no right-to-left letter is drawn between two dashed boxes, "LRI" and "PDI".</li>
-    <li><strong>The fork's other open changes</strong> (T0234, T0237, T0243, T0246, T0228): merging this branch with them conflicts in the fork's README, and with T0234 and T0237 also in a few lines of code.</li>
+    <li><strong>The fork's other open changes</strong> (T0234, T0237, T0243, T0246, T0228): merging this branch with them conflicts in the fork's README, and with T0228, T0234 and T0237 also in a few lines of code.</li>
   </ul>
 </section>
 
