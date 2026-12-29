@@ -145,10 +145,15 @@ measured with its own vowel marks.
   further, is measured by itself, in the form it has in its word (first, middle,
   last, alone), once per font and size. The highest one sets all rows of the
   file.
+- A letter is also measured as it was when it was typed: without the next letter,
+  and with its first marks only. So going on with a word never lowers the rows,
+  and a file has the same rows however it was written.
 - The display counts how often each letter occurs. An edit changes the counts of
   the word it is in, so typing and deleting never look through the file.
 - In such a file all text stands on one baseline, also where FLTK draws the line
   by itself. The line numbers stay next to the text.
+- An Arabic comma, question mark or digit counts as a letter: it comes from the
+  same font. The invisible U+061C does not.
 - A file without Arabic letters keeps its rows and its pixels, whatever other
   tab is open.
 - When an edit changes the rows, the cursor's row stays where it is on screen.
@@ -178,7 +183,7 @@ words as شكرًا, محمّد, أيضًا, إنَّ / the highest of five voca
 | Noto Sans Arabic | 17/20/26 | 22/26/33 | 25/29/37 | 44/50/62 |
 | Noto Naskh Arabic | 17/21/25 | 22/27/31 | 25/30/35 | 44/51/58 |
 | Droid Arabic Kufi (everyday words at 12: 21) | 17/20/27 | 22/26/33 | 25/29/37 | 44/50/63 |
-| Noto Nastaliq Urdu | 17/39/39 | 22/49/49 | 25/56/56 | 44/96/96 |
+| Noto Nastaliq Urdu | 17/39/40 | 22/49/50 | 25/56/57 | 44/96/98 |
 | DejaVu Sans Mono (on this host; on CI 23 and not 22 at size 16) | 14/18/24 | 19/22/29 | 21/25/33 | 38/43/56 |
 
 The samples with Noto Sans Arabic at size 18. The first version gave 42 px to all
@@ -187,8 +192,31 @@ of them, and to the everyday words.
 - 31 px: كلّ مثلًا
 - 35 px: أُمّ كُلٌّ
 - 37 px: بِسْمِ ٱللَّٰهِ
-- 29 px: وَلَدٌ صَغِيرٌ فِي بَيْتٍ
+- 33 px (29 before the second review): وَلَدٌ صَغِيرٌ فِي بَيْتٍ
 - 30 px: إِيَّاكَ نَعْبُدُ
+
+**After the second review** a letter is measured without the next one too. In the
+table above only Noto Nastaliq Urdu changed, by 1 or 2 px with marks. What gets higher is text that has a
+mark below a letter with a deep bowl only inside words, as رَحِيمِ. The whole text at
+once, before / after:
+
+| Text | Arabic from | 12 | 16 | 18 | 32 |
+|---|---|---|---|---|---|
+| al-Fatiha, first six verses | Noto Sans Arabic | 24/25 | 30/32 | 34/37 | 56/60 |
+| | Droid Arabic Kufi | 24/25 | 31/32 | 33/34 | 57/59 |
+| | Vazirmatn (this host's own choice) | 23/23 | 29/29 | 32/33 | 53/54 |
+| | Noto Naskh Arabic | 22/22 | 27/27 | 30/30 | 52/52 |
+| | DejaVu Sans Mono | 23/23 | 29/30 | 33/33 | 54/56 |
+| a vocalised text for children, 179 letters | all of these | same | same | same | same |
+| 103 letters with some marks | all of these | same | same | same | same |
+
+With Noto Nastaliq Urdu nothing changed at 12, 16 and 18 (39 to 40, 50 and 57
+px); at 32 the long verse wraps and was not measured. A single sentence can take
+more too: وَلَدٌ صَغِيرٌ فِي بَيْتٍ has 33 px and not 29 with Noto Sans Arabic at 18. The
+two vocalised lines of `arabic-marks.txt` together take 41 and not 39 in the shot.
+
+Measuring every letter in all four forms was tried first and dropped: إنَّ then
+took 22 px and not 20 with Noto Sans Arabic at size 12.
 
 **Everyday letters of other languages** follow from the same rule, and cost
 nothing to the files that do not have them. At size 18 with Noto Sans Arabic: ې
@@ -204,7 +232,9 @@ Arabic. In Noto Nastaliq Urdu, whose rows are 56 px there, ې takes 58 and the s
   px with DejaVu Sans Mono at 32;
 - in Noto Nastaliq Urdu, a mark below ر, ز, ژ, ړ or ڕ after a letter with a deep
   bowl (as سرٍ): 2 to 8 px below. Its words go down like stairs, and a letter is
-  measured alone.
+  measured alone;
+- in Noto Nastaliq Urdu, 1 px at the top of some long vocalised words, as
+  فَسَيَكْفِيكَهُمُ at 18 and 32 (found in the second review).
 
 Found by measuring all pairs of 57 letters with 10 marks or pairs of marks, in 6
 fonts and 4 sizes: 100,719 pairs each.
@@ -241,9 +271,9 @@ pixel. In a file with some they now stand on the line's baseline.
 - `text_ink()` in `Fl_Graphics_Driver` and `Fl_Cairo_Graphics_Driver`.
 - Nothing in `Fl_Text_Display_bidi.cxx` or `Fl_Text_Editor.cxx`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.23` (`e8e928e3`), on its branch
-`T0234-fallback-font-baseline`. It has T0229's tag `1.5.24-ferrispad.16` merged in,
-which `master` pinned.
+FerrisPad pins the fork's tag `1.5.24-ferrispad.25` (`a1a6dca9`), on its branch
+`T0234-fallback-font-baseline`. It has T0229's tag `1.5.24-ferrispad.16` and T0243's
+`1.5.24-ferrispad.19` merged in.
 
 ### The red test
 
@@ -269,6 +299,24 @@ assertion `left == right` failed: another buffer on the right
 - The first letter typed in the 12th row moved that row by 55 px.
 - When the right pane of a split view got another buffer, the left one kept the
   higher rows.
+
+On the version of the second review, for what that one found:
+
+```
+the system's own choice 12: typed letter by letter [20, 20, 20, 21, 20, ..., 20], at once 20
+row 7: right pane at 664, left at 691
+```
+
+- A letter with a mark below made the rows higher, and the next letter lowered
+  them again. The test types ordinary vocalised words, with each font and size.
+- The first letter typed in one of the lowest rows of the right pane left the
+  panes one line apart: the left one was scrolled before the right one had
+  scrolled to its cursor.
+
+Three more parts were taken out, and the test failed: the measure with the first
+marks only (it passed until يُصَحِّحُ was the first word typed), the search for the word
+by code points (a letter typed and deleted after a joiner left 27 px and not 22),
+and U+061C as no letter (27 and not 22).
 
 **Each part was taken out once**, in a build of its own, and the test failed:
 the baseline on lines that FLTK draws by itself, the presentation forms, the
@@ -315,6 +363,9 @@ to 0.3 %, in every run.
 - **What is still slow:** showing a very large file full of Arabic, about 3 ms
   for each MB at 4 GHz, since every letter is counted. It happens when the file
   is opened and each time its tab is shown.
+- The numbers are from before the second review. Since then the first time a
+  letter with marks is seen in a font it is measured in up to eight shapes and not
+  in one; after that nothing is measured again.
 - A page of Arabic has fewer rows now, so it is drawn faster. On a quiet machine
   a page of code took 2.2 ms before and after.
 
