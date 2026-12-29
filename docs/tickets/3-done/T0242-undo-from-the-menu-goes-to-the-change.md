@@ -82,8 +82,8 @@ That was so before; the keys act on the pane.
 
 ### The regression test
 
-`menu_undo_and_redo_go_to_the_change`, in `src/dispatch.rs`: `tests/` cannot
-see that module. It types a letter with a real key at the end of a 400-line
+`menu_undo_and_redo_go_to_the_change`, in `src/dispatch.rs` (since T0235 in
+`tests/edit_menu_ui.rs`, which includes that file). It types a letter with a real key at the end of a 400-line
 text, and at the end of the Latin word of an Arabic line (one position, two
 places on screen: T0229). From the start of the text it undoes, redoes, and
 redoes with nothing left. The text, the cursor's position and place and the
@@ -97,7 +97,7 @@ assertion `left == right` failed: undo: the cursor is at the change
  right: 3491
 ```
 
-To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad menu_undo' scripts/gates.sh`
+To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test edit_menu_ui' scripts/gates.sh`
 
 ## Approved (2026-12-29)
 

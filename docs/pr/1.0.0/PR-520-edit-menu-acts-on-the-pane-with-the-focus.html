@@ -88,7 +88,7 @@
   <p>Found in the review of T0242 (PR #505). In 1.0.0 by the user's decision of 2026-12-29.</p>
   <div class="meta">
     <span class="chip"><strong>T0250</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>9</strong> files · +536 / −36</span>
+    <span class="chip"><strong>12</strong> files · +771 / −36</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/520">PR #520 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/519">issue #519</a></span>
@@ -104,7 +104,8 @@
       <td>The fix, its test, the ticket and the screenshot scenario.</td></tr>
     <tr><td><code class="sha">d2ebcf9a</code></td><td>Merge of master (#487), no conflict, and this page.</td></tr>
     <tr><td><code class="sha">471f4eeb</code></td><td>Test only: it measures where the Edit title is.</td></tr>
-    <tr><td>the last commit</td><td>Test only: a click carries its right place on the screen. CI failed without it.</td></tr>
+    <tr><td><code class="sha">23a7741f</code></td><td>Test only: a click carries its right place on the screen. CI failed without it.</td></tr>
+    <tr><td>the last commit</td><td>Merge of master (#508, #509, #510). The test is now in <code>tests/edit_menu_ui.rs</code>, and also checks that Copy with nothing selected in a read-only pane leaves the clipboard.</td></tr>
   </table>
   </div>
 </section>
@@ -149,7 +150,7 @@ left pane, Ctrl+Z: the document: ("one", "")</code></pre></div>
   <div class="why"><strong>Find, Replace and Go to Line</strong> were in the same function. They are now in <code>handle_find</code>, unchanged. They still need an open document; the other six now also work in a pane without one.</div>
   <h3>How to test T0250</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad edit_menu' scripts/gates.sh</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test edit_menu_ui' scripts/gates.sh</code>
       <span class="expect">1 passed; before the fix, the failures above.</span></li>
     <li>Click in the editable pane of a split view, then Edit → Select All, Edit → Cut.
       <span class="expect">the pane is empty, the document as it was.</span></li>
@@ -202,7 +203,7 @@ left pane, Ctrl+Z: the document: ("one", "")</code></pre></div>
 </section>
 
 <footer>
-  Presentation of PR #520 · branch <code>ticket/T0250</code> · commits <code>23c4fa28</code> → <code>471f4eeb</code> ·
+  Presentation of PR #520 · branch <code>ticket/T0250</code> · commits <code>23c4fa28</code> → the last commit, the merge of master ·
   ticket <code>docs/tickets/2-review/T0250-edit-menu-acts-on-the-pane-with-the-focus.md</code> · issue #519.
 </footer>
 </div>

@@ -8,7 +8,7 @@ use fltk::{
     group::Flex,
     menu::MenuBar,
     prelude::*,
-    text::{TextBuffer, TextEditor, WrapMode},
+    text::{TextBuffer, TextEditor},
     window::Window,
 };
 
@@ -319,12 +319,8 @@ impl AppState {
     /// lines' start, and to the cursor when its row is in view.
     fn apply_reading_order(&mut self) {
         let order = self.reading_order_of(self.tab_manager.active_id());
-        let editor = &mut self.editor;
-        // (0, 0), above the editor, is a row that is not in view.
-        if bidi::set_paragraph_rtl(editor, order.is_rtl())
-            && editor.position_to_xy(editor.insert_position()).1 >= editor.y()
-        {
-            editor.show_insert_position();
+        if bidi::set_paragraph_rtl(&mut self.editor, order.is_rtl()) {
+            self.view.keep_cursor_in_view();
         }
     }
 
@@ -508,7 +504,7 @@ impl AppState {
         // Bind new buffer and restore state
         if let Some(doc) = self.tab_manager.active_doc_mut() {
             // IMPORTANT: Save dirty state FIRST, before any operations that might trigger
-            // the modify callback (set_tab_distance, set_buffer, etc.)
+            // the modify callback (set_buffer, etc.)
             let was_dirty = doc.is_dirty();
 
             // Ensure tab distance is set (for newly created docs)
@@ -1604,6 +1600,7 @@ impl AppState {
             return false;
         }
         self.view.zoom_percent = next;
+        self.view.keep_cursor_in_view();
         self.apply_editor_text_size();
         split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
         true
@@ -1623,12 +1620,22 @@ impl AppState {
     /// Apply `new_settings`; `is_dark` is the already-resolved theme mode
     /// (callers resolve it once, so the desktop query never runs twice).
     pub fn apply_settings(&mut self, new_settings: AppSettings, is_dark: bool) {
-        let prev_font_size = self.settings.borrow().font_size_clamped();
+        let (prev_font_size, prev_tab_size) = {
+            let settings = self.settings.borrow();
+            (settings.font_size_clamped(), settings.tab_size)
+        };
         let new_font_size = new_settings.font_size_clamped();
         self.view.dark_mode = is_dark;
 
         let font = new_settings.current_font();
         let zoomed = crate::app::domain::zoom::zoomed_size(new_font_size, self.view.zoom_percent);
+        if font != self.editor.text_font()
+            || zoomed != self.editor.text_size()
+            || new_settings.tab_size != prev_tab_size
+            || new_settings.line_numbers_enabled != self.view.show_linenumbers
+        {
+            self.view.keep_cursor_in_view();
+        }
         self.editor.set_text_font(font);
         self.editor.set_text_size(zoomed);
         crate::ui::menu::apply_font_size_active(&mut self.menu, prev_font_size, new_font_size);
@@ -1644,12 +1651,7 @@ impl AppState {
         self.view.apply_zoom_to_linenumbers(&self.tab_manager);
         self.update_menu_checkbox("View/Toggle Line Numbers", self.view.show_linenumbers);
 
-        self.view.word_wrap = new_settings.word_wrap_enabled;
-        if self.view.word_wrap {
-            self.editor.wrap_mode(WrapMode::AtBounds, 0);
-        } else {
-            self.editor.wrap_mode(WrapMode::None, 0);
-        }
+        self.view.set_word_wrap(new_settings.word_wrap_enabled);
         self.update_menu_checkbox("View/Toggle Word Wrap", self.view.word_wrap);
         self.update_menu_checkbox(
             "View/Toggle Current Line Highlight",

@@ -49,12 +49,13 @@ commands sent as the menu sends them.
 - [x] Six commands times editable pane, read-only pane and editor.
 - [x] The hidden document's text, undo list and modified mark never change.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
-- `src/dispatch.rs` (`handle_edit`, `handle_find`, the test), `src/main.rs`,
+- `src/dispatch.rs` (`handle_edit`, `handle_find`), `src/main.rs`,
   `src/ui/split_panel.rs` (`focused_text`)
+- `tests/edit_menu_ui.rs`, `tests/support/x11.rs`, `tests/random_actions.rs` (the call)
 - `docs/pr/scenarios/edit-menu-in-a-pane.sh`, its fixture plugin
   `plugins/edit-pane-demo` and its line in the README
 
@@ -81,8 +82,9 @@ to the pane that has the focus; the menu's message carries no place.
   `handle_find`, unchanged. The main loop skipped all nine with no document
   open; it still skips these three, and the six now work in a pane then.
 
-T0256 has one place to change: the two lines for Undo and Redo serve the
-editor and the pane.
+The selection that the menu's Undo and Redo leave can end in the wrong place, a
+separate defect with a ticket of its own. It has one place to change: the two
+lines for Undo and Redo serve the editor and the pane.
 
 **The shortcuts.** The left pane has no Undo, Redo, Cut or Paste key of its own,
 so Ctrl+Z, Ctrl+Shift+Z, Ctrl+X and Ctrl+V reached the menu and changed the
@@ -100,12 +102,13 @@ commands act on the document's editor, as before.
 
 ### The regression test
 
-`edit_menu_commands`, in `src/dispatch.rs`: one test function, as FLTK stays on
+`edit_menu_commands`, in `tests/edit_menu_ui.rs`: one test function, as FLTK stays on
 one thread, that also runs T0242's check. It picks each command in the Edit menu
 with the focus in the editor, the left pane, a read-only right pane and an
 editable one: 24 cases. Each compares the text, the selection and the clipboard;
 in a pane also the document's text, selection, undo list and modified mark. Then
-the four shortcuts in the left pane, the editor with the view still open, and a
+Copy with nothing selected in a read-only pane, which leaves the clipboard as it
+was, the four shortcuts in the left pane, the editor with the view still open, and a
 pane with no document open.
 
 Before the fix, 53 failures, none with the focus in the editor. Among them:
@@ -124,7 +127,10 @@ corner, and the tests' click carried a wrong place on the screen, so the open me
 closed. `tests/support/x11.rs` now sends the right one; the same failure was
 reproduced here on a screen of that size, and is gone.
 
-To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad edit_menu' scripts/gates.sh`
+To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test edit_menu_ui' scripts/gates.sh`
+
+After the merge with T0235, its random actions ran on this change: 150 sequences,
+7500 actions, no rule broken.
 
 ## Not checked
 
