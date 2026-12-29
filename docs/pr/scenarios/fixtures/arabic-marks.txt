@@ -1,0 +1,4 @@
+Arabic with vowel marks, over and under the letters:
+بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
+إِلَّا كُلٌّ فِي مَكَانٍ وَبَيْتٍ
+plain letters: يصل إلي بيت
