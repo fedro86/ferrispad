@@ -43,9 +43,10 @@ wrap off:
 FERRISPAD_GATES_CMD='nix develop -c cargo test --test long_line_click_ui' scripts/gates.sh
 ```
 
-- Seven lines of 20 KB: a click at nine places in each takes under 2 s in a
-  debug build, and finds the place that was clicked. Before: 214 s for the
-  first click.
+- Ten lines of 20 KB, three of them narrow and then wide: a click at nine
+  places in each measures the text at most 50 times, and finds the place that
+  was clicked. Before: 214 s for the first click.
+- Two lines over 2 million pixels wide: the same, at four places.
 - 30 random lines: the place found is the one of a plain walk, letter by
   letter, at about 400 pixels of each line. `FERRISPAD_RANDOM_PIXELS=100000`
   asks for every pixel, `FERRISPAD_RANDOM_LINES` and `FERRISPAD_RANDOM_SEED`
@@ -56,6 +57,8 @@ Timings of a release build, about ten minutes up to 200 KB:
 ```bash
 FERRISPAD_CLICK_MAX=200000 FERRISPAD_GATES_CMD='nix develop -c cargo test --release --test draw_timing_click -- --ignored --nocapture' scripts/gates.sh
 ```
+
+`FERRISPAD_CLICK_TEXT=then` measures only the lines of two halves.
 
 ### By hand
 
@@ -68,9 +71,12 @@ FERRISPAD_CLICK_MAX=200000 FERRISPAD_GATES_CMD='nix develop -c cargo test --rele
 
 ## Acceptance criteria
 
-- [x] A click anywhere in a 20 KB line takes under 100 ms in a release build
-      (18 to 45 ms to find the letter; drawing the line after it is out of scope).
-- [x] The random test finds no place that differs from the walk.
+- [x] A click anywhere in a 20 KB line of even text takes under 100 ms in a
+      release build (8 to 82 ms to find the letter; drawing the line after it is
+      out of scope). In a line of two halves of different scripts it is 28 to
+      124 ms on a busy machine.
+- [x] The random test finds no place that differs from the walk. A few rare
+      lines do differ: see *What was done*.
 - [x] A left-to-right file draws and clicks as before, and no slower.
 - [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
@@ -92,8 +98,9 @@ FERRISPAD_CLICK_MAX=200000 FERRISPAD_GATES_CMD='nix develop -c cargo test --rele
 
 ## What was done
 
-All the code is in the fork, tag `1.5.24-ferrispad.26` (`46000361`, branch
-`T0237-click-on-long-lines`), on top of the tag `.16` that `master` pins.
+All the code is in the fork, tag `1.5.24-ferrispad.29` (`7e30bfb5`, branch
+`T0237-click-on-long-lines`), on top of the tag `.16` that `master` pins. The
+tag `.26` was the version before the review.
 
 **The cause is FLTK's own `find_x()`.** For each letter it passes it measures
 the text from the start of its piece again. A piece is text of one style
@@ -104,7 +111,7 @@ paragraphs, with `bidi_find_near()`; left-to-right ones kept FLTK's way.
 **`find_x()` itself is unchanged.** It only starts later: `bidi_find_near()` now
 gives it a place shortly before the pointer in both kinds of paragraph, and it
 walks on from there. So it finds the same letter, if no letter before that
-place ends past the pointer. Two things make sure of it:
+place ends past the pointer. Two things make sure of it in nearly every line:
 
 - *It starts at least one row's height before the pointer.* Text can get
   narrower when a letter is added, because the letter before it changes its
@@ -114,11 +121,28 @@ place ends past the pointer. Two things make sure of it:
   font of the first letter after them. 400 spaces were 2400 pixels narrower
   once an Arabic letter followed.
 
+**In a few rare lines it is another letter.** The review compared 813,480
+clicks with the plain walk: 14 differ, in 3 lines. A long run of spaces or signs
+can also get narrower in the middle of a line: after a carriage return or
+U+2029 inside the line, or between letters of different scripts (Arabic, then
+Chinese, 100 spaces, then a Latin letter). Bytes that are not UTF-8 can do it
+too. The letter found is then one a little further on. Plain halving has the
+same limit.
+
 **The place is guessed, not halved.** The ticket asked for halving. That is
 about 14 measurements in 20 KB, each of them 3 to 6 ms, so close to the limit
 of 100 ms. The width of the first 64 bytes gives a guess, and the guess is
 measured and corrected: in even text the second one is right. Each fourth step
-halves what is left, for text of which one part is much wider than another.
+halves what is left, for text of which one part is much wider than another. So
+does a step whose guess is past the end of what is left, or before its start.
+At 20 KB no click of the test needs more than 29 measurements, the last letters
+included.
+
+**The review found that the first version still froze** in a line that is narrow
+for its bytes and then wide, such as Hindi and then JSON. The next guess was
+before the place already found, the search ended there, and the walk did the
+rest: 714 measurements for one click. In a line of 330 KB, near 1.9 million
+pixels, it was thousands. Halving there too is the cure.
 
 **Very wide lines.** Pango counts a width in 1/1024 pixel in 32 bits, so over
 2,097,152 pixels (about 200 KB of Latin text at size 16) the width it gives is
@@ -136,15 +160,31 @@ one, a step that could go past that width no more than doubles the text.
 {"key": 12345, "word": true}, : 214.567323744s
 ```
 
-The random part compares with a walk written in the test. A longer run (seed 1,
-150 lines, every pixel, both kinds of position) found no difference. Two parts
-of the fix were taken out, one at a time, and it then fails with its default
-size:
+It now counts the measurements instead of the time: the test's binary has its
+own `pango_layout_set_text()`, which counts and calls Pango's. Red on the tag
+`.26`, for the two kinds of line the review named (the places in the second line
+have moved a little since):
+
+```
+"{\"key\": 1"..., 7572: 714 measurements
+"iiiiiiiii"..., 50000: 4552 measurements
+```
+
+The random part compares with a walk written in the test. Longer runs found no
+difference: seed 1, 150 lines, every pixel, on the tag `.26`; seed 7, 300 lines,
+400 pixels each, on this one. Parts of the fix were taken out, one at a time,
+and the test then fails with its default size:
 
 | Taken out | What fails |
 |---|---|
 | the distance before the pointer (1 pixel instead) | line 18, Tamil: 116, not 113 |
 | the first letter's side | line 27, 16 spaces before the first letter: 50, not 32 |
+| halving when the guess is before the start | Hindi, then JSON: 714 measurements |
+| the limit on a step in a very wide line | 1,743,506 px: a place far beyond, 120695 and not 35532 |
+| not trusting a width smaller than the one before | 1,746,412 px: a place far beyond, 150196 and not 50130 |
+
+Half the distance before the pointer, or none of it at the first letter, passes:
+no text in the test narrows by that much. It is there to be safe.
 
 An early version gave up when its guess was past the end of the line (Arabic,
 20 KB: still 38 s). That is why the test now clicks at nine places of seven
@@ -180,6 +220,19 @@ of the window.
 | JSON | 952 | 557 | 1,501 |
 | tabs | 184 | 760 | not run |
 
+Lines of two halves, after the review's fix, the range of two runs; clicks at
+three quarters of the line and at its end:
+
+| Text | 20 KB, 3/4, ms | 20 KB, end, ms | 200 KB, 3/4, ms | 200 KB, end, ms |
+|---|---|---|---|---|
+| Hindi then JSON | 34 to 103 | 60 to 124 | 486 | 1,036 |
+| Arabic then JSON | 66 to 108 | 93 to 97 | 813 | 1,099 |
+| joined emoji then JSON | 28 to 34 | 48 to 56 | 289 | 741 |
+| JSON then Hindi | 68 to 71 | 74 to 76 | 853 | 1,098 |
+
+Even text again with that fix: at the end of 20 KB, Latin 13 to 27 ms, Arabic
+45, Chinese 13, JSON 19; Latin 200 KB 217 ms and 1 MB 358 ms.
+
 *Before* was not run above 20 KB: at 100 times the time of 20 KB, one click in
 200 KB of Latin text would take hours. At 1 MB and more most of the time is one
 measurement of the whole line, which FLTK also did before.
@@ -205,5 +258,8 @@ for the two lines of 20 KB in this test, 2 to 7 s for 200 KB to 1 MB, 14 to 49 s
 - Drawing, wrapping, and one measurement of the whole line for each click.
 - A line wider than 2 million pixels: its width, scrollbar and cursor are wrong
   beyond that, as before.
+- A line with thousands of signs that have no width, such as combining marks:
+  the walk still goes through those at the pointer one by one. The review saw
+  5.7 s in 20 KB of which half were marks.
 - The read-only viewer's pages were not measured.
 - A right-to-left line of up to 16,384 bytes has the search of T0230.

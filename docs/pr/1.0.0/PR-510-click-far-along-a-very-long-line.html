@@ -83,17 +83,17 @@
   <h1>A click far along a very long line does not freeze the window</h1>
   <div class="flow">
     <div><strong>Before</strong> · with word wrap off, one click near the end of a line of 20 KB, such as a minified JSON or a log line, froze the window for half a minute to more than a minute.</div>
-    <div><strong>After</strong> · the cursor is at the letter you clicked at once. It is the same letter as before.</div>
+    <div><strong>After</strong> · the cursor is at the letter you clicked at once. It is the same letter as before, but for a few rare lines named below.</div>
   </div>
   <p>Found while reviewing T0230 (PR #483); <code>master</code> has it too. In 1.0.0 by the user's decision of 2026-12-28.</p>
   <ul>
     <li>finding the letter in 20 KB of Latin text took 80 s of processor time, and takes 0.05 s;</li>
     <li>the same goes for a drag, a double click, and Up and Down onto such a line, which use the same search;</li>
-    <li>the change is in FerrisPad's fork of <code>fltk-sys</code>, tag <code>1.5.24-ferrispad.26</code>.</li>
+    <li>the change is in FerrisPad's fork of <code>fltk-sys</code>, tag <code>1.5.24-ferrispad.29</code>.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0237</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>10</strong> files · +631 / −10</span>
+    <span class="chip"><strong>11</strong> files · +1026 / −10</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/510">PR #510 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/507">issue #507</a></span>
@@ -107,10 +107,11 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">eb10806d</code></td>
       <td>The new tag of the fork, the tests, the ticket and the screenshot scenario.</td></tr>
-    <tr><td>the last commit</td><td>Docs only. This page.</td></tr>
+    <tr><td><code class="sha">77343620</code></td><td>Docs only. This page.</td></tr>
+    <tr><td>the last commit</td><td>After the review: the fork's new tag, the test that counts measurements, the ticket and this page.</td></tr>
   </table>
   </div>
-  <p>In the fork: one commit, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/460003610daecba6cbf5c22e911859d18860b50c"><code class="sha">46000361</code></a>, on top of the tag <code>.16</code> that <code>master</code> pins. Nearly all of it is one function, <code>bidi_find_near()</code>.</p>
+  <p>In the fork: two commits, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/460003610daecba6cbf5c22e911859d18860b50c"><code class="sha">46000361</code></a> and, after the review, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/7e30bfb50b1bde8c812677fdc48787022ad31a8d"><code class="sha">7e30bfb5</code></a>, on top of the tag <code>.16</code> that <code>master</code> pins. Nearly all of it is one function, <code>bidi_find_near()</code>.</p>
 </section>
 
 <section class="card ticket">
@@ -135,7 +136,9 @@
     <li><strong>It looks on one side of the first letter only.</strong> Spaces and signs take the font of the letter after them: 400 spaces were 2400 pixels narrower once an Arabic letter followed.</li>
     <li><strong>It does not trust very large widths.</strong> Over 2 million pixels, about 200 KB of Latin text, the width that Pango gives is wrong.</li>
   </ul>
-  <div class="why"><strong>Why it guesses and does not halve.</strong> The ticket asked for halving. In 20 KB that is about 14 measurements of 3 to 6 ms each, close to the ticket's limit of 100 ms. The width of the first 64 bytes gives a good guess, and in even text the second one is right. Each fourth step halves, for text of which one part is much wider than another. The executor's choice.</div>
+  <p><strong>In a few rare lines it is another letter,</strong> a little further on: 14 of the 813,480 clicks that the review compared, in 3 lines. A long run of spaces or signs can also get narrower in the middle of a line: after a carriage return or U+2029 inside the line, or between letters of different scripts (Arabic, then Chinese, 100 spaces, then a Latin letter). Bytes that are not UTF-8 can do it too. Plain halving has the same limit.</p>
+  <div class="why"><strong>Why it guesses and does not halve.</strong> The ticket asked for halving. In 20 KB that is about 14 measurements of 3 to 6 ms each, close to the ticket's limit of 100 ms. The width of the first 64 bytes gives a good guess, and in even text the second one is right. Each fourth step halves, for text of which one part is much wider than another, and so does a step whose guess is outside what is left. The executor's choice, accepted in the review.</div>
+  <div class="followup"><strong class="tag">Fixed after the review.</strong> The first version still froze in a line that is narrow for its bytes and then wide, such as Hindi and then JSON: the next guess was before the place already found, the search ended, and FLTK's own walk did the rest. One click took 714 measurements, thousands in a line near 2 million pixels. No click of the test in 20 KB now takes more than 29.</div>
 
   <h3>Measurements</h3>
   <p>Processor time to find the letter in the middle of the window after End, release build, on a machine busy with other builds. Differences up to about twice are noise.</p>
@@ -154,6 +157,16 @@
     <tr><td>Words and tabs</td><td class="n">20,000</td><td class="n">19</td><td class="n">14</td></tr>
   </table>
   </div>
+  <p>Lines of two halves, after the review's fix: the range of two runs, for clicks at three quarters of 20 KB and at its end. On a busy machine some are a little over the ticket's 100 ms, which even text keeps to.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Text</th><th class="n">At 3/4, ms</th><th class="n">At the end, ms</th></tr>
+    <tr><td>Hindi then JSON</td><td class="n">34 to 103</td><td class="n">60 to 124</td></tr>
+    <tr><td>Arabic then JSON</td><td class="n">66 to 108</td><td class="n">93 to 97</td></tr>
+    <tr><td>Joined emoji then JSON</td><td class="n">28 to 34</td><td class="n">48 to 56</td></tr>
+    <tr><td>JSON then Hindi</td><td class="n">68 to 71</td><td class="n">74 to 76</td></tr>
+  </table>
+  </div>
   <p>Longer lines, after. Before was not run there: by its growth, one click in 200 KB of Latin text would take hours.</p>
   <div class="scroll">
   <table>
@@ -169,8 +182,10 @@
 
   <div class="bad"><strong class="tag">The red test.</strong> <code>a_click_in_a_long_line</code>, before the fix, debug build, for its first click:
 <pre><code>{"key": 12345, "word": true}, : 214.567323744s</code></pre>
-  It now clicks at nine places in each of seven lines of 20 KB, with a limit of 2 s for each click. An early version of the fix was still slow at the end of an Arabic line (38 s), so one click per line was not enough.</div>
-  <p>The second half of the test compares each answer with a plain walk, letter by letter, on 30 random lines of many scripts, signs, emoji, tabs and styles. A longer run, 150 other lines at every pixel, found no difference. With either of the first two safeguards above taken out, the test fails.</p>
+  It now clicks at nine places in each of ten lines of 20 KB, and at four in two lines over 2 million pixels wide, and allows 50 measurements for a click, whatever the machine's speed. On the version before the review it fails:
+<pre><code>"{\"key\": 1"..., 7572: 714 measurements
+"iiiiiiiii"..., 50000: 4552 measurements</code></pre></div>
+  <p>The second half of the test compares each answer with a plain walk, letter by letter, on 30 random lines of many scripts, signs, emoji, tabs and styles. A longer run on this version, 300 other lines, found no difference. With any one of the three safeguards above taken out, or the halving outside what is left, the test fails.</p>
   <p>Pending user on Windows and macOS: the same click. The tests of this PR run on X11 only; there the text is measured by other system libraries.</p>
 
   <h3>How to test T0237</h3>
@@ -195,6 +210,7 @@
   <ul>
     <li><strong>Drawing</strong> a line of 200 KB or more without word wrap still takes seconds, at each redraw.</li>
     <li><strong>A line wider than 2 million pixels</strong> has a wrong width, scrollbar and cursor beyond that, as before.</li>
+    <li><strong>A line with thousands of signs without width,</strong> such as combining marks: a click there still goes through them one by one. The review saw 5.7 s in 20 KB of which half were marks.</li>
     <li><strong>Not checked:</strong> the read-only viewer's pages of one very long line.</li>
     <li><strong>T0228, T0234 and T0243</strong> change the same files of the fork, each on its own branch. The one that lands second merges the other's tag.</li>
   </ul>
@@ -229,7 +245,7 @@
 </section>
 
 <footer>
-  Presentation of PR #510 · branch <code>ticket/T0237</code> · commit <code>eb10806d</code> and this page ·
+  Presentation of PR #510 · branch <code>ticket/T0237</code> · commit <code>eb10806d</code>, <code>77343620</code> and the last one ·
   ticket <code>docs/tickets/2-review/T0237-click-far-along-a-very-long-line.md</code> · issue #507.
 </footer>
 </div>

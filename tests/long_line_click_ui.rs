@@ -1,7 +1,7 @@
 //! T0237: finding the letter under the pointer in a line that FLTK draws on
-//! its own path. A click far along a very long line takes no noticeable time,
-//! and at every pixel it is the letter that a plain walk from the line's
-//! start, one letter at a time, finds.
+//! its own path. A click far along a very long line measures the text a few
+//! times, not once for each letter, and it finds the letter that a plain walk
+//! from the line's start, one letter at a time, finds.
 //!
 //! Needs a display, as `tests/rtl_layout_ui.rs`; X11 only.
 //!
@@ -12,8 +12,9 @@
 
 mod support;
 
-use std::ffi::c_char;
-use std::time::{Duration, Instant};
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fltk::draw;
 use fltk::enums::{Color, Font};
@@ -24,6 +25,30 @@ use support::ui_layout::display_available;
 
 unsafe extern "C" {
     fn fl_utf8_next_composed_char(from: *const c_char, end: *const c_char) -> *const c_char;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+type SetText = unsafe extern "C" fn(*mut c_void, *const c_char, c_int);
+
+/// How often FLTK has given Pango a text, to measure it or to draw it.
+static MEASURED: AtomicUsize = AtomicUsize::new(0);
+
+/// Takes the place of Pango's own function in this test's binary, where FLTK
+/// is linked in: counts, and calls Pango's.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pango_layout_set_text(layout: *mut c_void, text: *const c_char, len: c_int) {
+    static PANGO: OnceLock<SetText> = OnceLock::new();
+    MEASURED.fetch_add(1, Ordering::Relaxed);
+    let next = -1_isize as *mut c_void; // RTLD_NEXT: the libraries after this binary
+    let pango = PANGO.get_or_init(|| {
+        // SAFETY: a valid name; Pango is loaded, since FLTK is linked with it.
+        let found = unsafe { dlsym(next, c"pango_layout_set_text".as_ptr()) };
+        assert!(!found.is_null(), "no pango_layout_set_text in Pango");
+        // SAFETY: this is the type Pango declares for it.
+        unsafe { std::mem::transmute::<*mut c_void, SetText>(found) }
+    });
+    // SAFETY: the caller's own arguments.
+    unsafe { pango(layout, text, len) }
 }
 
 /// What a line is made of. No tab joins two parts of the same style, and the
@@ -84,21 +109,41 @@ fn a_click_in_a_long_line() {
     the_letter_a_plain_walk_finds(&mut editor);
 }
 
+/// The most measurements one click may take, in a line of any length. In 20 KB
+/// halving takes about 14, and a few letters are left to go through.
+const MOST: usize = 50;
+
 /// Letter by letter from the line's start, one click took tens of seconds. In
 /// even text, and in text of which one part is much wider than another.
 fn far_along_a_very_long_line(editor: &mut TextEditor) {
     let text = |unit: &str, bytes: usize| unit.repeat(bytes / unit.len());
     let json = text("{\"key\": 12345, \"word\": true}, ", 20_000);
+    let half = &json[..10_000];
+    let mono = (Font::Courier, 16);
+    let sans = (Font::Helvetica, 14);
     let lines = [
-        json.clone(),
-        text("كلمة ", 20_000),
-        text("日本語", 20_000),
-        text("-", 20_000),
-        text(" ", 10_000) + &text("كلمة ", 10_000),
-        text("e\u{301}\u{301}\u{301}", 10_000) + &json[..10_000],
-        json[..10_000].to_string() + &text("كلمة ", 10_000),
+        (mono, json.clone()),
+        (mono, text("كلمة ", 20_000)),
+        (mono, text("日本語", 20_000)),
+        (mono, text("-", 20_000)),
+        (sans, text(" ", 10_000) + &text("كلمة ", 10_000)),
+        (mono, text("e\u{301}\u{301}\u{301}", 10_000) + half),
+        (mono, half.to_string() + &text("كلمة ", 10_000)),
+        // Narrow for its bytes, then wide: the next guess is before the text
+        // that was measured.
+        (
+            mono,
+            json[..200].to_string() + &text("नमस्ते दुनिया ", 10_000) + half,
+        ),
+        (
+            mono,
+            json[..200].to_string() + &text("كلمة ", 10_000) + half,
+        ),
+        (sans, text(".", 10_000) + &text("CAPITALS ", 10_000)),
     ];
-    for line in &lines {
+    for ((font, size), line) in &lines {
+        editor.set_text_font(*font);
+        editor.set_text_size(*size);
         editor.buffer().unwrap().set_text(line);
         for part in 0..=8 {
             let pos = (0..=line.len() * part / 8)
@@ -108,16 +153,42 @@ fn far_along_a_very_long_line(editor: &mut TextEditor) {
             editor.set_insert_position(pos);
             editor.show_insert_position();
             fltk::app::check();
-            let (x, y) = editor.position_to_xy(pos);
-            let began = Instant::now();
-            let found = editor.xy_to_position(x, y + 3, PositionType::Cursor);
-            let took = began.elapsed();
-            let what = format!("{:?}..., {pos}", line.chars().take(9).collect::<String>());
-            assert!(took < Duration::from_secs(2), "{what}: {took:?}");
-            let at = editor.position_to_xy(found).0;
-            assert!((at - x).abs() <= 1, "{what}: {found}, at {at} and not {x}");
+            click_at(editor, line, pos);
         }
     }
+
+    // Pango counts a width in 1/1024 pixel in 32 bits. Over 2 million pixels it
+    // gives 0, over 4 million a small width again, and neither may be taken
+    // for a place before the pointer. The first letters are narrow, so the
+    // first guess is far too long. Not scrolled there: drawing it takes long.
+    editor.set_text_font(Font::Helvetica);
+    editor.set_text_size(64);
+    for unit in ["some words ", "WWW "] {
+        let line = "i".repeat(200) + &text(unit, 150_000);
+        editor.buffer().unwrap().set_text(&line);
+        editor.set_insert_position(0);
+        editor.show_insert_position();
+        fltk::app::check();
+        draw::set_font(Font::Helvetica, 64);
+        let letter = draw::width(&unit.repeat(20)) / (20 * unit.len()) as f64;
+        for x in [20_000.0, 1_400_000.0, 1_750_000.0, 2_000_000.0] {
+            click_at(editor, &line, (x / letter) as i32);
+        }
+    }
+}
+
+/// Clicks where the cursor stands at `pos`: finds that place, in a few
+/// measurements.
+fn click_at(editor: &TextEditor, line: &str, pos: i32) {
+    let (x, y) = editor.position_to_xy(pos);
+    let before = MEASURED.load(Ordering::Relaxed);
+    let found = editor.xy_to_position(x, y + 3, PositionType::Cursor);
+    let measured = MEASURED.load(Ordering::Relaxed) - before;
+    let what = format!("{:?}..., {pos}", line.chars().take(9).collect::<String>());
+    assert!(measured > 0, "{what}: the measurements are not counted");
+    assert!(measured <= MOST, "{what}: {measured} measurements");
+    let at = editor.position_to_xy(found).0;
+    assert!((at - x).abs() <= 1, "{what}: {found}, at {at} and not {x}");
 }
 
 /// Random lines, in one style and in many: at every pixel, the character and

@@ -3,6 +3,7 @@
 //! `#[ignore]`, run by hand in release on a private Xvfb, before and after a
 //! change to FLTK's text display. FERRISPAD_CLICK_MAX is the longest line, in
 //! bytes: before T0237 the time grew with the square of the length.
+//! FERRISPAD_CLICK_TEXT picks the texts whose name has it.
 //!
 //! One test function on purpose: fltk-rs pins its "UI thread" to the first
 //! thread that creates a window.
@@ -48,22 +49,36 @@ fn draw_timing_click() {
     let max = std::env::var("FERRISPAD_CLICK_MAX").map_or(5_000_000, |n| n.parse().unwrap());
     let mut rig = rig();
     let _ = rig.state.editor.take_focus();
-    for (name, file, unit) in [
-        ("Latin", "a.txt", "some words "),
-        ("Arabic", "a.txt", "كلمة سلام "),
-        ("Chinese", "a.txt", "日本語"),
-        ("JSON", "a.json", "{\"key\": 12345, \"word\": true}, "),
-        ("tabs", "a.txt", "word\tand\t"),
+    let only = std::env::var("FERRISPAD_CLICK_TEXT").unwrap_or_default();
+    let json = "{\"key\": 12345, \"word\": true}, ";
+    // The first half of the line repeats the first text, the other the second.
+    for (name, file, units) in [
+        ("Latin", "a.txt", ["some words "; 2]),
+        ("Arabic", "a.txt", ["كلمة سلام "; 2]),
+        ("Chinese", "a.txt", ["日本語"; 2]),
+        ("JSON", "a.json", [json; 2]),
+        ("tabs", "a.txt", ["word\tand\t"; 2]),
+        ("Hindi then JSON", "a.txt", ["नमस्ते दुनिया ", json]),
+        ("Arabic then JSON", "a.txt", ["كلمة سلام ", json]),
+        ("emoji then JSON", "a.txt", ["👨\u{200d}👩\u{200d}👧", json]),
+        ("JSON then Hindi", "a.txt", [json, "नमस्ते दुनिया "]),
     ] {
+        if !name.contains(&only) {
+            continue;
+        }
         for bytes in [80, 2_000, 16_000, 20_000, 200_000, 1_000_000, 5_000_000] {
             if bytes > max {
                 continue;
             }
-            let line = unit.repeat(bytes / unit.len());
+            let line = units.map(|u| u.repeat(bytes / 2 / u.len())).concat();
             rig.load(file, &format!("{line}\n{line}\n"));
             rig.state.editor.wrap_mode(WrapMode::None, 0);
             rig.pump();
-            for (place, pos) in [("start", 0), ("end", line.len() as i32)] {
+            let far = (0..=line.len() * 3 / 4)
+                .rev()
+                .find(|&i| line.is_char_boundary(i))
+                .unwrap() as i32;
+            for (place, pos) in [("start", 0), ("3/4", far), ("end", line.len() as i32)] {
                 rig.state.editor.set_insert_position(pos);
                 rig.state.editor.show_insert_position();
                 rig.pump();
