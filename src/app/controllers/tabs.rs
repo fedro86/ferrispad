@@ -396,6 +396,11 @@ impl TabManager {
         self.documents.iter_mut().find(|d| d.id == id)
     }
 
+    /// The document whose text `buffer` is.
+    pub fn doc_by_buffer_mut(&mut self, buffer: &TextBuffer) -> Option<&mut Document> {
+        self.documents.iter_mut().find(|d| d.buffer == *buffer)
+    }
+
     /// Get the next document id (for tab cycling)
     pub fn next_doc_id(&self) -> Option<DocumentId> {
         let active_id = self.active_id?;
