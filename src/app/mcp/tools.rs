@@ -97,7 +97,7 @@ pub fn handle_list(id: &Value) -> String {
             },
             {
                 "name": "show_diff",
-                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which: its kind, its lines, and its bytes from start_byte up to but not including end_byte. When the same part cannot be told in the changed file, nothing is shown ('shown' is false) and 'reason' says why.",
+                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which: its kind, its lines, and its bytes from start_byte up to but not including end_byte. When the same part cannot be told in the file as it is now, nothing is shown ('shown' is false) and 'reason' says why.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -547,7 +547,7 @@ fn show_part_diff(
 }
 
 /// Why `show_diff` compared nothing: [`part_now`] could not tell the part.
-const PART_NOT_FOUND: &str = "only a part of the file is open, and where that part is in the changed file cannot be told from its lines";
+const PART_NOT_FOUND: &str = "only a part of the file is open, and where that part is in the file now cannot be told from its lines";
 
 /// The part of the file that `text` is, for an MCP client.
 fn part_json(part: &FilePart, text: &str) -> Value {

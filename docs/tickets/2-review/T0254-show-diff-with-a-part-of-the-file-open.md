@@ -97,15 +97,15 @@ assertion `left == right` failed: 92 changed rows, answer Ok({"path": ".../app.l
 where the part was, its SHA-256, its kind, the tab's text, and the file's size when it was
 read.
 
-- **The part starts at the byte it started at.** A tail goes on to the end of the file, so
-  lines added to a log show as added and none of the tail's own lines is lost. A range ends
-  after as many lines as before, or where as much of the file follows it as before (a line
-  was added or removed inside it).
-- **It is shown when the lines show the place.** Either the part's bytes are all still there,
-  or the part still starts (and a range ends) at a line's edge, and at each edge that is not
-  the file's own there is an unchanged line that both texts hold once, with only unchanged
-  lines between it and the edge. Had whole lines moved over the edge, that line would be
-  further in, or there twice.
+- **The part starts at the byte it started at**, which must still be a line start. A tail goes
+  on to the end of the file, so lines added to a log show as added and none of the tail's own
+  lines is lost. A range ends where it did while its bytes are all there, else where as much
+  of the file follows it as before (a line was added, removed or edited inside it).
+- **It is shown when its bytes are all still there, or its lines show the place**: at each edge
+  that is not the file's own there is an unchanged line that both texts hold once, with only
+  unchanged lines between it and the edge. Had whole lines moved over the edge, that line
+  would be further in, or there twice, unless lines equal to those near the edge came or went
+  too (see *Known limits*).
 - **Else nothing is shown**, the tab stays as it was, and the answer says why. This covers
   lines added or removed before the part, a file that is shorter than where the part started,
   a file replaced by another, and also an edit of the part's first line (or of a range's last
@@ -114,13 +114,13 @@ read.
   random test found 213 wrong answers in 6,319, so that rule was removed.
 - **With unsaved edits in the tab**, its lines are not the part's: one typed at the edge can
   be equal to the next line outside. So the part is then found only by its own bytes, still
-  there, or when it is the whole file.
+  there.
 - **After a diff the tab holds what was compared**, with its mark: a range with a line added
   in it is now `lines 41-51`. Reload would have read other lines.
 - **Nothing is written to the file.** The diff has one button, Close: like a whole file's, it
   has no Accept. The tab is loaded when the diff is shown, and Close only closes it.
-- **What is read:** the part, the byte before it and what a tail grew by; for a range at most
-  the editable limit from its start. In a file of 8 GiB with a two-line tail that grew by one line, 36 bytes
+- **What is read:** the part, the byte before each of its edges and what it grew by, at most
+  the editable limit. In a file of 8 GiB with a two-line tail that grew by one line, 36 bytes
   (`part_now_reads_the_part_of_a_huge_file_only`). A part that is now over the editable limit
   is refused.
 - **The answer** has a `part` object, also with "no changes" and with a refusal:
@@ -130,7 +130,7 @@ read.
   refused. A refusal recommends `reload_file`; with unsaved edits in the tab it says instead
   that `reload_file` would replace them.
   A whole file's answer has none and is what it was; the test compares it whole.
-- **Lines that are not UTF-8** (a character cut at the edge too), a file that is gone, or a
+- **Lines that are not UTF-8**, a file that is gone, or a
   folder in its place: the error `Cannot read file: ...`, as for a whole file. The tab stays.
 - **The diff's two sides say the part**: "Before (tail)", "After (lines 41-51)". A whole
   file's are "Before" and "After" as they were.
@@ -142,6 +142,10 @@ read.
 - The bytes do not say which of two equal lines went. When a line at the part's edge has an
   equal one just outside, removing either leaves the same file: "no changes" can then be the
   answer for a line removed from the part.
+- For the same reason, when equal lines are near an edge and some of them are added, removed or
+  moved, a line from outside the part can be shown as one of its own.
+- A range that was edited inside while the rest of the file also grew or shrank is refused: the
+  file's size cannot say how much of the change is the range's.
 - With several parts of one file open and not the whole file, the first in the tab bar is
   compared, as before. The answer says which.
 - A range's line numbers are the ones it was opened with. When the lines before it changed in
@@ -165,9 +169,7 @@ part_now_never_takes_a_line_from_outside (now with blank and repeated lines)
   237 wrong
 ```
 
-1. The part must start at a line start; nothing checked it. A part whose bytes are intact and
-   that did not grow is taken wherever it starts: every way of opening reads whole lines, so
-   only a session file can name one that begins inside a line.
+1. The part must start at a line start; nothing checked it.
 2. The random test has blank and repeated lines. It found the same defect at the other edge:
    a range's end counted by size could fall one byte short of a line's own. That is checked too.
 3. Unsaved edits: counting the lines the part had is not enough (with "x" typed, equal to the
@@ -180,28 +182,63 @@ part_now_never_takes_a_line_from_outside (now with blank and repeated lines)
 6. The bytes read are counted without the test's own read of `/proc`: 36.
 7. The words of the tool's description and of the refusal.
 
-Each rule was changed in turn, and a test fails each time. One more term, `start == 0` in
-`holds_some`, changed nothing for a tail and was taken out.
+## Second review of PR #530 (at ccf41382)
+
+A range was first ended after as many lines as before, and by the file's size only when that
+failed. With lines 3-6 open, and a new function put in that ends like the open one, the new
+`}` was taken for the old. The red tests, before the change (the random test now also puts in
+copies of lines the file has):
+
+```
+part_now_has_every_line_of_a_range_that_grew
+  left:  Some(("fn a() {\n  new1();\n  new2();\n}\n", Lines { first: 3, last: 6 }))
+  right: Some(("fn a() {\n  new1();\n  new2();\n}\nfn b() {\n  one();\n  two();\n}\n",
+               Lines { first: 3, last: 10 }))
+part_now_never_takes_a_line_from_outside
+  1 wrong of 4,695 found
+```
+
+Counting the lines is out; a range that changed ends by the size only. Now 0 wrong of 4,625.
+With a refusal in their place, these went too: a part that begins inside a line, an empty part,
+and unsaved edits in a tail that is the whole file.
+
+The answers that changed, all from a text to "cannot be told":
+
+| Test | Case | Why it is right |
+|---|---|---|
+| `part_now_is_the_same_part_or_none` | a line inside the range edited, and the file grew after it | the size cannot say how much of the growth is the range's |
+| `part_now_at_a_parts_edges` | lines 2-3 of `a b c`, `c` without a line end, then `c and more` (also with a line after it), or `c` and a new line `d` | the bytes are there but now end inside a line; the tail of the same file shows it all |
+| `part_now_does_not_need_the_line_after_a_range` | none | the line after a range is never read |
+| `part_now_starts_at_a_line_start`, `part_now_takes_any_part` | the part begins inside a line or a character | only a session file can name one |
+| `part_now_of_an_empty_part` | a part with nothing in it, past the file's first byte | no bytes are found anywhere |
+| `part_now_is_not_told_by_unsaved_lines` | a tail that is the whole file, unsaved edits, changed on disk | the tab's lines are not the part's |
+
+**A range that reached the end of the file**, lines 2-4 of `a b c d`, when `e` is added there:
+its own lines only, still named 2-4, "no changes": its bytes are all there. When one of its
+lines changed too, it shows what a tail would, `b C d e`, named lines 2-5. When a line was also
+added before it, it is refused.
+
+Each rule was changed in turn, and a test fails each time.
 
 | Changed | Caught by |
 |---|---|
 | once: always true | `part_now_is_not_told_by_a_line_that_is_there_twice`, `part_now_never_takes_a_line_from_outside` |
 | once: counts the tab's text only | `part_now_is_not_told_by_a_line_that_is_there_twice`, `part_now_never_takes_a_line_from_outside` |
-| once: counts the file's text only | `part_now_never_takes_a_line_from_outside` |
-| start: no line-start check | `part_now_starts_at_a_line_start`, `part_now_never_takes_a_line_from_outside` |
-| start: intact tail that grew, no check | `part_now_starts_at_a_line_start` |
-| start: intact part refused inside a line | `part_now_starts_at_a_line_start`, `part_now_takes_any_part` |
+| once: counts the file's text only | `part_now_is_not_told_by_a_line_that_is_there_twice`, `part_now_never_takes_a_line_from_outside` |
+| start: past the end not looked at | `part_now_is_the_same_part_or_none`, `part_now_never_takes_a_line_from_outside` |
+| start: no line-start check | `part_now_starts_at_a_line_start`, `part_now_takes_any_part`, `part_now_never_takes_a_line_from_outside` |
+| an empty part is intact | `part_now_of_an_empty_part` |
+| bytes still there: not looked at | `part_now_is_the_same_part_or_none`, `part_now_at_a_parts_edges`, `part_now_is_not_told_by_unsaved_lines` |
+| a tail ends where it did | `part_now_at_a_parts_edges`, `part_now_of_an_empty_part`, `part_now_is_the_same_part_or_none`, `part_now_reads_the_part_of_a_huge_file_only`, `part_now_never_takes_a_line_from_outside` |
+| a range's end is not moved | `part_now_does_not_need_the_line_after_a_range`, `part_now_has_every_line_of_a_range_that_grew`, `part_now_is_the_same_part_or_none`, `part_now_at_a_parts_edges`, `part_now_never_takes_a_line_from_outside` |
+| end: outside start..size | `part_now_is_the_same_part_or_none`, `part_now_takes_any_part` |
+| end: no line-end check | `part_now_at_a_parts_edges`, `part_now_starts_at_a_line_start`, `part_now_never_takes_a_line_from_outside` |
+| no limit | `part_now_does_not_need_the_line_after_a_range`, `part_now_reads_the_part_of_a_huge_file_only` |
+| to_end: tails only | `part_now_at_a_parts_edges` |
+| to_end: always | `part_now_is_the_same_part_or_none`, `part_now_never_takes_a_line_from_outside` |
 | unsaved edits not looked at | `part_now_is_not_told_by_unsaved_lines` |
-| whole file with unsaved edits refused | `part_now_is_not_told_by_unsaved_lines` |
-| ends_there: always true | `part_now_at_a_parts_edges` |
-| over the limit: no check | `part_now_does_not_need_the_line_after_a_range` |
-| by_lines: its error at once | `part_now_does_not_need_the_line_after_a_range` |
-| by_lines: its error dropped | `part_now_does_not_need_the_line_after_a_range` |
-| by_size: not tried | `part_now_does_not_need_the_line_after_a_range`, `part_now_is_the_same_part_or_none` |
-| to_end: never | `part_now_at_a_parts_edges` |
-| to_end: empty text | `part_now_at_a_parts_edges` |
+| lines not looked at | `part_now_of_an_empty_part`, `part_now_is_the_same_part_or_none`, `part_now_at_a_parts_edges`, `part_now_never_takes_a_line_from_outside` |
+| a range with no lines | `part_now_at_a_parts_edges` |
+| a range's name stays | `part_now_has_every_line_of_a_range_that_grew`, `part_now_does_not_need_the_line_after_a_range`, `part_now_at_a_parts_edges`, `part_now_is_the_same_part_or_none` |
 | same_place: top edge not looked at | `part_now_of_an_empty_part`, `part_now_is_the_same_part_or_none`, `part_now_at_a_parts_edges`, `part_now_never_takes_a_line_from_outside` |
-| same_place: bottom edge not looked at | `part_now_at_a_parts_edges`, `part_now_is_not_told_by_a_line_that_is_there_twice`, `part_now_starts_at_a_line_start`, `part_now_is_the_same_part_or_none`, `part_now_never_takes_a_line_from_outside` |
-| holds_some: always true | `part_now_of_an_empty_part` |
-| holds_some: without the size | `part_now_of_an_empty_part` |
-| by_size: no line-end check | `part_now_starts_at_a_line_start`, `part_now_never_takes_a_line_from_outside` |
+| same_place: bottom edge not looked at | `part_now_is_the_same_part_or_none`, `part_now_never_takes_a_line_from_outside` |
