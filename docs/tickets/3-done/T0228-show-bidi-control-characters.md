@@ -1,7 +1,7 @@
 ---
 id: T0228
 title: Show the invisible bidi control characters in the editor
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -62,7 +62,7 @@ After this ticket the user can see where they are.
 - [x] A left-to-right file draws pixel-identically to `master`
       (`ltr-unchanged.sh`, `AE 0`), and no slower beyond noise
       (`tests/draw_timing.rs`, numbers in the ticket).
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -91,8 +91,9 @@ After this ticket the user can see where they are.
 ## What was done
 
 The drawing is in the fork, on the branch `T0228-show-bidi-controls`: three commits
-on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.24`, which
-FerrisPad pins. In FerrisPad only `src/app/services/bidi.rs` changed.
+on T0229's tag `1.5.24-ferrispad.16`, with the tag `1.5.24-ferrispad.24`. For the
+merge it was joined with T0243's change: FerrisPad pins the tag `1.5.24-ferrispad.32`,
+which holds both. In FerrisPad only `src/app/services/bidi.rs` changed.
 
 Each of the 12 characters is shown as a sign:
 
@@ -106,7 +107,7 @@ A sign has the color of plain text, not of the comment or string it is in: in a
 pale comment it was hard to see. In a selection it has the selection's color. The
 name's font is at least 8 pixels, for small text. Between the name and the box there is
 at least one free pixel on every side, and the box is never higher than its row. Where the
-row is too low for both (text of size 8 or less, with the tests' font), only the box's left
+row is too low for both (text of size 6 or 7, with the tests' font), only the box's left
 and right sides are drawn.
 
 **No View item.** With the marks as flags, an Arabic or Hebrew line reads as
@@ -203,8 +204,7 @@ so on, up to 123, 119.
   FLTK draws: the order of the signs, a click after some of them, and the same in a file
   that has an Arabic letter elsewhere.
 - Each of these changes to the fork makes `bidi_signs_ui.rs` fail: less room in the
-  box; no new count of the row after a sign; no second look at whether the rest fits in a
-  row; a sign in the comment's color; no signs in each of the four `find_x()` calls; the
+  box; no new count of the row after a sign; a sign in the comment's color; no signs in each of the four `find_x()` calls; the
   sign of an end before it; signs drawn as other text when the file has an Arabic letter;
   kept widths used for another font, or for another size.
 - `bidi.rs`: which characters have a sign, and the order.
@@ -265,3 +265,7 @@ widths were kept.
 
 Wayland, Windows and macOS on screen. The save with `od -c` is in the recipe below
 for a person; that a copy keeps the bytes is a test.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.

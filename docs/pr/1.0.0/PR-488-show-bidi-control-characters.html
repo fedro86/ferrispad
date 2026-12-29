@@ -91,7 +91,7 @@
     <li>text without these characters looks the same, pixel by pixel, and is drawn as fast.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0228</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0228</strong> in <code>3-done/</code></span>
     <span class="chip green">look approved by the user</span>
     <span class="chip green">gates green: 1450 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/488">PR #488 on GitHub</a></span>
@@ -116,9 +116,11 @@
       <td>This page, and one of the new tests made independent of the machine's fonts.</td></tr>
     <tr><td>the last one</td>
       <td>The fork's tag <code>.24</code>: a sign is placed from its text's baseline. The pictures stay the same.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
-  <p>In the fork of FLTK: three commits on the new branch <code>T0228-show-bidi-controls</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.16...1.5.24-ferrispad.24">compared with T0229's tag here</a>, with the tag <code>1.5.24-ferrispad.24</code>. The fork's <code>main</code> was not touched.</p>
+  <p>In the fork of FLTK: three commits on the new branch <code>T0228-show-bidi-controls</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.16...1.5.24-ferrispad.24">compared with T0229's tag here</a>, with the tag <code>1.5.24-ferrispad.24</code>. For the merge they were joined with T0243's change (#498), which landed first: this PR pins the tag <code>1.5.24-ferrispad.32</code>, which holds both. The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -211,7 +213,7 @@
 
   <div class="why"><strong class="tag">Approved: the boxes.</strong> The box says exactly which character it is, and stays readable at size 12. A filled box is louder, and looks selected. Arrows are narrower, but nine arrows have to be learned.</div>
   <div class="why"><strong class="tag">Approved: the marks as flags, always on.</strong> The marks are ordinary in Arabic and Hebrew, so they get a sign a quarter as wide as the font is high. With boxes the text is hard to read. Not shown, they are as invisible as before. As such text stays readable with the flags, the signs are always on and there is no menu item to turn them off.</div>
-  <div class="why"><strong class="tag">Room in the box.</strong> There is at least one free pixel between the name and its box on every side, and the box is never higher than its row. A test counts the pixels at sizes 6 to 24. In the lowest rows, up to size 8 here, there is room for the box's left and right sides only.</div>
+  <div class="why"><strong class="tag">Room in the box.</strong> There is at least one free pixel between the name and its box on every side, and the box is never higher than its row. A test counts the pixels at sizes 6 to 24. In the lowest rows, at sizes 6 and 7 here, there is room for the box's left and right sides only.</div>
   <div class="why"><strong class="tag">A sign never moves the text.</strong> An override and its end stand outside the text they turn. A test compares the order of the letters with and without signs, for all 100,000 lines of five characters out of ten kinds.</div>
   <div class="why"><strong class="tag">The cursor.</strong> The place before a sign is on its left in left-to-right text and on its right in right-to-left text, as for any letter. A right-to-left mark in a Latin line behaves like a Hebrew word of one letter.</div>
   <div class="bad"><strong class="tag">The red test.</strong> <code>bidi_signs_ui</code> on T0229's build: <code>the cursor before and after the RLO: left: 55, right: 55</code>.</div>
@@ -301,7 +303,7 @@
 </section>
 
 <footer>
-  Presentation of PR #488 · branch <code>ticket/T0228</code> · ticket <code>docs/tickets/2-review/T0228-show-bidi-control-characters.md</code> · issue #486.
+  Presentation of PR #488 · branch <code>ticket/T0228</code> · ticket <code>docs/tickets/3-done/T0228-show-bidi-control-characters.md</code> · issue #486.
 </footer>
 </div>
 </body>
