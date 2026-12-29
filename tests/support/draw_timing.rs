@@ -81,14 +81,18 @@ pub fn rig() -> Rig {
 }
 
 impl Rig {
+    /// Runs the event loop for a while.
     pub fn pump(&mut self) {
         for _ in 0..20 {
             let _ = fltk::app::wait_for(0.01);
             while self.receiver.recv().is_some() {}
         }
+        self.wait();
     }
 
-    /// Handles the events the X server has already sent.
+    /// Handles the events sent so far, then draws: FLTK scrolls to the cursor
+    /// only when it draws, and `wait_for` with a time to wait draws before it
+    /// handles the events, not after.
     pub fn wait(&mut self) {
         // SAFETY: FLTK's open X connection.
         unsafe { XSync(fltk::app::display(), 0) };

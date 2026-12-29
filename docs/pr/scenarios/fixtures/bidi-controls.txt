@@ -1,0 +1,13 @@
+Bidi controls, one per line, with the end that closes it:
+LRE ‪abc‬ embed left to right
+RLE ‫abc‬ embed right to left
+LRO ‭abc‬ override left to right
+RLO ‮abc‬ override right to left
+LRI ⁦abc⁩ isolate left to right
+RLI ⁧abc⁩ isolate right to left
+FSI ⁨abc⁩ isolate, by its first letter
+LRM ‎abc left-to-right mark
+RLM ‏abc right-to-left mark
+ALM ؜abc Arabic letter mark
+السعر 25$‏ (تقريبا)، والرمز C++‎ أو C#‎ هنا.
+המחיר 25$‏ (בערך), בשפת C++‎ או C#‎ כאן.

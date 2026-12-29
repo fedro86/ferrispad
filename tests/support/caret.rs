@@ -45,13 +45,10 @@ pub fn letters(line: &str) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut previous = None;
     for (at, c) in line.char_indices() {
-        use BidiClass::{BN, FSI, LRE, LRI, LRO, NSM, PDF, PDI, RLE, RLI, RLO};
         let class = bidi_class(c);
-        let invisible = matches!(
-            class,
-            BN | FSI | LRE | LRI | LRO | PDF | PDI | RLE | RLI | RLO
-        ) || matches!(c, '\u{200e}' | '\u{200f}');
-        if class == NSM {
+        // A bidi control has a sign, and so a place of its own.
+        let invisible = class == BidiClass::BN;
+        if class == BidiClass::NSM {
             continue; // the letter before a mark still counts as the previous
         }
         let lam_alef = previous == Some('ل') && matches!(c, 'آ' | 'أ' | 'إ' | 'ا');

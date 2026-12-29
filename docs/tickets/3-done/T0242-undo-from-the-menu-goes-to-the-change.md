@@ -1,7 +1,7 @@
 ---
 id: T0242
 title: Undo and Redo from the Edit menu go to the change
-status: review
+status: done
 created: 2026-12-28
 severity: minor
 area: ui
@@ -45,7 +45,7 @@ message.
 
 - [x] Menu and keys leave the same text, cursor and view, for undo and redo.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -98,3 +98,7 @@ assertion `left == right` failed: undo: the cursor is at the change
 ```
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad menu_undo' scripts/gates.sh`
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.

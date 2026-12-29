@@ -1,6 +1,7 @@
 //! T0226: a random check of the bidi layout in our fork of FLTK
 //! (`Fl_Text_Display_bidi.cxx`), on many lines that mix scripts, digits,
-//! signs, brackets, marks, tabs and bidi controls, whole and wrapped, with
+//! signs, brackets, marks, tabs and all the bidi controls (which have signs of
+//! their own, T0228), whole and wrapped, with
 //! the fonts of the machine it runs on. On every line:
 //! - along a run of one direction, the cursor's x only goes one way;
 //! - a click on a letter gives that letter;
@@ -28,7 +29,7 @@ mod support;
 
 use std::ffi::{CString, c_char};
 
-use ferris_pad::app::services::bidi::{self, LevelRun, level_runs};
+use ferris_pad::app::services::bidi::{self, LevelRun, is_control, level_runs};
 use fltk::draw;
 use fltk::enums::{ColorDepth, Font, Key};
 use fltk::prelude::*;
@@ -96,6 +97,11 @@ const PARTS: &[&str] = &[
     "\u{202c}",
     "\u{2067}",
     "\u{2069}",
+    "\u{202a}",
+    "\u{202d}",
+    "\u{2066}",
+    "\u{2068}",
+    "\u{61c}",
 ];
 
 /// Xorshift: the same lines everywhere.
@@ -134,8 +140,8 @@ struct Seen {
     rows: usize,
     letters: usize,
     clicked: usize,
-    /// Letters with no pixel column of their own: marks, controls, the rest
-    /// of a ligature.
+    /// Letters with no pixel column of their own: marks, joiners, the rest of a
+    /// ligature.
     narrow: usize,
     spaces: usize,
     /// Positions at the edge of a run, where the cursor's place and a click
@@ -340,7 +346,9 @@ fn arrows(editor: &mut TextEditor, line: &str, seen: &mut Seen) {
             if let Some(problem) = arrow_problem(editor, line, false, arrow, before, after)
                 .or_else(|| crossed(editor, line, arrow, before, after))
             {
-                seen.problems.push(format!("ARROW {line:?}: {problem}"));
+                let width = editor.w();
+                seen.problems
+                    .push(format!("ARROW {line:?}, {width} wide: {problem}"));
                 return Vec::new();
             }
             if after == before {
@@ -630,15 +638,20 @@ fn widths(
 ) {
     let [run] = runs else { return };
     let text = &line[run.start..run.end];
-    if text.contains([
-        '\t', '\u{202b}', '\u{202e}', '\u{202c}', '\u{2067}', '\u{2069}',
-    ]) || text.trim_matches(' ') != text
+    if text.contains('\t')
+        || text.contains(is_control)
+        || text.trim_matches(' ') != text
         || row.1 != line.len()
     {
         return;
     }
     draw::set_font(editor.text_font(), editor.text_size());
-    let drawn = draw::width(&format!("\u{202e}{text}\u{202c}"));
+    let override_ = if run.level % 2 == 1 {
+        '\u{202e}'
+    } else {
+        '\u{202d}'
+    };
+    let drawn = draw::width(&format!("{override_}{text}\u{202c}"));
     let sum = (x(run.start) - x(run.end)).abs();
     if (f64::from(sum) - drawn).abs() > 1.0 {
         seen.problems

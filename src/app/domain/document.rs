@@ -10,6 +10,7 @@ use super::reading_order::ReadingOrder;
 use crate::app::controllers::tabs::GroupId;
 use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
+use crate::app::services::disk_state::DiskState;
 use crate::app::services::encoding::TextEncoding;
 use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes};
 use crate::app::services::line_endings::{
@@ -453,10 +454,10 @@ pub struct Document {
     pub cached_line_count: usize,
     /// Last-known modification time of the on-disk file (None for untitled docs)
     pub disk_mtime: Option<std::time::SystemTime>,
-    /// The file changed on disk and its Reload failed (T0213): the text is
-    /// from before the change, so a save asks before it replaces the file.
-    /// Cleared by a load and by a save.
-    pub reload_failed: bool,
+    /// The file this text was read from or written to last (T0236): a save
+    /// asks before it replaces another one. A change the user was told of
+    /// without a load (a Reload that failed) moves `disk_mtime` only.
+    pub disk: DiskState,
     /// The focus check could not even look at the file (its folder cannot
     /// be read), and the user was told (T0213). `disk_mtime` stays, so the
     /// check goes on when the file is back, which clears this.
@@ -540,6 +541,7 @@ impl Document {
     /// tabs-off "New", which reuses the single document).
     pub fn set_untitled(&mut self, n: u32) {
         self.file_path = None;
+        self.disk = DiskState::NoFile;
         self.untitled_number = Some(n);
         self.display_name = Self::untitled_name(n);
     }
@@ -580,7 +582,7 @@ impl Document {
             cached_tree: None,
             cached_line_count: 0,
             disk_mtime: None,
-            reload_failed: false,
+            disk: DiskState::NoFile,
             unreachable_told: Cell::new(false),
             partial_info: PartialFileInfo::Full,
             current_line,
@@ -631,7 +633,6 @@ impl Document {
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
         self.format = text.format;
-        self.reload_failed = false;
         self.chosen_line_ending = None;
     }
 
@@ -651,32 +652,56 @@ impl Document {
         self.format.nul
     }
 
+    /// The document's file is `disk` now: this text was read from it or
+    /// written to it, or the user chose it over that file (T0236).
+    pub fn set_disk(&mut self, disk: DiskState) {
+        self.disk_mtime = disk.mtime();
+        self.disk = disk;
+    }
+
+    /// "Keep Mine" (T0213, T0236): the user keeps this text over `asked`,
+    /// the file as it was when they were asked.
+    pub fn keep_mine(&mut self, asked: DiskState) {
+        if asked == DiskState::NoFile {
+            // Gone, or out of reach: as after a Reload that failed.
+            self.change_told();
+        } else {
+            self.set_disk(asked);
+        }
+    }
+
+    /// A write of this text stopped half way and left the file as `left`
+    /// (T0236): that is no other program's change, and this text is the only
+    /// whole copy, so it is unsaved, edited before or not. (With no unsaved
+    /// changes, the focus check would load the cut file over it.)
+    pub fn half_written(&mut self, left: DiskState) {
+        self.set_disk(left);
+        self.has_unsaved_changes.set(true);
+    }
+
     /// The user was told of a change on disk that this text does not have
-    /// (a Reload that failed, "Keep Mine"): take the file's mtime, so the
-    /// change is told once. Whether there was a change. A deleted file, and
-    /// one that cannot be looked at, keep the old mtime: the focus check
+    /// (a Reload that failed, a save cancelled): take the file's mtime, so
+    /// the change is told once. A save still asks (T0236). A deleted file,
+    /// and one that cannot be looked at, keep the old mtime: the focus check
     /// skips a tab without one (T0213).
-    pub fn change_told(&mut self) -> bool {
+    pub fn change_told(&mut self) {
         let Some(path) = &self.file_path else {
-            return false;
+            return;
         };
         match std::fs::metadata(path).and_then(|m| m.modified()) {
-            Ok(mtime) => self.disk_mtime.replace(mtime) != Some(mtime),
-            Err(e) => {
-                self.unreachable_told
-                    .set(e.kind() != std::io::ErrorKind::NotFound);
-                false
-            }
+            Ok(mtime) => self.disk_mtime = Some(mtime),
+            Err(e) => self
+                .unreachable_told
+                .set(e.kind() != std::io::ErrorKind::NotFound),
         }
     }
 
     /// The text was just written whole to the document's file: the file
     /// holds what the text says now, so no byte of it is shown as U+FFFD
-    /// any more (T0210), and no change on disk is left to load (T0213).
+    /// any more (T0210).
     /// Only after a successful write.
     pub fn written_whole(&mut self) {
         self.format.invalid_bytes = false;
-        self.reload_failed = false;
     }
 
     /// The encoding and byte order mark the next saves write (File > Save
@@ -803,7 +828,7 @@ impl Document {
             cached_tree: None,
             cached_line_count,
             disk_mtime: None,
-            reload_failed: false,
+            disk: DiskState::NoFile,
             unreachable_told: Cell::new(false),
             partial_info: PartialFileInfo::Full,
             current_line,
