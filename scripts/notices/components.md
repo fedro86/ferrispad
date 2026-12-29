@@ -47,8 +47,8 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.23,
-commit e8e928e3eefaf3f870e9a1dd5e9c52bce9262987. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.25,
+commit a1a6dca9d8f5ea294d7b137d2460b741be73d6ad. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 

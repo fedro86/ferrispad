@@ -109,6 +109,9 @@ const MARKS: [&str; 5] = [
     "وَلَدٌ صَغِيرٌ فِي بَيْتٍ",
     "إِيَّاكَ نَعْبُدُ",
 ];
+/// Typed letter by letter: first a mark below a low letter, which goes up when a
+/// shadda comes, then low letters with a mark below that the next letter joins.
+const TYPED: &str = "يُصَحِّحُ رَحِيمٌ نَسْتَعِينُ إِنِّ مِنّ وَلَدٌ صَغِيرٌ فِي بَيْتٍ شُجِعَ رَحِيمٌ";
 /// Everyday letters of Pashto, Uyghur, Kurdish, Sindhi and Urdu, a letter with a
 /// presentation form of its own, and the last ones of the block's end.
 const OTHER_LANGUAGES: [&str; 7] = ["ټولې", "كېلىدۇ", "ڕۆژ گوڵ", "ڄڻ", "ٹیکنالوجی", "ﷺ", "ۓ ۿ"];
@@ -129,6 +132,7 @@ fn with_font(font: &str) {
         }
         let letters = row_height(&rig);
         over_the_limit(&mut rig, font, size, letters);
+        typing_never_lowers(&mut rig, font, size);
         let mut heights = |lines: &[&str]| -> Vec<i32> {
             let height = |line: &&str| {
                 whole(&mut rig, font, size, line);
@@ -156,6 +160,33 @@ fn with_font(font: &str) {
             both_panes_alike(&mut rig);
         }
     }
+}
+
+/// Text typed letter by letter only makes the rows higher, and at the end they
+/// are those of the same text put there at once.
+fn typing_never_lowers(rig: &mut Rig, font: &str, size: i32) {
+    let height = |rig: &mut Rig, text: &str| {
+        rig.set("typed.txt", "\nend\n");
+        let mut buffer = rig.state.editor.buffer().unwrap();
+        buffer.insert(0, text);
+        rig.state.window.redraw();
+        fltk::app::flush();
+        row_height(rig)
+    };
+    let whole = height(rig, TYPED);
+    height(rig, "");
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let mut heights = vec![];
+    for letter in TYPED.chars() {
+        buffer.insert(buffer.line_end(0), letter.encode_utf8(&mut [0; 4]));
+        rig.state.window.redraw();
+        fltk::app::flush();
+        heights.push(row_height(rig));
+    }
+    assert!(
+        heights.is_sorted() && heights.last() == Some(&whole),
+        "{font} {size}: typed letter by letter {heights:?}, at once {whole}"
+    );
 }
 
 /// The height is the one of what the file holds now, after every kind of edit.
@@ -205,6 +236,16 @@ fn rows_follow_the_text(rig: &mut Rig, [plain, letters]: [i32; 2]) {
             assert!(row >= letters, "{letter:?} after {before} bytes: {row}");
         }
     }
+    // Invisible, and no letter.
+    buffer.set_text("a\u{061C}b\nx\n");
+    edit(rig, plain, "a direction mark");
+    // FLTK takes a joiner and what is around it for one character.
+    buffer.set_text("日\u{200D}\nx\n");
+    buffer.insert(6, "\u{FE8F}");
+    edit(rig, letters, "a letter after a joiner");
+    buffer.insert(9, "ٌّ");
+    buffer.remove(6, 13);
+    edit(rig, plain, "and gone");
     buffer.set_text("پ\nx\n");
     edit(rig, letters, "the text replaced");
     // Another tab, and back.
@@ -230,6 +271,8 @@ fn counts_stay_right(rig: &mut Rig) {
         " ",
         "x",
         "日",
+        "\u{200D}",
+        "ﺏ",
         "ﷺ",
         "د",
         "كُلٌّ",
@@ -461,7 +504,36 @@ fn both_panes_alike(rig: &mut Rig) {
     assert_eq!(row, plain, "another buffer on the right");
     right.set_buffer(buffer);
     cursor_stays_in_place(rig, &right, Some(&left));
+    lowest_rows_alike(rig, &left, &mut right);
     rig.split_panel.hide();
+}
+
+/// The first letter typed in one of the lowest rows of the right pane, which
+/// scrolls to keep the cursor in view: the left one still shows the same lines.
+fn lowest_rows_alike(rig: &mut Rig, left: &TextDisplay, right: &mut TextEditor) {
+    let text: String = (100..400).map(|n| format!("line {n}\n")).collect();
+    let line = |n: i32| 9 * n;
+    let mut checked = 0;
+    for row in 0..30 {
+        left.buffer().unwrap().set_text(&text);
+        right.buffer().unwrap().set_text(&text);
+        rig.pump();
+        right.set_insert_position(line(100 + row));
+        right.scroll(100, 0);
+        left.clone().scroll(100, 0);
+        rig.pump();
+        if right.position_to_xy(line(100 + row)).1 <= 0 {
+            break;
+        }
+        type_in(right, "ب");
+        rig.pump();
+        // The line of the cursor: what is before the letter is the same.
+        let at = line(100 + row);
+        let (r, l) = (right.position_to_xy(at).1, left.position_to_xy(at).1);
+        assert!(r == l && r > 0, "row {row}: right pane at {r}, left at {l}");
+        checked += 1;
+    }
+    assert!(checked > 5, "rows checked: {checked}");
 }
 
 /// The height of the first row in the left and the right pane.
