@@ -529,7 +529,7 @@ fn rows_begin_where_the_cursor_says(rig: &mut Rig) {
         .collect();
     let line = format!("{line} 12 {0}{1}wide{0}{0} ", "\u{2069}", "\u{200e}");
     rig.load("a.txt", &format!("{line}\n"));
-    let x0 = rig.state.editor.x();
+    let (x0, full) = (rig.state.editor.x(), rig.state.editor.w());
     for width in (130..190).step_by(3) {
         let editor = &mut rig.state.editor;
         editor.resize(x0, editor.y(), width, editor.h());
@@ -550,14 +550,17 @@ fn rows_begin_where_the_cursor_says(rig: &mut Rig) {
         assert!(shown.len() > 5, "{width}: {shown:?}");
         assert_eq!(starts[1..=shown.len()], shown, "{width} pixels wide");
     }
+    let editor = &mut rig.state.editor;
+    editor.resize(x0, editor.y(), full, editor.h());
     rig.pump();
 }
 
 /// The widths that word wrap keeps for the signs are for one font: after a change of
-/// font the rows are those that nothing kept gives.
+/// font the rows are those that nothing kept gives. (Two weights of one family: a
+/// machine with few fonts may show two families alike.)
 fn another_font_counts_its_own_widths(rig: &mut Rig) {
-    let line: String = (0..100)
-        .map(|i| format!("ab{} ", CONTROLS[i % 12].1))
+    let line: String = (0..300)
+        .map(|i| format!("a{0}{0} ", CONTROLS[i % 9].1))
         .collect();
     let own = rig.state.editor.text_font();
     let mut rows = |font, forget| {
@@ -570,11 +573,11 @@ fn another_font_counts_its_own_widths(rig: &mut Rig) {
         let y = |(i, _)| editor.position_to_xy(i as i32).1;
         line.char_indices().map(y).collect::<Vec<i32>>()
     };
-    let before = rows(own, true);
-    let after = rows(Font::Helvetica, false);
-    assert_ne!(before, after, "another font, other rows");
+    let before = rows(Font::Helvetica, true);
+    let after = rows(Font::HelveticaBold, false);
+    assert!(before != after, "another font, other rows");
     assert!(
-        after == rows(Font::Helvetica, true),
+        after == rows(Font::HelveticaBold, true),
         "widths of the font before"
     );
     use_font(rig, own);
