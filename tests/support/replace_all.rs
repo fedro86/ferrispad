@@ -1,10 +1,17 @@
 //! T0249: Undo and Redo over a Replace All, in an editor of its own.
 
+use ferris_pad::app::Message;
+use ferris_pad::app::controllers::hook_dispatch::{HookContext, dispatch_hook_result};
+use ferris_pad::app::controllers::tabs::TabManager;
+use ferris_pad::app::controllers::view::ViewController;
 use ferris_pad::app::infrastructure::buffer::{
     Change, ChangeLimits, buffer_text_no_leak, change_text,
 };
+use ferris_pad::app::plugins::hooks::StatusMessage;
+use ferris_pad::app::plugins::{HookResult, WidgetManager};
 use ferris_pad::app::services::text_ops::ReplaceError;
 use ferris_pad::ui::dialogs::find::{SearchOptions, replace_all};
+use ferris_pad::ui::toast::ToastLevel;
 use fltk::prelude::*;
 use fltk::text::{TextBuffer, TextEditor};
 use fltk::window::Window;
@@ -205,5 +212,50 @@ pub fn a_change_over_the_undo_limit_is_not_kept() {
         } else {
             walk(&mut buffer, &[&new, &new], "nothing to undo");
         }
+    }
+}
+
+/// T0249: there is one toast, and the last message stays on it. A plugin does
+/// not say "Formatted" of a text that was refused, nor in the place of the
+/// notice that nothing can be undone.
+pub fn a_plugin_message_does_not_hide_the_notice() {
+    let plugins = "Tidy: Formatted".to_string();
+    let notice = |change: Change| change.warning().unwrap();
+    for (text, undo, new_text, expected) in [
+        (100, 100, "abc", vec![plugins.clone()]),
+        (100, 2, "abc", vec![plugins, notice(Change::CannotUndo)]),
+        (2, 100, "", vec![notice(Change::Refused)]),
+    ] {
+        let (sender, receiver) = fltk::app::channel::<Message>();
+        let mut tab_manager = TabManager::new(sender);
+        tab_manager.add_untitled();
+        let buffer = tab_manager.active_doc().unwrap().buffer.clone();
+        let (_window, mut editor, _) = editor_with("");
+        editor.set_buffer(buffer.clone());
+        let mut context = HookContext {
+            tab_manager: &mut tab_manager,
+            view: &mut ViewController::new(editor, false, false, false),
+            widget_manager: &mut WidgetManager::new(),
+            sender,
+            approved_commands: Vec::new(),
+        };
+        let result = HookResult {
+            modified_content: Some("abc".to_string()),
+            status_message: Some(StatusMessage {
+                level: ToastLevel::Success,
+                text: "Formatted".to_string(),
+            }),
+            ..Default::default()
+        };
+        let limits = ChangeLimits { text, undo };
+        dispatch_hook_result(result, "tidy", &mut context, limits);
+        assert_eq!(buffer_text_no_leak(&buffer), new_text);
+        let mut toasts = Vec::new();
+        while let Some(message) = receiver.recv() {
+            if let Message::ToastShow(_, text) = message {
+                toasts.push(text);
+            }
+        }
+        assert_eq!(toasts, expected, "{limits:?}");
     }
 }

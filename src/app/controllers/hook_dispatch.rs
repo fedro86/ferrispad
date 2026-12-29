@@ -7,7 +7,9 @@ use fltk::app::Sender;
 use crate::app::controllers::tabs::TabManager;
 use crate::app::controllers::view::ViewController;
 use crate::app::domain::messages::Message;
+use crate::app::infrastructure::buffer::{Change, ChangeLimits};
 use crate::app::plugins::{HookResult, TerminalViewRequest, WidgetManager};
+use crate::ui::toast::ToastLevel;
 
 /// Bundles the mutable references needed by hook/lint result processing.
 pub struct HookContext<'a> {
@@ -20,18 +22,20 @@ pub struct HookContext<'a> {
 }
 
 /// Process the result from a plugin hook (diagnostics, annotations, status message, open_file, clipboard, goto_line).
-pub fn dispatch_hook_result(result: HookResult, plugin_name: &str, ctx: &mut HookContext<'_>) {
+/// `limits` are those of its modified content.
+pub fn dispatch_hook_result(
+    result: HookResult,
+    plugin_name: &str,
+    ctx: &mut HookContext<'_>,
+    limits: ChangeLimits,
+) {
     // Handle modified content (for format actions)
+    let mut change = Change::CanUndo;
     if let Some(modified_content) = result.modified_content
         && let Some(doc) = ctx.tab_manager.active_doc()
     {
         let mut buf = doc.buffer.clone();
-        if let Some(warning) = ctx.view.change_text(&mut buf, &modified_content).warning() {
-            ctx.sender.send(Message::ToastShow(
-                crate::ui::toast::ToastLevel::Warning,
-                warning,
-            ));
-        }
+        change = ctx.view.change_text(&mut buf, &modified_content, limits);
     }
 
     // Update diagnostics — send even when empty if a lint plugin ran,
@@ -49,11 +53,19 @@ pub fn dispatch_hook_result(result: HookResult, plugin_name: &str, ctx: &mut Hoo
 
     // Show status message
     let source = toast_source(plugin_name, result.source_plugin.as_deref()).to_string();
-    if let Some(status) = result.status_message {
+    // Not of a text that was refused: it would tell of what was not done.
+    if let Some(status) = result.status_message
+        && change != Change::Refused
+    {
         ctx.sender.send(Message::ToastShow(
             status.level,
             plugin_toast_text(&source, &status.text),
         ));
+    }
+    // After the plugin's message: there is one toast, and the last one stays.
+    if let Some(warning) = change.warning() {
+        ctx.sender
+            .send(Message::ToastShow(ToastLevel::Warning, warning));
     }
 
     // Handle open_file request with security validation
@@ -248,7 +260,7 @@ pub fn process_widget_requests(
                 effective_name, reason
             );
             sender.send(Message::ToastShow(
-                crate::ui::toast::ToastLevel::Error,
+                ToastLevel::Error,
                 format!("Plugin '{}': terminal blocked ({})", effective_name, reason),
             ));
             return;

@@ -4,7 +4,7 @@ use fltk::{
 };
 
 use super::tabs::TabManager;
-use crate::app::infrastructure::buffer::{Change, buffer_text_no_leak, change_text};
+use crate::app::infrastructure::buffer::{Change, ChangeLimits, buffer_text_no_leak, change_text};
 use crate::ui::line_numbers;
 
 /// Manages view-related state and toggles (line numbers, word wrap, dark mode, fonts).
@@ -127,9 +127,9 @@ impl ViewController {
 
     /// Makes `new` the whole text of `buf`, the editor's (T0249): see
     /// [`change_text`].
-    pub fn change_text(&mut self, buf: &mut TextBuffer, new: &str) -> Change {
+    pub fn change_text(&mut self, buf: &mut TextBuffer, new: &str, limits: ChangeLimits) -> Change {
         let old = buffer_text_no_leak(buf);
-        change_text(buf, &mut self.editor, old, new, None, Default::default())
+        change_text(buf, &mut self.editor, old, new, None, limits)
     }
 
     /// Navigate to a specific line number (1-indexed).

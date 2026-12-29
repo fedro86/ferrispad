@@ -59,6 +59,10 @@ const CHECKS: &[(&str, fn())] = &[
         "a_change_over_the_undo_limit_is_not_kept",
         replace_all::a_change_over_the_undo_limit_is_not_kept,
     ),
+    (
+        "a_plugin_message_does_not_hide_the_notice",
+        replace_all::a_plugin_message_does_not_hide_the_notice,
+    ),
     ("popup_is_top_level", dialogs::popup_is_top_level),
     (
         "popup_wraps_a_word_longer_than_its_width",

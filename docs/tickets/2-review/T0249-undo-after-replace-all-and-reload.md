@@ -41,7 +41,7 @@ times.
 - Before: Undo changes nothing. After: each step gives back the text before it.
 
 ```bash
-FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step limit' scripts/gates.sh
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step limit notice' scripts/gates.sh
 FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test split_read_only_pane' scripts/gates.sh
 ```
 
@@ -111,7 +111,9 @@ result was over 2 GiB crashed FerrisPad, and unsaved work was lost. It was so be
 ticket. Now a new text over 1,900 MiB, the most FerrisPad edits at once, is refused while
 it is made: "The new text would be larger than the 1.9 GB FerrisPad edits at once. Nothing
 was changed.", with the title "Text too large". The document and its undo steps stay. The
-same check is in `change_text()`, with a toast, for a text from a plugin. A regular
+same check is in `change_text()`, with a toast, for a text from a plugin. There is one
+toast: the plugin's own message is left out when its text was refused, and comes before
+ours when the change cannot be undone, so that ours stays. A regular
 expression with many groups (`$0$0$0`) is expanded one group at a time, so at most one
 more copy of a match is made over the limit.
 
@@ -165,6 +167,15 @@ assertion `left == right` failed: horse
  right: Err(TooLong)
 ```
 
+The plugin's message after ours, before that was changed:
+
+```
+a_plugin_message_does_not_hide_the_notice
+assertion `left == right` failed: ChangeLimits { text: 100, undo: 2 }
+  left: ["This change is too large to undo. [...]", "Tidy: Formatted"]
+ right: ["Tidy: Formatted", "This change is too large to undo. [...]"]
+```
+
 And the real case, once light and once dark: `replace-all-too-large.sh`, a 20 MB file
 whose Replace All would give 2 GB. FerrisPad says so and goes on, the file as it was.
 
@@ -212,8 +223,7 @@ wrap on, lines of 50 bytes). "Peak" is above what the process had before, "kept"
 ## Not checked
 
 - Windows, macOS and Wayland by hand. CI runs the undo tests on Linux and macOS.
-- The toast for a text from a plugin, on the screen. Its words are tested.
-- That a plugin's text over the limit reaches the toast: the check and the words are tested,
-  not the call between them.
+- The toast for a text from a plugin, on the screen. The messages sent are tested
+  (`a_plugin_message_does_not_hide_the_notice`) for a menu action, not for Accept in a split view.
 - The message over the limit for Undo was seen in a build with a lower limit, not with a file of
   100 MB.

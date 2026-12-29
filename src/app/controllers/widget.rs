@@ -273,7 +273,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -331,7 +331,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -389,7 +389,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -454,7 +454,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx, Default::default());
         } else {
             eprintln!(
                 "[plugins] Plugin '{}' not found or not enabled for action '{}'",
