@@ -88,8 +88,8 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.32,
-commit 13f2b7d3175b58c141bb2236dd094cd2adbbb156. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.33,
+commit 244fdbcec24561220973a2197518b805f1736e36. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 
@@ -97,13 +97,14 @@ the date, as section 2(b) of the license asks:
   changed by FerrisPad: lines with right-to-left text, and right-to-left
   paragraphs, have a layout of their own, in the new file
   src/Fl_Text_Display_bidi.cxx, and the bidi control characters are shown as
-  small signs;
+  small signs; and on Linux rows have room for Arabic letters, in the new files
+  src/Fl_Text_Display_arabic.cxx and src/Fl_Small_Map.H;
 - src/fl_utf8.cxx, changed by FerrisPad: a line end, a space or a tab is
   never part of a composed character;
 - src/Fl_Graphics_Driver.cxx, FL/Fl_Graphics_Driver.H and
   Fl_Cairo_Graphics_Driver.cxx and .H in src/drivers/Cairo, changed by
   FerrisPad: draw_on_baseline(), which keeps the letters of a fallback font on
-  the main font's baseline;
+  the main font's baseline, and text_ink(), which measures a text;
 - src/Fl_win32.cxx, compiled on Windows only, changed by the fltk-rs
   project's cfltk/fltk.patch: it comments out the Windows cleanup that FLTK
   runs when the program exits, and sends FL_ENTER to the top-level window on
@@ -647,7 +648,7 @@ https://github.com/fltk-rs/fltk-rs.
 ## cfltk (in fltk-sys 1.5.24)
 
 The C interface between FLTK's C++ and the Rust bindings, compiled from the
-cfltk/src of FerrisPad's fork of fltk-sys (see FLTK above), which adds three
+cfltk/src of FerrisPad's fork of fltk-sys (see FLTK above), which adds four
 functions to it.
 
 Compiled in by: fltk-sys 1.5.24

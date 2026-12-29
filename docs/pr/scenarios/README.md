@@ -212,6 +212,11 @@ Coordinates are relative to the main window.
 | `lines-reversed.sh`, `lines-from-zero.sh` | Open Lines 10-5 and 0-5 of the same log: the refusals (T0215) | as `lines-past-end.sh` |
 | `lines-with-commas.sh`, `lines-not-numbers.sh` | Open Lines 199,990-200,000 and 199.990-200.000 of the same log: the lines asked for, and the refusal (T0215) | as `lines-past-end.sh` |
 | `lines-past-end-reload.sh` | the last lines of the same log open, then the log cut to 5,000 lines and the focus back: the refusal, and the tab that keeps its lines (T0215) | as `reload-over-limit.sh` |
+| `arabic-rows.sh` | `fixtures/arabic-dots.txt`, whose first two lines name the dots of their letters: as opened, selected in part, and the last rows of a full window (T0234) | `_rtl-arabic-font.sh`; `ctrl+c` and `ctrl+v` to fill the window |
+| `arabic-marks.sh` | `fixtures/arabic-marks.txt` and `fixtures/arabic-everyday.txt`, Arabic with vowel marks above and below the letters; then an Arabic line pasted into `fixtures/numbered-lines.txt`, whose cursor row stays in place (T0234) | text copied from one tab to another |
+| `arabic-nastaliq.sh` | `arabic-dots.txt` in Noto Nastaliq Urdu, a very tall font (T0234) | another font put in `_rtl-arabic-font.sh`'s place |
+| `fallback-fonts.sh` | `fixtures/fallback-fonts.txt`, Chinese, Japanese, Korean, Hindi, Thai, emoji and Hebrew: alone, which must be pixel-identical to the build before, then in a second tab under Arabic lines, then the first tab again (T0234) | two tabs, one of which must not change |
+| `arabic-diff.sh` | a diff tab with Arabic letters on its right side only: the rows of the two sides stay level (T0234) | a small plugin that opens a diff, `plugins/arabic-diff-demo` |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at

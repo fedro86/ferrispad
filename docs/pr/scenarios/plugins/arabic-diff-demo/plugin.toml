@@ -1,0 +1,5 @@
+name = "arabic-diff-demo"
+version = "0.1.0"
+description = "Screenshot fixture: opening arabic-dots.txt shows a diff tab with Arabic on one side"
+
+[permissions]

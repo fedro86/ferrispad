@@ -72,6 +72,7 @@ fn the_bidi_controls_have_signs() {
     the_keys_step_over_it(rig);
     a_line_that_fltk_draws(rig);
     fltk_draws_the_names_in_order(rig);
+    a_sign_in_a_higher_row(rig);
     a_click_in_a_line_that_fltk_draws(rig);
     wrapped_rows_fit(rig);
     a_joiner_before_a_space(rig);
@@ -439,23 +440,57 @@ fn a_line_that_fltk_draws(rig: &mut Rig) {
 /// the line looks like one with the names and the turned text written out.
 fn fltk_draws_the_names_in_order(rig: &mut Rig) {
     let rest = "x".repeat(MAX_LINE);
-    let mut picture = |line: &str| {
-        rig.load("a.txt", &format!("{line}{rest}\n"));
-        hide_cursor(rig);
-        rig.state.editor.scroll(1, 0);
-        let image = Pixels::of_window(&mut rig.state.window);
-        let (left, y) = rig.state.editor.position_to_xy(0);
-        cell(&image, left..left + 500, y)
-    };
     for (line, looks) in [
         ("a \u{202e}WXYZ\u{202c} b ", "a «RLO»ZYXW«PDF» b "),
         (
             "a \u{202e}W\u{2066}12\u{2069}YZ\u{202c} b ",
             "a «RLO»ZY«PDI»12«LRI»W«PDF» b ",
         ),
+        // Letters of another font, whose line is higher than the main font's.
+        ("a \u{202e}XسY\u{202c} b ", "a «RLO»YسX«PDF» b "),
     ] {
+        let mut picture = |line: &str| row_picture(rig, &format!("{line}{rest}"), "");
         let same = picture(line) == picture(looks);
         assert!(same, "{line:?} does not look like {looks:?}");
+    }
+    // The Arabic mark comes from such a font too: rows for Arabic letters have one
+    // baseline, whatever is in them.
+    let mut picture = |line: &str| row_picture(rig, &format!("{line}{rest}"), ARABIC);
+    assert!(picture("a\u{61c}b ") == picture("a‹b "), "the Arabic mark");
+}
+
+/// Another line of the file with an Arabic letter and vowel marks: they make all
+/// rows higher (T0234).
+const ARABIC: &str = "إِيَّاكَ\n";
+
+/// The left part of the row of `line`, the first one of a file.
+fn row_picture(rig: &mut Rig, line: &str, other: &str) -> Vec<Vec<[u8; 3]>> {
+    rig.load("a.txt", &format!("{line}\n{other}end\n"));
+    hide_cursor(rig);
+    rig.state.editor.scroll(1, 0);
+    let image = Pixels::of_window(&mut rig.state.window);
+    let editor = &rig.state.editor;
+    let (left, top) = editor.position_to_xy(0);
+    let below = editor.position_to_xy(line.len() as i32 + 1).1;
+    let row = |y| (left..left + 500).map(|x| image.at(x, y)).collect();
+    (top..below).map(row).collect()
+}
+
+/// In a file whose Arabic letters make the rows higher, a sign and the text next to
+/// it look as in a file without them.
+fn a_sign_in_a_higher_row(rig: &mut Rig) {
+    for (name, control) in CONTROLS {
+        let line = format!("gÁ{control}\u{202c}\u{2069}|");
+        let plain = row_picture(rig, &line, "");
+        let higher = row_picture(rig, &line, ARABIC);
+        assert!(higher.len() > plain.len(), "the rows are higher");
+        // Without the empty rows of pixels above and below.
+        let drawn = |rows: &[Vec<[u8; 3]>]| {
+            let ink = |row: &Vec<[u8; 3]>| row.iter().any(|p| *p != row[499]);
+            let first = rows.iter().position(ink).expect("ink");
+            rows[first..=rows.iter().rposition(ink).unwrap()].to_vec()
+        };
+        assert!(drawn(&plain) == drawn(&higher), "{name}");
     }
 }
 

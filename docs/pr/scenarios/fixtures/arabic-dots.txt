@@ -1,0 +1,5 @@
+beh, one dot below: ب  yeh, two: ي  peh, three: پ
+jeem, one dot inside: ج  cheh, three: چ
+هذا نص عربي يصل إلي أسفل السطر في كل جميع البيوت
+این پرونده یک متن فارسی است و پنج چیز دارد
+let name = "بي"; // تعليق
