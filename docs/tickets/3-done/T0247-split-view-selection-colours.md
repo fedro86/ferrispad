@@ -1,7 +1,7 @@
 ---
 id: T0247
 title: Selected text in the split view is readable in the light theme
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: ui
@@ -45,9 +45,9 @@ selection colour against `editor_selection_color` and the contrast rule.
 ## Acceptance criteria
 
 - [x] Selected text in both panes passes the contrast rule in every theme.
-- [ ] Before and after pictures, light and dark, approved by the user.
+- [x] Before and after pictures, light and dark, approved by the user.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -101,3 +101,7 @@ and the same for every theme and both panes. After: no pair below 4.5:1.
 
 **The same mistake elsewhere.** The other text views are the dialogs', which
 set the selection colour in their shared constructors (T0097).
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
