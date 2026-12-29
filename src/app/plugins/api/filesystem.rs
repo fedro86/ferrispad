@@ -336,9 +336,14 @@ fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
     let old = CString::new(old.as_os_str().as_bytes())?;
     let new = CString::new(new.as_os_str().as_bytes())?;
     // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-    match unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
+    let err = match unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) } {
+        0 => return Ok(()),
+        _ => io::Error::last_os_error(),
+    };
+    // By its number: which `ErrorKind` it has depends on the Rust version.
+    match err.raw_os_error() {
+        Some(libc::ENOTSUP) => Err(io::ErrorKind::Unsupported.into()),
+        _ => Err(err),
     }
 }
 

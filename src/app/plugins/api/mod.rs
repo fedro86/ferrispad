@@ -936,6 +936,18 @@ mod tests {
         }
         assert_eq!(names_in(root), ["Docs", "README"]);
 
+        // Where the two names are two files, the other one is taken.
+        std::fs::write(root.join("readme"), "lower").unwrap();
+        if names_in(root).len() == 3 {
+            let (ok, err) = rename(root, "readme", "README");
+            assert!(!ok, "readme replaced README");
+            assert_eq!(err, "'README' already exists");
+            let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+            assert_eq!(read("README"), "text");
+            assert_eq!(read("readme"), "lower");
+            std::fs::remove_file(root.join("readme")).unwrap();
+        }
+
         // Another file's name in another case is taken where case is ignored.
         std::fs::write(root.join("other"), "other").unwrap();
         if root.join("OTHER").exists() {

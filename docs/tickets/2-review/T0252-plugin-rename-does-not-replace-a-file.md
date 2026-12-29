@@ -128,6 +128,11 @@ plugin_rename_keeps_an_existing_link: a.txt replaced hard
   is elsewhere.
 - CI on `9d5c0b4e` is green on Linux (x64, arm64), Windows and macOS. The rename tests,
   the case-only one among them, ran on all three systems.
+- After the review: `readme` renamed to `README` in a folder that holds both is refused,
+  and both keep their text. That test fails ("readme replaced README") when
+  `is_other_case` does not look for the exact name in the folder. On macOS the fallback
+  now goes by the error's number, `ENOTSUP`, and not by the Rust version's name for it.
+  No file system without the flag was at hand on macOS, so that path has not run there.
 - Draft PR #517.
 - `docs/pr/scenarios/plugin-rename-taken.sh`, light and dark, before and after.
 
