@@ -8,7 +8,7 @@ use fltk::{
     group::Flex,
     menu::MenuBar,
     prelude::*,
-    text::{TextBuffer, TextEditor, WrapMode},
+    text::{TextBuffer, TextEditor},
     window::Window,
 };
 
@@ -38,6 +38,7 @@ use super::plugins::{PluginHook, PluginManager, get_plugin_dir};
 use super::services::bidi;
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
+use super::services::disk_state::DiskState;
 use super::services::line_endings::LineEnding;
 use super::services::session;
 use super::services::shortcut_registry::ShortcutRegistry;
@@ -318,12 +319,8 @@ impl AppState {
     /// lines' start, and to the cursor when its row is in view.
     fn apply_reading_order(&mut self) {
         let order = self.reading_order_of(self.tab_manager.active_id());
-        let editor = &mut self.editor;
-        // (0, 0), above the editor, is a row that is not in view.
-        if bidi::set_paragraph_rtl(editor, order.is_rtl())
-            && editor.position_to_xy(editor.insert_position()).1 >= editor.y()
-        {
-            editor.show_insert_position();
+        if bidi::set_paragraph_rtl(&mut self.editor, order.is_rtl()) {
+            self.view.keep_cursor_in_view();
         }
     }
 
@@ -484,12 +481,20 @@ impl AppState {
         update_macos_title_label(&self.window);
     }
 
+    /// Keep the editor's cursor in the document the editor shows. That is
+    /// not always the active one: a tab just opened, or the neighbour of one
+    /// just closed, is active before the editor shows it (T0239).
+    fn store_cursor(&mut self) {
+        if let Some(shown) = self.editor.buffer()
+            && let Some(doc) = self.tab_manager.doc_by_buffer_mut(&shown)
+        {
+            doc.cursor_position = self.editor.insert_position();
+        }
+    }
+
     /// Switch the editor to display a different document
     pub fn switch_to_document(&mut self, id: DocumentId) {
-        // Save current doc's cursor/scroll state
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         // Set new active and expand collapsed group if needed
         self.tab_manager.set_active(id);
@@ -499,7 +504,7 @@ impl AppState {
         // Bind new buffer and restore state
         if let Some(doc) = self.tab_manager.active_doc_mut() {
             // IMPORTANT: Save dirty state FIRST, before any operations that might trigger
-            // the modify callback (set_tab_distance, set_buffer, etc.)
+            // the modify callback (set_buffer, etc.)
             let was_dirty = doc.is_dirty();
 
             // Ensure tab distance is set (for newly created docs)
@@ -896,6 +901,9 @@ impl AppState {
                         filename
                     );
                     let theme_bg = self.highlight.highlighter().theme_background();
+                    // The file the user is asked about: one written while
+                    // the question is open is another change (T0236).
+                    let asked = DiskState::now(std::path::Path::new(&path));
                     let choice = show_themed_choice(
                         theme_bg,
                         "File Changed on Disk",
@@ -911,9 +919,10 @@ impl AppState {
                             max_bytes,
                         ));
                     } else {
-                        // User chose to keep their version — update mtime to avoid re-prompting
+                        // User chose to keep their version: neither the next
+                        // focus nor a save asks about this file again.
                         if let Some(doc) = self.tab_manager.doc_by_id_mut(doc_id) {
-                            doc.change_told();
+                            doc.keep_mine(asked);
                         }
                     }
                 }
@@ -1016,9 +1025,7 @@ impl AppState {
     /// Saves current session, closes all tabs, loads the target session.
     pub fn switch_session(&mut self, name: &str) {
         // 1. Save current cursor position
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         // 2. Force-save current session
         self.session.force_save(
@@ -1065,9 +1072,7 @@ impl AppState {
     pub fn file_quit(&mut self) -> bool {
         let session_mode = self.settings.borrow().session_restore;
 
-        if let Some(current) = self.tab_manager.active_doc_mut() {
-            current.cursor_position = self.editor.insert_position();
-        }
+        self.store_cursor();
 
         let should_quit = if self.tabs_enabled {
             let dirty_docs: Vec<DocumentId> = self
@@ -1595,6 +1600,7 @@ impl AppState {
             return false;
         }
         self.view.zoom_percent = next;
+        self.view.keep_cursor_in_view();
         self.apply_editor_text_size();
         split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
         true
@@ -1614,12 +1620,22 @@ impl AppState {
     /// Apply `new_settings`; `is_dark` is the already-resolved theme mode
     /// (callers resolve it once, so the desktop query never runs twice).
     pub fn apply_settings(&mut self, new_settings: AppSettings, is_dark: bool) {
-        let prev_font_size = self.settings.borrow().font_size_clamped();
+        let (prev_font_size, prev_tab_size) = {
+            let settings = self.settings.borrow();
+            (settings.font_size_clamped(), settings.tab_size)
+        };
         let new_font_size = new_settings.font_size_clamped();
         self.view.dark_mode = is_dark;
 
         let font = new_settings.current_font();
         let zoomed = crate::app::domain::zoom::zoomed_size(new_font_size, self.view.zoom_percent);
+        if font != self.editor.text_font()
+            || zoomed != self.editor.text_size()
+            || new_settings.tab_size != prev_tab_size
+            || new_settings.line_numbers_enabled != self.view.show_linenumbers
+        {
+            self.view.keep_cursor_in_view();
+        }
         self.editor.set_text_font(font);
         self.editor.set_text_size(zoomed);
         crate::ui::menu::apply_font_size_active(&mut self.menu, prev_font_size, new_font_size);
@@ -1635,12 +1651,7 @@ impl AppState {
         self.view.apply_zoom_to_linenumbers(&self.tab_manager);
         self.update_menu_checkbox("View/Toggle Line Numbers", self.view.show_linenumbers);
 
-        self.view.word_wrap = new_settings.word_wrap_enabled;
-        if self.view.word_wrap {
-            self.editor.wrap_mode(WrapMode::AtBounds, 0);
-        } else {
-            self.editor.wrap_mode(WrapMode::None, 0);
-        }
+        self.view.set_word_wrap(new_settings.word_wrap_enabled);
         self.update_menu_checkbox("View/Toggle Word Wrap", self.view.word_wrap);
         self.update_menu_checkbox(
             "View/Toggle Current Line Highlight",

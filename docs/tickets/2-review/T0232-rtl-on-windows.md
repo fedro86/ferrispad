@@ -40,6 +40,7 @@ where it matters most.
 # Linux: the same random lines, with Pango
 FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_random_ui' scripts/gates.sh
 # Windows: CI's "build (windows x64)" job runs `cargo test --test rtl_random_ui`
+# (with FERRISPAD_REQUIRE_UI_TESTS=1: without it the test skips, T0235)
 
 # In the VM, on CI's build of the branch (winvm.sh fetch-build)
 W=.agents/skills/winvm/winvm.sh; S=docs/pr/scenarios/windows
@@ -47,6 +48,7 @@ FONT_SIZE=48 $W scenario $S/rtl-allah.sh <out> --app <FerrisPad.exe>   # Left go
 $W scenario $S/rtl-layout.sh <out> --app <FerrisPad.exe>               # next to rtl-layout.sh on Linux
 $W scenario $S/rtl-click.sh <out> --app <FerrisPad.exe>                # the x is where the click was
 $W scenario $S/reading-order-keys.sh <out> --app <FerrisPad.exe>
+$W scenario $S/bidi-signs.sh <out> --app <FerrisPad.exe>               # no dashed box around any sign
 ```
 
 By hand on Windows: open a file with `الله`, zoom in, press Home, then Left
@@ -206,8 +208,8 @@ not measured by that rule. Consolas is clean before and after.
 - *Text with no right-to-left letter* (`windows/ltr-unchanged.sh`), the build
   before T0225 against this one: no pixel of the text differs. The rounded
   corners of the editor's frame differ by a few pixels.
-- *Linux*: 26 of the 28 shots of `rtl-layout.sh` have no different pixel, and
-  two differ only in the rounded corners of the editor's frame.
+- *Linux*: none of the 28 shots of `rtl-layout.sh` has a different pixel from
+  `master` (4e2df785).
 - *Time*: the same within the noise of the runs. Windows is a debug build in
   the VM, two runs of each; Linux is `draw_timing_keys`, release, medians.
 
@@ -218,14 +220,50 @@ not measured by that rule. Consolas is clean before and after.
   | Windows, redraw, 16 KB lines of Arabic and Latin | 697, 754 ms | 691 ms (second run not read) |
   | Linux, Left, right-to-left lines | 2.5 ms | 2.7, 2.6 ms |
   | Linux, Left, 16 KB lines of Arabic and Latin | 25.5 ms | 25.5, 26.2 ms |
-- *The signs of T0228*, a local build with its tag on top: the boxes and the
-  flags are drawn and stand right. One is wrong: in a line that has no
-  right-to-left letter, the sign of U+200E is drawn between two small dashed
-  boxes, "LRI" and "PDI". Courier New on Windows shows the two isolates the
-  sign is wrapped in. That is for T0228, not here.
 
-### Known limit
+### Together with T0228, T0234, T0237 and T0246
+
+These landed on `master` first, with fork tags of their own. The fork's branch
+`T0232-join` puts them together with the fix above: tag `1.5.24-ferrispad.41`, which
+FerrisPad pins now. T0234's rows and its `text_ink()` are for Linux only. The other
+changes, read and tried on Windows, needed three cures, which are in that tag:
+
+- *The signs in very long lines.* FLTK's own code draws a line over 16 KB, and a
+  control's sign is text there, `«LRI»`, between two isolates (T0228). Windows draws
+  every isolate as a dashed box. On Windows that text has no isolate any more. There
+  the single guillemet of a mark (`›`, `‹`) can point the other way inside
+  right-to-left text. In all other lines the signs were right.
+- *The width of a very long text.* Windows cannot measure one of more than about 65,000 Arabic
+  letters in one go, and FLTK did not notice: the width was wrong. It is the sum of
+  its parts now.
+- *A repair of T0237's change (#510), for Linux.* In a line that begins with more than
+  about 2 million pixels of digits or signs before its first letter, a click near the start went to
+  the end of the line: Pango cannot measure so wide a text. T0237's search does not
+  ask it for such a width any more. No release has the defect.
+
+`rtl_random_ui` checks all three (`over_the_limits`). Red, without the cures:
+
+```
+Windows: 8 problems, such as  SIGN «LRE»: 74 wide, not 50
+                              LONG 10000 letters: … wide, 70000: -7
+Linux:   FAR 300000 digits: a click at 400 pixels finds 300003
+```
+
+T0235 (#509) landed too. Its generator (`tests/support/random.rs`) makes the lines of
+`rtl_random_ui` now, on Windows as well. Since then a UI test skips unless
+`FERRISPAD_REQUIRE_UI_TESTS=1` says that the display is private, so CI's Windows step
+sets it: without it the step would be green and test nothing.
+
+`windows/bidi-signs.sh` shows the signs, in ordinary lines and in one over 16 KB.
+
+### Known limits
 
 Windows draws the parts of the family emoji (👨‍👩‍👧) over each other, and the last
 one over the text after it. The test skips the space after it on Windows. Emoji
 are out of scope here.
+
+T0237's test `long_line_click_ui` does not run on Windows. Tried there by hand, its
+far clicks and 107 random lines were right, and then one line was not: Windows
+measures 100 slashes as 1000 pixels alone and as 500 when a Tamil letter comes after
+them. So a click there can miss, by up to that difference. It is the rare case that
+T0237's comment in the fork describes, a text whose font depends on what follows.

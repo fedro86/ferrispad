@@ -263,10 +263,10 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
 pub fn handle_edit(msg: Message, state: &mut AppState) {
     match msg {
         Message::EditUndo => {
-            let _ = state.active_buffer().undo();
+            state.editor.undo();
         }
         Message::EditRedo => {
-            let _ = state.active_buffer().redo();
+            state.editor.redo();
         }
         Message::EditCut => {
             state.editor.cut();

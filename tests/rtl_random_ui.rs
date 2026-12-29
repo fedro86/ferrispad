@@ -1,6 +1,7 @@
 //! T0226: a random check of the bidi layout in our fork of FLTK
 //! (`Fl_Text_Display_bidi.cxx`), on many lines that mix scripts, digits,
-//! signs, brackets, marks, tabs and bidi controls, whole and wrapped, with
+//! signs, brackets, marks, tabs and all the bidi controls (which have signs of
+//! their own, T0228), whole and wrapped, with
 //! the fonts of the machine it runs on. On every line:
 //! - along a run of one direction, the cursor's x only goes one way;
 //! - a click on a letter gives that letter;
@@ -26,116 +27,27 @@
 
 mod support;
 
-use std::ffi::{CString, c_char};
-
-use ferris_pad::app::services::bidi::{self, LevelRun, level_runs};
+use ferris_pad::app::services::bidi::{self, LevelRun, is_control, level_runs};
 use fltk::draw;
 use fltk::enums::{ColorDepth, Font, Key};
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor, WrapMode};
 use fltk::window::Window;
 use support::caret::{Arrow, Caret, arrow_problem, caret, letters};
+use support::composed::stops;
+use support::random::Random;
 use support::ui_layout::display_available;
 
 /// Enough for the gates; FERRISPAD_RANDOM_LINES asks for another number.
 const LINES: usize = 150;
-
-/// What a line is made of. Runs of signs come before, between and after the
-/// letters by chance.
-const PARTS: &[&str] = &[
-    "abc",
-    "Wx",
-    "12",
-    "3.5",
-    "1.",
-    "//",
-    "#",
-    "(",
-    ")",
-    "[",
-    "]",
-    "-",
-    ",",
-    "\"",
-    ":",
-    "!",
-    "…",
-    "\u{2014}",
-    "\t",
-    "אבג",
-    "דה",
-    "מַר",
-    "مرح",
-    "با",
-    "لا",
-    "الله",
-    "مُحَمَّد",
-    "ـمـ",
-    "،",
-    "؟",
-    "سلام",
-    "پژ",
-    "۱۲",
-    "٣٤",
-    "日本",
-    "Ελ",
-    "é",
-    "e\u{301}",
-    "ﺍﻟ",
-    "──",
-    "😀",
-    "👍🏽",
-    "🇮🇹",
-    "👨\u{200d}👩\u{200d}👧",
-    "\u{200c}",
-    "\u{200d}",
-    "\u{200e}",
-    "\u{200f}",
-    "\u{202b}",
-    "\u{202e}",
-    "\u{202c}",
-    "\u{2067}",
-    "\u{2069}",
-];
-
-/// Xorshift: the same lines everywhere.
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-
-    fn line(&mut self) -> String {
-        let mut line = String::new();
-        // One line in four has a few long runs, in which a click is found by
-        // halving: only the parts from the Hebrew ones to the Persian ones.
-        let place = |part| PARTS.iter().position(|p| *p == part).unwrap();
-        let (first, last) = (place("אבג"), place("پژ"));
-        let parts = match self.below(4) {
-            0 => &PARTS[first..=last],
-            _ => PARTS,
-        };
-        for _ in 0..2 + self.below(24) {
-            line.push_str(parts[self.below(parts.len())]);
-            if self.below(2) == 0 {
-                line.push(' ');
-            }
-        }
-        line
-    }
-}
 
 #[derive(Default, Debug)]
 struct Seen {
     rows: usize,
     letters: usize,
     clicked: usize,
-    /// Letters with no pixel column of their own: marks, controls, the rest
-    /// of a ligature.
+    /// Letters with no pixel column of their own: marks, joiners, the rest of a
+    /// ligature.
     narrow: usize,
     spaces: usize,
     /// Positions at the edge of a run, where the cursor's place and a click
@@ -176,7 +88,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
     // Another FERRISPAD_RANDOM_SEED gives other lines.
     let seed = std::env::var("FERRISPAD_RANDOM_SEED")
         .map_or(1, |n| n.parse::<u64>().expect("a number, not 0"));
-    let mut random = Random(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
+    let mut random = Random::new(seed);
     let mut seen = Seen::default();
     for i in 0..lines {
         let line = random.line();
@@ -214,6 +126,7 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
     for _ in 0..lines / 5 {
         left_to_right(&mut editor, &mut random, &mut seen);
     }
+    over_the_limits(&mut editor, &mut seen);
     let problems = std::mem::take(&mut seen.problems);
     eprintln!("RANDOM {seen:?}, problems {}", problems.len());
     assert!(
@@ -226,6 +139,52 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
         seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
         "{seen:?}"
     );
+}
+
+/// Lines over the layout's limit, which FLTK draws on its own path: a bidi control
+/// is as wide as its name in guillemets, with no box around it, and the width of a
+/// text of any length is known (T0232, both were wrong on Windows).
+fn over_the_limits(editor: &mut TextEditor, seen: &mut Seen) {
+    let x = |editor: &TextEditor, at: usize| editor.position_to_xy(at as i32).0;
+    editor.wrap_mode(WrapMode::None, 0);
+    editor.resize(0, 0, 1500, 200);
+    for (control, name) in [
+        ("\u{200e}", "\u{203a}"),
+        ("\u{200f}", "\u{2039}"),
+        ("\u{202a}", "«LRE»"),
+        ("\u{2066}", "«LRI»"),
+        ("\u{2067}", "«RLI»"),
+        ("\u{2068}", "«FSI»"),
+        ("\u{2069}", "«PDI»"),
+    ] {
+        let line = format!("ab{control}{}", "x".repeat(17_000));
+        editor.buffer().unwrap().set_text(&line);
+        let width = x(editor, 2 + control.len()) - x(editor, 2);
+        fltk::draw::set_font(Font::Courier, 16);
+        let expected = fltk::draw::width(name);
+        if (f64::from(width) - expected).abs() > 1.0 {
+            let problem = format!("SIGN {name}: {width} wide, not {expected}");
+            seen.problems.push(problem);
+        }
+    }
+    // Digits over 2 million pixels wide, then a letter: a click near the start.
+    let line = "1".repeat(300_000) + "abc";
+    editor.buffer().unwrap().set_text(&line);
+    let (left, y) = editor.position_to_xy(0);
+    let found = editor.xy_to_position(left + 400, y + 3, PositionType::Cursor);
+    if !(30..=50).contains(&found) {
+        let problem = format!("FAR 300000 digits: a click at 400 pixels finds {found}");
+        seen.problems.push(problem);
+    }
+    let width = |letters: usize| {
+        editor.buffer().unwrap().set_text(&"ب".repeat(letters));
+        x(editor, 2 * letters) - x(editor, 0)
+    };
+    let (short, long) = (width(10_000), width(70_000));
+    if (long - 7 * short).abs() > short / 100 {
+        let problem = format!("LONG 10000 letters: {short} wide, 70000: {long}");
+        seen.problems.push(problem);
+    }
 }
 
 /// `line` in a text area it does not fit in, scrolled to a random place, to its
@@ -345,7 +304,9 @@ fn arrows(editor: &mut TextEditor, line: &str, seen: &mut Seen) {
             if let Some(problem) = arrow_problem(editor, line, false, arrow, before, after)
                 .or_else(|| crossed(editor, line, arrow, before, after))
             {
-                seen.problems.push(format!("ARROW {line:?}: {problem}"));
+                let width = editor.w();
+                seen.problems
+                    .push(format!("ARROW {line:?}, {width} wide: {problem}"));
                 return Vec::new();
             }
             if after == before {
@@ -529,29 +490,6 @@ fn left_to_right(editor: &mut TextEditor, random: &mut Random, seen: &mut Seen) 
     }
 }
 
-unsafe extern "C" {
-    fn fl_utf8_next_composed_char(from: *const c_char, end: *const c_char) -> *const c_char;
-}
-
-/// Where the cursor can stand in a run: before each of FLTK's composed
-/// characters (a letter with its marks, an emoji sequence, all that U+200D
-/// ties together), which Left and Right step over as one.
-fn stops(line: &str, run: &LevelRun) -> Vec<usize> {
-    let mut stops = Vec::new();
-    let text = CString::new(line).unwrap(); // the function looks at the end
-    let bytes = text.as_bytes_with_nul();
-    let mut at = run.start;
-    while at < run.end {
-        stops.push(at);
-        let (from, end) = (bytes[at..].as_ptr(), bytes[run.end..].as_ptr());
-        // SAFETY: the function reads UTF-8 from its first argument to its
-        // second, and at most the character there.
-        let next = unsafe { fl_utf8_next_composed_char(from.cast(), end.cast()) };
-        at += (next as usize - from as usize).max(1);
-    }
-    stops
-}
-
 /// The cell of each character of a run goes from its own cursor place to the
 /// next one's. (The cursor never shows the far edge of a run's last one.)
 fn check(editor: &TextEditor, line: &str, seen: &mut Seen) {
@@ -564,7 +502,7 @@ fn check(editor: &TextEditor, line: &str, seen: &mut Seen) {
         let at = |x: i32, kind| editor.xy_to_position(x, y + 2, kind) as usize;
         for run in &runs {
             let rtl = run.level % 2 == 1;
-            for pair in stops(line, run).windows(2) {
+            for pair in stops(line, run.start..run.end).windows(2) {
                 seen.letters += 1;
                 let (a, b) = (x(pair[0]), x(pair[1]));
                 if if rtl { b > a } else { b < a } {
@@ -603,7 +541,7 @@ fn inverse(
     seen: &mut Seen,
 ) {
     for run in runs {
-        for pos in stops(line, run) {
+        for pos in stops(line, run.start..run.end) {
             let back = at(x(pos), PositionType::Cursor);
             if (x(back) - x(pos)).abs() <= 1 {
                 continue;
@@ -635,15 +573,20 @@ fn widths(
 ) {
     let [run] = runs else { return };
     let text = &line[run.start..run.end];
-    if text.contains([
-        '\t', '\u{202b}', '\u{202e}', '\u{202c}', '\u{2067}', '\u{2069}',
-    ]) || text.trim_matches(' ') != text
+    if text.contains('\t')
+        || text.contains(is_control)
+        || text.trim_matches(' ') != text
         || row.1 != line.len()
     {
         return;
     }
     draw::set_font(editor.text_font(), editor.text_size());
-    let drawn = draw::width(&format!("\u{202e}{text}\u{202c}"));
+    let override_ = if run.level % 2 == 1 {
+        '\u{202e}'
+    } else {
+        '\u{202d}'
+    };
+    let drawn = draw::width(&format!("{override_}{text}\u{202c}"));
     let sum = (x(run.start) - x(run.end)).abs();
     if (f64::from(sum) - drawn).abs() > 1.0 {
         seen.problems

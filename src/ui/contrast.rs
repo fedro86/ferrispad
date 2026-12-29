@@ -9,9 +9,10 @@
 //! blue selection and is barely readable (1.55:1 on Ocean Light).
 //!
 //! So FerrisPad installs its own contrast function ([`install`]):
-//! - on the editor's selection backgrounds (focused, and FLTK's unfocused
-//!   blend) the text keeps its color only if it is WCAG-readable (>= 4.5:1),
-//!   otherwise it becomes black or white, whichever reads better;
+//! - on the selection backgrounds of the editor and the split view (focused,
+//!   and FLTK's unfocused blend) the text keeps its color only if it is
+//!   WCAG-readable (>= 4.5:1), otherwise it becomes black or white,
+//!   whichever reads better;
 //! - everywhere else it is an exact port of FLTK's own CIELAB rule at
 //!   [`FLTK_CONTRAST_LEVEL`], so every other widget draws as before.
 
@@ -87,6 +88,8 @@ pub struct EditorSelectionBgs {
     pub unfocused_on_line: Option<(u8, u8, u8)>,
     /// The selected-row color of dialog lists (T0097).
     pub list_selection: Option<(u8, u8, u8)>,
+    /// The unfocused blend on each line color of the split view (T0247).
+    pub unfocused_in_split_view: [Option<(u8, u8, u8)>; 6],
 }
 
 impl EditorSelectionBgs {
@@ -100,6 +103,7 @@ impl EditorSelectionBgs {
             )),
             unfocused_on_line: None,
             list_selection: None,
+            unfocused_in_split_view: [None; 6],
         }
     }
 
@@ -125,6 +129,7 @@ impl EditorSelectionBgs {
             || self.unfocused == Some(rgb)
             || self.unfocused_on_line == Some(rgb)
             || self.list_selection == Some(rgb)
+            || self.unfocused_in_split_view.contains(&Some(rgb))
     }
 }
 
@@ -161,6 +166,7 @@ static FOCUSED_BG: AtomicU32 = AtomicU32::new(0);
 static UNFOCUSED_BG: AtomicU32 = AtomicU32::new(0);
 static UNFOCUSED_LINE_BG: AtomicU32 = AtomicU32::new(0);
 static LIST_SELECTION_BG: AtomicU32 = AtomicU32::new(0);
+static SPLIT_VIEW_BGS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 const PRESENT: u32 = 1 << 24;
 
 fn pack(rgb: Option<(u8, u8, u8)>) -> u32 {
@@ -197,6 +203,21 @@ pub fn register_list_selection(selection: (u8, u8, u8)) {
     LIST_SELECTION_BG.store(pack(Some(selection)), Ordering::Relaxed);
 }
 
+/// The selection color for the split view's panes: the main editor's, a
+/// custom theme's own included (T0247). Also records it as drawn, unfocused,
+/// on each of the panes' `line_bgs`, so selected text is readable there.
+/// Every theme change reaches the editor first; before any did, the color is
+/// the one derived from `theme_bg`.
+pub fn register_split_view(theme_bg: (u8, u8, u8), line_bgs: &[(u8, u8, u8); 6]) -> (u8, u8, u8) {
+    let selection = unpack(FOCUSED_BG.load(Ordering::Relaxed))
+        .unwrap_or_else(|| super::theme::editor_selection_color(theme_bg));
+    for (slot, &line_bg) in SPLIT_VIEW_BGS.iter().zip(line_bgs) {
+        let blend = fltk_color_average(line_bg, selection, UNFOCUSED_SELECTION_WEIGHT);
+        slot.store(pack(Some(blend)), Ordering::Relaxed);
+    }
+    selection
+}
+
 /// The dialog list selection currently registered (for tests).
 #[cfg(test)]
 pub(crate) fn registered_list_selection() -> Option<(u8, u8, u8)> {
@@ -209,6 +230,9 @@ fn registered_editor_selection() -> EditorSelectionBgs {
         unfocused: unpack(UNFOCUSED_BG.load(Ordering::Relaxed)),
         unfocused_on_line: unpack(UNFOCUSED_LINE_BG.load(Ordering::Relaxed)),
         list_selection: unpack(LIST_SELECTION_BG.load(Ordering::Relaxed)),
+        unfocused_in_split_view: SPLIT_VIEW_BGS
+            .each_ref()
+            .map(|bg| unpack(bg.load(Ordering::Relaxed))),
     }
 }
 

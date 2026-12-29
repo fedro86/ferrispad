@@ -181,7 +181,10 @@ jobs:
         run: cargo test --locked --lib single_instance
 
       # The cursor, clicks and widths in right-to-left text, on random lines
-      # with Windows' own fonts and text drawing (T0232).
+      # with Windows' own fonts and text drawing (T0232). The variable says that
+      # no user's screen is there; without it the test skips and is green.
       - name: cargo test rtl_random_ui
         timeout-minutes: 10
+        env:
+          FERRISPAD_REQUIRE_UI_TESTS: "1"
         run: cargo test --locked --test rtl_random_ui
