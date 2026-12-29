@@ -67,10 +67,10 @@ FerrisPad never set it.
 
 | Dialog | Onto an existing file | How it was found |
 |--------|-----------------------|------------------|
-| GTK 3 | replaced, no question: FLTK calls `gtk_file_chooser_set_do_overwrite_confirmation(FALSE)` | FLTK's source; @GTK@ |
-| zenity 4 (GTK 4) | zenity asks, always. `--confirm-overwrite` is "DEPRECATED; does nothing" | `zenity --help-file-selection` of 4.2.2; @ZEN@ |
+| GTK 3 | replaced, no question: FLTK calls `gtk_file_chooser_set_do_overwrite_confirmation(FALSE)` | FLTK's source; run on master in the container: replaced |
+| zenity 4 (GTK 4) | zenity asks, always. `--confirm-overwrite` is "DEPRECATED; does nothing" | `zenity --help-file-selection` of 4.2.2; run on master and on the branch |
 | zenity 3 (GTK 3) | replaced, no question without `--confirm-overwrite`, which FLTK leaves out | FLTK's source; not run |
-| FerrisPad's own chooser | replaced, no question: `Fl_File_Chooser` has none | the red test; @THEMED@ |
+| FerrisPad's own chooser | replaced, no question: `Fl_File_Chooser` has none | the red test; run on master in the container: replaced |
 | Windows | **replaced, no question** for the name the dialog returns. FerrisPad asked only when it had added `.txt` | run in the Windows VM on master `a2cd624d`: `a.rs` held "old", then "first" |
 | macOS | **replaced, no question**: without the option FLTK gives the panel another name, so that it does not ask, and takes it back afterwards | FLTK's source (`Fl_Native_File_Chooser_MAC.mm`); not run |
 
@@ -150,4 +150,20 @@ and `a_save_cut_short_keeps_the_text_and_asks_nothing` now answer the new questi
 
 1. `FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread a_save_as' scripts/gates.sh`
    and `... cargo test --lib backend_prefers`.
-2. By hand, as above.
+2. Each Linux dialog in the real app, `save-as-replace.sh`, `-gtk.sh` and `-zenity.sh`, light
+   and dark, on master and on the branch: `compare.sh`, unchanged, in the Linux container of
+   `scripts/linux-container.sh`, which has only its own Xvfb. That script asks for arm64; on
+   this x86_64 host a copy of it outside the repository asked for amd64, on a clone of the
+   branch. Nothing opened on the user's screen.
+
+   | Dialog | Master | Branch |
+   |--------|--------|--------|
+   | FerrisPad's own | replaced | asks; Enter: the old text; Save As again, Replace: the new text |
+   | GTK 3.24.52 | replaced | the same |
+   | zenity 4.2.2 | zenity asks | @ZENRUN@ |
+
+3. Windows 11 x64 in the test VM, `windows/save-as-replace.sh`, with CI's builds of master
+   `a2cd624d` and of the branch `deb681dc`: saved as `a.rs`, which held "old", master wrote
+   it at once; the branch asks, and the file still holds "old". Saved as `notes` (`.txt`
+   added), both ask once.
+4. Not run: macOS, zenity 3, and a real GNOME or KDE desktop.

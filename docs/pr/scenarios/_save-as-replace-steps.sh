@@ -42,9 +42,10 @@ scenario() {
   note 'after Save As'
   shot_screen replace
   if [ -n "$(save_as_windows "$pid")" ]; then
-    # Its question's default is Cancel, then Replace is one Tab away.
+    # Its question is at the top left of the screen: Replace is its right
+    # button.
     echo "the chooser is still open: it asks by itself" >> "$log"
-    xdotool key Tab; sleep 0.3; xdotool key Return
+    xdotool mousemove 442 103; sleep 0.3; xdotool click 1
     for _ in $(seq 1 20); do
       [ -n "$(save_as_windows "$pid")" ] || break
       sleep 0.25
