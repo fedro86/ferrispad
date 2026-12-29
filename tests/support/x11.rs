@@ -3,6 +3,7 @@
 //! its modifiers from the event as it does for a user.
 
 use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `XButtonEvent` and `XKeyEvent` share this layout; `detail` is the
 /// button or the keycode.
@@ -70,6 +71,21 @@ unsafe extern "C" {
     ) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
+    fn XFree(data: *mut c_void) -> c_int;
+    fn XDisplayKeycodes(display: *mut c_void, min: *mut c_int, max: *mut c_int) -> c_int;
+    fn XGetKeyboardMapping(
+        display: *mut c_void,
+        first: u8,
+        count: c_int,
+        keysyms_per_keycode: *mut c_int,
+    ) -> *mut c_ulong;
+    fn XChangeKeyboardMapping(
+        display: *mut c_void,
+        first: c_int,
+        keysyms_per_keycode: c_int,
+        keysyms: *const c_ulong,
+        count: c_int,
+    ) -> c_int;
 }
 
 pub const XK_LEFT: u64 = 0xff51;
@@ -87,6 +103,15 @@ const BUTTON_RELEASE: c_int = 5;
 const FOCUS_IN: c_int = 9;
 const FOCUS_OUT: c_int = 10;
 
+/// The time of the events sent, in milliseconds.
+static CLOCK: AtomicU64 = AtomicU64::new(0);
+
+/// The next click comes two seconds after the last: it is not the second one
+/// of a double click.
+pub fn pause() {
+    CLOCK.fetch_add(2000, Ordering::Relaxed);
+}
+
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
     // SAFETY: `display` is FLTK's open X connection and `window` its X
@@ -101,7 +126,7 @@ fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
             window: window as c_ulong,
             root: XDefaultRootWindow(display),
             subwindow: 0,
-            time: 0,
+            time: CLOCK.load(Ordering::Relaxed),
             x,
             y,
             x_root: x,
@@ -226,4 +251,47 @@ pub fn drag_and_drop(window: u64, from: (i32, i32), to: (i32, i32)) {
 pub fn sync() {
     // SAFETY: as in `send`; 0 keeps the queued events.
     unsafe { XSync(fltk::app::display(), 0) };
+}
+
+/// The X key symbol that types `c`.
+pub fn keysym_of(c: char) -> u64 {
+    match c {
+        ' '..='~' | '\u{a0}'..='\u{ff}' => u64::from(c),
+        _ => 0x0100_0000 + u64::from(c),
+    }
+}
+
+/// Gives each of `chars` a key of its own, on keys that have no symbol or are
+/// for media players and the like (`XF86...`): a test can then type them with
+/// [`key`] and [`keysym_of`]. It changes the X server's keyboard, so it refuses
+/// any display but the private one of the gates and CI.
+pub fn add_keys(chars: &[char]) {
+    assert!(
+        super::ui_layout::private_display(),
+        "only on a private display: run the test with scripts/gates.sh"
+    );
+    super::ui_layout::assert_private_display_when_required("UI tests");
+    let display = fltk::app::display();
+    let (mut min, mut max, mut per_key) = (0, 0, 0);
+    // SAFETY: FLTK's open X connection. The mapping holds `per_key` symbols
+    // for each of the `count` keys asked for, and is freed once.
+    let free: Vec<c_int> = unsafe {
+        XDisplayKeycodes(display, &mut min, &mut max);
+        let count = max - min + 1;
+        let map = XGetKeyboardMapping(display, min as u8, count, &mut per_key);
+        let symbols = std::slice::from_raw_parts(map, (count * per_key) as usize);
+        let free = (min..)
+            .zip(symbols.chunks(per_key as usize))
+            .filter(|(_, key)| key.iter().all(|&s| s == 0 || s >> 16 == 0x1008))
+            .map(|(code, _)| code)
+            .collect();
+        XFree(map.cast());
+        free
+    };
+    assert!(free.len() >= chars.len(), "{} free keys", free.len());
+    for (code, c) in free.into_iter().zip(chars) {
+        // SAFETY: as above; one symbol for one key.
+        unsafe { XChangeKeyboardMapping(display, code, 1, &(keysym_of(*c) as c_ulong), 1) };
+    }
+    sync();
 }
