@@ -56,6 +56,11 @@ const PARTS: &[&str] = &[
     "\u{202c}",
     "\u{2067}",
     "\u{2069}",
+    "\u{202a}",
+    "\u{202d}",
+    "\u{2066}",
+    "\u{2068}",
+    "\u{61c}",
 ];
 
 /// Xorshift: the same numbers everywhere.

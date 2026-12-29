@@ -1,7 +1,7 @@
 ---
 id: T0235
 title: Drive the editor with random actions and check rules that must always hold
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: process
@@ -71,16 +71,17 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions' scripts/ga
 
 - [x] Each rule was seen failing on code broken on purpose.
 - [x] The same seed gives the same actions, on the Linux host and in CI.
-- [ ] The run in the gates takes about 20 seconds at most.
+- [x] The run in the gates takes about 20 seconds at most.
 - [x] No new dependency in the released binary.
-- [ ] The long run is recorded (done), and each defect it found has a ticket
+- [x] The long run is recorded (done), and each defect it found has a ticket
       (the coordinator opens them).
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
 - `tests/random_actions.rs` (new), `tests/support/`
 - `tests/rtl_random_ui.rs`: uses the shared helpers
+- `tests/edit_menu_ui.rs`: T0242's test, moved here from `src/dispatch.rs`
 
 ## What was done
 
@@ -88,7 +89,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions' scripts/ga
 state and its editor as `main.rs` does, opens two small files in two tabs, and
 performs 50 random actions on them. Keys, clicks and drags are X events sent to
 the window. The menu commands are the app's own Messages, and the test handles
-all messages with the code of the app's loop, `src/dispatch.rs`. Nothing in
+all messages with the code of the app's loop, `src/dispatch.rs`. No code of the app in
 `src/` changed and there is no new dependency.
 
 - **Letters with no key** (Arabic, Hebrew, an emoji, a mark) are typed too: the
@@ -120,21 +121,42 @@ all messages with the code of the app's loop, `src/dispatch.rs`. Nothing in
   `add_keys` refuses to run too: it changes the keyboard of the X server.
 - **One sequence in four starts with word wrap off and long lines** (the seeds that
   divide by 4). Without them the 30 sequences of the gates never scrolled the view
-  sideways; now it is scrolled after 50 of their 1500 actions.
+  sideways; now it is scrolled after 60 of their 1500 actions.
 - The gates run 30 sequences (1500 actions), and CI, where the variable CI is set,
   100. `rules_hold_after_many_random_actions`
   is ignored, and takes FERRISPAD_RANDOM_SEQUENCES and FERRISPAD_RANDOM_SEED.
 
 **What is left out** has a comment at its place in the test, with the ticket's
-number where there is one: T0239 (the cursor of a new tab), T0242 (Undo and Redo
-of the menu) and T0243 (a press beside a line). An exemption goes when its ticket
-lands. While the view is scrolled sideways, only a page up or down, a paste and a
-change of tab may leave the cursor out of view when they change its line; in
-wrapped text, they may leave it up to three rows out. The end of a line with right-to-left text or with some emoji may be up to
-two rows' heights beside the view: how much depends on the fonts. The 100
-sequences of CI hold with this host's fonts, with those of CI, with DejaVu alone,
-and with Noto Sans and Noto Sans Mono alone. The reading order of T0231 stays
-left to right here; the right-to-left one is left for later.
+number where there is one: Redo after an Undo and new typing (T0248), and the
+selection that the menu's Undo and Redo leave (T0256: the test drops the selection
+first). An exemption goes when its ticket lands. With no ticket yet: the Tab key does
+not scroll to the cursor; with wrap off, neither does a click that leaves it beside the
+text area; and a mark typed after a digit can leave it a few pixels left of a view
+scrolled sideways. The end of a line with right-to-left text or with some emoji may be
+up to two rows' heights beside the view: how much depends on the fonts. The 100
+sequences of CI hold with this host's fonts, with DejaVu alone, and with Noto Sans and
+Noto Sans Mono alone. The reading order of T0231 stays left to right here; the
+right-to-left one is left for later.
+
+### Since the review: merged with the tickets that landed before it
+
+T0239, T0242, T0243 and T0246 cured what the test left out, so their exemptions are
+gone. Each case now runs. In seeds 1–120:
+
+| Ticket | What runs now | Times | With the cure taken out |
+|--------|---------------|-------|-------------------------|
+| T0239 | a tab opens with the cursor of the last one wherever it is | every sequence | INSIDE, seed 1 |
+| T0242 | the menu's Undo and Redo show the change | 54 | VIEW, seed 4: `WordWrap`, `Paste`, `MenuUndo` |
+| T0243 | a drag that starts in the selection drags its text | 8 | not tried: the cure is in the fork of FLTK |
+| T0246 | zoom keeps the cursor in view | 186 | VIEW, seed 59: `Page_Down`, `Ctrl+equal` |
+| T0246 | word wrap keeps the cursor in view | 196 | VIEW, seed 13: `WordWrap`, `Paste`, `WordWrap` |
+| T0246 | a page, a paste, a change of tab, Undo and Redo in a view scrolled sideways | 37 | not tried: the cure is in the fork of FLTK |
+
+- The random lines have the bidi controls that T0228 added to `rtl_random_ui`, so a seed
+  gives another sequence than before. The tables below were made again.
+- T0242's test was a module of `src/dispatch.rs`. This test includes that file, and
+  would have run it in a second thread, which FLTK does not allow: it is now
+  `tests/edit_menu_ui.rs`, unchanged.
 
 **What no rule sees:** that a key does nothing (the menu's Undo, for one), that
 Enter types LF in a CRLF file, or that Enter leaves the selected text. The rules
@@ -144,21 +166,20 @@ for.
 ### Each rule was seen failing
 
 Each break was a change of one place in the app, undone after the run. The
-output is that of `rules_hold_after_random_actions`, or for seed 32 of the ignored
-variant: CI's 100 sequences include it, the 30 of the gates do not.
+output is that of the 30 sequences of the gates, or for seeds 32 and 42 of a longer
+run: CI's 100 sequences include them.
 
 | Rule | The break | Seed | What it printed, shortened by the test |
 |------|-----------|------|------------------------------|
 | STATUS | the column counts bytes (`status_bar.rs`) | 1 | `Type('،')`: "Ln 1, Col 3", not "Ln 1, Col 2" |
-| INSIDE | Enter puts the cursor one byte too far (`editor_container.rs`) | 7 | text "ـ"; `Key("Ctrl+Tab")`, `Key("Return")`: 2 is not between two of the 3 bytes |
-| INSIDE | a tab opens with its cursor one byte too far (`state.rs`) | 1 | text "\u{1f3fd}", no action; opening the files: 3 is not between two of the 4 bytes |
-| VIEW | Enter does not scroll to the cursor | 30 | 7 empty lines; `Return`, `WordWrap`, `Shift+Page_Down`, `Return`, `Ctrl+z`, `Return`: the row of the cursor, at 9, is out of view |
-| VIEW | Enter does not scroll when the view is scrolled sideways | 32 | a long line; `Key("Ctrl+Tab")`, `Type('ح')`, `Key("Return")`: the cursor, at 3, is at x -5, out of 40..640 |
-| VIEW | a change of tab does not scroll to the cursor (`state.rs`) | 3 | no action; opening the files: the row of the cursor, at 0, is out of view |
+| INSIDE | Enter puts the cursor one byte too far (`editor_container.rs`) | 1 | text "👧"; `Key("Return")`: 2 is not between two of the 5 bytes |
+| INSIDE | a tab opens with its cursor one byte too far (`state.rs`) | 1 | text " ا"; `Key("Ctrl+Tab")`: 2 is not between two of the 3 bytes |
+| VIEW | Enter does not scroll to the cursor, always or only when the view is scrolled sideways | 32 | a long line; `WordWrap`, `Key("Ctrl+Tab")`, `Type('ح')`, `Key("Return")`: the cursor, at 3, is at x -5, out of 40..640 |
+| VIEW | a change of tab does not scroll to the cursor (`state.rs`) | 1 | no action; opening the files: the row of the cursor, at 0, is out of view |
 | CLICK | releasing the button moves the cursor right | 1 | text "e"; `ClickCursor`: a click on the cursor, at 0, puts it at 1 |
-| ARROW | Left is FLTK's own move, in the file's order | 2 | text "با"; `Key("Left")`: Left ends the line at position 0, before position 2 |
-| EDIT | the menu's Cut only copies (`dispatch.rs`) | 23 | text "\nد"; `Drag(...)`, `MenuCut`: the text is "\nد", not "\n" |
-| EDIT | Select All leaves the last byte out (`dispatch.rs`) | 3 | text "\""; `MenuSelectAll`: selected None, not Some((0, 1)) |
+| ARROW | Left is FLTK's own move, in the file's order | 2 | a mark, then "ح"; `Key("Left")`: Left goes from position 0 to 2, at the same place |
+| EDIT | the menu's Cut only copies (`dispatch.rs`) | 23 | text "\nا"; `Drag(...)`, `MenuCut`: the text is "\nا", not "\n" |
+| EDIT | Select All leaves the last byte out (`dispatch.rs`) | 3 | text "!"; `MenuSelectAll`: selected None, not Some((0, 1)) |
 | UNDO | Enter is not recorded | 1 | `Key("Return")`: the text is "\n", not "" |
 | UNDO | Ctrl+Z does nothing | 1 | `Type('"')`: something to undo after 200 times |
 | REDO | Ctrl+Shift+Z does nothing | 1 | `Type('"')`: the text is "", not "\"" |
@@ -171,10 +192,10 @@ ended.
 | Where | The break | Seed | What it printed |
 |-------|-----------|------|-----------------|
 | in a callback | `panic!` in the editor's handler, on Page Down | 2 | PANIC, after action 1: panicked at src/ui/editor_container.rs:96:13: in a callback. `Key("Page_Down")` |
-| in the app's own code | `assert!` in the status bar, for a cursor at 7 | 1 | PANIC, after action 5: panicked at src/ui/status_bar.rs:151:9: outside a callback. `Ctrl+v`, `BackSpace`, `Ctrl+z`, `Type('(')`, `Type('ة')` |
+| in the app's own code | `assert!` in the status bar, for a cursor at 7 | 1 | PANIC, at the end, b.rs: panicked at src/ui/status_bar.rs:151:9: outside a callback. `Ctrl+v`, `BackSpace`, `Ctrl+z`, `Delete` |
 | while a failure is made shorter | a wrong column in texts over 100 bytes, and an `assert!` that fails in the shorter ones | 1 | STATUS, the failure found first, kept: "Ln 1, Col 1", not "Ln 1, Col 2". A text of just over 100 bytes, `Type('"')` |
 | where nothing can unwind | `assert!` in FLTK's event hook (`layout_shortcut.rs`), on Page Down | 2 | the process ends: "a panic in seed 2: panicked at src/ui/layout_shortcut.rs:70:5". No list: the seed gives it |
-| messages without end | Word Wrap sends itself again | 2 | PANIC, after action 1: the messages never end: ToggleWordWrap. `WordWrap` |
+| messages without end | Word Wrap sends itself again | 2 | PANIC, after action 11: the messages never end: ToggleWordWrap. The list is not shortened: the app stays broken |
 
 A crash inside FLTK ends the process with no message of the test. With
 `--nocapture` the last seed printed is the one that ran.
@@ -194,25 +215,21 @@ STATUS, seed 42: after action 4: "... Ln 1, Col 2 ...", not "Ln 2, Col 1"
   4. Key("Ctrl+z")
 ```
 
-It finds it again at seeds 161, 314 and 326. (An earlier version of this ticket
-gave 161 as the first: that run was made with an earlier version of the test.)
-
 ### Long runs
 
-On the final test, with `master` at 34d23641, on the Linux host under a 4 GB
-memory limit, while other builds ran on the same machine:
+On the final test, merged with T0234 and T0237, on the Linux host under a 4 GB memory
+limit, while other builds ran on the same machine:
 
 | Seeds | Actions | By Left and Right | Scrolled sideways | Failures |
 |-------|---------|-------------------|-------------------|----------|
-| 601–1800 | 60,000 | 5,984 | 2,211 | 0 |
-| 51001–52200 | 60,000 | 5,928 | 2,260 | 0 |
-| 1–400, only DejaVu installed | 20,000 | 2,084 | 1,048 | 0 |
-| 1–400, only Noto Sans and Noto Sans Mono installed | 20,000 | | | 2 (seeds 324 and 356) |
+| 5001–6200 | 60,000 | 5,982 | 3,524 | 0 |
+| 1–100, only DejaVu installed | 5,000 | 567 | 358 | 0 |
+| 1–100, only Noto Sans and Noto Sans Mono installed | 5,000 | 568 | 487 | 0 |
 
-Each run was split in eight parts at the same time, of three minutes at most.
-The two failures are of the VIEW rule, in sequences with long lines: with these two
-fonts alone, FLTK measures some lines of mixed scripts much shorter than it draws
-them. So a long run needs fonts for the scripts it types.
+The long run was split in eight parts at the same time, of four minutes each. Before the
+merge, 120,000 actions had no failure either; with the two Noto fonts alone, 2 of 400
+sequences failed the VIEW rule, on long lines that FLTK measures much shorter than it
+draws them. So a long run needs fonts for the scripts it types.
 
 The versions before it ran for about three hours. What they found is reported to
 the coordinator, for tickets of their own. The test leaves these cases out, each
@@ -234,3 +251,7 @@ builds running. Two runs in a row did the same 1500 actions.
   complicated.
 - If a finding looks like a security defect, `.agents/rules/security-fixes.md`
   applies: it is not written in this ticket.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.

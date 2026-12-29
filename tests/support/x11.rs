@@ -58,6 +58,17 @@ unsafe extern "C" {
     ) -> c_int;
     fn XFlush(display: *mut c_void) -> c_int;
     fn XSync(display: *mut c_void, discard: c_int) -> c_int;
+    fn XWarpPointer(
+        display: *mut c_void,
+        src: c_ulong,
+        dest: c_ulong,
+        src_x: c_int,
+        src_y: c_int,
+        src_width: c_uint,
+        src_height: c_uint,
+        dest_x: c_int,
+        dest_y: c_int,
+    ) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
     fn XFree(data: *mut c_void) -> c_int;
@@ -198,6 +209,41 @@ pub fn drag(window: u64, from: (i32, i32), to: (i32, i32)) {
 /// The left button released at `at` in `window`.
 pub fn drop(window: u64, at: (i32, i32)) {
     send(window, BUTTON_RELEASE, at.0, at.1, BUTTON1_MASK, 1);
+}
+
+/// The press of button 1 at (`x`, `y`) in `window`; [`drop`] lets it go.
+pub fn press(window: u64, at: (i32, i32)) {
+    send(window, BUTTON_PRESS, at.0, at.1, 0, 1);
+}
+
+/// A whole drag, with the event loop run until the button is up. When it drags
+/// text, FLTK stays in a loop of its own until then, and asks the X server where
+/// the pointer is: the real pointer goes to `to` first, and a timeout lets the
+/// button go. FLTK handles a motion after all the other events that have
+/// arrived, so the release is sent a few passes of the event loop later.
+pub fn drag_and_drop(window: u64, from: (i32, i32), to: (i32, i32)) {
+    // SAFETY: as in `send`. A warp moves the private display's pointer only.
+    unsafe {
+        let display = fltk::app::display();
+        XWarpPointer(display, 0, window as c_ulong, 0, 0, 0, 0, to.0, to.1);
+    }
+    drag(window, from, to);
+    sync();
+    let released = std::rc::Rc::new(std::cell::Cell::new(false));
+    let done = released.clone();
+    let mut passes = 0;
+    fltk::app::add_timeout3(0.01, move |timeout| {
+        passes += 1;
+        if passes < 4 {
+            fltk::app::repeat_timeout3(0.01, timeout);
+        } else {
+            drop(window, to);
+            done.set(true);
+        }
+    });
+    while !released.get() {
+        let _ = fltk::app::wait_for(0.01);
+    }
 }
 
 /// Wait until the X server has delivered every event sent so far: they are

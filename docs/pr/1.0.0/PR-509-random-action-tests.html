@@ -89,11 +89,11 @@
   <ul>
     <li>a new test, <code>tests/random_actions.rs</code>: 30 sequences in the gates, 100 in CI, as many as asked in an ignored variant; one in four starts with word wrap off and long lines;</li>
     <li>on a desktop, a bare <code>cargo test</code> now skips the UI tests that ask <code>display_available()</code>, instead of opening windows there;</li>
-    <li>no change in <code>src/</code> and no new dependency.</li>
+    <li>no change of the app and no new dependency; T0242's test moves from <code>src/dispatch.rs</code> to <code>tests/edit_menu_ui.rs</code>.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0235</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +1755 / −132</span>
+    <span class="chip"><strong>T0235</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>11</strong> files · +1843 / −239</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/509">PR #509 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/499">issue #499</a></span>
@@ -115,9 +115,14 @@
       <td>Docs only: this page.</td></tr>
     <tr><td><code class="sha">cc2ccfbc</code></td>
       <td>Second review: UI tests run only on a private display, more sequences scroll sideways, and fewer actions may leave the cursor out of view there.</td></tr>
+    <tr><td><code class="sha">c55117ce</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td>merge</td>
+      <td><code>master</code> with #487, #495, #498, #505, #508, #510 and the others that landed first; the exemptions that they cure are gone.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
-  <p>The last commit updates this page. The branch starts from <code>master</code> at <code>34d23641</code>, with T0229 (#484), T0230 (#483) and T0231 (#479).</p>
 </section>
 
 <section class="card">
@@ -149,18 +154,31 @@
     <li><strong>SAVE:</strong> saving and then opening gives the same text.</li>
   </ul>
   <p><strong>No visible change:</strong> only tests are added; the app is the same.</p>
+  <h3>Since the review</h3>
+  <p>Four defects that the test left out are cured on <code>master</code>. It now runs them, and all hold (seeds 1–120):</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Ticket</th><th>What runs now</th><th class="n">Times</th><th>With the cure taken out</th></tr>
+    <tr><td>T0239</td><td>a new tab, wherever the last tab's cursor is</td><td class="n">all</td><td>INSIDE, seed 1</td></tr>
+    <tr><td>T0242</td><td>the menu's Undo and Redo show the change</td><td class="n">54</td><td>VIEW, seed 4</td></tr>
+    <tr><td>T0243</td><td>a drag of selected text</td><td class="n">8</td><td>not tried</td></tr>
+    <tr><td>T0246</td><td>zoom keeps the cursor in view</td><td class="n">186</td><td>VIEW, seed 59</td></tr>
+    <tr><td>T0246</td><td>word wrap keeps the cursor in view</td><td class="n">196</td><td>VIEW, seed 13</td></tr>
+    <tr><td>T0246</td><td>a page, a paste, a change of tab, Undo and Redo in a view scrolled sideways</td><td class="n">37</td><td>not tried</td></tr>
+  </table>
+  </div>
+  <p>The random lines also have the bidi controls that T0228 added, so a seed gives another sequence than before: the table below was made again.</p>
   <h3>Each rule was seen failing</h3>
   <p>The app was broken on purpose in one place at a time, and repaired after the run.</p>
   <div class="scroll">
   <table>
     <tr><th>Rule</th><th>The break</th><th class="n">Seed</th><th>What the test printed</th></tr>
     <tr><td>STATUS</td><td>the column counts bytes</td><td class="n">1</td><td><code>Type('،')</code>: “Ln 1, Col 3”, not “Ln 1, Col 2”</td></tr>
-    <tr><td>INSIDE</td><td>Enter puts the cursor one byte too far</td><td class="n">7</td><td>Ctrl+Tab, then Enter in a text of one Arabic character: 2 is not between two of the 3 bytes</td></tr>
-    <tr><td>VIEW</td><td>Enter does not scroll to the cursor</td><td class="n">30</td><td>6 actions: the row of the cursor, at 9, is out of view</td></tr>
-    <tr><td>VIEW</td><td>Enter does not scroll when the view is scrolled sideways</td><td class="n">32</td><td>3 actions: the cursor, at 3, is at x -5, out of 40..640 (among CI's 100)</td></tr>
-    <tr><td>VIEW</td><td>a change of tab does not scroll to the cursor</td><td class="n">3</td><td>opening the files: the row of the cursor, at 0, is out of view</td></tr>
+    <tr><td>INSIDE</td><td>Enter puts the cursor one byte too far</td><td class="n">1</td><td>Enter in a text of one emoji: 2 is not between two of the 5 bytes</td></tr>
+    <tr><td>VIEW</td><td>Enter does not scroll to the cursor, always or only in a view scrolled sideways</td><td class="n">32</td><td>4 actions: the cursor, at 3, is at x -5, out of 40..640 (among CI's 100)</td></tr>
+    <tr><td>VIEW</td><td>a change of tab does not scroll to the cursor</td><td class="n">1</td><td>opening the files: the row of the cursor, at 0, is out of view</td></tr>
     <tr><td>CLICK</td><td>releasing the button moves the cursor right</td><td class="n">1</td><td>a click on the cursor, at 0, puts it at 1</td></tr>
-    <tr><td>ARROW</td><td>Left follows the file's order</td><td class="n">2</td><td>Left ends the line at position 0, before position 2</td></tr>
+    <tr><td>ARROW</td><td>Left follows the file's order</td><td class="n">2</td><td>Left goes from position 0 to 2, at the same place</td></tr>
     <tr><td>EDIT</td><td>the menu's Cut only copies</td><td class="n">23</td><td>a drag, then Cut: the text is still there</td></tr>
     <tr><td>EDIT</td><td>Select All leaves the last byte out</td><td class="n">3</td><td>selected nothing, not the one character</td></tr>
     <tr><td>UNDO</td><td>Enter is not recorded</td><td class="n">1</td><td>Enter: the text is <code>"\n"</code>, not empty</td></tr>
@@ -168,9 +186,9 @@
     <tr><td>REDO</td><td>Ctrl+Shift+Z does nothing</td><td class="n">1</td><td>a quote typed: the text is empty, not the quote</td></tr>
     <tr><td>SAVE</td><td>saving writes LF for CRLF</td><td class="n">1</td><td>no action needed: the text is <code>"\n"</code>, not <code>"\r\n"</code></td></tr>
     <tr><td>PANIC</td><td>a panic in a callback, on Page Down</td><td class="n">2</td><td>after action 1, <code>Page_Down</code>: panicked at <code>editor_container.rs</code></td></tr>
-    <tr><td>PANIC</td><td>a panic in the status bar, for a cursor at 7</td><td class="n">1</td><td>after action 5: panicked at <code>status_bar.rs</code></td></tr>
+    <tr><td>PANIC</td><td>a panic in the status bar, for a cursor at 7</td><td class="n">1</td><td>4 actions: panicked at <code>status_bar.rs</code></td></tr>
     <tr><td>PANIC</td><td>FLTK's event hook panics, where nothing can unwind</td><td class="n">2</td><td>the process ends, and names the seed first</td></tr>
-    <tr><td>PANIC</td><td>Word Wrap sends itself again</td><td class="n">2</td><td>after action 1: the messages never end: ToggleWordWrap</td></tr>
+    <tr><td>PANIC</td><td>Word Wrap sends itself again</td><td class="n">2</td><td>after action 11: the messages never end: ToggleWordWrap</td></tr>
     <tr><td>STATUS</td><td>a wrong column, and a panic in shorter texts</td><td class="n">1</td><td>the wrong column: the panics while it is made shorter do not replace it</td></tr>
   </table>
   </div>
@@ -184,12 +202,12 @@
   3. Key(&quot;Tab&quot;)
   4. Key(&quot;Ctrl+z&quot;)</code></pre></div>
   <div class="why"><strong>Why no crate for it.</strong> A small seeded generator was already in the tests, and shortening a failure takes about 80 lines. A crate such as <code>proptest</code> would add a dependency for that.</div>
-  <div class="followup"><strong class="tag">What is left out.</strong> Cases that are known and not fixed yet are left out by a comment at their place in the test, with the ticket's number where there is one: T0239, T0242 and T0243. When such a ticket lands, its exemption goes.</div>
+  <div class="followup"><strong class="tag">What is left out.</strong> Cases that are known and not fixed yet are left out by a comment at their place in the test, with the ticket's number where there is one: T0248 (Redo after an Undo and new typing) and T0256 (the selection after the menu's Undo and Redo). When such a ticket lands, its exemption goes.</div>
   <div class="followup"><strong class="tag">What no rule sees.</strong> A key that does nothing, Enter typing LF in a CRLF file, or Enter leaving the selected text. The rules compare the parts of the app with each other; only EDIT knows what a command is for.</div>
   <h3>How to test T0235</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions -- --nocapture' scripts/gates.sh</code>, twice
-      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 154 by Left and Right, 50 scrolled sideways”.</span></li>
+      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 152 by Left and Right, 60 scrolled sideways”.</span></li>
     <li>In <code>src/ui/status_bar.rs</code>, replace <code>.filter(|&amp;&amp;b| b &amp; 0xC0 != 0x80)</code> with <code>.filter(|_| true)</code>, so that the column counts bytes, and run it again
       <span class="expect">it fails with “STATUS, seed 1”, an empty text and one action, <code>Type('،')</code>.</span></li>
     <li><code>git checkout src/ui/status_bar.rs</code>
@@ -202,14 +220,13 @@
   <div class="scroll">
   <table>
     <tr><th>Long run, seeds</th><th class="n">Actions</th><th class="n">Scrolled sideways</th><th class="n">Failures</th></tr>
-    <tr><td>601–1800</td><td class="n">60,000</td><td class="n">2,211</td><td class="n">0</td></tr>
-    <tr><td>51001–52200</td><td class="n">60,000</td><td class="n">2,260</td><td class="n">0</td></tr>
-    <tr><td>1–400, only DejaVu</td><td class="n">20,000</td><td class="n">1,048</td><td class="n">0</td></tr>
-    <tr><td>1–400, only Noto Sans and Noto Sans Mono</td><td class="n">20,000</td><td class="n"></td><td class="n">2</td></tr>
+    <tr><td>5001–6200</td><td class="n">60,000</td><td class="n">3,524</td><td class="n">0</td></tr>
+    <tr><td>1–100, only DejaVu</td><td class="n">5,000</td><td class="n">358</td><td class="n">0</td></tr>
+    <tr><td>1–100, only Noto Sans and Noto Sans Mono</td><td class="n">5,000</td><td class="n">487</td><td class="n">0</td></tr>
   </table>
   </div>
-  <p>Linux host, debug build, a 4 GB memory limit, each run in eight parts at the same time. The 1500 actions of the gates took 9 s.</p>
-  <p>The two failures (seeds 324 and 356) are of the VIEW rule: with those two fonts alone, FLTK measures some long lines of mixed scripts much shorter than it draws them. The seeds of the gates and of CI hold with all these fonts.</p>
+  <p>Linux host, debug build, a 4 GB memory limit, the long run in eight parts at the same time. The 1500 actions of the gates took 9 s.</p>
+  <p>Before the merge, with the two Noto fonts alone, 2 of 400 sequences failed the VIEW rule: FLTK measures some long lines of mixed scripts much shorter than it draws them. A long run needs fonts for the scripts it types.</p>
 </section>
 
 <section class="card">
@@ -253,8 +270,8 @@
 </section>
 
 <footer>
-  Presentation of PR #509 · branch <code>ticket/T0235</code> · commits <code>9c85b12e</code> → <code>cc2ccfbc</code> and the one that updates this page ·
-  ticket <code>docs/tickets/2-review/T0235-random-action-tests.md</code> · issue #499.
+  Presentation of PR #509 · branch <code>ticket/T0235</code> · commits <code>9c85b12e</code> → <code>c55117ce</code> and the merge with <code>master</code> ·
+  ticket <code>docs/tickets/3-done/T0235-random-action-tests.md</code> · issue #499.
 </footer>
 </div>
 </body>

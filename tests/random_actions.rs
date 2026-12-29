@@ -8,9 +8,8 @@
 //!   count over the text;
 //! - INSIDE: the cursor and the selection's ends are in the text, between two
 //!   characters, and the text is made of whole characters;
-//! - VIEW: after a move or an edit, the cursor is in the visible text area.
-//!   Not after Zoom and Word Wrap, which are neither and with wrap off can
-//!   leave it out of view (known);
+//! - VIEW: after a move or an edit, the cursor is in the visible text area, and
+//!   after Zoom and Word Wrap if its row was in view before;
 //! - CLICK: a click at the cursor's place puts it back there, or at the other
 //!   position that shares that place;
 //! - ARROW: Left always goes left on screen, and Right right
@@ -309,10 +308,10 @@ struct Shown {
     version: Option<TextVersion>,
     cursor: usize,
     selected: bool,
-    /// The line of the cursor.
-    line: usize,
     /// The view is scrolled sideways.
     sideways: bool,
+    /// The row of the cursor is in view.
+    row_in_view: bool,
 }
 
 fn edit_of(name: &str) -> Option<Edit> {
@@ -322,19 +321,6 @@ fn edit_of(name: &str) -> Option<Edit> {
         "Ctrl+v" => Some(Edit::Paste),
         "Ctrl+a" => Some(Edit::SelectAll),
         _ => None,
-    }
-}
-
-/// Whether `action` can take the cursor to rows out of view in one step: a page
-/// up or down, a paste of many lines, or the cursor of the other tab.
-fn goes_far(action: &Action) -> bool {
-    match action {
-        Action::Paste(_) | Action::MenuPaste => true,
-        Action::Key(name) => {
-            let name = name.strip_prefix("Shift+").unwrap_or(name);
-            ["Page_Up", "Page_Down", "Ctrl+v", "Ctrl+Tab"].contains(&name)
-        }
-        _ => false,
     }
 }
 
@@ -409,9 +395,6 @@ impl Rig {
         };
         fltk::app::set_scrollbar_size(12);
         fltk::app::set_visible_focus(false);
-        // A press in the selection starts no drag of its text: until T0243, a
-        // press beside a line can be taken for one.
-        fltk::app::set_option(fltk::app::Option::DndText, false);
         let (sender, receiver) = fltk::app::channel::<Message>();
         let mut w = build_main_window(
             true,
@@ -602,7 +585,7 @@ impl Rig {
     }
 
     /// Whether an edit left something to redo from before it: Redo is left out
-    /// then.
+    /// then, until T0248.
     fn redo_is_stale(&self) -> bool {
         let id = self.state.tab_manager.active_id();
         self.stale_redo.iter().any(|&stale| Some(stale) == id)
@@ -644,17 +627,6 @@ impl Rig {
     fn row_height(&self) -> i32 {
         fltk::draw::set_font(self.state.editor.text_font(), self.state.editor.text_size());
         fltk::draw::height()
-    }
-
-    /// Whether the row of `pos` is out of view, by three rows at most.
-    fn just_out_of_view(&self, pos: usize) -> bool {
-        let mut editor = self.state.editor.clone();
-        let start = editor.line_start(pos as i32);
-        let near = [
-            editor.rewind_lines(start, 3),
-            editor.skip_lines(start, 3, true),
-        ];
-        self.place(pos).is_none() && near.iter().any(|&at| self.place(at as usize).is_some())
     }
 
     /// The middle of the part of the cursor that is in view. The text area can
@@ -730,8 +702,7 @@ impl Rig {
             Action::DoubleClick(x, y) => self.click((*x, *y), 2, 0),
             Action::ShiftClick(x, y) => self.click((*x, *y), 1, x11::SHIFT_MASK),
             Action::Drag(from, to) => {
-                x11::drag(self.window, self.pixel(*from), self.pixel(*to));
-                x11::drop(self.window, self.pixel(*to));
+                x11::drag_and_drop(self.window, self.pixel(*from), self.pixel(*to));
                 self.settle();
             }
             Action::ClickCursor => {
@@ -745,7 +716,7 @@ impl Rig {
                 self.same_place(before, self.spot(self.cursor()), true)?;
             }
             // Undo and Redo of the menu can leave a selection that ends in the
-            // wrong place: T0242.
+            // wrong place: T0256.
             Action::MenuUndo | Action::MenuRedo => {
                 self.state.active_buffer().unselect();
                 self.send(match action {
@@ -854,8 +825,8 @@ impl Rig {
             version: doc.map(|d| d.text_version()),
             cursor: pos,
             selected: selection.is_some(),
-            line: text[..pos].matches('\n').count(),
             sideways: self.state.editor.scroll_col() > 0,
+            row_in_view: self.place(pos).is_some(),
         };
         let from_undo = matches!(action, Some(Action::MenuUndo | Action::MenuRedo))
             || matches!(action, Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()));
@@ -867,37 +838,33 @@ impl Rig {
             }
         }
         let last = &self.last;
+        // Neither is a move or an edit: a cursor that was out of view stays so.
+        let relaid = last.row_in_view
+            && match action {
+                Some(Action::WordWrap) => true,
+                Some(Action::Key(name)) => {
+                    ["Ctrl+equal", "Ctrl+minus", "Ctrl+0"].contains(&name.as_str())
+                }
+                _ => false,
+            };
+        // With wrap off, a click does not scroll to a cursor beside the text area,
+        // at the end of a shorter line or of a run: known. A wrapped row that is wider
+        // than measured scrolls sideways too.
+        let beside = now.row_in_view && (now.sideways || !self.state.view.word_wrap);
         let exempt = match action {
-            // Undo and Redo of the menu leave the cursor and the view: T0242.
-            Some(Action::MenuUndo | Action::MenuRedo) => true,
+            Some(Action::ShiftClick(..) | Action::Drag(..)) => beside,
+            Some(Action::Click(..) | Action::ClickCursor) => beside && last.selected,
+            // A mark typed after a digit can leave the cursor a few pixels left of
+            // a view that is scrolled sideways: known.
+            Some(Action::Type(c)) => beside && bidi_class(*c) == BidiClass::NSM,
             // The Tab key does not scroll to the cursor: known.
-            Some(Action::Key(name)) if name == "Tab" => true,
-            // Scrolled sideways, these do not scroll to a cursor beside the
-            // text area, at the end of a shorter line: known. A wrapped row
-            // that is wider than measured scrolls sideways too.
-            Some(Action::ShiftClick(..) | Action::Drag(..)) => {
-                !self.state.view.word_wrap || now.sideways
-            }
-            Some(Action::Click(..) | Action::ClickCursor) => {
-                last.selected && (!self.state.view.word_wrap || now.sideways)
-            }
-            // In wrapped text, these can stop a row short of the cursor: known.
-            Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()) => {
-                (self.state.view.word_wrap || last.sideways) && self.place(pos).is_none()
-            }
-            // Scrolled sideways, these can leave the cursor above, below or
-            // beside the view, and in wrapped text up to three rows out of it:
-            // known.
-            Some(action) if goes_far(action) => {
-                last.sideways && last.line != now.line
-                    || self.state.view.word_wrap && self.just_out_of_view(pos)
-            }
+            Some(Action::Key(name)) => name == "Tab",
             _ => false,
         };
         self.sideways += usize::from(now.sideways);
         let changed = (last.version, last.cursor) != (now.version, now.cursor);
         self.last = now;
-        if changed && !exempt {
+        if (changed || relaid) && !exempt {
             self.cursor_in_view().map_err(|what| ("VIEW", what))?;
         }
         if let Ok((x, y)) = self.cursor_in_view() {
@@ -975,9 +942,6 @@ impl Rig {
             .iter()
             .map(|d| d.id)
             .collect();
-        // A new tab takes the cursor of the last one (T0239), which can be
-        // inside a character of the new text: it is at the start here.
-        self.state.editor.set_insert_position(0);
         let mut opened = Vec::new();
         for (name, lines) in ["a.txt", "b.rs"].iter().zip(&sequence.texts) {
             let path = dir.join(name);
