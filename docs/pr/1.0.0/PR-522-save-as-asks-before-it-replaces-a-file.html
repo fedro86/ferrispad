@@ -88,13 +88,13 @@
   <p>The review of T0236 (#497) found this in the code for Linux. The work here found that Windows did the same, in the Windows VM, and that macOS does by FLTK's source: FLTK tells a file dialog to ask only when an option is set, and FerrisPad never set it. So one question of FerrisPad's own now covers every system.</p>
   <ul>
     <li>File → Save As, the first Save of a new document, and Save with Encoding of a new document ask before they replace a file.</li>
-    <li>There is one question, never two. zenity 4 always asks by itself, so FerrisPad does not repeat it.</li>
+    <li>There are never two questions of FerrisPad's own. zenity 4 always asks by itself, so FerrisPad does not repeat it.</li>
     <li>The file that is checked is the one that is written: with the <code>.txt</code> that Windows' Text filter adds, and through a link.</li>
     <li>A new name asks nothing.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0251</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>10</strong> files · +621 / −59</span>
+    <span class="chip"><strong>10</strong> files · +800 / −86</span>
     <span class="chip warn">a new question at Save As</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/522">PR #522 on GitHub</a></span>
@@ -115,9 +115,11 @@
       <td>The new UI test pressed OK while the chooser was still opening, which CI showed: it now presses until the chooser closes.</td></tr>
     <tr><td><code class="sha">deb681dc</code></td>
       <td>Merge of master: brings #508 (T0246) and #509 (T0235). No conflict.</td></tr>
+    <tr><td><code class="sha">0219902a</code></td>
+      <td>After the review: the rule that leaves the question out is a function of its own, with a table test, and a name that cannot be looked at has a test. The question's words and look are the same, so the shots are not new.</td></tr>
   </table>
   </div>
-  <p>After these, docs only: a scenario's click and the ticket's record, then this page, in a commit of its own.</p>
+  <p>The other commits are docs only: a scenario's click, the ticket's record and this page.</p>
 </section>
 
 <section class="card">
@@ -190,14 +192,14 @@
 a_save_as_in_ferrispads_own_chooser_asks
   Cancel: what a.txt holds
   left: "xmine\n"  right: "old\n"</pre></div>
-  <div class="why"><strong>Why not the dialogs' own questions.</strong> FerrisPad's own chooser has none. Windows would ask before <code>.txt</code> is added, about the wrong name. One place also makes it certain that there are never two.</div>
+  <div class="why"><strong>Why not the dialogs' own questions.</strong> FerrisPad's own chooser has none. Windows would ask before <code>.txt</code> is added, about the wrong name. One place also makes it certain that there are never two of FerrisPad's own.</div>
   <div class="followup"><strong class="tag">Choices of the executor, for you to confirm.</strong>
     <br>1. After Cancel, Save As ends, as the question on Windows did. The other way is to open the dialog again.
     <br>2. Save As onto the tab's own, unchanged file asks too, as desktops do.
     <br>3. With zenity 4 and the tab's own file changed by another program, zenity asks about the name and then FerrisPad says that the file changed. zenity's question cannot be turned off, and dropping FerrisPad's would hide a loss. It was so before.</div>
   <h3>How to test T0251</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread a_save_as' scripts/gates.sh</code>, then the same with <code>cargo test --lib backend_prefers</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread a_save_as' scripts/gates.sh</code>, then the same with <code>cargo test --lib -- only_ backend_prefers a_save_as_to_where</code>
       <span class="expect">ok; before the fix, the failures above.</span></li>
     <li>The app: the end-to-end verification below.
       <span class="expect">one question, and the old text until you say Replace.</span></li>
@@ -216,6 +218,8 @@ a_save_as_in_ferrispads_own_chooser_asks
   <h2>What remains open</h2>
   <ul>
     <li><strong>The gap:</strong> another program can create the file between the look and the write. The two follow each other, as in T0236.</li>
+    <li><strong>A change while the question is open:</strong> if another program changes the tab's own file while "already exists" is on screen, Replace writes over that change, without the "File Changed on Disk" question.</li>
+    <li><strong>FLTK's own preferences</strong> <code>UseZenity</code> and <code>UseKdialog</code>, both off by default, can make FLTK open zenity or kdialog where FerrisPad expects GTK. Then two questions can come: the dialog's and FerrisPad's.</li>
     <li><strong>Bytes that are not UTF-8</strong> are still asked about before the dialog opens (T0210). That is another question, about the text.</li>
   </ul>
 </section>
