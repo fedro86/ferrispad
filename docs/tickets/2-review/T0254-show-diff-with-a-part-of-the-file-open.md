@@ -123,7 +123,8 @@ read.
   the editable limit. In a file of 8 GiB with a two-line tail that grew by one line, 36 bytes
   (`part_now_reads_the_part_of_a_huge_file_only`). A part that is now over the editable limit
   is refused.
-- **The answer** has a `part` object, also with "no changes" and with a refusal:
+- **The answer** has a `part` object, also with "no changes in this part of the file" (the
+  rest may have changed; a whole file's stays "no changes") and with a refusal:
   `{"kind": "tail", "lines": 10, "start_byte": 810, "end_byte": 909}` or
   `{"kind": "lines", "first_line": 41, "last_line": 51, "start_byte": 360, "end_byte": 456}`;
   `end_byte` is not in the part. The tool's description says so, and that a part can be
@@ -140,7 +141,7 @@ read.
 - When a diff is shown, unsaved edits in the tab are compared and then replaced by the file's
   text, as with a whole file.
 - The bytes do not say which of two equal lines went. When a line at the part's edge has an
-  equal one just outside, removing either leaves the same file: "no changes" can then be the
+  equal one just outside, removing either leaves the same file: "no changes in this part of the file" can then be the
   answer for a line removed from the part.
 - For the same reason, when equal lines are near an edge and some of them are added, removed or
   moved, a line from outside the part can be shown as one of its own.
@@ -209,12 +210,12 @@ The answers that changed, all from a text to "cannot be told":
 | `part_now_is_the_same_part_or_none` | a line inside the range edited, and the file grew after it | the size cannot say how much of the growth is the range's |
 | `part_now_at_a_parts_edges` | lines 2-3 of `a b c`, `c` without a line end, then `c and more` (also with a line after it), or `c` and a new line `d` | the bytes are there but now end inside a line; the tail of the same file shows it all |
 | `part_now_does_not_need_the_line_after_a_range` | none | the line after a range is never read |
-| `part_now_starts_at_a_line_start`, `part_now_takes_any_part` | the part begins inside a line or a character | only a session file can name one |
+| `part_now_starts_at_a_line_start`, `part_now_takes_any_part` | the part begins inside a line or a character | its lines are not whole: a session file can name one so, or an edit before the part took the line end before it (`l1\nab\n\ncd\n`, the last two lines open, to `l1\nabc\ncd\n`) |
 | `part_now_of_an_empty_part` | a part with nothing in it, past the file's first byte | no bytes are found anywhere |
 | `part_now_is_not_told_by_unsaved_lines` | a tail that is the whole file, unsaved edits, changed on disk | the tab's lines are not the part's |
 
 **A range that reached the end of the file**, lines 2-4 of `a b c d`, when `e` is added there:
-its own lines only, still named 2-4, "no changes": its bytes are all there. When one of its
+its own lines only, still named 2-4, "no changes in this part of the file": its bytes are all there. When one of its
 lines changed too, it shows what a tail would, `b C d e`, named lines 2-5. When a line was also
 added before it, it is refused.
 

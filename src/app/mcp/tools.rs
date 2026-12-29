@@ -522,7 +522,9 @@ fn show_part_diff(
     let info = part_json(&now, &raw);
     let text = FileText::from_range(raw, now.start == 0);
     if text.text == before {
-        return Ok(json!({"shown": false, "reason": "no changes", "part": info}).to_string());
+        // Not "no changes": the rest of the file may have changed.
+        let reason = "no changes in this part of the file";
+        return Ok(json!({"shown": false, "reason": reason, "part": info}).to_string());
     }
 
     show_diff_view(

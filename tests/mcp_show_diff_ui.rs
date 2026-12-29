@@ -238,7 +238,10 @@ fn run(root: &Path) {
     );
     let on_disk = std::fs::read_to_string(&app.file).unwrap();
     assert_eq!(on_disk, hundred.replace("line 100", "line 100, changed"));
-    assert_eq!(app.show_diff().reason(), "no changes");
+    assert_eq!(
+        app.show_diff().reason(),
+        "no changes in this part of the file"
+    );
 
     // The tail of a log that grew: its new lines, and none is lost.
     app.open(hundred.as_bytes(), TAIL);
@@ -276,7 +279,10 @@ fn run(root: &Path) {
     app.open(hundred.as_bytes(), MIDDLE);
     let after = hundred.replace("line 080", "changed") + "new\n";
     std::fs::write(&app.file, after).unwrap();
-    assert_eq!(app.show_diff().reason(), "no changes");
+    assert_eq!(
+        app.show_diff().reason(),
+        "no changes in this part of the file"
+    );
 
     // Lines added before the part, or a file cut before it: refused, and
     // the tab stays as it is.
@@ -344,7 +350,10 @@ fn run(root: &Path) {
     // A part from the file's start, with a byte order mark: not a change.
     let bom = "\u{FEFF}".to_string() + &hundred;
     app.open(bom.as_bytes(), Some(PartKind::Lines { first: 1, last: 2 }));
-    assert_eq!(app.show_diff().reason(), "no changes");
+    assert_eq!(
+        app.show_diff().reason(),
+        "no changes in this part of the file"
+    );
     std::fs::write(&app.file, bom.replace("line 001", "changed")).unwrap();
     assert_eq!(app.show_diff().rows, ["-line 001", "+changed"]);
 

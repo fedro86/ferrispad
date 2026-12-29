@@ -1131,7 +1131,12 @@ mod tests {
         assert_eq!(found_now(before, range, "a\nb\n+++\nsame\nsame\nc\n"), None);
         let before = "aaa\n}\nbbb\nccc\n";
         assert_eq!(found_now(before, tail(3), "xx{ }\nzzz\n"), None);
-        // One that began inside a line, as only a session file can name it.
+        // An edit before the part took the line end just before it: its bytes
+        // are all there, and begin inside a line now.
+        let before = "l1\nab\n\ncd\n";
+        assert_eq!(found_now(before, tail(2), "l1\nabc\ncd\n"), None);
+        // One that began inside a line when it was read, as a session file
+        // can name it.
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "one two\nthree\n").unwrap();
         for kind in [tail(2), PartKind::Lines { first: 1, last: 2 }] {
