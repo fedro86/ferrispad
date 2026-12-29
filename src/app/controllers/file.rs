@@ -340,7 +340,7 @@ fn not_utf8_question(format: DiskFormat, text: &str, name: &str, save_as: bool) 
 fn may_replace(
     path: &str,
     disk: &DiskState,
-    ask: impl FnOnce(&str, &str) -> bool,
+    ask: impl FnOnce(SaveQuestion, &str) -> bool,
 ) -> Result<(), Vec<FileAction>> {
     match disk.changed(std::path::Path::new(path)) {
         Ok(false) => Ok(()),
@@ -349,7 +349,7 @@ fn may_replace(
             let question = format!(
                 "'{name}' was changed on disk: this tab holds the text from before the change. Saving replaces what the file holds now.\n\nSave anyway?"
             );
-            if ask(CHANGED_TITLE, &question) {
+            if ask(SaveQuestion::Changed, &question) {
                 Ok(())
             } else {
                 Err(vec![])
@@ -367,14 +367,14 @@ fn may_replace(
 /// written.
 fn may_replace_existing(
     path: &str,
-    ask: impl FnOnce(&str, &str) -> bool,
+    ask: impl FnOnce(SaveQuestion, &str) -> bool,
 ) -> Result<(), Vec<FileAction>> {
     match std::path::Path::new(path).try_exists() {
         Ok(false) => Ok(()),
         Ok(true) => {
             let name = crate::app::services::text_ops::extract_filename(path);
             let question = format!("{name} already exists.\nDo you want to replace it?");
-            if ask(REPLACE_TITLE, &question) {
+            if ask(SaveQuestion::Replace, &question) {
                 Ok(())
             } else {
                 Err(vec![])
@@ -435,42 +435,76 @@ fn not_a_file_refusal(path: &str) -> Option<FileAction> {
     )))
 }
 
-/// The title of [`not_utf8_question`]'s popup.
-const NOT_UTF8_TITLE: &str = "Bytes That Are Not UTF-8";
-/// The title of [`may_replace`]'s popup, the one the focus check
-/// uses for a changed file.
-const CHANGED_TITLE: &str = "File Changed on Disk";
-/// The title of [`may_replace_existing`]'s popup.
-const REPLACE_TITLE: &str = "Confirm Save As";
+/// What a save asks the user about, each in its own popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SaveQuestion {
+    /// [`not_utf8_question`] (T0210).
+    NotUtf8,
+    /// [`may_replace`] (T0213, T0236).
+    Changed,
+    /// [`may_replace_existing`] (T0251).
+    Replace,
+}
+
+impl SaveQuestion {
+    /// The popup's title. The focus check has the same one for a changed
+    /// file.
+    fn title(self) -> &'static str {
+        match self {
+            Self::NotUtf8 => "Bytes That Are Not UTF-8",
+            Self::Changed => "File Changed on Disk",
+            Self::Replace => "Confirm Save As",
+        }
+    }
+
+    /// The popup's buttons, as `show_themed_choice`'s `b0`, `b1`, `b2`.
+    /// `b1`, Cancel, is the default: Enter does not lose the bytes that are
+    /// in the file, only `b0` does (the user's review). Delete Theme and
+    /// the Large File Warning use the same layout.
+    fn buttons(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::NotUtf8 | Self::Changed => ("Save Anyway", "Cancel", ""),
+            Self::Replace => ("Replace", "Cancel", ""),
+        }
+    }
+
+    /// Whether to save: what `ask` answers, unless the Save As dialog asked
+    /// this question itself (`dialog_confirms`, T0251). No dialog asks the
+    /// other two, so they never look at it.
+    fn answer(
+        self,
+        dialog_confirms: impl FnOnce() -> bool,
+        ask: impl FnOnce(Self) -> bool,
+    ) -> bool {
+        (self == Self::Replace && dialog_confirms()) || ask(self)
+    }
+}
 
 /// Ask the user, in the themed popup, a question whose yes loses bytes of
-/// the file (T0210, T0213) or replaces it (T0251): `true` to save.
-fn ask_to_save(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
-    let (b0, b1, b2) = if title == REPLACE_TITLE {
-        REPLACE_BUTTONS
-    } else {
-        SAVE_ANYWAY_BUTTONS
-    };
+/// the file: `true` to save.
+fn ask_to_save(theme_bg: (u8, u8, u8), question: SaveQuestion, message: &str) -> bool {
+    let (b0, b1, b2) = question.buttons();
     save_anyway(crate::ui::dialogs::show_themed_choice(
-        theme_bg, title, message, b0, b1, b2,
+        theme_bg,
+        question.title(),
+        message,
+        b0,
+        b1,
+        b2,
     ))
 }
 
 /// [`ask_to_save`] for the app's own saves, whose path [`native_save_dialog`]
-/// gives: a file dialog that asked about replacing the file is not repeated
-/// (T0251).
-fn ask_unless_the_dialog_did(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
-    (title == REPLACE_TITLE && save_dialog_confirms()) || ask_to_save(theme_bg, title, message)
+/// gives.
+fn ask_unless_the_dialog_did(
+    theme_bg: (u8, u8, u8),
+    question: SaveQuestion,
+    message: &str,
+) -> bool {
+    question.answer(save_dialog_confirms, |question| {
+        ask_to_save(theme_bg, question, message)
+    })
 }
-
-/// The buttons of a save's questions, as `show_themed_choice`'s `b0`,
-/// `b1`, `b2`.
-/// `b1`, Cancel, is the default: Enter does not lose the original bytes,
-/// only the "Save Anyway" button does (the user's review). Delete Theme
-/// and the Large File Warning use the same layout.
-const SAVE_ANYWAY_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
-/// The same for [`may_replace_existing`]'s question.
-const REPLACE_BUTTONS: (&str, &str, &str) = ("Replace", "Cancel", "");
 
 /// Whether the answer to a save's question is to save.
 fn save_anyway(choice: Option<usize>) -> bool {
@@ -963,13 +997,13 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
+            |question, message| ask_unless_the_dialog_did(theme_bg, question, message),
             native_save_dialog,
         )
     }
 
-    /// Save, with `ask` putting a question to the user (the popup's title,
-    /// the question) and `pick` asking Save As for a path (a document
+    /// Save, with `ask` putting a question to the user (which one, and its
+    /// words) and `pick` asking Save As for a path (a document
     /// without one): the themed popup and the native dialog in the app,
     /// stand-ins in the checks (T0210).
     pub(crate) fn save_with(
@@ -977,7 +1011,7 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        mut ask: impl FnMut(&str, &str) -> bool,
+        mut ask: impl FnMut(SaveQuestion, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let (file_path, text, format, doc_id, partial_info, display_name, disk) = {
@@ -1007,7 +1041,7 @@ impl FileController {
             // Bytes shown as U+FFFD are written as U+FFFD only if the user
             // says so, before the plugins see the text (T0210).
             if let Some(question) = not_utf8_question(format, &text, path, false)
-                && !ask(NOT_UTF8_TITLE, &question)
+                && !ask(SaveQuestion::NotUtf8, &question)
             {
                 return vec![];
             }
@@ -1103,7 +1137,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
+            |question, message| ask_unless_the_dialog_did(theme_bg, question, message),
             native_save_dialog,
         )
     }
@@ -1116,7 +1150,7 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        mut ask: impl FnMut(&str, &str) -> bool,
+        mut ask: impl FnMut(SaveQuestion, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let (text, format, suggested_name, start_dir, part_of, own, question) = {
@@ -1157,7 +1191,7 @@ impl FileController {
 
         // Asked before the dialog: a cancelled question opens none (T0210).
         if let Some(question) = question
-            && !ask(NOT_UTF8_TITLE, &question)
+            && !ask(SaveQuestion::NotUtf8, &question)
         {
             return vec![];
         }
@@ -1201,9 +1235,9 @@ impl FileController {
             });
             let mut asked = false;
             if let Some((_, disk)) = &own
-                && let Err(refused) = may_replace(&path, disk, |title, question| {
+                && let Err(refused) = may_replace(&path, disk, |question, message| {
                     asked = true;
-                    ask(title, question)
+                    ask(question, message)
                 })
             {
                 not_replaced(tab_manager);
@@ -1338,7 +1372,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
+            |question, message| ask_unless_the_dialog_did(theme_bg, question, message),
             native_save_dialog,
         )
     }
@@ -1351,7 +1385,7 @@ impl FileController {
         tab_manager: &mut TabManager,
         plugins: &PluginManager,
         theme_bg: (u8, u8, u8),
-        mut ask: impl FnMut(&str, &str) -> bool,
+        mut ask: impl FnMut(SaveQuestion, &str) -> bool,
         pick: impl FnOnce(Option<&str>, &str, (u8, u8, u8)) -> Option<String>,
     ) -> Vec<FileAction> {
         let Some(doc) = tab_manager.active_doc_mut() else {
@@ -1373,7 +1407,7 @@ impl FileController {
             Err(refusal) => return vec![refusal],
         };
         if let Some(question) = question
-            && !ask(NOT_UTF8_TITLE, &question)
+            && !ask(SaveQuestion::NotUtf8, &question)
         {
             return vec![];
         }
@@ -1384,7 +1418,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, question| title == NOT_UTF8_TITLE || ask(title, question),
+            |question, message| question == SaveQuestion::NotUtf8 || ask(question, message),
             pick,
         );
         let saved = actions
@@ -1975,7 +2009,7 @@ pub mod main_thread_checks {
 
     /// The question a save of a file that was all UTF-8 must never put
     /// (T0210): it fails the check that reaches it.
-    pub(crate) fn never_asked(_title: &str, message: &str) -> bool {
+    pub(crate) fn never_asked(_: SaveQuestion, message: &str) -> bool {
         panic!("a save asked when it had no reason to: {message}")
     }
 
@@ -3561,7 +3595,7 @@ pub mod main_thread_checks {
         let picked = Cell::new(0);
         let ask = |answer: bool| {
             let asked = &asked;
-            move |_: &str, m: &str| {
+            move |_: SaveQuestion, m: &str| {
                 asked.borrow_mut().push(m.to_string());
                 answer
             }
@@ -4464,17 +4498,17 @@ pub mod main_thread_checks {
                 let (dir, path, mut tabs, mut files, _) = open_bytes("t0251-asks", b"mine\n");
                 let other = dir.join("other.txt");
                 std::fs::write(&other, b"other\n").expect("fixture");
-                let (target, title) = match to {
-                    "other" => (other, Some(REPLACE_TITLE)),
-                    "own" => (path.clone().into(), Some(REPLACE_TITLE)),
+                let (target, expected) = match to {
+                    "other" => (other, Some(SaveQuestion::Replace)),
+                    "own" => (path.clone().into(), Some(SaveQuestion::Replace)),
                     "own, changed" => {
                         std::fs::write(&path, b"theirs\n").expect("the other program");
-                        (path.clone().into(), Some(CHANGED_TITLE))
+                        (path.clone().into(), Some(SaveQuestion::Changed))
                     }
                     "case" => {
                         let upper = dir.join("OTHER.TXT");
                         let same = upper.exists();
-                        (upper, same.then_some(REPLACE_TITLE))
+                        (upper, same.then_some(SaveQuestion::Replace))
                     }
                     "new" => (dir.join("new.txt"), None),
                     #[cfg(unix)]
@@ -4483,7 +4517,7 @@ pub mod main_thread_checks {
                         let there = to == "link";
                         let file = if there { other } else { dir.join("gone.txt") };
                         std::os::unix::fs::symlink(file, &link).expect("the link");
-                        (link, there.then_some(REPLACE_TITLE))
+                        (link, there.then_some(SaveQuestion::Replace))
                     }
                     _ => continue,
                 };
@@ -4495,13 +4529,13 @@ pub mod main_thread_checks {
                     &mut tabs,
                     &PluginManager::new(false),
                     (0, 0, 0),
-                    |title, _| {
-                        asked.push(title.to_string());
+                    |question, _| {
+                        asked.push(question);
                         answer
                     },
                     |_, _, _| Some(name.clone()),
                 );
-                let saved = answer || title.is_none();
+                let saved = answer || expected.is_none();
                 let after = std::fs::read(&target).ok();
                 let doc = tabs.active_doc().expect("the tab");
                 let own = if saved { &name } else { &path };
@@ -4511,7 +4545,7 @@ pub mod main_thread_checks {
                 } else {
                     before
                 };
-                if asked.iter().map(String::as_str).ne(title)
+                if asked.iter().copied().ne(expected)
                     || after != written
                     || tab != (!saved, Some(own.as_str()))
                 {
@@ -4545,6 +4579,7 @@ pub mod main_thread_checks {
                 })
         }
 
+        let question = SaveQuestion::Replace.title();
         for (answer, expected) in [("Cancel", "old\n"), ("Replace", "xmine\n")] {
             let (dir, _, mut tabs, mut files, _) = open_bytes("t0251-chooser", b"mine\n");
             std::fs::write(dir.join("a.txt"), b"old\n").expect("fixture");
@@ -4562,7 +4597,7 @@ pub mod main_thread_checks {
                     let title = window.label();
                     let button = match title.as_str() {
                         "Save As" => "OK",
-                        REPLACE_TITLE => answer,
+                        title if title == question => answer,
                         _ => continue,
                     };
                     if window.shown() {
@@ -4585,7 +4620,7 @@ pub mod main_thread_checks {
                 &mut tabs,
                 &PluginManager::new(false),
                 bg,
-                |title, message| ask_to_save(bg, title, message),
+                |question, message| ask_to_save(bg, question, message),
                 |_, _, bg| {
                     crate::ui::file_dialogs::show_themed(
                         "Save As",
@@ -4603,7 +4638,7 @@ pub mod main_thread_checks {
             assert_eq!(on_disk, expected, "{answer}: what a.txt holds");
             let seen = seen.borrow();
             let titles: Vec<&str> = seen.iter().map(|(title, _)| title.as_str()).collect();
-            assert_eq!(titles, ["Save As", REPLACE_TITLE], "{answer}: the windows");
+            assert_eq!(titles, ["Save As", question], "{answer}: the windows");
             assert_eq!(seen[1].1.as_deref(), Some("Cancel"), "Enter's button");
         }
     }
@@ -6790,6 +6825,76 @@ mod tests {
         ));
     }
 
+    /// T0251: where it cannot be told whether a file is there, Save As
+    /// writes nothing and says why, unasked: a folder that may not be
+    /// entered, and a name the system cannot look up.
+    #[test]
+    fn a_save_as_to_where_a_file_cannot_be_looked_for_is_refused() {
+        let refused = |path: &str| {
+            let refused = may_replace_existing(path, |_, _| panic!("asked"));
+            matches!(
+                refused.as_ref().map_err(Vec::as_slice),
+                Err([FileAction::ShowError(_)])
+            )
+        };
+        assert!(refused("a name with a NUL\0.txt"), "a NUL in the name");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if nix::unistd::geteuid().is_root() {
+                eprintln!("skipped: root may enter a 0000 folder");
+                return;
+            }
+            let dir = tempfile::tempdir().expect("a folder");
+            let closed = dir.path().join("closed");
+            std::fs::create_dir(&closed).expect("the folder");
+            std::fs::write(closed.join("a.txt"), "old").expect("the file");
+            let mode = |mode| {
+                std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode))
+                    .expect("the folder's mode");
+            };
+            mode(0o000);
+            let told = refused(closed.join("a.txt").to_str().expect("a UTF-8 path"));
+            mode(0o700);
+            assert!(told, "a folder that may not be entered");
+        }
+    }
+
+    /// T0251: only "a file is there" is left out, and only when the Save As
+    /// dialog asked it; the questions about bytes that would be lost always
+    /// come, and do not even look at which dialog it was.
+    #[test]
+    fn only_the_dialogs_own_question_is_not_repeated() {
+        use SaveQuestion::{Changed, NotUtf8, Replace};
+        for (question, dialog_confirms, comes) in [
+            (Replace, true, false),
+            (Replace, false, true),
+            (Changed, true, true),
+            (Changed, false, true),
+            (NotUtf8, true, true),
+            (NotUtf8, false, true),
+        ] {
+            for user in [false, true] {
+                let (mut looked, mut asked) = (false, None);
+                let saves = question.answer(
+                    || {
+                        looked = true;
+                        dialog_confirms
+                    },
+                    |question| {
+                        asked = Some(question);
+                        user
+                    },
+                );
+                let row = format!("{question:?}, dialog {dialog_confirms}, user {user}");
+                assert_eq!(asked, comes.then_some(question), "{row}: asked");
+                assert_eq!(saves, user || !comes, "{row}: saves");
+                assert_eq!(looked, question == Replace, "{row}: looked");
+            }
+        }
+    }
+
     /// T0215: a comma between groups of three digits, and nowhere else.
     #[test]
     fn a_line_count_is_grouped_by_three() {
@@ -6837,7 +6942,7 @@ mod tests {
     /// saves.
     #[test]
     fn enter_on_the_not_utf8_question_does_not_save() {
-        let (b0, b1, b2) = SAVE_ANYWAY_BUTTONS;
+        let (b0, b1, b2) = SaveQuestion::NotUtf8.buttons();
         let layout = crate::ui::dialogs::choice_layout(b0, b1, b2);
         let label = |index| {
             layout

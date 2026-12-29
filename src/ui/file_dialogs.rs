@@ -81,13 +81,23 @@ fn zenity_confirms(version: &str) -> bool {
         .is_some_and(|major| major >= 4)
 }
 
+impl Backend {
+    /// Whether its Save As asks by itself before a file is replaced (T0251).
+    /// Only zenity 4 does. The others are not told to (FLTK's
+    /// `SAVEAS_CONFIRM` is off): GTK 3, Windows' and macOS' dialogs then ask
+    /// nothing, and `Fl_File_Chooser` has no question.
+    fn confirms(self) -> bool {
+        match self {
+            Self::Zenity { confirms } => confirms,
+            Self::Native | Self::Themed => false,
+        }
+    }
+}
+
 /// Whether the Save As dialog itself asks before a file is replaced, so
 /// that the caller of [`native_save_dialog`] does not ask again (T0251).
-/// Only zenity 4 does. The others are not told to (FLTK's `SAVEAS_CONFIRM`
-/// is off): GTK 3, Windows' and macOS' dialogs then ask nothing, and
-/// `Fl_File_Chooser` has no question.
 pub fn save_dialog_confirms() -> bool {
-    backend() == Backend::Zenity { confirms: true }
+    backend().confirms()
 }
 
 /// Whether FLTK's GTK probe will succeed: the same `dlopen` from the same
@@ -476,6 +486,20 @@ mod tests {
                 Backend::Zenity { confirms },
                 "zenity {version}"
             );
+        }
+    }
+
+    /// T0251: only a zenity that asks by itself switches FerrisPad's own
+    /// question off.
+    #[test]
+    fn only_zenity_4_asks_before_it_replaces() {
+        for (backend, confirms) in [
+            (Backend::Native, false),
+            (Backend::Themed, false),
+            (Backend::Zenity { confirms: false }, false),
+            (Backend::Zenity { confirms: true }, true),
+        ] {
+            assert_eq!(backend.confirms(), confirms, "{backend:?}");
         }
     }
 

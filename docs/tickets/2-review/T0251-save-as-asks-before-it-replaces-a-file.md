@@ -123,6 +123,11 @@ no file dialog, and there is no export.
   off, and it does not say that there are changes to lose. This was so before the ticket.
 - A document with bytes that are not UTF-8 still asks about those before the dialog (T0210).
 - Another program can create the file between the look and the write, as in T0236.
+- Another program can change the tab's own file while the "already exists" question is
+  open: Replace then writes over that change, without T0236's question.
+- FLTK's own preferences `UseZenity` and `UseKdialog`, both off by default, can make FLTK
+  open zenity or kdialog while `backend()` says `Native`. Then two questions can come, the
+  dialog's and FerrisPad's.
 
 ## The red tests (on `a2cd624d`, before the fix)
 
@@ -146,10 +151,28 @@ an empty `HOME` too.
 Two older checks changed with the behaviour: `a_save_as_onto_its_own_changed_file_asks`
 and `a_save_cut_short_keeps_the_text_and_asks_nothing` now answer the new question.
 
+## After the review: the rule has its own tests
+
+The review changed the code in four ways that no test noticed. What a save asks is now an
+enum, `SaveQuestion`, and not the popup's title compared as text; when a question is left
+out is a pure function, `SaveQuestion::answer`; which dialogs ask by themselves is
+`Backend::confirms`. The words, the buttons and the look are the same. Each change, made
+again, now fails a test:
+
+| Change to the code | The test that fails |
+|--------------------|---------------------|
+| every dialog but zenity 3 counts as one that asks | `only_zenity_4_asks_before_it_replaces` |
+| with zenity 4 the other two questions are left out too | `only_the_dialogs_own_question_is_not_repeated` |
+| FerrisPad asks again after zenity 4 | `only_the_dialogs_own_question_is_not_repeated` |
+| where it cannot be told whether a file is there, the save goes on | `a_save_as_to_where_a_file_cannot_be_looked_for_is_refused` |
+
+Not covered: the one line in `ask_unless_the_dialog_did` that joins the two functions, since
+the dialog is looked for once in the running system.
+
 ## How to test (as run)
 
 1. `FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread a_save_as' scripts/gates.sh`
-   and `... cargo test --lib backend_prefers`.
+   and `... cargo test --lib -- only_ backend_prefers a_save_as_to_where`.
 2. Each Linux dialog in the real app, `save-as-replace.sh`, `-gtk.sh` and `-zenity.sh`, light
    and dark, on master and on the branch: `compare.sh`, unchanged, in the Linux container of
    `scripts/linux-container.sh`, which has only its own Xvfb. That script asks for arm64; on
