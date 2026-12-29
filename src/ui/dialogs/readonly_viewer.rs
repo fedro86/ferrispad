@@ -444,15 +444,21 @@ fn in_view(display: &TextDisplay, position: i32) -> bool {
 /// the window (T0244). FLTK counts every row of a line in view, but it goes
 /// to a row near the text's end by counting back from there, and the lines
 /// after are estimated: that can miss the match, and the next scroll, from
-/// nearer, finds it.
+/// nearer, finds it. Then the first row is numbered anew, as `show_text`
+/// does, or the next draw would scroll away.
 fn show_cursor_at(display: &mut TextDisplay, position: i32) {
     display.set_insert_position(position);
+    let row = display.scroll_row();
     for _ in 0..4 {
         display.show_insert_position();
         lay_out(display);
         if in_view(display, position) {
             break;
         }
+    }
+    if display.scroll_row() != row {
+        display.wrap_mode(WrapMode::AtBounds, 0);
+        hold_first_row(display);
     }
 }
 

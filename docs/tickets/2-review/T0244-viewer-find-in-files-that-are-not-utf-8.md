@@ -94,6 +94,12 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   counting back from there, and it only estimates the lines after a very long
   one. The first scroll can miss, and the next, from nearer, finds the match.
   In 48 finds in lines of 750 KB, 3 checks failed without it, none with it.
+- **The first row numbered anew.** CI found it, with its own font: after the
+  scroll along a long line, the next draw estimated the first row's number
+  again and scrolled away from the match (`Find "needle three": line 1 asked
+  for, None to None in view`). The number is now taken anew after that
+  scroll, as T0240 does. Reproduced with CI's font, DejaVu, at 16 points: 239
+  of 240 finds near the end of a long line in view without it, 240 with it.
 - **A changed place.** A match that was out of view now has its line at the
   top of the window, as after Go to Line. Before, FLTK put it at the top or
   at the bottom, by its estimate. A match in view still does not move.
@@ -120,14 +126,14 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 
   | Lines | finds | median before | median now | failed before | now |
   |---|---|---|---|---|---|
-  | Latin-1, 24 bytes | 24 | 49 ms | 55 ms | 0 | 0 |
-  | about 90 bytes | 24 | 39 ms | 42 ms | 22 | 0 |
-  | 300 bytes | 24 | 41 ms | 45 ms | 25 | 0 |
-  | 1000 bytes | 24 | 45 ms | 50 ms | 24 | 0 |
-  | 10 KB | 24 | 117 ms | 122 ms | 45 | 0 |
-  | 100 KB | 8 | 439 ms | 840 ms | 10 | 0 |
-  | one line of 3 MB | 3 | 770 ms | 1188 ms | 0 | 0 |
-  | one line of 750 KB, then log lines | 24 | 341 ms | 583 ms | 16 | 0 |
+  | Latin-1, 24 bytes | 24 | 45 ms | 54 ms | 0 | 0 |
+  | about 90 bytes | 24 | 25 ms | 42 ms | 22 | 0 |
+  | 300 bytes | 24 | 29 ms | 31 ms | 25 | 0 |
+  | 1000 bytes | 24 | 34 ms | 37 ms | 24 | 0 |
+  | 10 KB | 24 | 111 ms | 94 ms | 45 | 0 |
+  | 100 KB | 8 | 411 ms | 878 ms | 10 | 0 |
+  | one line of 3 MB | 3 | 797 ms | 1490 ms | 0 | 0 |
+  | one line of 750 KB, then log lines | 24 | 434 ms | 810 ms | 16 | 0 |
 
 ## Notes
 
