@@ -127,7 +127,7 @@ seed 2708: from "helo é\nworld"
 - The random actions test of T0235 (PR #509): its exception for this case is removed.
   Its long variant, from the seeds 1, 5001 and 900001: 450 sequences, 22,500 actions,
   no failure. It was not run on the old FLTK without the exception.
-- `scripts/gates.sh`: 1506 tests passed, 0 failed, zero warnings.
+- `scripts/gates.sh`: 1518 tests passed, 0 failed, zero warnings.
 - `docs/pr/scenarios/redo-after-undo.sh`, light and dark, before and after, with the
   key and from the menu.
 - Draft PR #518.

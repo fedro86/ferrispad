@@ -93,8 +93,8 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0248</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>11</strong> files · +476 / −10</span>
-    <span class="chip green">gates green: 1506 passed</span>
+    <span class="chip"><strong>12</strong> files · +477 / −31</span>
+    <span class="chip green">gates green: 1518 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/518">PR #518 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/515">issue #515</a></span>
   </div>
@@ -115,6 +115,8 @@
       <td>Merge of master, with #487 (rows for Arabic letters), which changes the fork too.</td></tr>
     <tr><td><code class="sha">e4f683c6</code></td>
       <td>Merge of master, with #510 and #508. #508 changes <code>Fl_Text_Buffer.cxx</code> too, in another function: the pin is the tag that joins all of them.</td></tr>
+    <tr><td><code class="sha">fdc65d6c</code></td>
+      <td>Merge of master, with #509, the random actions test. Its exception for this defect is removed.</td></tr>
     <tr><td>the others</td>
       <td>Docs only: this page and the ticket's record.</td></tr>
   </table>
@@ -176,7 +178,7 @@ undo_and_redo_give_back_every_text
   <ul>
     <li><strong>More sequences:</strong> 300,000 others, once, by hand: none fails.</li>
     <li><strong>The tests themselves:</strong> three errors put into the fix on purpose, one at a time. The random test finds each of them.</li>
-    <li><strong>The whole window:</strong> the random actions test of #509, tried on this branch without its exception for this defect: 30,000 actions, no failure.</li>
+    <li><strong>The whole window:</strong> the random actions test of #509 left this defect out. This PR removes the exception. 22,500 random actions from three seeds: no failure.</li>
   </ul>
 </section>
 
@@ -191,7 +193,6 @@ undo_and_redo_give_back_every_text
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>T0235 (#509):</strong> its random actions test leaves this case out. The exception can go when both are on master.</li>
     <li><strong>T0249:</strong> Undo after Replace All or a reload is a ticket of its own.</li>
     <li><strong>Other open PRs change the fork too:</strong> master is merged again when they have landed.</li>
   </ul>
@@ -221,7 +222,7 @@ undo_and_redo_give_back_every_text
 </section>
 
 <footer>
-  Presentation of PR #518 · branch <code>ticket/T0248</code> · head of the code <code>e4f683c6</code> ·
+  Presentation of PR #518 · branch <code>ticket/T0248</code> · head of the code <code>fdc65d6c</code> ·
   ticket <code>docs/tickets/2-review/T0248-redo-after-undo-and-typing-damages-the-text.md</code> · issue #515.
 </footer>
 </div>
