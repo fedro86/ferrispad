@@ -23,10 +23,13 @@ use fltk::text::{StyleTableEntry, TextBuffer, WrapMode};
 use support::draw_timing::{Rig, rig};
 use support::ui_layout::display_available;
 
-/// Mixed lines, one with tabs, and one that wraps in the main window.
+/// Mixed lines, one with tabs, one with bidi controls, whose signs have a width
+/// that comes from the font's size (T0228), and one that wraps in the main
+/// window.
 fn text() -> String {
     format!(
-        "Hello مرحبا world 42\nsay \"שלום עולם\"\tab\tגד\nهذا FerrisPad الإصدار 1.0.0\n{}\n",
+        "Hello مرحبا world 42\nsay \"שלום עולם\"\tab\tגד\nهذا FerrisPad الإصدار 1.0.0\n\
+         let a = \u{202e}b\u{2066}c\u{2069}\u{202c};\u{200f}\n{}\n",
         "abc אבגד, (דהו) xyz 12 ".repeat(20)
     )
 }
@@ -194,11 +197,11 @@ fn the_width_and_the_direction(rig: &mut Rig) {
         rig.state.editor.wrap_mode(WrapMode::None, 0);
     });
     check(rig, "right-to-left paragraphs", true, |rig| {
-        bidi::set_paragraph_rtl(&mut rig.state.editor, true);
+        rig.set_rtl(true);
     });
     check(rig, "resize, right to left", true, |rig| resize(rig, 900));
     check(rig, "each line's own direction", true, |rig| {
-        bidi::set_paragraph_rtl(&mut rig.state.editor, false);
+        rig.set_rtl(false);
     });
 }
 

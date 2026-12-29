@@ -471,7 +471,7 @@ Start from the pristine `.crate` file, unpacked. Never copy
 ```bash
 NEW=<new fltk-sys version>
 OLD_BASE=dcb760a               # the fork's commit that holds the old crate
-OLD_TAG=1.5.24-ferrispad.10     # the tag FerrisPad pins now
+OLD_TAG=1.5.24-ferrispad.32     # the tag FerrisPad pins now
 git clone https://github.com/fedro86/fltk-sys-ferrispad && cd fltk-sys-ferrispad
 git config user.email 7689227+fedro86@users.noreply.github.com
 

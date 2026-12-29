@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::domain::document::PartialFileInfo;
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::infrastructure::atomic_file::{Flush, write_atomic};
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::error::AppError;
+use crate::app::services::disk_state::{self, DiskState};
 use crate::app::services::encoding::TextEncoding;
 use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes, read_whole};
 
@@ -72,6 +74,53 @@ pub struct DocumentSession {
         with = "encoding_field"
     )]
     pub encoding: Option<TextEncoding>,
+    /// The file the unsaved edits of a whole file were made on (T0236): the
+    /// save after a restore asks when another program changed it since.
+    /// Missing without such edits, and in files from before T0236: then the
+    /// file is taken as it is at the restore.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "disk_state::lenient"
+    )]
+    pub disk: Option<DiskState>,
+    /// The document's reading order when it is not the default (T0231).
+    /// Missing for the default, and in files from before T0231; what is not
+    /// a name it knows reads as the default (see [`reading_order_field`]).
+    #[serde(
+        default,
+        skip_serializing_if = "is_default_order",
+        with = "reading_order_field"
+    )]
+    pub reading_order: ReadingOrder,
+}
+
+fn is_default_order(order: &ReadingOrder) -> bool {
+    *order == ReadingOrder::default()
+}
+
+/// The session's `reading_order` field (T0231), by its name
+/// ([`ReadingOrder::id`]), read as leniently as [`encoding_field`].
+mod reading_order_field {
+    use super::ReadingOrder;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        order: &ReadingOrder,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(order.id())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ReadingOrder, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(value
+            .as_str()
+            .and_then(ReadingOrder::from_id)
+            .unwrap_or_default())
+    }
 }
 
 /// The session's `encoding` field (T0221), by its name
@@ -552,6 +601,8 @@ pub(crate) fn session_documents(
                         owner: Some(instance_id.clone()),
                         part,
                         encoding,
+                        disk: None,
+                        reading_order: doc.reading_order,
                     });
                 }
             }
@@ -592,8 +643,10 @@ pub(crate) fn session_documents(
                     was_dirty: is_dirty,
                     group_index,
                     owner: Some(instance_id.clone()),
+                    disk: (is_dirty && has_path && part.is_none()).then(|| doc.disk.clone()),
                     part,
                     encoding,
+                    reading_order: doc.reading_order,
                 });
             }
             SessionRestore::Off => {} // nothing is saved
@@ -914,6 +967,8 @@ mod tests {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
+            reading_order: Default::default(),
         };
         let json = serde_json::to_string(&utf8).expect("JSON");
         assert!(!json.contains("encoding"), "{json}");
@@ -961,6 +1016,8 @@ mod tests {
                 owner: None,
                 part: None,
                 encoding: None,
+                disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: Some("/tmp".to_string()),
             groups: vec![],
@@ -1004,6 +1061,8 @@ mod tests {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
+            reading_order: Default::default(),
         };
 
         let json = serde_json::to_string(&doc).unwrap();
@@ -1086,6 +1145,8 @@ mod tests {
             owner: Some(owner.to_string()),
             part: None,
             encoding: None,
+            disk: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -1384,6 +1445,8 @@ mod tests {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
+            reading_order: Default::default(),
         }
     }
 
@@ -1882,6 +1945,8 @@ mod tests {
                 owner: None,
                 part: None,
                 encoding: None,
+                disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: None,
             groups: vec![],
@@ -1951,6 +2016,8 @@ mod tests {
                 owner: None,
                 part: None,
                 encoding: None,
+                disk: None,
+                reading_order: Default::default(),
             }],
             last_open_directory: None,
             groups: vec![],

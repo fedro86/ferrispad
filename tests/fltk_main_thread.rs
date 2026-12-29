@@ -309,6 +309,54 @@ const CHECKS: &[(&str, fn())] = &[
         "a_save_after_a_failed_reload_asks",
         file::a_save_after_a_failed_reload_asks,
     ),
+    (
+        "a_save_asks_before_it_replaces_an_unseen_change",
+        file::a_save_asks_before_it_replaces_an_unseen_change,
+    ),
+    (
+        "a_cancelled_save_is_not_asked_about_again_at_the_focus",
+        file::a_cancelled_save_is_not_asked_about_again_at_the_focus,
+    ),
+    (
+        "a_save_as_onto_its_own_changed_file_asks",
+        file::a_save_as_onto_its_own_changed_file_asks,
+    ),
+    #[cfg(unix)]
+    (
+        "a_save_as_through_a_link_to_its_own_changed_file_asks",
+        file::a_save_as_through_a_link_to_its_own_changed_file_asks,
+    ),
+    #[cfg(unix)]
+    (
+        "a_save_cut_short_keeps_the_text_and_asks_nothing",
+        file::a_save_cut_short_keeps_the_text_and_asks_nothing,
+    ),
+    #[cfg(unix)]
+    (
+        "a_part_save_cut_short_keeps_the_text",
+        file::a_part_save_cut_short_keeps_the_text,
+    ),
+    #[cfg(unix)]
+    (
+        "a_save_anyway_that_wrote_nothing_asks_again",
+        file::a_save_anyway_that_wrote_nothing_asks_again,
+    ),
+    (
+        "a_new_document_knows_no_file",
+        file::a_new_document_knows_no_file,
+    ),
+    (
+        "restored_tabs_notice_a_change",
+        session::restored_tabs_notice_a_change,
+    ),
+    (
+        "an_ordinary_save_asks_nothing",
+        file::an_ordinary_save_asks_nothing,
+    ),
+    (
+        "restored_edits_ask_before_they_replace_a_change",
+        session::restored_edits_ask_before_they_replace_a_change,
+    ),
     #[cfg(unix)]
     (
         "a_folder_unreadable_for_a_moment_does_not_lose_the_file",
@@ -399,6 +447,14 @@ const CHECKS: &[(&str, fn())] = &[
         session::encoding_a_restored_windows_1252_tab_saves_in_windows_1252,
     ),
     (
+        "reading_order_comes_back_with_each_tab",
+        session::reading_order_comes_back_with_each_tab,
+    ),
+    (
+        "reading_order_does_not_pass_to_a_new_document",
+        file::reading_order_does_not_pass_to_a_new_document,
+    ),
+    (
         "encoding_a_restore_over_the_limit_keeps_the_edits_apart",
         session::encoding_a_restore_over_the_limit_keeps_the_edits_apart,
     ),
@@ -478,6 +534,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "whole_file_opens_next_to_its_part",
         file::whole_file_opens_next_to_its_part,
+    ),
+    (
+        "whole_file_save_asks_after_its_part_was_saved",
+        file::whole_file_save_asks_after_its_part_was_saved,
     ),
     (
         "a_part_opened_twice_is_one_tab",

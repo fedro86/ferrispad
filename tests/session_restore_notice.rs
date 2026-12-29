@@ -62,6 +62,8 @@ fn unbound_edits_are_announced_by_a_toast() {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
+            reading_order: Default::default(),
         }],
         last_open_directory: None,
         groups: vec![],

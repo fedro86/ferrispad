@@ -1,7 +1,7 @@
 ---
 id: T0241
 title: Open the whole file when only a part of it is open
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: ui
@@ -124,3 +124,11 @@ a_part_opened_twice_is_one_tab
 
 MCP's `open_file` needs the whole application state, which no test builds:
 its lines were read, not run.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
+
+At the merge with T0236 (#497), which landed first, one test was added:
+`whole_file_save_asks_after_its_part_was_saved`. The tail's save changes the file under
+the tab that holds all of it, and that tab's Save asks before it replaces the edit.
