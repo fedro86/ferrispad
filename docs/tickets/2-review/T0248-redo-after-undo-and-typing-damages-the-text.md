@@ -45,24 +45,92 @@ type `bc`, Redo. The text is then `ald`.
 - Before: the example ends as `ald`, and the random test finds other cases. After: Redo
   does nothing in the example, and the random test finds none.
 
+```bash
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- undo_and_redo redo_after_undo typing_after' scripts/gates.sh
+```
+
 ### By hand
 
 1. The example above in a new document. Expect Redo to change nothing.
 
 ## Acceptance criteria
 
-- [ ] The example and the random test pass; Redo never gives a text that was not there
+- [x] The example and the random test pass; Redo never gives a text that was not there
       before.
-- [ ] The random actions test (T0235) no longer leaves this case out.
-- [ ] The regression test failed before the fix, for the bug's reason.
+- [ ] The random actions test (T0235) no longer leaves this case out. (Open: it is not
+      on master yet. Tried here without its exception, see *Checks*.)
+- [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
-- The fork's `src/Fl_Text_Buffer.cxx` (`insert_`, `remove_`, `redo`); `Cargo.toml`
+- The fork's `src/Fl_Text_Buffer.cxx` (`insert_`, `remove_`, `undo`, `redo`)
+- `Cargo.toml`, `Cargo.lock`, the notices and the build guide: the new pin
+- `tests/support/undo_redo.rs`, `tests/fltk_main_thread.rs`
+- `docs/pr/scenarios/redo-after-undo.sh`
 
 ## Notes
 
 - Found by the random actions test (T0235, PR #509) and by a random test of the buffer
   in the review of T0234 (PR #487).
 - In 1.0.0 by the user's decision of 2026-12-29.
+
+## What was done
+
+**The cause.** `insert_()` and `remove_()` clear the redo list only where they
+begin a new undo step. After an Undo the current step is an older one. A change at
+its place joined it, and the redo list stayed.
+
+**The fix.** `undo()` and `redo()` close the step that is current after them, and no
+change joins a closed step. So the next change always begins a step of its own, and
+that already cleared the redo list. While Undo and Redo themselves change the text the
+list is locked, as before.
+
+**Why not only clear the list.** Typing after an Undo would still join the older step,
+and the next Undo would skip the text from before that typing. After a Redo it is the
+same. The one visible effect besides the fix: after an Undo or a Redo, new typing is
+undone alone, not with what was typed before it.
+
+**The fork**: tag `1.5.24-ferrispad.36` (`961146c1`) is the change on `.19`;
+`1.5.24-ferrispad.38` (`2cffde5a`), the one pinned, joins it with `.32` of master.
+`Fl_Text_Buffer.cxx`, +22 / -6 lines with the notice.
+
+**`can_undo()`, `can_redo()`** are right after every random edit. FerrisPad does not
+call them: Undo and Redo in the Edit menu are always enabled. The menu and the keys
+take the same way through FLTK's editor.
+
+## Checks
+
+The three tests on master's FLTK:
+
+```
+redo_after_undo_and_typing_does_nothing
+  left: "ald"
+ right: "abchello world"
+typing_after_undo_or_redo_is_a_step_of_its_own: after Undo
+  left: "hello world"
+ right: "ahello world"
+undo_and_redo_give_back_every_text
+346 of 3000 sequences fail; the shortest is
+seed 2708: from "helo é\nworld"
+   found ("lo é\nworld", true, true)
+     not ("lo é\nworld", true, false) (the text, can undo, can redo)
+   after [Remove(2, 3), Insert(9, "كلمة"), Undo, Remove(0, 2)]
+```
+
+- In 73 of the 3000 sequences, Undo or Redo gave a text that was never there.
+- After the fix all pass; also 300,000 other sequences, once, by hand.
+- The tests fail with each of three errors put into the fix on purpose: Undo does not
+  close the step (183 sequences fail), Redo does not (176), a removal joins a closed
+  step (57).
+- The random actions test of T0235 (PR #509), merged here only to try it, with its
+  exception for this case taken out: 600 sequences, 30,000 actions, no failure.
+- `scripts/gates.sh`: 1488 tests passed, 0 failed, zero warnings.
+- `docs/pr/scenarios/redo-after-undo.sh`, light and dark, before and after, with the
+  key and from the menu.
+- Draft PR #518.
+
+## Not checked
+
+- Windows, macOS and Wayland by hand. CI runs the three tests on Linux and macOS; on
+  Windows it only builds FerrisPad with the changed fork.
