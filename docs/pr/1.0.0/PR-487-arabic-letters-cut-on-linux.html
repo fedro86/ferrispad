@@ -95,10 +95,10 @@
     <li>the change is in FerrisPad's public fork of FLTK.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0234</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0234</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>27</strong> files · +1753 / −24</span>
     <span class="chip green">gates green: 1485 passed</span>
-    <span class="chip warn">higher rows in files with Arabic letters</span>
+    <span class="chip green">higher rows in files with Arabic letters: approved by the user</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/487">PR #487 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/485">issue #485</a></span>
   </div>
@@ -121,6 +121,8 @@
       <td>After the second review: typing on never lowers the rows, both panes show the same lines also in the lowest rows, and T0243's change in the fork.</td></tr>
     <tr><td>the last merge of <code>master</code></td>
       <td>T0228's signs of the bidi controls and what else has landed. The fork's tag joins both changes; a sign in a long line stands on the baseline of the higher rows, with a test. And this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: four commits on the new branch <code>T0234-fallback-font-baseline</code>, then joined with T0228's signs on the branch <code>T0234-with-T0228</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.32...1.5.24-ferrispad.33">compared with the tag <code>master</code> pins</a>. FerrisPad pins the tag <code>1.5.24-ferrispad.33</code> (<code class="sha">244fdbce</code>). The fork's <code>main</code> was not touched.</p>
@@ -265,7 +267,7 @@
   <div class="why"><strong class="tag">The cursor's row.</strong> When the first letter or mark is typed, deleted, undone or redone, the rows change height. The cursor's row stays in place, to half a row, because FLTK scrolls by whole rows. This does not add up over several changes. With the cursor out of view the top line stays, and both panes of the split view show the same lines, also when the letter is typed in the lowest rows and the pane scrolls to keep the cursor in view.</div>
   <div class="why"><strong class="tag">Where the test really runs.</strong> The Fedora host has four of the five fonts. Noto Nastaliq Urdu was checked there in a run of its own. CI has none of them, and does check the cure: the letters of its main font, DejaVu Sans Mono, are higher and lower than that font's own rows.</div>
   <div class="why"><strong class="tag">Parts taken out, to see the test fail.</strong> Ten parts of the change were taken out one by one, each in a build of its own. The test failed for nine, and for the tenth after it got one more step; they are listed in the ticket. After the second review three more were taken out: the test failed for two, and for the third after it got one more word. The place of the line numbers has only pictures.</div>
-  <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong>
+  <div class="followup"><strong class="tag">Choices of the executor, approved with the PR.</strong>
     <ul>
       <li><strong>Noto Nastaliq Urdu:</strong> its rows are about twice as high, and the text is whole in the font the system chose. The other ways: take another installed Arabic font, which needs FerrisPad's own font rules and overrules a reader of Urdu who wants Nastaliq; or let letters reach into the rows next to them, which means drawing every page in two passes.</li>
       <li><strong>Vowel marks and rare letters</strong> make rows higher only as far as the ones in the file need. The rows of a file can therefore change when a mark is typed on a high letter.</li>
@@ -358,7 +360,7 @@
 
 <footer>
   Presentation of PR #487 · branch <code>ticket/T0234</code> ·
-  ticket <code>docs/tickets/2-review/T0234-arabic-letters-cut-on-linux.md</code> · issue #485.
+  ticket <code>docs/tickets/3-done/T0234-arabic-letters-cut-on-linux.md</code> · issue #485.
 </footer>
 </div>
 </body>

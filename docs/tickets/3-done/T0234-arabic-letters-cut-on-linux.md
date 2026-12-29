@@ -1,7 +1,7 @@
 ---
 id: T0234
 title: Show Arabic and Persian letters whole on Linux
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -400,3 +400,7 @@ to 0.3 %, in every run.
   a page of code took 2.2 ms before and after.
 
 Nothing runs while FerrisPad is idle.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
