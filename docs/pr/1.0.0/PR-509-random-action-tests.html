@@ -83,16 +83,16 @@
   <h1>A test drives the real editor with random actions</h1>
   <div class="flow">
     <div><strong>Before</strong> · the UI tests followed paths someone had thought of. A defect that needs an unusual mix of actions was found by a reviewer, or by a user.</div>
-    <div><strong>After</strong> · every run of the gates performs 1500 random actions on the real main window and checks eight rules. A failure names its seed and the few actions it needs.</div>
+    <div><strong>After</strong> · every run of the gates performs 1500 random actions on the real main window (5000 in CI) and checks ten rules. A failure names its seed and the few actions it needs.</div>
   </div>
   <p>Asked by the user on 2026-12-27. In the review of T0223, a word retyped and then undone left a wrong column in the status bar, and only a reviewer's reasoning found it. This test finds that case by itself.</p>
   <ul>
-    <li>a new test, <code>tests/random_actions.rs</code>: 30 sequences in the gates, as many as asked in an ignored variant;</li>
+    <li>a new test, <code>tests/random_actions.rs</code>: 30 sequences in the gates, 100 in CI, as many as asked in an ignored variant;</li>
     <li>no change in <code>src/</code> and no new dependency.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0235</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +1438 / −118</span>
+    <span class="chip"><strong>8</strong> files · +1689 / −118</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/509">PR #509 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/499">issue #499</a></span>
@@ -106,9 +106,13 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">9c85b12e</code></td>
       <td>The test, its shared helpers, and the ticket in <code>2-review/</code>.</td></tr>
+    <tr><td><code class="sha">3e85d3ed</code></td>
+      <td>Docs only: this page, and the long runs in the ticket.</td></tr>
+    <tr><td><code class="sha">52d3295c</code></td>
+      <td>Review fixes: panics and hangs are failures with a seed, more arrows are checked, the Edit menu's commands are actions, 100 sequences in CI.</td></tr>
   </table>
   </div>
-  <p>The next commit records the long runs in the ticket and adds this page. The branch starts from <code>master</code> at <code>34d23641</code>, with T0229 (#484), T0230 (#483) and T0231 (#479).</p>
+  <p>The last commit updates this page. The branch starts from <code>master</code> at <code>34d23641</code>, with T0229 (#484), T0230 (#483) and T0231 (#479).</p>
 </section>
 
 <section class="card">
@@ -116,7 +120,7 @@
   <div class="flow">
     <div><strong>A seed</strong> · gives two small texts and 50 actions, before anything runs. The same seed gives the same sequence everywhere.</div>
     <div><strong>The texts</strong> · mix Latin, accents, Arabic, Hebrew, digits, emoji, tabs, LF and CRLF.</div>
-    <div><strong>The actions</strong> · type, paste, delete, move, select, click, drag, undo, redo, cut, switch tab, zoom, word wrap. Keys and clicks are real X events; the menu commands are the app's own Messages, handled by the app's own code.</div>
+    <div><strong>The actions</strong> · type, delete, move, select, click, drag, undo, redo, cut, copy, paste, switch tab, zoom, word wrap. Keys and clicks are real X events; the menu commands are the app's own Messages, handled by the app's own code.</div>
     <div><strong>After each action</strong> · the rules below are checked.</div>
     <div><strong>On a failure</strong> · the test leaves out actions, lines and characters as long as the same rule still fails, for at most a minute, and prints what remains.</div>
   </div>
@@ -134,12 +138,14 @@
     <li><strong>VIEW:</strong> after a move or an edit, the cursor is in the visible text area.</li>
     <li><strong>CLICK:</strong> a click at the cursor's place puts it back there, or at the other position that shares that place.</li>
     <li><strong>ARROW:</strong> Left always goes left on screen, and Right right (the rule of T0229).</li>
+    <li><strong>EDIT:</strong> Cut, Copy, Paste and Select All, by key and from the menu, do to the text and the selection what their names say.</li>
+    <li><strong>PANIC:</strong> no code panics, also in a callback, where fltk-rs catches the panic and drops it.</li>
     <li><strong>UNDO, REDO:</strong> at the end, undoing everything gives the first text back, and redoing it the last one.</li>
     <li><strong>SAVE:</strong> saving and then opening gives the same text.</li>
   </ul>
   <p><strong>No visible change:</strong> only tests are added; the app is the same.</p>
   <h3>Each rule was seen failing</h3>
-  <p>The app was broken on purpose in one place per rule, and repaired after the run.</p>
+  <p>The app was broken on purpose in one place at a time, and repaired after the run.</p>
   <div class="scroll">
   <table>
     <tr><th>Rule</th><th>The break</th><th class="n">Seed</th><th>What the test printed</th></tr>
@@ -147,28 +153,36 @@
     <tr><td>INSIDE</td><td>Enter puts the cursor one byte too far</td><td class="n">7</td><td>Ctrl+Tab, then Enter in a text of one Arabic character: 2 is not between two of the 3 bytes</td></tr>
     <tr><td>VIEW</td><td>Enter does not scroll to the cursor</td><td class="n">30</td><td>6 actions: the row of the cursor, at 9, is out of view</td></tr>
     <tr><td>CLICK</td><td>releasing the button moves the cursor right</td><td class="n">1</td><td>a click on the cursor, at 0, puts it at 1</td></tr>
-    <tr><td>ARROW</td><td>Left follows the file's order</td><td class="n">2</td><td>Left goes from position 0 to 2, both at x 56</td></tr>
+    <tr><td>ARROW</td><td>Left follows the file's order</td><td class="n">2</td><td>Left ends the line at position 0, before position 2</td></tr>
+    <tr><td>EDIT</td><td>the menu's Cut only copies</td><td class="n">23</td><td>a drag, then Cut: the text is still there</td></tr>
+    <tr><td>EDIT</td><td>Select All leaves the last byte out</td><td class="n">3</td><td>selected nothing, not the one character</td></tr>
     <tr><td>UNDO</td><td>Enter is not recorded</td><td class="n">1</td><td>Enter: the text is <code>"\n"</code>, not empty</td></tr>
+    <tr><td>UNDO</td><td>Ctrl+Z does nothing</td><td class="n">1</td><td>a quote typed: something to undo after 200 times</td></tr>
     <tr><td>REDO</td><td>Ctrl+Shift+Z does nothing</td><td class="n">1</td><td>a quote typed: the text is empty, not the quote</td></tr>
     <tr><td>SAVE</td><td>saving writes LF for CRLF</td><td class="n">1</td><td>no action needed: the text is <code>"\n"</code>, not <code>"\r\n"</code></td></tr>
+    <tr><td>PANIC</td><td>a panic in a callback, on Page Down</td><td class="n">2</td><td>after action 1, <code>Page_Down</code>: panicked at <code>editor_container.rs</code></td></tr>
+    <tr><td>PANIC</td><td>a panic in the status bar, for a cursor at 7</td><td class="n">1</td><td>after action 5: panicked at <code>status_bar.rs</code></td></tr>
+    <tr><td>PANIC</td><td>FLTK's event hook panics, where nothing can unwind</td><td class="n">2</td><td>the process ends, and names the seed first</td></tr>
+    <tr><td>PANIC</td><td>Word Wrap sends itself again</td><td class="n">2</td><td>after action 1: the messages never end: ToggleWordWrap</td></tr>
+    <tr><td>STATUS</td><td>a wrong column, and a panic in shorter texts</td><td class="n">1</td><td>the wrong column: the panics while it is made shorter do not replace it</td></tr>
   </table>
   </div>
-  <div class="bad"><strong class="tag">A real one, found alone.</strong> With the status bar's refresh of T0223 reduced to the text's length, the long run found the undo case at sequence 161, after about 8,000 actions:
-<pre><code>STATUS, seed 161: after action 6: &quot;... Ln 1, Col 3 ...&quot;, not &quot;Ln 2, Col 2&quot;
+  <div class="bad"><strong class="tag">Found in the review.</strong> The first version stayed green after a panic in a callback, printed no seed for other panics, and never ended when Ctrl+Z did nothing. All three are failures with a seed now.</div>
+  <div class="bad"><strong class="tag">A real one, found alone.</strong> With the status bar's refresh of T0223 reduced to the text's length, the run from seed 1 finds the undo case at sequence 42, after about 2,100 actions:
+<pre><code>STATUS, seed 42: after action 4: &quot;... Ln 1, Col 2 ...&quot;, not &quot;Ln 2, Col 1&quot;
   a.txt: &quot;&quot;
-  b.rs: &quot;\u{200f}\n&quot;
-  1. DoubleClick(74, 435)
-  2. Type(&#x27;(&#x27;)
-  3. Key(&quot;Right&quot;)
-  4. ShiftClick(8, 898)
-  5. Type(&#x27;ם&#x27;)
-  6. Key(&quot;Ctrl+z&quot;)</code></pre></div>
+  b.rs: &quot;&quot;
+  1. Key(&quot;Return&quot;)
+  2. Key(&quot;BackSpace&quot;)
+  3. Key(&quot;Tab&quot;)
+  4. Key(&quot;Ctrl+z&quot;)</code></pre></div>
   <div class="why"><strong>Why no crate for it.</strong> A small seeded generator was already in the tests, and shortening a failure takes about 80 lines. A crate such as <code>proptest</code> would add a dependency for that.</div>
-  <div class="followup"><strong class="tag">What is left out.</strong> Cases that are known and not fixed yet are left out by a comment at their place in the test, with the ticket's number where there is one: T0239, T0242 and T0243. When such a ticket lands, its exemption can go.</div>
+  <div class="followup"><strong class="tag">What is left out.</strong> Cases that are known and not fixed yet are left out by a comment at their place in the test, with the ticket's number where there is one: T0239, T0242 and T0243. When such a ticket lands, its exemption goes.</div>
+  <div class="followup"><strong class="tag">What no rule sees.</strong> A key that does nothing, Enter typing LF in a CRLF file, or Enter leaving the selected text. The rules compare the parts of the app with each other; only EDIT knows what a command is for.</div>
   <h3>How to test T0235</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions -- --nocapture' scripts/gates.sh</code>, twice
-      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 102 by Left and Right”.</span></li>
+      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 154 by Left and Right”.</span></li>
     <li>In <code>src/ui/status_bar.rs</code>, replace <code>.filter(|&amp;&amp;b| b &amp; 0xC0 != 0x80)</code> with <code>.filter(|_| true)</code>, so that the column counts bytes, and run it again
       <span class="expect">it fails with “STATUS, seed 1”, an empty text and one action, <code>Type('،')</code>.</span></li>
     <li><code>git checkout src/ui/status_bar.rs</code>
@@ -181,12 +195,15 @@
   <div class="scroll">
   <table>
     <tr><th>Long run, seeds</th><th class="n">Actions</th><th class="n">Seconds</th><th class="n">Failures</th></tr>
-    <tr><td>31001–31600</td><td class="n">30,000</td><td class="n">674</td><td class="n">0</td></tr>
-    <tr><td>32001–32600</td><td class="n">30,000</td><td class="n">576</td><td class="n">0</td></tr>
-    <tr><td>33001–33600</td><td class="n">30,000</td><td class="n">902</td><td class="n">0</td></tr>
+    <tr><td>601–1200</td><td class="n">30,000</td><td class="n">418</td><td class="n">0</td></tr>
+    <tr><td>51001–51600</td><td class="n">30,000</td><td class="n">243</td><td class="n">0</td></tr>
+    <tr><td>52001–52600</td><td class="n">30,000</td><td class="n">427</td><td class="n">0</td></tr>
+    <tr><td>53001–53600</td><td class="n">30,000</td><td class="n">324</td><td class="n">0</td></tr>
+    <tr><td>1–250, only Noto Sans and Noto Sans Mono</td><td class="n">12,500</td><td class="n">78</td><td class="n">0</td></tr>
+    <tr><td>1–250, only DejaVu</td><td class="n">12,500</td><td class="n">132</td><td class="n">0</td></tr>
   </table>
   </div>
-  <p>Linux host, debug build, a 4 GB memory limit, with other builds on the same machine. The 1500 actions of the gates took 12 s with the machine free, and 16 to 50 s with other builds running.</p>
+  <p>Linux host, debug build, a 4 GB memory limit, with other builds on the same machine. The 1500 actions of the gates took 6 to 9 s, and up to a minute with many other builds running.</p>
 </section>
 
 <section class="card">
@@ -217,8 +234,8 @@
   <ol class="steps">
     <li>In <code>StatusBar::update</code> (<code>src/ui/status_bar.rs</code>), after the line <code>let buf = …</code>, add <code>let text = text.map(|(id, _)| (id, buf.length() as u64));</code>
       <span class="expect">the status bar now misses an undo that keeps the text's length.</span></li>
-    <li><code>FERRISPAD_RANDOM_SEED=161 FERRISPAD_RANDOM_SEQUENCES=1 FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions -- --ignored --nocapture' scripts/gates.sh</code>
-      <span class="expect">“STATUS, seed 161”, with the actions above, ending in Ctrl+z.</span></li>
+    <li><code>FERRISPAD_RANDOM_SEED=42 FERRISPAD_RANDOM_SEQUENCES=1 FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions -- --ignored --nocapture' scripts/gates.sh</code>
+      <span class="expect">“STATUS, seed 42”, with the actions above, ending in Ctrl+z.</span></li>
     <li><code>git checkout src/ui/status_bar.rs</code>, and the same command
       <span class="expect">ok: 50 actions in 1 run.</span></li>
   </ol>
@@ -230,7 +247,7 @@
 </section>
 
 <footer>
-  Presentation of PR #509 · branch <code>ticket/T0235</code> · commit <code>9c85b12e</code> and the one that adds this page ·
+  Presentation of PR #509 · branch <code>ticket/T0235</code> · commits <code>9c85b12e</code> → <code>52d3295c</code> and the one that updates this page ·
   ticket <code>docs/tickets/2-review/T0235-random-action-tests.md</code> · issue #499.
 </footer>
 </div>
