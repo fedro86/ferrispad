@@ -257,8 +257,8 @@ fn tool_open_file(state: &mut AppState, args: &Value) -> Result<String, String> 
         return Err(format!("File not found: {}", path));
     }
 
-    // Check if already open
-    if let Some(id) = state.tab_manager.find_by_path(path) {
+    // Check if already open: a tab with a part of it is not the file (T0241)
+    if let Some(id) = state.tab_manager.find_file(path, None) {
         state.switch_to_document(id);
         state.rebuild_tab_bar();
         return Ok(json!({"opened": true, "path": path, "already_open": true}).to_string());
@@ -280,13 +280,16 @@ fn tool_open_file(state: &mut AppState, args: &Value) -> Result<String, String> 
     );
 
     // With tabs off the user may have kept their unsaved text (T0138), and
-    // a large-file dialog can be cancelled: report what is shown now.
-    let opened = state
-        .tab_manager
-        .active_doc()
-        .and_then(|d| d.file_path.as_deref())
-        == Some(path);
-    Ok(json!({"opened": opened, "path": path, "already_open": false}).to_string())
+    // a large-file dialog can be cancelled or answered with a part (T0241):
+    // report whether the file is what is shown now.
+    let shown = state.tab_manager.find_file(path, None);
+    let opened = shown.is_some() && shown == state.tab_manager.active_id();
+    let mut reply = json!({"opened": opened, "path": path, "already_open": false});
+    let active = state.tab_manager.active_doc();
+    if !opened && active.is_some_and(|d| d.file_path.as_deref() == Some(path)) {
+        reply["reason"] = json!("only a part of the file is open");
+    }
+    Ok(reply.to_string())
 }
 
 fn tool_goto_line(state: &mut AppState, args: &Value) -> Result<String, String> {

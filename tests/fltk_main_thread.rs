@@ -533,6 +533,18 @@ const CHECKS: &[(&str, fn())] = &[
         file::partial_save_a_changed_part_is_noticed_on_focus,
     ),
     (
+        "whole_file_opens_next_to_its_part",
+        file::whole_file_opens_next_to_its_part,
+    ),
+    (
+        "whole_file_save_asks_after_its_part_was_saved",
+        file::whole_file_save_asks_after_its_part_was_saved,
+    ),
+    (
+        "a_part_opened_twice_is_one_tab",
+        file::a_part_opened_twice_is_one_tab,
+    ),
+    (
         "partial_save_save_as_of_a_part_suggests_a_name_of_its_own",
         file::partial_save_save_as_of_a_part_suggests_a_name_of_its_own,
     ),
