@@ -100,13 +100,11 @@ impl ViewController {
         self.editor.redraw();
     }
 
-    /// Wrap the lines at the window's edge or not. Also called to count the
-    /// wrapped rows again at another text size (T0246).
+    /// Wrap the lines at the window's edge or not.
     pub fn set_word_wrap(&mut self, on: bool) {
         if on != self.word_wrap {
             self.keep_cursor_in_view();
         }
-        let rows_change = on || self.word_wrap;
         self.word_wrap = on;
         let mode = if on {
             WrapMode::AtBounds
@@ -114,23 +112,14 @@ impl ViewController {
             WrapMode::None
         };
         self.editor.wrap_mode(mode, 0);
-        if rows_change {
-            // The text at the top has another row number now, and FLTK's
-            // next layout would go to the old number, far away in a big file.
-            self.editor.scroll(self.editor.scroll_row(), 0);
-        }
     }
 
     /// Called before a change that lays the text out again: if the cursor's
-    /// row is in view, the next layout brings the cursor into view. If not,
-    /// the view does not go to it (T0231, T0246).
+    /// row is in view, the next layout shows the cursor. If not, the view does
+    /// not go to it (T0231, T0246).
     pub fn keep_cursor_in_view(&mut self) {
         // (0, 0), above the editor, is a row that is not in view.
         if self.editor.position_to_xy(self.editor.insert_position()).1 >= self.editor.y() {
-            // FLTK only notes both here, and does them when it next lays out.
-            // From the lines' start: a view scrolled sideways past the rows
-            // it comes to would go back up, away from the cursor.
-            self.editor.scroll(self.editor.scroll_row(), 0);
             self.editor.show_insert_position();
         }
     }

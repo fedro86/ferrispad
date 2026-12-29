@@ -1593,11 +1593,6 @@ impl AppState {
         self.view.zoom_percent = next;
         self.view.keep_cursor_in_view();
         self.apply_editor_text_size();
-        // Rows of another length: keep the same text at the top. The first row
-        // stays the first, with nothing to count again.
-        if self.view.word_wrap && self.editor.scroll_row() > 1 {
-            self.view.set_word_wrap(true);
-        }
         split_panel.set_zoom(self.highlight.font(), self.zoomed_font_size(), next);
         true
     }

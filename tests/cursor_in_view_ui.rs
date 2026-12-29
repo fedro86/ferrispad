@@ -1,5 +1,6 @@
 //! T0246: a zoom step and a word wrap switch keep the cursor in view when its
-//! row was in view, and do not go to it when it was not.
+//! row was in view, and do not go to it when it was not. Whatever lays the
+//! rows out again, the text at the top of the view stays there.
 //!
 //! Real windows: like `tests/ui_dialogs.rs` it is skipped without a display
 //! unless `FERRISPAD_REQUIRE_UI_TESTS=1`. X11 only, as its rig.
@@ -10,6 +11,8 @@
 #![cfg(target_os = "linux")]
 
 mod support;
+
+use std::ops::Range;
 
 use ferris_pad::app::domain::settings::AppSettings;
 use ferris_pad::app::domain::zoom::ZoomStep;
@@ -24,6 +27,7 @@ enum Step {
     WordWrap,
     /// Settings, saved with word wrap the other way.
     SettingsWordWrap,
+    LineNumbers,
 }
 
 const STEPS: [Step; 9] = [
@@ -58,7 +62,7 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
     let text: String = (0..300)
         .map(|n| format!("{n} {}\nshort {n}\n", "word ".repeat(90)))
         .collect();
-    rig.load("lines.txt", &text);
+    load(&mut rig, "lines.txt", &text);
     for wrap in [true, false] {
         for step in STEPS {
             // The cursor at the end of the last whole row in view, and at
@@ -74,17 +78,15 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
                 };
                 rig.state.editor.set_insert_position(at);
                 assert_eq!(in_view(&rig), !far, "the start, {step:?}, wrap {wrap}");
-                let first = first_line(&rig);
+                let what = format!("{step:?}, word wrap {wrap}, far {far}");
+                let first = first_row(&rig);
                 take(&mut rig, step);
                 draw(&mut rig);
                 if in_view(&rig) == far {
-                    wrong.push(format!("{step:?}, word wrap {wrap}, far {far}"));
+                    wrong.push(what.clone());
                 }
-                if far && first_line(&rig) != first {
-                    let now = first_line(&rig);
-                    wrong.push(format!(
-                        "{step:?}, word wrap {wrap}: line {first} was at the top, now line {now}"
-                    ));
+                if far {
+                    wrong.extend(moved(&rig, first, &what));
                 }
             }
         }
@@ -102,21 +104,204 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
         take(&mut rig, Step::Zoom(ZoomStep::Reset));
     }
 
-    // Scrolled sideways, and only the first row is that wide.
-    let text = format!("{}\n{}", "x".repeat(300), "short line\n".repeat(200));
-    rig.load("one-long-line.txt", &text);
-    set_word_wrap(&mut rig, false);
-    rig.state.editor.scroll(1, 40);
+    // Steps there and back, the cursor far away: rounding to the start of a
+    // row does not add up.
+    set_word_wrap(&mut rig, true);
+    rig.state.editor.set_insert_position(0);
+    rig.state.editor.scroll(100, 0);
     draw(&mut rig);
-    let at = last_row_end(&rig);
-    rig.state.editor.set_insert_position(at);
-    assert!(in_view(&rig), "the start, scrolled sideways");
-    take(&mut rig, Step::Zoom(ZoomStep::In));
-    draw(&mut rig);
-    if !in_view(&rig) {
-        wrong.push("zoom in, scrolled sideways".to_string());
+    let first = first_row(&rig);
+    for step in [ZoomStep::In, ZoomStep::In, ZoomStep::Out, ZoomStep::Out] {
+        take(&mut rig, Step::Zoom(step));
+        draw(&mut rig);
     }
+    if first_row(&rig) != first {
+        wrong.push("zoom in twice and out twice: another row at the top".to_string());
+    }
+
+    // An edit above the view that makes no new row.
+    let was = first_row(&rig);
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    buffer.insert(
+        buffer.line_end(text.find('\n').unwrap() as i32 + 1),
+        " and more",
+    );
+    draw(&mut rig);
+    if first_row(&rig) != (was.start + 9..was.end + 9) {
+        wrong.push("an edit above the view: other text at the top".to_string());
+    }
+
+    big_files(&mut rig, &mut wrong);
+    jumps(&mut rig, &mut wrong);
+    sideways(&mut rig, &mut wrong);
     assert!(wrong.is_empty(), "the cursor or the view: {wrong:#?}");
+}
+
+/// Files over 16 KB, where FLTK estimates the numbers of the wrapped rows: the
+/// view in the middle, and line numbers whose width changes with the zoom.
+fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
+    let files = [
+        ("580 bytes", 20_000, "some text ", 50),
+        ("200 bytes", 100_000, "some text ", 12),
+        ("two bytes a letter", 600, "слово ", 80),
+    ];
+    for (name, lines, word, words) in files {
+        let text: String = (0..lines)
+            .map(|n| format!("{n} {}\n", word.repeat(words + n % 17)))
+            .collect();
+        load(rig, "big.txt", &text);
+        let middle = text.match_indices('\n').nth(lines / 2).unwrap().0 as i32;
+        for step in [
+            Step::Zoom(ZoomStep::In),
+            Step::Zoom(ZoomStep::Out),
+            Step::WordWrap,
+            Step::LineNumbers,
+        ] {
+            for far in [false, true] {
+                let what = format!("{name}, {step:?}, far {far}");
+                set_word_wrap(rig, true);
+                take(rig, Step::Zoom(ZoomStep::Reset));
+                rig.state.editor.set_insert_position(middle);
+                rig.state.editor.show_insert_position();
+                draw(rig);
+                if !in_view(rig) {
+                    wrong.push(format!("{what}: a jump to the cursor misses it"));
+                    continue;
+                }
+                let gutter = rig.state.editor.linenumber_width();
+                if far {
+                    rig.state.editor.set_insert_position(0);
+                }
+                let first = first_row(rig);
+                take(rig, step);
+                draw(rig);
+                if lines >= 20_000 && !matches!(step, Step::WordWrap) {
+                    assert_ne!(rig.state.editor.linenumber_width(), gutter, "{what}");
+                }
+                // The line numbers' switch does not go to the cursor.
+                if far || matches!(step, Step::LineNumbers) {
+                    wrong.extend(moved(rig, first, &what));
+                } else if !in_view(rig) {
+                    wrong.push(what);
+                }
+                if matches!(step, Step::LineNumbers) {
+                    take(rig, step);
+                }
+            }
+        }
+    }
+    take(rig, Step::Zoom(ZoomStep::Reset));
+}
+
+/// The cursor shown at lines near and far, from the first row and from the last,
+/// in texts with half the rows FLTK estimates, and with more of them.
+fn jumps(rig: &mut Rig, wrong: &mut Vec<String>) {
+    set_word_wrap(rig, true);
+    let long_word = "x".repeat(60) + " ";
+    for (name, line) in [
+        ("two bytes a letter", "слово ".repeat(80)),
+        ("long words", long_word.repeat(3)),
+    ] {
+        let text = format!("{line}\n").repeat(300);
+        load(rig, "jumps.txt", &text);
+        for from in [1, 100_000] {
+            for n in (0..20).chain((20..300).step_by(20)) {
+                rig.state.editor.scroll(from, 0);
+                draw(rig);
+                let at = n * (line.len() as i32 + 1);
+                rig.state.editor.set_insert_position(at);
+                rig.state.editor.show_insert_position();
+                draw(rig);
+                // The whole row, to its last pixel.
+                let editor = &rig.state.editor;
+                let y = editor.position_to_xy(at).1;
+                if !in_view(rig) || y + row_height(rig) > editor.y() + editor.h() {
+                    wrong.push(format!(
+                        "{name}: a jump from row {from} to line {n} misses it"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Word wrap off, and the view scrolled sideways.
+fn sideways(rig: &mut Rig, wrong: &mut Vec<String>) {
+    set_word_wrap(rig, false);
+    // The cursor in the middle of the window, with text on both sides.
+    load(
+        rig,
+        "long-lines.txt",
+        &format!("{}\n", "x".repeat(400)).repeat(200),
+    );
+    for step in [ZoomStep::In, ZoomStep::Out] {
+        take(rig, Step::Zoom(ZoomStep::Reset));
+        rig.state.editor.scroll(41, 600);
+        draw(rig);
+        let editor = &rig.state.editor;
+        let (x, y) = (editor.x() + editor.w() / 2, editor.y() + editor.h() / 2);
+        let at = editor.xy_to_position(x, y, PositionType::Cursor);
+        rig.state.editor.set_insert_position(at);
+        take(rig, Step::Zoom(step));
+        draw(rig);
+        let col = rig.state.editor.scroll_col();
+        if !in_view(rig) || col != 600 {
+            wrong.push(format!("{step:?}, scrolled 600 sideways, now {col}"));
+        }
+    }
+    take(rig, Step::Zoom(ZoomStep::Reset));
+
+    // Settings saved with nothing changed: not to the cursor at the lines' start.
+    rig.state.editor.scroll(41, 600);
+    draw(rig);
+    let at = row_start(rig, 5);
+    let at = rig.state.editor.buffer().unwrap().line_start(at);
+    rig.state.editor.set_insert_position(at);
+    let settings = AppSettings {
+        word_wrap_enabled: false,
+        ..rig.state.settings.borrow().clone()
+    };
+    rig.state.apply_settings(settings, false);
+    draw(rig);
+    if rig.state.editor.scroll_col() != 600 {
+        wrong.push("the same settings saved again: the view moved".to_string());
+    }
+
+    // Only the first row is that wide.
+    let text = format!("{}\n{}", "x".repeat(300), "short line\n".repeat(200));
+    load(rig, "one-long-line.txt", &text);
+    for page_down in [false, true] {
+        // First to the long row: FLTK limits the offset by the rows in view.
+        rig.state.editor.scroll(1, 0);
+        draw(rig);
+        rig.state.editor.scroll(1, 40);
+        draw(rig);
+        assert_eq!(rig.state.editor.scroll_col(), 40);
+        let at = last_row_end(rig);
+        rig.state.editor.set_insert_position(at);
+        assert!(in_view(rig), "the start, scrolled sideways");
+        if page_down {
+            rig.state.editor.kf_page_down();
+        } else {
+            take(rig, Step::Zoom(ZoomStep::In));
+        }
+        draw(rig);
+        if !in_view(rig) {
+            wrong.push(format!("scrolled sideways, Page Down {page_down}"));
+        }
+        take(rig, Step::Zoom(ZoomStep::Reset));
+    }
+}
+
+/// Loads `text` with its line count, as opening a file does: the width of the
+/// line numbers depends on it.
+fn load(rig: &mut Rig, name: &str, text: &str) {
+    rig.load(name, text);
+    let doc = rig.state.tab_manager.active_doc_mut().unwrap();
+    doc.cached_line_count = text.lines().count();
+    rig.state.bind_active_buffer();
+    rig.state.editor.set_insert_position(0);
+    draw(rig);
 }
 
 fn draw(rig: &mut Rig) {
@@ -144,6 +329,7 @@ fn take(rig: &mut Rig, step: Step) {
             };
             rig.state.apply_settings(settings, false);
         }
+        Step::LineNumbers => rig.state.view.toggle_line_numbers(&rig.state.tab_manager),
     }
 }
 
@@ -166,11 +352,39 @@ fn last_row_end(rig: &Rig) -> i32 {
     editor.xy_to_position(x, y, PositionType::Cursor)
 }
 
-/// The line that the first row in view is a part of.
-fn first_line(rig: &Rig) -> i32 {
+/// Where the row at place `n` in the window starts in the text.
+fn row_start(rig: &Rig, n: i32) -> i32 {
     let editor = &rig.state.editor;
-    let at = editor.xy_to_position(editor.x(), editor.y(), PositionType::Cursor);
-    editor.buffer().unwrap().count_lines(0, at)
+    let y = editor.y() + editor.text_size() / 2 + n * row_height(rig);
+    // Just right of the line numbers and the margin: further left FLTK gives a
+    // place inside the row.
+    let x = editor.x() + editor.linenumber_width() + 4;
+    editor.xy_to_position(x, y, PositionType::Cursor)
+}
+
+fn row_height(rig: &Rig) -> i32 {
+    let editor = &rig.state.editor;
+    fltk::draw::set_font(editor.text_font(), editor.text_size());
+    fltk::draw::height()
+}
+
+/// The part of the text that is in the first row in view.
+fn first_row(rig: &Rig) -> Range<i32> {
+    row_start(rig, 0)..row_start(rig, 1)
+}
+
+/// What is wrong when the first row in view shares no text with `was`, the
+/// first row before.
+fn moved(rig: &Rig, was: Range<i32>, what: &str) -> Option<String> {
+    let now = first_row(rig);
+    let line = |at| rig.state.editor.buffer().unwrap().count_lines(0, at);
+    (now.end <= was.start || was.end <= now.start).then(|| {
+        format!(
+            "{what}: line {} was at the top, now line {}",
+            line(was.start),
+            line(now.start)
+        )
+    })
 }
 
 /// Whether the cursor's row is whole in the window, and the cursor in it.

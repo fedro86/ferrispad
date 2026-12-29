@@ -28,7 +28,8 @@ cursor out of view to the side.
 
 ## Out of scope
 
-- Word wrap in the split view, and a change of font or font size.
+- Word wrap in the split view. Showing the cursor after a change of font, a
+  window resize or the line numbers' switch: there only the text stays.
 
 ## How to test
 
@@ -56,8 +57,10 @@ in, and switch word wrap on and off.
 
 ## Affected files
 
-- `src/app/state.rs` (`zoom`, `apply_reading_order`), `src/dispatch.rs`
-  (`handle_view`), `src/app/controllers/view.rs` (`toggle_word_wrap`)
+- `src/app/state.rs` (`zoom`, `apply_reading_order`, `apply_settings`),
+  `src/app/controllers/view.rs` (`toggle_word_wrap`)
+- the fork of FLTK: `Fl_Text_Display` (`recalc_display`, `wrap_mode`,
+  `display_insert`), tag `1.5.24-ferrispad.27`; `Cargo.toml` and the notices
 
 ## Notes
 
@@ -71,51 +74,59 @@ in, and switch word wrap on and off.
 1. Nothing asked it to show the cursor. Taller or longer rows push the
    cursor's row out of the window.
 2. FLTK keeps the *number* of the top row, not its text. When the rows wrap
-   differently, the same number is another place: on a switch of word wrap the
-   test's line 40 took the place of line 12. In a big file this is far away.
-3. With word wrap off and the view scrolled sideways, FLTK goes down to the
+   differently, the same number is another place: a zoom step, a switch of word
+   wrap, another width of the window or of the line numbers. In a big file that
+   is hundreds of lines away.
+3. In a wrapped text over 16 KB FLTK goes to the cursor by an estimated number
+   of rows, which can miss it. With two bytes a letter it missed almost always.
+4. With word wrap off and the view scrolled sideways, FLTK goes down to the
    cursor, then finds the rows there too short for the sideways offset, and
-   goes back to the old top row to correct it. The cursor is lost again.
+   goes back to the old top row to correct it. A plain Page Down has it too.
 
-**The fix.**
+**The fix.** Causes 2, 3 and 4 are cured where they are, in our fork of FLTK
+(tag `1.5.24-ferrispad.27`, from `1.5.24-ferrispad.19` of T0243):
 
-- `ViewController::keep_cursor_in_view`, called before a change: if the
-  cursor's row is in view, the next layout shows the cursor, from the lines'
-  start (cause 3). It is the rule T0231 had in `apply_reading_order`, which
-  now calls it. `zoom` and `set_word_wrap` call it too.
-- `ViewController::set_word_wrap` replaces two copies of the same `if`, in
-  `toggle_word_wrap` and `apply_settings`, so a switch in the Settings dialog
-  follows the rule as well. It tells FLTK the new number of the top row
-  (cause 2). `zoom` calls it when word wrap is on and the view is not at the
-  top of the file.
+- when no scroll was asked for, a new layout keeps the text at the top of the
+  view and works out the row's number from it. The position is remembered until
+  the next scroll or edit, so steps there and back end at the same row;
+- if the estimate misses the cursor, the view goes to the cursor's row;
+- the sideways correction stays at the rows the view has come to.
 
-**What a user may notice.** With word wrap off and the view scrolled
-sideways, a zoom step moves the view sideways to the first place from the
-lines' start that shows the cursor, as the reading order's switch does. When
-the cursor's row is out of view, the view does not move sideways.
+Cause 1 is FerrisPad's: `ViewController::keep_cursor_in_view`, called before a
+change, asks for the cursor if its row is in view. It is the rule T0231 had in
+`apply_reading_order`, which now calls it, as `zoom` and the word wrap switch
+do. The Settings dialog's word wrap goes the same way as the menu's.
+
+**A first version** did all of it in FerrisPad, by telling FLTK the top row's new
+number. The review found that it still lost the place when the line numbers
+changed width too, and that it gave up the sideways position.
 
 ### The regression test
 
-`tests/cursor_in_view_ui.rs`: the real window and `AppState`; each step with
-word wrap on and off; the cursor on the last row in view, and far away; three
-steps before any drawing; and a view scrolled sideways. When the cursor is far
-away, the line at the top must stay. Before the fix it had 26 failures:
+`tests/cursor_in_view_ui.rs`, the real window and `AppState`: each step with word
+wrap on and off, the cursor on the last row in view and far away; files of 20,000
+and 100,000 lines with the view in the middle and line numbers that change width;
+two bytes a letter; the line numbers' switch; jumps to near and far lines; an
+edit above the view; a view scrolled sideways, with zoom and with Page Down.
+
+On the code before T0246 it has 125 failures, for example:
 
 ```
 "Zoom(In), word wrap true, far false",
-"Zoom(In), word wrap true: line 10 was at the top, now line 8",
-"WordWrap, word wrap true, far false",
-"WordWrap, word wrap true: line 12 was at the top, now line 40",
-"SettingsWordWrap, word wrap true, far false",
-"three steps at once, word wrap true",
-"Zoom(In), word wrap false, far false",
-"WordWrap, word wrap false, far false",
-"WordWrap, word wrap false: line 40 was at the top, now line 12",
-"zoom in, scrolled sideways",
+"WordWrap, word wrap true, far true: line 12 was at the top, now line 40",
+"580 bytes, Zoom(In), far true: line 9996 was at the top, now line 9213",
+"200 bytes, Zoom(Out), far true: line 49989 was at the top, now line 59701",
+"580 bytes, LineNumbers, far true: line 9996 was at the top, now line 10594",
+"two bytes a letter: a jump from row 1 to line 11 misses it",
+"scrolled sideways, Page Down true",
 ```
 
-`far false` is the cursor out of view after the step. Zoom out and reset never
-failed: the rows get shorter.
+`far false` alone is the cursor out of view after the step. On the first version
+it failed too, on the big files, the two-byte text, the sideways position and
+Page Down.
+
+Each part of the fix was taken out in turn (14 changes): the test fails for 13.
+The last only matters when the estimate is of no rows at all.
 
 To run it:
 `FERRISPAD_GATES_CMD='nix develop -c cargo test --test cursor_in_view_ui' scripts/gates.sh`
@@ -123,30 +134,27 @@ To run it:
 ### The time
 
 `tests/draw_timing_zoom.rs` (ignored by default), release build, a 20 MB file
-of 40,000 lines, the cursor in view. The step and its drawing, the fastest of
-five, in ms. Other builds ran on the machine: differences of a few
-milliseconds mean nothing.
+of 40,000 lines, the cursor in view. The step and its drawing in ms, before →
+after: the fastest of 15, from three runs of each build in turn.
 
 | Word wrap | Cursor | Zoom in | Zoom out | Wrap switch |
 |---|---|---|---|---|
-| on | start | 84 → 89 | 84 → 88 | 51 → 55 |
-| on | middle | 248 → 149 | 256 → 144 | 63 → 76 |
-| on | end | 405 → 184 | 76 → 180 | 53 → 81 |
-| off | start | 26 → 41 | 34 → 40 | 103 → 121 |
-| off | middle | 36 → 41 | 45 → 44 | 353 → 130 |
-| off | end | 39 → 35 | 45 → 36 | 604 → 141 |
+| on | start | 50 → 57 | 54 → 58 | 28 → 35 |
+| on | middle | 155 → 58 | 162 → 54 | 34 → 43 |
+| on | end | 286 → 52 | 51 → 51 | 36 → 35 |
+| off | start | 19 → 18 | 21 → 19 | 66 → 63 |
+| off | middle | 19 → 20 | 26 → 23 | 214 → 76 |
+| off | end | 18 → 22 | 24 → 21 | 298 → 81 |
 
-With word wrap on, a zoom step away from the top counts the rows once more.
-That count is an estimate over the bytes, not a layout, and it saves FLTK's
-walk to the wrong place and back. The one slower case is zoom out at the end
-of the file, where FLTK had no walk to make. Showing the cursor without cause
-2's cure was tried first: the wrap switch in the middle took 1900 ms.
+FLTK no longer walks to the wrong place and back.
 
 To run it:
 `FERRISPAD_GATES_CMD='nix develop -c cargo test --release --test draw_timing_zoom -- --ignored --nocapture' scripts/gates.sh`
 
 ### Not covered
 
-- The same can happen on other changes of layout: the line numbers' switch,
-  a window resize, a change of font. The last is out of scope here.
+- After the line numbers' switch, a resize or a change of font the text at the
+  top stays, but a cursor on the last rows can still go out of the window.
 - The cursor of an editable split view pane on zoom.
+- One line of 200,000 characters, word wrap off, the cursor in its middle: zoom
+  in still loses the cursor sideways, as before.
