@@ -652,7 +652,7 @@ fn main() {
 
     // Apply the initial theme to every panel (and the menu text colour, with
     // the same rule every later theme change uses)
-    dispatch::retheme_panels(&state, &mut lw);
+    dispatch::retheme_panels(&mut state, &mut lw);
 
     // Check plugin permissions now that UI is ready (dialog needs event loop)
     sender.send(Message::CheckPluginPermissions);

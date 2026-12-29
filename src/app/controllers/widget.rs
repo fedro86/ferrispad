@@ -56,25 +56,13 @@ impl WidgetController {
         tab_manager: &TabManager,
         settings: &crate::app::domain::settings::AppSettings,
     ) {
-        let theme_bg = highlight.highlighter().theme_background();
-        let theme_fg = highlight.highlighter().theme_foreground();
         split_panel.apply_theme(PanelTheme {
             is_dark: view.dark_mode,
-            bg: theme_bg,
+            bg: highlight.highlighter().theme_background(),
         });
 
         // Get syntax name from active document
         let syntax_name = tab_manager.active_doc().and_then(|d| d.syntax_name.clone());
-
-        // Run syntect on both panes if syntax is known
-        let left_syntax = syntax_name
-            .as_ref()
-            .map(|name| highlight.highlight_full(&request.left.content, name));
-        let right_syntax = syntax_name
-            .as_ref()
-            .map(|name| highlight.highlight_full(&request.right.content, name));
-
-        let style_table = highlight.style_table();
 
         let font = settings.current_font();
         // The panes are editor panes: at the view zoom (T0219).
@@ -83,16 +71,28 @@ impl WidgetController {
 
         // Its line numbers at the zoom too, before the gutters are sized.
         split_panel.set_zoom(font, font_size, view.zoom_percent);
-        split_panel.show_request_with_syntax(
-            session_id,
-            request,
-            left_syntax.as_ref(),
-            right_syntax.as_ref(),
+        split_panel.show_request(session_id, request, syntax_name);
+        self.color_split_view(split_panel, highlight);
+    }
+
+    /// Color the split view's text in the highlighter's theme, when it opens
+    /// and at every theme change (T0255). It highlights the text again: a
+    /// style char stands for a color of one theme, and two kinds of token
+    /// that share a color there can differ in the next theme.
+    pub fn color_split_view(
+        &self,
+        split_panel: &mut SplitPanel,
+        highlight: &mut HighlightController,
+    ) {
+        let (syntax_name, texts) = split_panel.texts();
+        let syntax =
+            texts.map(|text| syntax_name.map(|name| highlight.highlight_full(&text, name)));
+        let style_table = highlight.style_table();
+        split_panel.color_text(
+            syntax.each_ref().map(Option::as_ref),
             &style_table,
-            theme_bg,
-            theme_fg,
-            font,
-            font_size,
+            highlight.highlighter().theme_background(),
+            highlight.highlighter().theme_foreground(),
         );
     }
 
