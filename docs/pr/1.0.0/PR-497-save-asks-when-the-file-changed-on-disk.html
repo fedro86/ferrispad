@@ -94,7 +94,7 @@
     <li>A plugin's <code>write_file</code> refuses to replace a file that another program changed after the plugin last saw it, and says why.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0236</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0236</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>18</strong> files · +1733 / −159</span>
     <span class="chip warn">a new question at Save</span>
     <span class="chip green">gates green at every commit</span>
@@ -122,6 +122,8 @@
       <td>Merge of master: brings #479 (T0231). Its new session field and this branch's stood in the same place: both kept.</td></tr>
     <tr><td><code class="sha">bbcca709</code></td>
       <td>docs: list the merge of #479 on PR #497&#x27;s page</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>The last commit, which also updates this page, is from the second review: <code>write_file</code> also knows a file that the plugin moved without reading it (red test first), and its refusal says "since the plugin last saw it", which is true in every case. The page's earlier versions are in commits of their own.</p>
@@ -215,7 +217,7 @@ write_file_knows_the_plugins_own_remove_create_and_rename
   <div class="why"><strong>Why the bytes, and not the time first.</strong> The time alone misses the write that matters most here: another program that writes the same length in the same tick. Reading a small file again costs a few milliseconds.</div>
   <div class="why"><strong>The gap that is left.</strong> Another program can still write between the look and the write. The two calls follow each other, and the plugins' save hooks run before the look. There is no lock.</div>
   <div class="why"><strong>This replaces T0213's mark for a refused Reload.</strong> A Reload that fails leaves the tab's knowledge alone, so Save asks by the same rule, now also after a restart.</div>
-  <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> The question has T0213's title, buttons and words, but leaves out "and could not be reloaded", which is not true in every case any more. The limit of 4 MiB is also the executor's.</div>
+  <div class="followup"><strong class="tag">Choices of the executor, approved with the PR.</strong> The question has T0213's title, buttons and words, but leaves out "and could not be reloaded", which is not true in every case any more. The limit of 4 MiB is also the executor's.</div>
   <h3>How to test T0236</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread ask' scripts/gates.sh</code>, then the same with <code>cargo test disk_state</code> and <code>cargo test write_file</code>
@@ -290,7 +292,7 @@ write_file_knows_the_plugins_own_remove_create_and_rename
 
 <footer>
   Presentation of PR #497 · branch <code>ticket/T0236</code> ·
-  ticket <code>docs/tickets/2-review/T0236-save-asks-when-the-file-changed-on-disk.md</code> · issue #496.
+  ticket <code>docs/tickets/3-done/T0236-save-asks-when-the-file-changed-on-disk.md</code> · issue #496.
 </footer>
 </div>
 </body>

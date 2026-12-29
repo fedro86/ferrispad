@@ -1,7 +1,7 @@
 ---
 id: T0236
 title: Save asks before it writes over changes another program made
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: robustness
@@ -59,13 +59,13 @@ write other text to the file from the test, save without a focus event.
 
 ## Acceptance criteria
 
-- [ ] No way of saving replaces a change FerrisPad has not seen without
+- [x] No way of saving replaces a change FerrisPad has not seen without
       asking or, where nobody can be asked, without refusing and saying so.
-- [ ] Ordinary saves ask nothing, also twice in a row, after Save As, after
+- [x] Ordinary saves ask nothing, also twice in a row, after Save As, after
       a Reload, and on file systems with coarse time stamps.
-- [ ] The question is shot, light and dark.
-- [ ] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The question is shot, light and dark.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -258,3 +258,7 @@ about 12 ms, which nobody sees. The tool that measured it included
 2. By hand, as in *By hand* above; and with the edits restored: type a word,
    quit with "Quit Without Saving" (Session Restore: Full), change the file,
    start FerrisPad again, Ctrl+S.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
