@@ -198,7 +198,7 @@ fn show_native(
 
 /// FLTK's fallback chooser, built by us so its widgets can be styled; the
 /// show/wait/read sequence mirrors `Fl_Native_File_Chooser_FLTK_Driver::show`.
-fn show_themed(
+pub(crate) fn show_themed(
     title: &str,
     chooser_type: FileChooserType,
     directory: Option<&str>,
@@ -295,7 +295,8 @@ pub fn native_open_multi_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8))
 
 /// Save As, with `suggested_name` typed into the name field (T0202). On
 /// every system but Windows the returned path is exactly what the person
-/// accepted: no filter, nothing appended.
+/// accepted: no filter, nothing appended. No dialog asks before a file is
+/// replaced; the caller does, for the path returned (T0251).
 #[cfg(not(target_os = "windows"))]
 pub fn native_save_dialog(
     directory: Option<&str>,
@@ -329,9 +330,9 @@ const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt";
 pub fn native_save_dialog(
     directory: Option<&str>,
     suggested_name: &str,
-    theme_bg: (u8, u8, u8),
+    _theme_bg: (u8, u8, u8),
 ) -> Option<String> {
-    windows_save_dialog(directory, suggested_name, theme_bg)
+    windows_save_dialog(directory, suggested_name)
 }
 
 /// The index of "Text Documents" in `WINDOWS_SAVE_FILTERS`.
@@ -340,16 +341,9 @@ const TEXT_FILTER: i32 = 0;
 
 /// Save As on Windows: the OS dialog with the name preset and Notepad's
 /// filters, Text selected. With Text, a name without an extension gets
-/// `.txt`; with All Files, the path is kept exactly as returned. The OS
-/// asked about overwriting only the name it returned, so when `.txt` was
-/// added and that file exists, FerrisPad asks before replacing it (None:
-/// the person cancelled).
+/// `.txt`; with All Files, the path is kept exactly as returned.
 #[cfg(target_os = "windows")]
-fn windows_save_dialog(
-    directory: Option<&str>,
-    suggested_name: &str,
-    theme_bg: (u8, u8, u8),
-) -> Option<String> {
+fn windows_save_dialog(directory: Option<&str>, suggested_name: &str) -> Option<String> {
     let mut chooser = NativeFileChooser::new(NativeFileChooserType::BrowseSaveFile);
     chooser.set_title("Save As");
     if let Some(dir) = directory.filter(|dir| !dir.is_empty()) {
@@ -365,24 +359,10 @@ fn windows_save_dialog(
         .find(|p| !p.as_os_str().is_empty())?
         .to_string_lossy()
         .to_string();
-    let saved = with_text_filter_extension(&path, chooser.filter_value() == TEXT_FILTER);
-    if saved != path && std::path::Path::new(&saved).exists() {
-        let name = saved.rsplit(['\\', '/']).next().unwrap_or(&saved);
-        let replace = crate::ui::dialogs::show_themed_choice(
-            theme_bg,
-            "Confirm Save As",
-            &format!("{name} already exists.\nDo you want to replace it?"),
-            // Replace on the right (b0), Cancel the Enter default (b1), as in
-            // FerrisPad's other destructive questions and Windows' own.
-            "Replace",
-            "Cancel",
-            "",
-        );
-        if replace != Some(0) {
-            return None;
-        }
-    }
-    Some(saved)
+    Some(with_text_filter_extension(
+        &path,
+        chooser.filter_value() == TEXT_FILTER,
+    ))
 }
 
 /// `path` with `.txt` added when the Text filter was chosen and the file

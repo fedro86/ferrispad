@@ -319,6 +319,14 @@ const CHECKS: &[(&str, fn())] = &[
         file::a_cancelled_save_is_not_asked_about_again_at_the_focus,
     ),
     (
+        "a_save_as_onto_a_file_that_exists_asks_once",
+        file::a_save_as_onto_a_file_that_exists_asks_once,
+    ),
+    (
+        "a_save_as_in_ferrispads_own_chooser_asks",
+        file::a_save_as_in_ferrispads_own_chooser_asks,
+    ),
+    (
         "a_save_as_onto_its_own_changed_file_asks",
         file::a_save_as_onto_its_own_changed_file_asks,
     ),

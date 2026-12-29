@@ -359,6 +359,32 @@ fn may_replace(
     }
 }
 
+/// Whether Save As may write to `path`, the name as it will be written
+/// (T0251): `ask` when a file is there. FerrisPad asks on every system: no
+/// file dialog is told to (FLTK's `SAVEAS_CONFIRM` is off), so there is one
+/// question, never two. `Err`: what the save returns instead; when it cannot
+/// be told whether a file is there, nothing is written.
+fn may_replace_existing(
+    path: &str,
+    ask: impl FnOnce(&str, &str) -> bool,
+) -> Result<(), Vec<FileAction>> {
+    match std::path::Path::new(path).try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            let name = crate::app::services::text_ops::extract_filename(path);
+            let question = format!("{name} already exists.\nDo you want to replace it?");
+            if ask(REPLACE_TITLE, &question) {
+                Ok(())
+            } else {
+                Err(vec![])
+            }
+        }
+        Err(e) => Err(vec![FileAction::ShowError(format!(
+            "Error saving file: {e}"
+        ))]),
+    }
+}
+
 /// The user was just told that the active document's file changed, and did
 /// not save: the focus check, which runs when the question closes, does not
 /// ask about the same change (T0236). A tab without edits stays its to load.
@@ -413,11 +439,17 @@ const NOT_UTF8_TITLE: &str = "Bytes That Are Not UTF-8";
 /// The title of [`may_replace`]'s popup, the one the focus check
 /// uses for a changed file.
 const CHANGED_TITLE: &str = "File Changed on Disk";
+/// The title of [`may_replace_existing`]'s popup.
+const REPLACE_TITLE: &str = "Confirm Save As";
 
 /// Ask the user, in the themed popup, a question whose yes loses bytes of
-/// the file (T0210, T0213): `true` to save.
+/// the file (T0210, T0213) or replaces it (T0251): `true` to save.
 fn ask_to_save(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
-    let (b0, b1, b2) = SAVE_ANYWAY_BUTTONS;
+    let (b0, b1, b2) = if title == REPLACE_TITLE {
+        REPLACE_BUTTONS
+    } else {
+        SAVE_ANYWAY_BUTTONS
+    };
     save_anyway(crate::ui::dialogs::show_themed_choice(
         theme_bg, title, message, b0, b1, b2,
     ))
@@ -429,6 +461,8 @@ fn ask_to_save(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
 /// only the "Save Anyway" button does (the user's review). Delete Theme
 /// and the Large File Warning use the same layout.
 const SAVE_ANYWAY_BUTTONS: (&str, &str, &str) = ("Save Anyway", "Cancel", "");
+/// The same for [`may_replace_existing`]'s question.
+const REPLACE_BUTTONS: (&str, &str, &str) = ("Replace", "Cancel", "");
 
 /// Whether the answer to a save's question is to save.
 fn save_anyway(choice: Option<usize>) -> bool {
@@ -1150,17 +1184,24 @@ impl FileController {
             if let Some(parent) = dialog_parent(&path) {
                 self.last_open_directory = Some(parent);
             }
-            // The dialog asked about replacing the file by its name; that it
-            // changed since this tab read it, only the tab knows (T0236).
+            // One question at most: that the tab's own file changed since it
+            // was read (T0236), else that a file is there (T0251).
             let own = own.filter(|(own, _)| {
                 *own == path
                     || same_file(std::path::Path::new(own), std::path::Path::new(&path))
                         .unwrap_or(false)
             });
+            let mut asked = false;
             if let Some((_, disk)) = &own
-                && let Err(refused) = may_replace(&path, disk, &mut ask)
+                && let Err(refused) = may_replace(&path, disk, |title, question| {
+                    asked = true;
+                    ask(title, question)
+                })
             {
                 not_replaced(tab_manager);
+                return refused;
+            }
+            if !asked && let Err(refused) = may_replace_existing(&path, &mut ask) {
                 return refused;
             }
             match write_whole(std::path::Path::new(&path), &bytes) {
@@ -4376,23 +4417,180 @@ pub mod main_thread_checks {
         }
     }
 
-    /// T0236, red first: Save As onto the tab's own file. The dialog asks
-    /// about replacing it by name; that it changed, the save says.
+    /// T0236, red first: Save As onto the tab's own file that changed: the
+    /// question says so, in place of T0251's.
     pub fn a_save_as_onto_its_own_changed_file_asks() {
         let (dir, path, mut tabs, mut files, _) = open_bytes("t0236-save-as", b"old\n");
         type_x(&tabs);
         std::fs::write(&path, b"other text\n").expect("the other program");
         let (asked, _) = save_as_answering(&mut files, &mut tabs, &path, false);
         let kept = std::fs::read(&path).expect("the file");
-        // Another file is the dialog's to ask about.
+        // Another file: that it is there is asked about (T0251).
         let copy = dir.join("copy.txt").to_string_lossy().into_owned();
         std::fs::write(&copy, b"copy\n").expect("fixture");
-        let (other, _) = save_as_answering(&mut files, &mut tabs, &copy, false);
+        let (other, _) = save_as_answering(&mut files, &mut tabs, &copy, true);
         let written = type_x_and_save(&mut tabs, &mut files, &copy);
         let _ = std::fs::remove_dir_all(&dir);
         assert_bytes(&kept, b"other text\n", "Save As replaced the changed file");
-        assert_eq!((asked, other), (1, 0), "questions: (its own file, another)");
+        assert_eq!((asked, other), (1, 1), "questions: (its own file, another)");
         assert_bytes(&written, b"xxold\n", "the Save after Save As");
+    }
+
+    /// T0251, red first: Save As asks once, by whatever way, before it
+    /// replaces a file that is there, and No leaves the file and the tab as
+    /// they were. The name asked about is the one that is written: a link's
+    /// file, a name in other letter case where the folder ignores it. A new
+    /// name asks nothing.
+    pub fn a_save_as_onto_a_file_that_exists_asks_once() {
+        let mut wrong = Vec::new();
+        for to in [
+            "other",
+            "own",
+            "own, changed",
+            "case",
+            "link",
+            "new",
+            "dangling",
+        ] {
+            for answer in [false, true] {
+                let (dir, path, mut tabs, mut files, _) = open_bytes("t0251-asks", b"mine\n");
+                let other = dir.join("other.txt");
+                std::fs::write(&other, b"other\n").expect("fixture");
+                let (target, title) = match to {
+                    "other" => (other, Some(REPLACE_TITLE)),
+                    "own" => (path.clone().into(), Some(REPLACE_TITLE)),
+                    "own, changed" => {
+                        std::fs::write(&path, b"theirs\n").expect("the other program");
+                        (path.clone().into(), Some(CHANGED_TITLE))
+                    }
+                    "case" => {
+                        let upper = dir.join("OTHER.TXT");
+                        let same = upper.exists();
+                        (upper, same.then_some(REPLACE_TITLE))
+                    }
+                    "new" => (dir.join("new.txt"), None),
+                    #[cfg(unix)]
+                    "link" | "dangling" => {
+                        let link = dir.join("link.txt");
+                        let there = to == "link";
+                        let file = if there { other } else { dir.join("gone.txt") };
+                        std::os::unix::fs::symlink(file, &link).expect("the link");
+                        (link, there.then_some(REPLACE_TITLE))
+                    }
+                    _ => continue,
+                };
+                let before = std::fs::read(&target).ok();
+                let name = target.to_string_lossy().into_owned();
+                type_x(&tabs);
+                let mut asked = Vec::new();
+                files.save_as_with(
+                    &mut tabs,
+                    &PluginManager::new(false),
+                    (0, 0, 0),
+                    |title, _| {
+                        asked.push(title.to_string());
+                        answer
+                    },
+                    |_, _, _| Some(name.clone()),
+                );
+                let saved = answer || title.is_none();
+                let after = std::fs::read(&target).ok();
+                let doc = tabs.active_doc().expect("the tab");
+                let own = if saved { &name } else { &path };
+                let tab = (doc.is_dirty(), doc.file_path.as_deref());
+                let written = if saved {
+                    Some(b"xmine\n".to_vec())
+                } else {
+                    before
+                };
+                if asked.iter().map(String::as_str).ne(title)
+                    || after != written
+                    || tab != (!saved, Some(own.as_str()))
+                {
+                    let after = after.map(|b| String::from_utf8_lossy(&b).into_owned());
+                    wrong.push(format!("{to}, {answer}: asked {asked:?}, file {after:?}"));
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        assert_eq!(wrong, [""; 0], "Save As onto an existing file");
+    }
+
+    /// T0251, red first: the real question after FerrisPad's own chooser
+    /// (the one it shows on Linux without GTK and zenity), driven by its
+    /// buttons: Cancel, which Enter presses, keeps the file; Replace
+    /// writes it.
+    pub fn a_save_as_in_ferrispads_own_chooser_asks() {
+        use fltk::prelude::*;
+        use std::rc::Rc;
+
+        /// Press the button of `window` labelled `label`.
+        fn press(group: &impl GroupExt, label: &str) -> bool {
+            (0..group.children())
+                .filter_map(|i| group.child(i))
+                .any(|mut child| {
+                    if child.label() == label {
+                        child.do_callback();
+                        return true;
+                    }
+                    fltk::group::Group::from_dyn_widget(&child).is_some_and(|g| press(&g, label))
+                })
+        }
+
+        for (answer, expected) in [("Cancel", "old\n"), ("Replace", "xmine\n")] {
+            let (dir, _, mut tabs, mut files, _) = open_bytes("t0251-chooser", b"mine\n");
+            std::fs::write(dir.join("a.txt"), b"old\n").expect("fixture");
+            type_x(&tabs);
+            // What was pressed, and the button with the focus (Enter's).
+            let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let done = Rc::new(Cell::new(false));
+            let (log, stop) = (seen.clone(), done.clone());
+            fltk::app::add_timeout3(0.05, move |timeout| {
+                if stop.get() {
+                    return;
+                }
+                fltk::app::repeat_timeout3(0.05, timeout);
+                for window in fltk::app::windows().unwrap_or_default() {
+                    let title = window.label();
+                    let button = match title.as_str() {
+                        "Save As" => "OK",
+                        REPLACE_TITLE => answer,
+                        _ => continue,
+                    };
+                    if window.shown() {
+                        let enter = fltk::app::focus().map(|w| w.label());
+                        log.borrow_mut().push((title, enter));
+                        assert!(press(&window, button), "no button {button}");
+                        return;
+                    }
+                }
+            });
+            let bg = (43, 48, 59);
+            files.save_as_with(
+                &mut tabs,
+                &PluginManager::new(false),
+                bg,
+                |title, message| ask_to_save(bg, title, message),
+                |_, _, bg| {
+                    crate::ui::file_dialogs::show_themed(
+                        "Save As",
+                        fltk::dialog::FileChooserType::Create,
+                        dir.to_str(),
+                        Some("a.txt"),
+                        bg,
+                    )
+                    .pop()
+                },
+            );
+            done.set(true);
+            let on_disk = std::fs::read_to_string(dir.join("a.txt")).expect("the file");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(on_disk, expected, "{answer}: what a.txt holds");
+            let seen = seen.borrow();
+            let titles: Vec<&str> = seen.iter().map(|(title, _)| title.as_str()).collect();
+            assert_eq!(titles, ["Save As", REPLACE_TITLE], "{answer}: the windows");
+            assert_eq!(seen[1].1.as_deref(), Some("Cancel"), "Enter's button");
+        }
     }
 
     /// Save As, with the dialog answering `to`; the questions asked, each
@@ -4467,7 +4665,7 @@ pub mod main_thread_checks {
                 let failed = if way == "Save" {
                     save_answering(&mut files, &mut tabs, false).1
                 } else {
-                    save_as_answering(&mut files, &mut tabs, &target, false).1
+                    save_as_answering(&mut files, &mut tabs, &target, true).1
                 };
                 limit_file_size(None);
                 assert_eq!(errors(&failed).len(), 1, "{way}: not cut short");
