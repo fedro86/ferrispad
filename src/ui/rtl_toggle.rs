@@ -103,6 +103,11 @@ thread_local! {
 /// editor or in a pane of the split view. It is not while another window has
 /// it, so leaving FerrisPad cancels the press too.
 pub(super) fn order_after(event: c_int, in_text: bool) -> Option<ReadingOrder> {
+    // Windows: a message that FLTK has no event for, as a move of the mouse
+    // brings. It comes with no window, so `in_text` says nothing.
+    if event == Event::NoEvent.bits() {
+        return None;
+    }
     let mut toggle = TOGGLE.get();
     let mut order = None;
     if event == Event::KeyDown.bits() {
@@ -261,6 +266,18 @@ mod tests {
         // The next press counts again.
         t.key_down(Key::ShiftR, RIGHT, CTRL);
         assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
+    }
+
+    /// Windows: moving the mouse brings messages that FLTK has no event for,
+    /// and it passes each on as "no event", with no window.
+    #[test]
+    fn no_event_does_not_cancel() {
+        let mut t = ShiftToggle::default();
+        t.key_down(Key::ShiftL, RIGHT, CTRL);
+        TOGGLE.set(t);
+        assert_eq!(order_after(Event::NoEvent.bits(), false), None);
+        let mut t = TOGGLE.take();
+        assert_eq!(t.key_up(Key::ShiftL), Some(ReadingOrder::RightToLeft));
     }
 
     #[test]

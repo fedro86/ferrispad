@@ -6,7 +6,7 @@
 
 # press STEP…: keys as a keyboard sends them, by scan code (SendInput), in the
 # desktop session: "+rshift" down, "-rshift" up, "300" waits so many ms,
-# "click" and "wheel" where the pointer is, "~rshift" a held key's repeats for
+# "click" and "wheel" where the pointer is, "nudge" moves it a little, "~rshift" a held key's repeats for
 # a second. (QEMU's own keyboard drops the repeats, and winvm's `key` has no
 # right Shift.) It returns when the last step is done.
 press_ps1() {
@@ -18,6 +18,7 @@ Add-Type -Namespace T0232 -Name In -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
 public static void Key(ushort scan, bool up) { INPUT[] i = new INPUT[1]; i[0].type = 1; i[0].ki.wScan = scan; i[0].ki.dwFlags = 8u | (up ? 2u : 0u); SendInput(1, i, 40); }
 public static void Mouse(uint flags, int data) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = flags; i[0].mi.mouseData = data; SendInput(1, i, 40); }
+public static void Move(int dx, int dy) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = 1; i[0].mi.dx = dx; i[0].mi.dy = dy; SendInput(1, i, 40); }
 '@
 $codes = @{ ctrl = 0x1D; lshift = 0x2A; rshift = 0x36; s = 0x1F }
 foreach ($step in $args) {
@@ -25,6 +26,7 @@ foreach ($step in $args) {
   if ($step -match '^\d+$') { Start-Sleep -Milliseconds ([int]$step); continue }
   if ($step -eq 'click') { [T0232.In]::Mouse(2, 0); Start-Sleep -Milliseconds 40; [T0232.In]::Mouse(4, 0) }
   elseif ($step -eq 'wheel') { [T0232.In]::Mouse(0x800, -120) }
+  elseif ($step -eq 'nudge') { [T0232.In]::Move(4, 3); Start-Sleep -Milliseconds 200 }
   else {
     $scan = [uint16]$codes[$step.Substring(1)]
     if ($step[0] -eq '~') { 1..30 | ForEach-Object { [T0232.In]::Key($scan, $false); Start-Sleep -Milliseconds 33 } }

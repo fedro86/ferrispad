@@ -178,6 +178,7 @@ letter; the test compares exact pixels.
 | quick, Ctrl up first | switches |
 | both Shifts, a click, the left one up, the right one repeats, up | no switch |
 | a click cancels, all up, then the right Shift alone | no switch |
+| both held, the mouse moved, Ctrl up first or Shift up first | switches (no switch before the second fix below) |
 
 With both Shifts down, Windows sends no release for the first one that comes
 up, only for the last.
@@ -194,6 +195,15 @@ a_shift_that_repeats_after_ctrl_came_up_is_one_press ... FAILED
   left: None
  right: Some(RightToLeft)
 ```
+
+*A second one, fixed here too* (found in the second review). A move of the mouse
+while the keys were held, even by a few pixels over the text, lost the switch, on
+Windows only. Windows then sends messages that FLTK has no event for. FLTK passes
+each on as event 0, with no window, and FerrisPad took "not the main window" for
+"the keyboard is elsewhere". Such an event is skipped now. The red test is
+`no_event_does_not_cancel`. In the VM, moves over the text, to the title bar and
+to the status bar lost the switch 7 of 7 times before and 0 of 7 after. On Linux
+the same moves never lost it.
 
 ### The sign in the font of the letters before it
 
@@ -224,22 +234,31 @@ not measured by that rule. Consolas is clean before and after.
 ### Together with T0228, T0234, T0237 and T0246
 
 These landed on `master` first, with fork tags of their own. The fork's branch
-`T0232-join` puts them together with the fix above: tag `1.5.24-ferrispad.41`, which
-FerrisPad pins now. T0234's rows and its `text_ink()` are for Linux only. The other
-changes, read and tried on Windows, needed three cures, which are in that tag:
+`T0232-join` puts them together with the fix above: tag `1.5.24-ferrispad.41`. The
+second review's corrections are on the branch `T0232-limits`, tag
+`1.5.24-ferrispad.45`, which FerrisPad pins now. T0234's rows and its `text_ink()` are for Linux only. The other
+changes, read and tried on Windows, needed three cures, which are in those tags:
 
 - *The signs in very long lines.* FLTK's own code draws a line over 16 KB, and a
   control's sign is text there, `«LRI»`, between two isolates (T0228). Windows draws
   every isolate as a dashed box. On Windows that text has no isolate any more. There
   the single guillemet of a mark (`›`, `‹`) can point the other way inside
   right-to-left text. In all other lines the signs were right.
-- *The width of a very long text.* Windows cannot measure one of more than about 65,000 Arabic
-  letters in one go, and FLTK did not notice: the width was wrong. It is the sum of
-  its parts now.
+- *The width of a very long text.* Windows cannot measure a text of 43,680 characters
+  of Arabic or more in one go (43,679 still work), and FLTK did not notice: the width
+  was wrong. It is the sum of its parts now. Windows does not draw such a text
+  either, see *Known limits*.
 - *A repair of T0237's change (#510), for Linux.* In a line that begins with more than
   about 2 million pixels of digits or signs before its first letter, a click near the start went to
   the end of the line: Pango cannot measure so wide a text. T0237's search does not
   ask it for such a width any more. No release has the defect.
+  The first form of this repair, in `.41`, made a click *past* so many digits slow
+  again, from about 90,000 digits at size 16 (second review): 42.5 s in a line of
+  112,000 digits and then words. Now the text before the first letter is measured in
+  parts until it is known on which side of that letter the click is: 1.4 s, and
+  1.7 s with master's `.35`. `long_line_click_ui` counts the measurements of such
+  clicks (`past_many_digits`). With `.41` it fails: `123 measurements`, where 50 are
+  allowed.
 
 `rtl_random_ui` checks all three (`over_the_limits`). Red, without the cures:
 
@@ -257,6 +276,15 @@ sets it: without it the step would be green and test nothing.
 `windows/bidi-signs.sh` shows the signs, in ordinary lines and in one over 16 KB.
 
 ### Known limits
+
+With word wrap off, Windows draws nothing of a line of 43,680 characters of Arabic or
+more: the line is blank, between lines that show. It was so before this ticket,
+which does not touch the drawing. Word wrap, on by default, avoids it, since each
+row is a short text.
+
+In a line over 16 KB on Windows, embeddings stand for the isolates, which Windows
+would draw as boxes. An isolate's end with no beginning can then end an override
+or an embedding around it, and FSI always counts as left to right.
 
 Windows draws the parts of the family emoji (👨‍👩‍👧) over each other, and the last
 one over the text after it. The test skips the space after it on Windows. Emoji

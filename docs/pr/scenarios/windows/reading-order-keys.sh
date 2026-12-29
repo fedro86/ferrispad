@@ -20,7 +20,8 @@
 #   9-ctrl-first-click   as 6, with a click while Shift is held on: the default;
 #   10-ctrl-first-letter   as 6, with an S typed there: the default;
 #   11-other-shift   both held, Ctrl up, the left Shift down too, up: the default;
-#   12-shift-alone   a click cancels, all up, the right Shift alone: the default.
+#   12-shift-alone   a click cancels, all up, the right Shift alone: the default;
+#   13-mouse-moved   as 6, with the mouse moved a little: Right to Left.
 
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/_rtl-helpers.sh"
@@ -55,4 +56,6 @@ scenario() {
   shot 11-other-shift
   press +ctrl +rshift click -ctrl -rshift 100 +rshift '~rshift' -rshift
   shot 12-shift-alone
+  press +ctrl +rshift 300 '~rshift' nudge -ctrl '~rshift' nudge -rshift
+  shot 13-mouse-moved
 }

@@ -85,17 +85,17 @@
     <div><strong>Before</strong> · in the default font, one press of Left jumped over the whole word الله, and a click in it went to the wrong letter. Nobody had looked at the new layout on Windows.</div>
     <div><strong>After</strong> · Left stops four times in the word, once per letter, and clicks go where you point. The rest was compared with Linux and was right already.</div>
   </div>
-  <p>Issue #446 comes from a Windows Notepad user, so Windows matters most here. The ticket was to look first and to change only what is wrong. Two things were: the cursor inside one word, and Ctrl + Right Shift held for a while. Nothing runs while FerrisPad is idle.</p>
+  <p>Issue #446 comes from a Windows Notepad user, so Windows matters most here. The ticket was to look first and to change only what is wrong. Two things were: the cursor inside one word, and Ctrl + Right Shift, when held for a while or when the mouse moved. Nothing runs while FerrisPad is idle.</p>
   <ul>
-    <li>holding Ctrl + Right Shift for a while and releasing Ctrl first switches the reading order, as on Linux;</li>
+    <li>holding Ctrl + Right Shift for a while and releasing Ctrl first switches the reading order, as on Linux, also when the mouse moves meanwhile;</li>
     <li>one function more in FerrisPad's fork of FLTK, which asks Windows where a letter stands;</li>
-    <li>together with the changes that landed first (T0228, T0234, T0237, T0246): no dashed boxes around the signs in very long lines, right widths for very long texts, and a repair of T0237's click on Linux;</li>
+    <li>together with the changes that landed first (T0228, T0234, T0237, T0246): no dashed boxes around the signs in very long lines, the right width for a very long text, and a repair of T0237's click on Linux;</li>
     <li>the test on random lines of right-to-left text runs on Windows too, also in CI. Since #509 such a test skips when nothing says that the display is private, so the CI step says it;</li>
     <li>six new scenarios for the Windows test VM, one of them with real key presses.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0232</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>21</strong> files · +825 / −48, and this page</span>
+    <span class="chip"><strong>22</strong> files · +914 / −48, and this page</span>
     <span class="chip warn">the look on Windows: yours to approve</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/514">PR #514 on GitHub</a></span>
@@ -118,11 +118,13 @@
       <td>Docs only: wording of this page.</td></tr>
     <tr><td><code class="sha">fc178e25</code></td>
       <td>The fork's joined tag, checks for the three cures below, the scenario <code>windows/bidi-signs.sh</code>, new pictures.</td></tr>
-    <tr><td>the last one</td>
+    <tr><td><code class="sha">59cbf7f8</code></td>
       <td>Docs only: wording of this page.</td></tr>
+    <tr><td>the last one</td>
+      <td>After the second review: clicks past many digits, a mouse that moves while the keys are held, the right limit for long Arabic lines, the fork's next tag.</td></tr>
   </table>
   </div>
-  <p>In the fork: two commits on the new branch <code>T0232-gdi-rtl</code>, and the branch <code>T0232-join</code>, which merges them into the tag <code>master</code> pins. FerrisPad pins the new tag <code>1.5.24-ferrispad.41</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.35...1.5.24-ferrispad.41">compared here with the one before</a>. The second commit makes that code simpler, and renames <code>BIDI_TEXT</code>, a name Windows' <code>winspool.h</code> has too: with it the cross-build of <code>docs/guides/BUILD_GUIDE.md</code> (<code>x86_64-pc-windows-gnu</code>) had failed since T0226. It works again. The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: two commits on the new branch <code>T0232-gdi-rtl</code>, and the branch <code>T0232-join</code>, which merges them into the tag <code>master</code> pins, and one commit more on <code>T0232-limits</code> after the second review. FerrisPad pins the new tag <code>1.5.24-ferrispad.45</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.35...1.5.24-ferrispad.45">compared here with the one before</a>. The second commit makes that code simpler, and renames <code>BIDI_TEXT</code>, a name Windows' <code>winspool.h</code> has too: with it the cross-build of <code>docs/guides/BUILD_GUIDE.md</code> (<code>x86_64-pc-windows-gnu</code>) had failed since T0226. It works again. The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -192,10 +194,10 @@
   </figure>
   <ul>
     <li><strong>The signs in lines over 16 KB</strong> (picture above). T0228 wraps each name in two isolates, and Windows draws those as boxes. On Windows they are left out now. A mark's single guillemet (›, ‹) can point the other way inside right-to-left text of such a line.</li>
-    <li><strong>The width of a very long text.</strong> Windows cannot measure one of more than about 65,000 Arabic letters in one go, and FLTK did not notice. It is measured in parts now.</li>
-    <li><strong>A repair of T0237's change (#510), on Linux.</strong> In a line with 300,000 digits before its first letter, a click near the start went to the end of the line. No release has this defect. Now the click finds its place.</li>
+    <li><strong>The width of a very long text.</strong> Windows cannot measure a text of 43,680 characters of Arabic or more in one go, and FLTK did not notice. It is measured in parts now. Windows does not draw such a text either: see "What remains open".</li>
+    <li><strong>A repair of T0237's change (#510), on Linux.</strong> In a line with 300,000 digits before its first letter, a click near the start went to the end of the line. No release has this defect. Now the click finds its place. A click past many digits stays fast: in a line of 112,000 digits and then words, a click in the words takes 1.4 s, and 1.7 s with master's fork.</li>
   </ul>
-  <div class="bad"><strong class="tag">The red test.</strong> <code>rtl_random_ui</code> checks all three. Without the cures it found 8 problems on Windows, for example <code>SIGN «LRE»: 74 wide, not 50</code>, and on Linux <code>FAR 300000 digits: a click at 400 pixels finds 300003</code>. Now 0 on both.</div>
+  <div class="bad"><strong class="tag">The red test.</strong> <code>rtl_random_ui</code> checks all three. Without the cures it found 8 problems on Windows, for example <code>SIGN «LRE»: 74 wide, not 50</code>, and on Linux <code>FAR 300000 digits: a click at 400 pixels finds 300003</code>. Now 0 on both. T0237's test counts the measurements of clicks past many digits now: with this PR's fork tag before the last, it found 123 where 50 are allowed.</div>
   <h3>Ctrl + Right Shift, with real key presses</h3>
   <div class="scroll">
   <table>
@@ -208,9 +210,11 @@
     <tr><td>quick, Ctrl released first</td><td>switches</td></tr>
     <tr><td>Ctrl and both Shifts, a click, the left one released, then the right one</td><td>nothing</td></tr>
     <tr><td>a click while both are held, all released, then the right Shift alone</td><td>nothing</td></tr>
+    <tr><td>both held, the mouse moved, released in either order</td><td>switches (before this PR: nothing, only on Windows)</td></tr>
   </table>
   </div>
   <div class="bad"><strong class="tag">A difference from Linux, fixed.</strong> Windows goes on repeating a held Shift, also when Ctrl has come up. FerrisPad took that repeat for a new press of Shift alone and gave up the switch. Now a repeat of the same Shift changes nothing. The new test <code>a_shift_that_repeats_after_ctrl_came_up_is_one_press</code> failed before the fix; the table is from the test VM, with a held key's repeats.</div>
+  <div class="bad"><strong class="tag">A move of the mouse, fixed too.</strong> On Windows a move by a few pixels while the keys were held lost the switch. Windows then sends messages that FLTK passes on with no window, and FerrisPad took that for the keyboard being in another window. The new test <code>no_event_does_not_cancel</code> failed before the fix. In the VM the switch was lost 7 of 7 times before, over the text, the title bar and the status bar, and 0 of 7 now. Linux never lost it.</div>
   <h3>How to test T0232</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_random_ui' scripts/gates.sh</code>
@@ -248,6 +252,7 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
+    <li><strong>A line of 43,680 characters of Arabic or more is blank on Windows</strong> with word wrap off: Windows draws nothing of so long a text. It was so before this PR. Word wrap, which is on by default, avoids it. A ticket of its own is proposed.</li>
     <li><strong>At a screen scale of 125% or 150%</strong> the random test still fails on Windows, by single pixels: the two sides of one place are rounded each on its own. With Courier New it finds 8 problems at 125% (247 without this PR) and 16 at 150% (258 without). No letter is missed by it. The test runs at 100%.</li>
     <li><strong>The family emoji</strong> (👨‍👩‍👧): Windows draws its parts over each other and over the text after it. The ticket leaves emoji out.</li>
     <li><strong>Many slashes before a Tamil letter,</strong> in a very long line on Windows: a click can miss. Windows measures 100 slashes as 1000 pixels alone, and as 500 when a Tamil letter comes after them. T0237's test found it when run on Windows by hand: all its far clicks and 107 random lines were right, then this line was not. T0237's code already names this rare case.</li>
