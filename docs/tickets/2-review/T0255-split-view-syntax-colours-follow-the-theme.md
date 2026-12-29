@@ -74,7 +74,7 @@ goes through, calls it again.
 
 - The code that patched the old style table at a theme change is gone.
 - The view keeps the name of its syntax and its changed lines. The text is read
-  from the panes, so an edited right pane is coloured as it is now.
+  from the panes, for an editable right pane that was edited (see *Limits*).
 - `SplitPanel::apply_theme` makes the buttons of an open view again, with the
   function that makes them when it opens, and sets the marks' colours.
 
@@ -101,11 +101,11 @@ the theme with the app's own messages, then opens the same view again and compar
 the two pixel by pixel. Before the fix all 24 comparisons failed, among them:
 
 ```
-a diff tab, light to dark: 13854 of 612000 pixels are not those of a view opened in the theme
-a docked view, dark to light: 13406 of 328000 pixels are not those of a view opened in the theme
-the syntax theme SolarizedDark: 16025 of 612000 pixels are not those of a view opened in the theme
-a custom theme removed: 18310 of 612000 pixels are not those of a view opened in the theme
-behind another tab: 13854 of 612000 pixels are not those of a view opened in the theme
+a diff tab, light to dark: 14504 of 612000 pixels are not those of a view opened in the theme
+a docked view, dark to light: 14056 of 328000 pixels are not those of a view opened in the theme
+the syntax theme SolarizedDark: 17030 of 612000 pixels are not those of a view opened in the theme
+a custom theme removed: 19263 of 612000 pixels are not those of a view opened in the theme
+behind another tab: 14504 of 612000 pixels are not those of a view opened in the theme
 ```
 
 After: no pixel differs, in any of them. They cover:
@@ -118,7 +118,33 @@ After: no pixel differs, in any of them. They cover:
 - an edited right pane; a file without highlighting.
 
 The view has removed, added and modified lines, marked words, line numbers and
-the plugin's buttons.
+the plugin's buttons. The two panes have different code.
+
+A view opened by the same code would share its faults, so the test also checks
+the colours themselves, written out for the default light and dark theme. In both
+panes: a keyword, a comment, the changed line, the marked word, the modified line
+and their marks on the scrollbar; plain text on the left, a number on the right.
+It does so for a Rust file and for a plain text file. And it clicks Reject after a theme change and checks which view
+the answer is for. On the old code 34 of these checks fail too.
+
+These faults, put into the code one at a time, each make the test fail:
+
+| Fault | What catches it |
+|---|---|
+| the syntax name is not kept | keyword and comment in both panes, number |
+| the changed lines are not kept | the line and word backgrounds, both panes |
+| the marks' light or dark is never set | the marks, light to dark |
+| the syntax of the two panes swapped | keyword and comment in both panes, number |
+| the theme's background given as its text colour | the text of a plain file |
+| the editor's style table cut to 8 entries | keyword and number |
+| the buttons made again for the next session | the click on Reject |
+
+**Limits.** Text typed inside a line of an editable right pane is coloured right
+after a theme change. When lines were added or removed there, the diff
+backgrounds stay on the request's line numbers, so they mark other lines: with
+three lines inserted at the top, the green is on an unchanged line. Before this
+ticket the colours were off after typing too. What typing itself does to the
+colours is not part of this ticket.
 
 **In the app** (`split-theme.sh`, X11): the whole window after light to dark is,
 pixel by pixel, the one of a view opened in dark, and the other way round. A view
