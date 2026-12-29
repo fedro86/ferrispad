@@ -109,10 +109,10 @@ fltk = { version = "1.5.24", features = ["static-msvcrt"] }
 
 # fltk-sys (the bundled FLTK 1.4.5) from FerrisPad's own fork, for
 # right-to-left text in the editor (T0225). A full commit, never a branch,
-# with a tag in the fork (1.5.24-ferrispad.16). How to change it, and what to
+# with a tag in the fork (1.5.24-ferrispad.19). How to change it, and what to
 # do at an fltk bump: docs/guides/BUILD_GUIDE.md, "The FLTK fork".
 [patch.crates-io]
-fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "ee3c52a965a4a8ece16e9c8281b8d78f58dea3bc" }
+fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "654337dacbbda66535d2c6e110be651b93e95121" }
 
 [build-dependencies]
 winres = "0.1"
