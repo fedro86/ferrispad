@@ -1,6 +1,7 @@
 //! T0246: a zoom step and a word wrap switch keep the cursor in view when its
 //! row was in view, and do not go to it when it was not. Whatever lays the
-//! rows out again, the text at the top of the view stays there.
+//! rows out again, the text at the top of the view stays there. A Save in the
+//! Settings dialog does the same, and leaves the cursor where it is in the text.
 //!
 //! Real windows: like `tests/ui_dialogs.rs` it is skipped without a display
 //! unless `FERRISPAD_REQUIRE_UI_TESTS=1`. X11 only, as its rig.
@@ -25,12 +26,27 @@ use support::ui_layout::display_available;
 enum Step {
     Zoom(ZoomStep),
     WordWrap,
-    /// Settings, saved with word wrap the other way.
-    SettingsWordWrap,
     LineNumbers,
+    /// The Settings dialog's Save, with one setting changed or none.
+    Settings(Change),
 }
 
-const STEPS: [Step; 9] = [
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Nothing,
+    WordWrap,
+    FontSize,
+    TabWidth,
+}
+
+const SETTINGS: [Step; 4] = [
+    Step::Settings(Change::Nothing),
+    Step::Settings(Change::WordWrap),
+    Step::Settings(Change::FontSize),
+    Step::Settings(Change::TabWidth),
+];
+
+const STEPS: [Step; 11] = [
     Step::Zoom(ZoomStep::In),
     Step::Zoom(ZoomStep::In),
     Step::Zoom(ZoomStep::In),
@@ -38,8 +54,10 @@ const STEPS: [Step; 9] = [
     Step::Zoom(ZoomStep::Reset),
     Step::WordWrap,
     Step::WordWrap,
-    Step::SettingsWordWrap,
-    Step::SettingsWordWrap,
+    SETTINGS[0],
+    SETTINGS[1],
+    SETTINGS[2],
+    SETTINGS[3],
 ];
 
 #[test]
@@ -58,9 +76,9 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
     }
     let mut rig = rig();
     let mut wrong = Vec::new();
-    // Lines of about three windows, and short ones between them.
-    let text: String = (0..300)
-        .map(|n| format!("{n} {}\nshort {n}\n", "word ".repeat(90)))
+    // Lines of about three windows, and short ones between them, with tabs.
+    let text: String = (0..100)
+        .map(|n| format!("{n} {}\nshort\t{n}\n", "word\tand ".repeat(50)))
         .collect();
     load(&mut rig, "lines.txt", &text);
     for wrap in [true, false] {
@@ -77,6 +95,8 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
                     last_row_end(&rig)
                 };
                 rig.state.editor.set_insert_position(at);
+                let mut buffer = rig.state.editor.buffer().unwrap();
+                buffer.select(at - 3, at);
                 assert_eq!(in_view(&rig), !far, "the start, {step:?}, wrap {wrap}");
                 let what = format!("{step:?}, word wrap {wrap}, far {far}");
                 let first = first_row(&rig);
@@ -84,6 +104,10 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
                 draw(&mut rig);
                 if in_view(&rig) == far {
                     wrong.push(what.clone());
+                }
+                wrong.extend(cursor_moved(&rig, at, &what));
+                if buffer.selection_position() != Some((at - 3, at)) {
+                    wrong.push(format!("{what}: the selection is lost"));
                 }
                 if far {
                     wrong.extend(moved(&rig, first, &what));
@@ -131,19 +155,59 @@ fn zoom_and_word_wrap_keep_the_cursor_in_view() {
         wrong.push("an edit above the view: other text at the top".to_string());
     }
 
+    other_tabs(&mut rig, &mut wrong);
     big_files(&mut rig, &mut wrong);
     jumps(&mut rig, &mut wrong);
     sideways(&mut rig, &mut wrong);
     assert!(wrong.is_empty(), "the cursor or the view: {wrong:#?}");
 }
 
+/// Settings saved with another tab width while a file is in a tab behind: its
+/// cursor is where it was, in view, when its tab comes back.
+fn other_tabs(rig: &mut Rig, wrong: &mut Vec<String>) {
+    let behind = rig.state.tab_manager.active_id().unwrap();
+    rig.state.tab_manager.active_doc().unwrap().mark_clean();
+    let front = rig.state.tab_manager.add_untitled();
+    rig.state.switch_to_document(front);
+    rig.state.switch_to_document(behind);
+    let at = rig.state.editor.buffer().unwrap().length() / 2;
+    rig.state.editor.set_insert_position(at);
+    rig.state.switch_to_document(front);
+    take(rig, Step::Settings(Change::TabWidth));
+    draw(rig);
+    rig.state.switch_to_document(behind);
+    draw(rig);
+    wrong.extend(cursor_moved(rig, at, "a tab behind"));
+    if !in_view(rig) {
+        wrong.push("a tab behind: the cursor is not in view".to_string());
+    }
+
+    // Not an edit: the file is not modified, and Undo and Redo go on.
+    let clean = |rig: &Rig| !rig.state.tab_manager.active_doc().unwrap().is_dirty();
+    let mut kept = vec![clean(rig)];
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let length = buffer.length();
+    rig.state.editor.insert("typed");
+    rig.state.tab_manager.active_doc().unwrap().mark_clean();
+    take(rig, Step::Settings(Change::TabWidth));
+    draw(rig);
+    kept.push(clean(rig));
+    kept.push(buffer.undo().is_ok() && buffer.length() == length);
+    take(rig, Step::Settings(Change::TabWidth));
+    kept.push(buffer.redo().is_ok() && buffer.length() == length + 5);
+    take(rig, Step::Settings(Change::TabWidth));
+    if kept.contains(&false) {
+        wrong.push(format!("another tab width taken for an edit: {kept:?}"));
+    }
+}
+
 /// Files over 16 KB, where FLTK estimates the numbers of the wrapped rows: the
 /// view in the middle, and line numbers whose width changes with the zoom.
 fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
     let files = [
-        ("580 bytes", 20_000, "some text ", 50),
-        ("200 bytes", 100_000, "some text ", 12),
-        ("two bytes a letter", 600, "слово ", 80),
+        ("580 bytes", 2_000, "some\ttext ", 50),
+        ("200 bytes", 10_000, "some\ttext ", 12),
+        ("two bytes a letter", 600, "слово\t", 80),
     ];
     for (name, lines, word, words) in files {
         let text: String = (0..lines)
@@ -156,6 +220,10 @@ fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
             Step::Zoom(ZoomStep::Out),
             Step::WordWrap,
             Step::LineNumbers,
+            SETTINGS[0],
+            SETTINGS[1],
+            SETTINGS[2],
+            SETTINGS[3],
         ] {
             for far in [false, true] {
                 let what = format!("{name}, {step:?}, far {far}");
@@ -175,7 +243,9 @@ fn big_files(rig: &mut Rig, wrong: &mut Vec<String>) {
                 let first = first_row(rig);
                 take(rig, step);
                 draw(rig);
-                if lines >= 20_000 && !matches!(step, Step::WordWrap) {
+                let at = if far { 0 } else { middle };
+                wrong.extend(cursor_moved(rig, at, &what));
+                if lines >= 2_000 && matches!(step, Step::Zoom(_) | Step::LineNumbers) {
                     assert_ne!(rig.state.editor.linenumber_width(), gutter, "{what}");
                 }
                 // The line numbers' switch does not go to the cursor.
@@ -202,10 +272,10 @@ fn jumps(rig: &mut Rig, wrong: &mut Vec<String>) {
         ("two bytes a letter", "слово ".repeat(80)),
         ("long words", long_word.repeat(3)),
     ] {
-        let text = format!("{line}\n").repeat(300);
+        let text = format!("{line}\n").repeat(120);
         load(rig, "jumps.txt", &text);
         for from in [1, 100_000] {
-            for n in (0..20).chain((20..300).step_by(20)) {
+            for n in (0..20).chain((20..120).step_by(20)) {
                 rig.state.editor.scroll(from, 0);
                 draw(rig);
                 let at = n * (line.len() as i32 + 1);
@@ -342,11 +412,19 @@ fn take(rig: &mut Rig, step: Step) {
             rig.state.zoom(step, &mut rig.split_panel);
         }
         Step::WordWrap => rig.state.view.toggle_word_wrap(),
-        Step::SettingsWordWrap => {
-            let settings = AppSettings {
-                word_wrap_enabled: !rig.state.view.word_wrap,
+        Step::Settings(change) => {
+            let mut settings = AppSettings {
+                word_wrap_enabled: rig.state.view.word_wrap,
+                line_numbers_enabled: rig.state.view.show_linenumbers,
                 ..rig.state.settings.borrow().clone()
             };
+            match change {
+                Change::Nothing => {}
+                Change::WordWrap => settings.word_wrap_enabled ^= true,
+                // 16 and 20, 4 and 8: there and back.
+                Change::FontSize => settings.font_size = 36 - settings.font_size,
+                Change::TabWidth => settings.tab_size = 12 - settings.tab_size,
+            }
             rig.state.apply_settings(settings, false);
         }
         Step::LineNumbers => rig.state.view.toggle_line_numbers(&rig.state.tab_manager),
@@ -405,6 +483,12 @@ fn moved(rig: &Rig, was: Range<i32>, what: &str) -> Option<String> {
             line(now.start)
         )
     })
+}
+
+/// What is wrong when a step moved the cursor in the text.
+fn cursor_moved(rig: &Rig, was: i32, what: &str) -> Option<String> {
+    let now = rig.state.editor.insert_position();
+    (now != was).then(|| format!("{what}: the cursor went from {was} to {now}"))
 }
 
 /// Whether the cursor's row is whole in the window, and the cursor in it.

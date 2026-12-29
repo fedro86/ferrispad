@@ -495,7 +495,7 @@ impl AppState {
         // Bind new buffer and restore state
         if let Some(doc) = self.tab_manager.active_doc_mut() {
             // IMPORTANT: Save dirty state FIRST, before any operations that might trigger
-            // the modify callback (set_tab_distance, set_buffer, etc.)
+            // the modify callback (set_buffer, etc.)
             let was_dirty = doc.is_dirty();
 
             // Ensure tab distance is set (for newly created docs)
@@ -1611,12 +1611,21 @@ impl AppState {
     /// Apply `new_settings`; `is_dark` is the already-resolved theme mode
     /// (callers resolve it once, so the desktop query never runs twice).
     pub fn apply_settings(&mut self, new_settings: AppSettings, is_dark: bool) {
-        let prev_font_size = self.settings.borrow().font_size_clamped();
+        let (prev_font_size, prev_tab_size) = {
+            let settings = self.settings.borrow();
+            (settings.font_size_clamped(), settings.tab_size)
+        };
         let new_font_size = new_settings.font_size_clamped();
         self.view.dark_mode = is_dark;
 
         let font = new_settings.current_font();
         let zoomed = crate::app::domain::zoom::zoomed_size(new_font_size, self.view.zoom_percent);
+        if font != self.editor.text_font()
+            || zoomed != self.editor.text_size()
+            || new_settings.tab_size != prev_tab_size
+        {
+            self.view.keep_cursor_in_view();
+        }
         self.editor.set_text_font(font);
         self.editor.set_text_size(zoomed);
         crate::ui::menu::apply_font_size_active(&mut self.menu, prev_font_size, new_font_size);
