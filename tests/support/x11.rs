@@ -72,6 +72,16 @@ unsafe extern "C" {
         dest_y: c_int,
     ) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
+    fn XTranslateCoordinates(
+        display: *mut c_void,
+        src: c_ulong,
+        dest: c_ulong,
+        src_x: c_int,
+        src_y: c_int,
+        dest_x: *mut c_int,
+        dest_y: *mut c_int,
+        child: *mut c_ulong,
+    ) -> c_int;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
 
@@ -95,6 +105,19 @@ fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     // SAFETY: `display` is FLTK's open X connection and `window` its X
     // window; the event is a plain value Xlib copies.
     unsafe {
+        let root = XDefaultRootWindow(display);
+        // Where it is on the screen: an open menu reads that (T0250).
+        let (mut x_root, mut y_root, mut child) = (x, y, 0);
+        XTranslateCoordinates(
+            display,
+            window as c_ulong,
+            root,
+            x,
+            y,
+            &mut x_root,
+            &mut y_root,
+            &mut child,
+        );
         let mut ev = XEvent { pad: [0; 24] };
         ev.input = XInputEvent {
             type_,
@@ -102,13 +125,13 @@ fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
             send_event: 1,
             display,
             window: window as c_ulong,
-            root: XDefaultRootWindow(display),
+            root,
             subwindow: 0,
             time: 0,
             x,
             y,
-            x_root: x,
-            y_root: y,
+            x_root,
+            y_root,
             state,
             detail,
             same_screen: 1,

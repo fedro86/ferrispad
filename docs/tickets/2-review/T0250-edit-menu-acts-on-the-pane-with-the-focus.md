@@ -119,9 +119,10 @@ editable pane, Select All: the document: "(\"one two\", \"one two\")", not "(\"o
 left pane, Ctrl+Z: the document: ("one", "")
 ```
 
-The first CI run failed: the test clicked "Edit" at a fixed place, which is
-"File" with CI's wider font. It now measures the titles, and also passes with
-the menu's text at 26 px.
+CI failed at first. Its screen is 1280x1024, where the window is not in the
+corner, and the tests' click carried a wrong place on the screen, so the open menu
+closed. `tests/support/x11.rs` now sends the right one; the same failure was
+reproduced here on a screen of that size, and is gone.
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --bin FerrisPad edit_menu' scripts/gates.sh`
 
