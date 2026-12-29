@@ -94,8 +94,8 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0249</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>28</strong> files · +1434 / −119 on #518</span>
-    <span class="chip green">gates green: 1541 passed</span>
+    <span class="chip"><strong>28</strong> files · +1522 / −129 on #518</span>
+    <span class="chip green">gates green: 1542 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/528">PR #528 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/525">issue #525</a></span>
   </div>
@@ -109,6 +109,7 @@
     <tr><td>up to <code class="sha">46bd8776</code></td><td>PR #518 (T0248).</td></tr>
     <tr><td><code class="sha">944cbc13</code></td><td>The fix, the new commit of the FLTK fork, the tests, the screenshot scenario and the ticket.</td></tr>
     <tr><td><code class="sha">684c25b4</code></td><td>After the review: the limit for the size of the text, and tests for the conditions that none caught.</td></tr>
+    <tr><td><code class="sha">bf63feb7</code></td><td>After the second review: a plugin's own message does not hide the notice.</td></tr>
     <tr><td>the others</td><td>Docs only: this page and the ticket's record.</td></tr>
   </table>
   </div>
@@ -202,7 +203,7 @@ assertion `left == right` failed: horse
   <div class="why"><strong class="tag">A change in the FLTK fork.</strong> FLTK joins an edit to the step before when it goes on at the same place, so typing right after the last replaced word would join the Replace All. The fork has a new function that closes a step: tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.43"><code>1.5.24-ferrispad.43</code></a>, +31 lines on the tag of #518. Without it, an Undo and a Redo would close the step too, but FLTK would lay out the whole text twice more: about 8 s each in a 60 MB file with word wrap.</div>
   <ul>
     <li><strong>Colours:</strong> in a file of more than 128 lines, the lines after a Replace All could stay without colours, and an Undo would have shown the same. They are now computed again up to the end of the changed part.</li>
-    <li><strong>Plugins:</strong> a new text from a plugin's menu action, and from Accept in a split view, is one undo step too. The same two limits hold, with a notice. A text that the <code>on_document_save</code> hook returns goes to the file only, not into the document, so there is nothing to undo there.</li>
+    <li><strong>Plugins:</strong> a new text from a plugin's menu action, and from Accept in a split view, is one undo step too. The same two limits hold, with a notice. There is one notice at a time: when the text was refused, the plugin's own message is left out; when the change cannot be undone, ours comes after it and stays. A text that the <code>on_document_save</code> hook returns goes to the file only, not into the document, so there is nothing to undo there.</li>
     <li><strong>The view</strong> keeps its row number. When the replacement adds or takes away lines above it, other lines are in view. When the cursor was or gets out of view, the view moves to it.</li>
     <li><strong>Speed:</strong> the matches are replaced in one pass. Before, each match moved the rest of the text.</li>
   </ul>
@@ -221,10 +222,10 @@ assertion `left == right` failed: horse
   </table>
   </div>
   <p>The times depend on what else runs. Before and after at the same time, on a loaded machine, gave for the first five rows: 1.1 and 0.41 s, 20.0 and 0.50 s, 13.6 and 15.5 s, 15.1 and 1.9 s, 18.0 and 15.2 s. So the 60 MB file with 12 matches takes as long as before. What Undo costs is the text it keeps.</p>
-  <p><strong>Pending user on Windows, macOS and native Wayland:</strong> the pictures are Linux, X11. The notice for a text from a plugin was not seen on the screen; its words are tested.</p>
+  <p><strong>Pending user on Windows, macOS and native Wayland:</strong> the pictures are Linux, X11. The notice for a text from a plugin was not seen on the screen; the messages sent are tested for a menu action.</p>
   <h3>How to test T0249</h3>
   <ol class="steps">
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step limit' scripts/gates.sh</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step limit notice' scripts/gates.sh</code>
       <span class="expect">all pass. Before the fix, <code>undo_goes_back_over_replace_all</code> fails as above.</span></li>
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test split_read_only_pane' scripts/gates.sh</code>
       <span class="expect">all pass: the colours, the cursor, the view, and Undo after Accept in a split view.</span></li>
@@ -290,7 +291,7 @@ assertion `left == right` failed: horse
 </section>
 
 <footer>
-  Presentation of PR #528 · branch <code>ticket/T0249</code> · head of the code <code>684c25b4</code> ·
+  Presentation of PR #528 · branch <code>ticket/T0249</code> · head of the code <code>bf63feb7</code> ·
   ticket <code>docs/tickets/2-review/T0249-undo-after-replace-all-and-reload.md</code> · issue #525.
 </footer>
 </div>
