@@ -89,7 +89,44 @@ const PARTS: &[&str] = &[
     "मस्ते",
     "ஸ்ரீ",
     "ภาษา",
+    // The bidi controls (T0228), whose signs are in the text that is measured.
+    "\u{202e}",
+    "\u{202c}",
+    "\u{2066}",
+    "\u{2069}",
+    "\u{200e}",
+    "\u{200f}",
+    "\u{61c}",
 ];
+
+/// `text` with the signs of the bidi controls, as our fork measures it there
+/// (`bidi_named()`).
+fn named(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let name = match c {
+            '\u{202e}' => "«RLO»",
+            '\u{202c}' => "«PDF»",
+            '\u{2066}' => "«LRI»",
+            '\u{2069}' => "«PDI»",
+            '\u{200e}' => "›",
+            '\u{200f}' | '\u{61c}' => "‹",
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+        let sign = format!("\u{2066}{name}\u{2069}");
+        if matches!(c, '\u{202c}' | '\u{2069}') {
+            out.push(c);
+            out += &sign;
+        } else {
+            out += &sign;
+            out.push(c);
+        }
+    }
+    out
+}
 
 #[test]
 fn a_click_in_a_long_line() {
@@ -279,7 +316,7 @@ fn segments(
         let width = if is_tab {
             (((x / tab) as i32) + 1) as f64 * tab - x
         } else {
-            draw::width(text)
+            draw::width(&named(text))
         };
         let mut ends = Vec::new();
         let mut i = 0;
@@ -289,7 +326,7 @@ fn segments(
             let next =
                 unsafe { fl_utf8_next_composed_char(bytes.start.add(i).cast(), bytes.end.cast()) };
             i = (next as usize - bytes.start as usize).min(text.len());
-            ends.push((i, draw::width(&text[..i]) as i32));
+            ends.push((i, draw::width(&named(&text[..i])) as i32));
         }
         out.push(Segment {
             start,

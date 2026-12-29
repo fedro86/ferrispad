@@ -89,10 +89,10 @@
   <ul>
     <li>finding the letter in 20 KB of Latin text took 80 s of processor time, and takes 0.05 s;</li>
     <li>the same goes for a drag, a double click, and Up and Down onto such a line, which use the same search;</li>
-    <li>the change is in FerrisPad's fork of <code>fltk-sys</code>, tag <code>1.5.24-ferrispad.29</code>.</li>
+    <li>the change is in FerrisPad's fork of <code>fltk-sys</code>, tag <code>1.5.24-ferrispad.29</code>; this PR pins <code>1.5.24-ferrispad.34</code>, which joins it with what landed before (#498, #488, #487).</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0237</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0237</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>11</strong> files · +1031 / −10</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/510">PR #510 on GitHub</a></span>
@@ -110,6 +110,8 @@
     <tr><td><code class="sha">77343620</code></td><td>Docs only. This page.</td></tr>
     <tr><td><code class="sha">843c031c</code></td><td>After the review: the fork's new tag, the test that counts measurements, the ticket and this page.</td></tr>
     <tr><td>the last commit</td><td>After the second look: one font setting in the test, so that its random half checks what this page says.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>In the fork: two commits, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/460003610daecba6cbf5c22e911859d18860b50c"><code class="sha">46000361</code></a> and, after the review, <a href="https://github.com/fedro86/fltk-sys-ferrispad/commit/7e30bfb50b1bde8c812677fdc48787022ad31a8d"><code class="sha">7e30bfb5</code></a>, on top of the tag <code>.16</code> that <code>master</code> pins. Nearly all of it is one function, <code>bidi_find_near()</code>.</p>
@@ -137,7 +139,7 @@
     <li><strong>It looks on one side of the first letter only.</strong> Spaces and signs take the font of the letter after them: 400 spaces were 2400 pixels narrower once an Arabic letter followed.</li>
     <li><strong>It does not trust very large widths.</strong> Over 2 million pixels, about 200 KB of Latin text, the width that Pango gives is wrong.</li>
   </ul>
-  <p><strong>In a few rare lines it is another letter,</strong> a little further on: 14 of the 813,480 clicks that the review compared, in 3 lines. A long run of spaces or signs can also get narrower in the middle of a line: after a carriage return or U+2029 inside the line, or between letters of different scripts (Arabic, then Chinese, 100 spaces, then a Latin letter). Bytes that are not UTF-8 can do it too. Plain halving has the same limit.</p>
+  <p><strong>In a few rare lines it is another letter,</strong> a little further on: 14 of the 813,480 clicks that the review compared, in 3 lines. A long run of spaces or signs can also get narrower in the middle of a line: after a carriage return or U+2029 inside the line, or between letters of different scripts (Arabic, then Chinese, 100 spaces, then a Latin letter). Bytes that are not UTF-8 can do it too, and so can several overrides (U+202E) before a run of spaces. Plain halving has the same limit.</p>
   <div class="why"><strong>Why it guesses and does not halve.</strong> The ticket asked for halving. In 20 KB that is about 14 measurements of 3 to 6 ms each, close to the ticket's limit of 100 ms. The width of the first 64 bytes gives a good guess, and in even text the second one is right. Each fourth step halves, for text of which one part is much wider than another, and so does a step whose guess is outside what is left. The executor's choice, accepted in the review.</div>
   <div class="followup"><strong class="tag">Fixed after the review.</strong> The first version still froze in a line that is narrow for its bytes and then wide, such as Hindi and then JSON: the next guess was before the place already found, the search ended, and FLTK's own walk did the rest. One click took 714 measurements, thousands in a line near 2 million pixels. No click of the test in 20 KB now takes more than 29.</div>
 
@@ -247,7 +249,7 @@
 
 <footer>
   Presentation of PR #510 · branch <code>ticket/T0237</code> · commit <code>eb10806d</code>, <code>77343620</code>, <code>843c031c</code> and the last one ·
-  ticket <code>docs/tickets/2-review/T0237-click-far-along-a-very-long-line.md</code> · issue #507.
+  ticket <code>docs/tickets/3-done/T0237-click-far-along-a-very-long-line.md</code> · issue #507.
 </footer>
 </div>
 </body>

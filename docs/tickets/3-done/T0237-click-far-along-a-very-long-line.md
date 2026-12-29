@@ -1,7 +1,7 @@
 ---
 id: T0237
 title: A click far along a very long line does not freeze the window
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: ui
@@ -79,7 +79,7 @@ FERRISPAD_CLICK_MAX=200000 FERRISPAD_GATES_CMD='nix develop -c cargo test --rele
       lines do differ: see *What was done*.
 - [x] A left-to-right file draws and clicks as before, and no slower.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -99,8 +99,10 @@ FERRISPAD_CLICK_MAX=200000 FERRISPAD_GATES_CMD='nix develop -c cargo test --rele
 ## What was done
 
 All the code is in the fork, tag `1.5.24-ferrispad.29` (`7e30bfb5`, branch
-`T0237-click-on-long-lines`), on top of the tag `.16` that `master` pins. The
-tag `.26` was the version before the review.
+`T0237-click-on-long-lines`), on top of the tag `.16`. The tag
+`.26` was the version before the review. For the merge it was joined with T0243, T0228
+and T0234, which landed first: FerrisPad pins the tag `1.5.24-ferrispad.34`
+(`28b36bbd`). The test's lines have the bidi controls too since then.
 
 **The cause is FLTK's own `find_x()`.** For each letter it passes it measures
 the text from the start of its piece again. A piece is text of one style
@@ -126,7 +128,8 @@ clicks with the plain walk: 14 differ, in 3 lines. A long run of spaces or signs
 can also get narrower in the middle of a line: after a carriage return or
 U+2029 inside the line, or between letters of different scripts (Arabic, then
 Chinese, 100 spaces, then a Latin letter). Bytes that are not UTF-8 can do it
-too. The letter found is then one a little further on. Plain halving has the
+too, and so can several overrides (U+202E) before a run of spaces, whose signs are
+measured since T0228: 16 of 1449 pixels in a line of over 16 KB with three of them. The letter found is then one a little further on. Plain halving has the
 same limit.
 
 **The place is guessed, not halved.** The ticket asked for halving. That is
@@ -263,3 +266,7 @@ for the two lines of 20 KB in this test, 2 to 7 s for 200 KB to 1 MB, 14 to 49 s
   5.7 s in 20 KB of which half were marks.
 - The read-only viewer's pages were not measured.
 - A right-to-left line of up to 16,384 bytes has the search of T0230.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
