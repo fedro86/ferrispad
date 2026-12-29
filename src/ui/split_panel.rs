@@ -26,9 +26,12 @@ use super::divider::{self, DockEdge, DragAxis};
 use super::scrollbar::{style_scrollbars, text_display_vscroll_value};
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
+use crate::app::domain::DocumentId;
+use crate::app::domain::reading_order::ReadingOrder;
 use crate::app::plugins::widgets::{
     HighlightColor, LineHighlight, SplitDisplayMode, SplitPane, SplitViewAction, SplitViewRequest,
 };
+use crate::app::services::bidi::set_paragraph_rtl;
 
 /// The scroll-sync half of a pane's event handler (FLTK's `handle()`
 /// replaces rather than stacks, so each pane installs one combined handler).
@@ -184,6 +187,29 @@ impl DiffBg {
     }
 }
 
+/// The backgrounds of a pane's text, in [`DiffBg::base_index`] order.
+fn diff_backgrounds(is_dark: bool, theme_bg: (u8, u8, u8)) -> [(u8, u8, u8); 6] {
+    if is_dark {
+        [
+            theme_bg,
+            (20, 60, 20),
+            (60, 20, 20),
+            (60, 50, 10),
+            (40, 100, 40),
+            (100, 40, 40),
+        ]
+    } else {
+        [
+            theme_bg,
+            (200, 255, 200),
+            (255, 200, 200),
+            (255, 255, 200),
+            (150, 255, 150),
+            (255, 150, 150),
+        ]
+    }
+}
+
 /// Builds a combined style table that merges syntax foreground colors with diff background colors.
 struct SyntaxDiffMap {
     /// Maps (fg_r, fg_g, fg_b, diff_bg_variant) → style char
@@ -202,52 +228,18 @@ impl SyntaxDiffMap {
         font: Font,
         font_size: i32,
     ) -> Self {
-        let (r, g, b) = theme_bg;
         let fg = fltk_rgb(theme_fg.0, theme_fg.1, theme_fg.2);
-        let bg = fltk_rgb(r, g, b);
-
-        let added_bg = if is_dark {
-            fltk_rgb(20, 60, 20)
-        } else {
-            fltk_rgb(200, 255, 200)
-        };
-        let removed_bg = if is_dark {
-            fltk_rgb(60, 20, 20)
-        } else {
-            fltk_rgb(255, 200, 200)
-        };
-        let modified_bg = if is_dark {
-            fltk_rgb(60, 50, 10)
-        } else {
-            fltk_rgb(255, 255, 200)
-        };
-        let added_emphasis_bg = if is_dark {
-            fltk_rgb(40, 100, 40)
-        } else {
-            fltk_rgb(150, 255, 150)
-        };
-        let removed_emphasis_bg = if is_dark {
-            fltk_rgb(100, 40, 40)
-        } else {
-            fltk_rgb(255, 150, 150)
-        };
-
-        let base = |bgcolor: Color| StyleTableEntryExt {
-            color: fg,
-            font,
-            size: font_size,
-            attr: TextAttr::BgColor,
-            bgcolor,
-        };
-
-        let entries = vec![
-            base(bg),                  // 'A' - normal
-            base(added_bg),            // 'B' - added
-            base(removed_bg),          // 'C' - removed
-            base(modified_bg),         // 'D' - modified
-            base(added_emphasis_bg),   // 'E' - added emphasis
-            base(removed_emphasis_bg), // 'F' - removed emphasis
-        ];
+        // 'A' to 'F': normal, added, removed, modified, and the emphasis of
+        // added and removed.
+        let entries = diff_backgrounds(is_dark, theme_bg)
+            .map(|(r, g, b)| StyleTableEntryExt {
+                color: fg,
+                font,
+                size: font_size,
+                attr: TextAttr::BgColor,
+                bgcolor: fltk_rgb(r, g, b),
+            })
+            .to_vec();
 
         Self {
             combos: HashMap::new(),
@@ -681,6 +673,8 @@ pub struct SplitPanel {
     sender: Sender<Message>,
     /// Current session ID
     session_id: Option<u32>,
+    /// The document whose text it shows, if one is open (T0231).
+    document: Option<DocumentId>,
     /// Whether panel is currently visible
     visible: bool,
     /// Dark mode flag
@@ -717,6 +711,39 @@ pub struct SplitPanel {
 }
 
 impl SplitPanel {
+    /// The document whose text the next request shows (T0231), and its
+    /// reading order, the panes' too. Before the request: showing it scrolls
+    /// the panes to its first change.
+    pub fn set_document(&mut self, document: Option<DocumentId>, order: ReadingOrder) {
+        self.document = document;
+        self.set_reading_order(order);
+    }
+
+    /// The document whose text it shows, if one is open.
+    pub fn document(&self) -> Option<DocumentId> {
+        self.document
+    }
+
+    /// Lay both panes out in `order` (T0231). They are read side by side: a
+    /// change shows the lines' start in both, and follows no cursor.
+    pub fn set_reading_order(&mut self, order: ReadingOrder) {
+        set_paragraph_rtl(&mut self.left.display, order.is_rtl());
+        set_paragraph_rtl(&mut self.right.display, order.is_rtl());
+    }
+
+    /// The panes' widgets, to compare with the focus only.
+    pub(super) fn pane_ptrs(&self) -> [usize; 2] {
+        [
+            self.left.display.as_widget_ptr() as usize,
+            self.right.display.as_widget_ptr() as usize,
+        ]
+    }
+
+    /// Whether the keyboard is in one of the panes.
+    pub fn has_focus(&self) -> bool {
+        app::focus().is_some_and(|w| self.pane_ptrs().contains(&(w.as_widget_ptr() as usize)))
+    }
+
     /// Update the editor font + size used by both panes.
     /// Picked up by `update_display_fonts()` on the next mode toggle and applied
     /// directly to the panes here for the current view.
@@ -846,6 +873,7 @@ impl SplitPanel {
             action_bar,
             sender,
             session_id: None,
+            document: None,
             visible: false,
             is_dark: true,
             theme_bg: (30, 30, 30),
@@ -1254,6 +1282,13 @@ impl Themeable for SplitPanel {
         self.right
             .apply_theme(&theme, label_bg, label_text, editor_bg, ln_bg);
 
+        // The editor's selection color, readable on every line color (T0247).
+        let diff_bgs = diff_backgrounds(theme.is_dark(), theme_bg);
+        let (sr, sg, sb) = super::contrast::register_split_view(theme_bg, &diff_bgs);
+        let selection = fltk_rgb(sr, sg, sb);
+        self.left.display.set_selection_color(selection);
+        self.right.display.set_selection_color(selection);
+
         self.action_bar.set_color(theme.bg);
 
         // In tab mode, override header/action_bar to match the diff tab's tinted background
@@ -1264,42 +1299,6 @@ impl Themeable for SplitPanel {
         if !self.cached_style_table.is_empty()
             && self.cached_diff_bg_indices.len() == self.cached_style_table.len()
         {
-            let is_dark = theme.is_dark();
-            let diff_bgs: [Color; 6] = [
-                // Normal
-                fltk_rgb(r, g, b),
-                // Added
-                if is_dark {
-                    fltk_rgb(20, 60, 20)
-                } else {
-                    fltk_rgb(200, 255, 200)
-                },
-                // Removed
-                if is_dark {
-                    fltk_rgb(60, 20, 20)
-                } else {
-                    fltk_rgb(255, 200, 200)
-                },
-                // Modified
-                if is_dark {
-                    fltk_rgb(60, 50, 10)
-                } else {
-                    fltk_rgb(255, 255, 200)
-                },
-                // AddedEmphasis
-                if is_dark {
-                    fltk_rgb(40, 100, 40)
-                } else {
-                    fltk_rgb(150, 255, 150)
-                },
-                // RemovedEmphasis
-                if is_dark {
-                    fltk_rgb(100, 40, 40)
-                } else {
-                    fltk_rgb(255, 150, 150)
-                },
-            ];
-
             // Update the foreground of the 6 base entries to theme fg
             let theme_fg = theme.text;
             for entry in self.cached_style_table.iter_mut().take(6) {
@@ -1312,8 +1311,8 @@ impl Themeable for SplitPanel {
                 .iter_mut()
                 .zip(self.cached_diff_bg_indices.iter())
             {
-                if (diff_idx as usize) < diff_bgs.len() {
-                    entry.bgcolor = diff_bgs[diff_idx as usize];
+                if let Some(&(r, g, b)) = diff_bgs.get(usize::from(diff_idx)) {
+                    entry.bgcolor = fltk_rgb(r, g, b);
                 }
             }
 
@@ -1436,6 +1435,118 @@ fn accept_confirm_message(label: &str) -> String {
         "Are you sure you want to \"{}\"?\n\nThis will replace the current editor content and cannot be undone.",
         label
     )
+}
+
+/// Checks that open FLTK's display, called by `tests/fltk_main_thread.rs`.
+#[doc(hidden)]
+pub mod main_thread_checks {
+    use super::*;
+    use crate::app::domain::settings::SyntaxTheme;
+    use crate::ui::color::wcag_contrast;
+    use crate::ui::contrast::UNFOCUSED_SELECTION_WEIGHT;
+    use crate::ui::theme::{EditorColors, apply_syntax_theme_colors, derived_editor_colors};
+
+    /// T0247: both panes select in the editor's color, when the view opens
+    /// and when the theme changes while it is open, and selected text is
+    /// readable (>= 4.5:1) on plain, added, removed and modified lines, with
+    /// the keyboard in the pane or not. On master the panes had FLTK's own
+    /// selection color.
+    pub fn split_view_selection_reads_on_every_theme() {
+        crate::ui::contrast::install();
+        let (sender, _receiver) = app::channel::<Message>();
+        let mut editor = TextEditor::default();
+        let mut panel = SplitPanel::new(sender);
+
+        let mut themes: Vec<(String, EditorColors)> = SyntaxTheme::all()
+            .iter()
+            .map(|t| {
+                let colors = derived_editor_colors(t.background(), t.foreground());
+                (format!("{t:?}"), colors)
+            })
+            .collect();
+        // A custom theme can set a selection color of its own.
+        let mut custom = themes[0].1;
+        custom.selection = (250, 200, 60);
+        themes.push(("custom".to_string(), custom));
+
+        let mut failures = Vec::new();
+        for opened in [false, true] {
+            for (name, colors) in &themes {
+                apply_syntax_theme_colors(&mut editor, colors);
+                panel.apply_theme(PanelTheme {
+                    is_dark: ThemeRgb::from_tuple(colors.background).brightness() < 128,
+                    bg: colors.background,
+                });
+                if !opened {
+                    panel.show_request_with_syntax(
+                        1,
+                        &SplitViewRequest::default(),
+                        None,
+                        None,
+                        &[],
+                        colors.background,
+                        colors.text,
+                        Font::Courier,
+                        14,
+                    );
+                }
+                let how = if opened { "re-themed" } else { "opened" };
+                for (pane, selection) in [
+                    ("left", panel.left.display.selection_color()),
+                    ("right", panel.right.display.selection_color()),
+                ] {
+                    if selection != editor.selection_color() {
+                        failures.push(format!(
+                            "{name}, {how}: the {pane} pane selects in {:?}, the editor in {:?}",
+                            selection.to_rgb(),
+                            colors.selection
+                        ));
+                    }
+                    let unreadable = unreadable_selected_text(&panel.cached_style_table, selection);
+                    if let Some((count, worst)) = unreadable {
+                        failures.push(format!(
+                            "{name}, {how}: {pane} pane, {count} unreadable pairs, worst {worst}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Selected text as `Fl_Text_Display::draw_string` colors it, for the
+    /// styles of `table` and for every grey as a syntax color: how many
+    /// pairs are below 4.5:1, and the worst.
+    fn unreadable_selected_text(
+        table: &[StyleTableEntryExt],
+        selection: Color,
+    ) -> Option<(usize, String)> {
+        let mut low = Vec::new();
+        for (style, entry) in table.iter().enumerate() {
+            let unfocused =
+                Color::color_average(entry.bgcolor, selection, UNFOCUSED_SELECTION_WEIGHT);
+            let greys = (0..=255).map(|g| fltk_rgb(g, g, g));
+            for fg in greys.chain([entry.color]) {
+                for (focus, bg) in [("focused", selection), ("unfocused", unfocused)] {
+                    let drawn = Color::contrast(fg, bg).to_rgb();
+                    let ratio = wcag_contrast(drawn, bg.to_rgb());
+                    if ratio < 4.5 {
+                        low.push((
+                            ratio,
+                            format!(
+                                "{ratio:.2}:1, {drawn:?} on {:?} (style {style}, {focus})",
+                                bg.to_rgb()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        let count = low.len();
+        low.into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, worst)| (count, worst))
+    }
 }
 
 #[cfg(test)]

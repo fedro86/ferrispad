@@ -15,12 +15,11 @@
 mod support;
 
 use ferris_pad::app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use ferris_pad::ui::editor_container::install_editor_handler;
 use fltk::enums::Key;
 use fltk::group::{Flex, Group};
 use fltk::prelude::*;
-use fltk::text::{TextEditor, WrapMode};
+use fltk::text::{PositionType, TextEditor, WrapMode};
 use support::draw_timing::{Rig, rig};
 use support::ui_layout::display_available;
 use support::x11::{self, CONTROL_MASK, SHIFT_MASK, XK_LEFT, XK_RIGHT};
@@ -68,6 +67,9 @@ fn the_cursor_remembers_its_side() {
     the_kept_x_follows_the_side(rig);
     a_click_takes_the_nearer_side(rig);
     a_click_inside_a_selection(rig);
+    a_press_beside_a_line(rig);
+    a_press_beside_a_very_long_line(rig);
+    a_text_drag_starts_on_selected_text(rig);
     a_border_scrolled_sideways(rig);
     up_and_down_scrolled_sideways(rig);
     the_column_over_other_lines(rig);
@@ -332,12 +334,198 @@ fn a_click_inside_a_selection(rig: &mut Rig) {
     }
 }
 
+/// T0243: beside a line, on the side of its first word, the nearest position
+/// is that word's start. With the word selected, a press there and a drag to
+/// the next line selects text, and does not move the word.
+fn a_press_beside_a_line(rig: &mut Rig) {
+    let window = rig.state.window.raw_handle() as u64;
+    let mut wrong = Vec::new();
+    for (rtl, line, word) in [(false, "هذا الإصدار", "هذا"), (true, "first word", "first")]
+    {
+        rig.set_rtl(rtl);
+        let text = format!("{line}\nsecond line\n");
+        rig.load("side.txt", &text);
+        let editor = &rig.state.editor;
+        let mut buffer = editor.buffer().unwrap();
+        let to_pos = line.len() as i32 + 5; // in "second line"
+        let to = editor.position_to_xy(to_pos);
+        let row = editor.position_to_xy(0).1 + 5;
+        let beside = if rtl {
+            editor.position_to_xy(line.len() as i32).0 - 150
+        } else {
+            editor.position_to_xy(0).0 + 150
+        };
+        buffer.select(0, word.len() as i32);
+        rig.wait();
+        x11::drag_and_drop(window, (beside, row), (to.0, to.1 + 5));
+        rig.pump();
+        let got = (buffer.text(), buffer.selection_position());
+        let want = (text, Some((0, to_pos)));
+        if got != want {
+            wrong.push(format!("right to left {rtl}: {got:?}, not {want:?}"));
+        }
+    }
+    rig.set_rtl(false);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same beside a line that FLTK draws itself, too long for the layout, in a
+/// right-to-left paragraph scrolled past its left end, where it begins.
+fn a_press_beside_a_very_long_line(rig: &mut Rig) {
+    let line = "word ".repeat(3400);
+    assert!(line.len() > 16_384);
+    rig.load("side.txt", &format!("{line}\n{line}and a longer one\n"));
+    rig.set_rtl(true);
+    rig.state.editor.wrap_mode(WrapMode::None, 0);
+    rig.pump();
+    rig.state.editor.scroll(1, i32::MAX / 2);
+    rig.pump();
+    let window = rig.state.window.raw_handle() as u64;
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let (x, y) = rig.state.editor.position_to_xy(0);
+    let blank = x - rig.state.editor.x() - rig.state.editor.linenumber_width();
+    assert!(blank > 60 && blank < rig.state.editor.w() / 2, "{blank}");
+    for (at, drags) in [(x + 5, true), (x - 40, false)] {
+        buffer.select(0, 4);
+        x11::press(window, (at, y + 5));
+        rig.wait();
+        assert_eq!(
+            buffer.selection_position() == Some((0, 4)),
+            drags,
+            "at {at}, from {x}"
+        );
+        x11::drop(window, (at, y + 5));
+        rig.wait();
+    }
+    not_scrolled(rig);
+}
+
+/// Where a press starts a text drag, against what is on screen: only on a
+/// background drawn as selected, and always well inside one if FLTK's nearest
+/// position is selected too. On both sides of every edge of the selection, and
+/// beside the lines. In both orders, wrapped, scrolled sideways, with tabs, over
+/// several lines, and on an empty line in a selection.
+fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
+    let long = format!("{ARABIC} ").repeat(12);
+    let lines = [
+        ARABIC,
+        "first word 42",
+        "",
+        "\tهذا\tword\t",
+        long.trim_end(),
+        "last",
+    ];
+    let text = lines.join("\n");
+    let start = |n: usize| lines[..n].iter().map(|l| l.len() as i32 + 1).sum::<i32>();
+    let word = "هذا".len() as i32;
+    let selections = [
+        ("the first word", 0, word),
+        ("the second word", word + 1, word + 10),
+        ("the first line", 0, start(1) - 1),
+        ("with its line end", 0, start(1)),
+        ("a Latin word", start(1), start(1) + 5),
+        ("the last Latin word", start(2) - 3, start(2) - 1),
+        ("the empty line", start(2) - 3, start(3) + 1),
+        ("between tabs", start(3) + 1, start(3) + 1 + word),
+        ("a tab", start(3) + 1 + word, start(3) + 2 + word),
+        ("over a wrap", start(4) + 100, start(4) + 260),
+        ("everything", 0, text.len() as i32),
+    ];
+    let window = rig.state.window.raw_handle() as u64;
+    let mut buffer = rig.state.editor.buffer().unwrap();
+    let mut wrong = Vec::new();
+    let (mut drags, mut others) = (0, 0);
+    for (rtl, wrap, scrolled) in [(false, true, 0), (true, false, 60)] {
+        rig.set_rtl(rtl);
+        rig.load("side.txt", &text);
+        let mode = if wrap {
+            WrapMode::AtBounds
+        } else {
+            WrapMode::None
+        };
+        rig.state.editor.wrap_mode(mode, 0);
+        rig.pump();
+        rig.state.editor.scroll(1, scrolled);
+        let plain = pixels(rig);
+        let editor = &rig.state.editor;
+        let height = editor.position_to_xy(start(2)).1 - editor.position_to_xy(start(1)).1;
+        let first = rig.state.editor.y() + 3; // the text area's margin
+        let left = (editor.x() + editor.linenumber_width() + 6) as usize;
+        let right = (editor.x() + editor.w() - 24) as usize;
+        let width = rig.state.window.w() as usize;
+        for (n, (name, from, to)) in selections.into_iter().enumerate() {
+            buffer.select(from, to);
+            let marked = pixels(rig);
+            assert_eq!(rig.state.editor.scroll_col(), scrolled);
+            for row in 0..11 {
+                let y = first + row * height;
+                let selected: Vec<bool> = (0..width)
+                    .map(|x| {
+                        let at = ((y + 1) as usize * width + x) * 3;
+                        plain[at..at + 3] != marked[at..at + 3]
+                    })
+                    .collect();
+                let edges = (left + 1..right).filter(|&x| selected[x] != selected[x - 1]);
+                let mut places: Vec<usize> = edges
+                    .flat_map(|x| [x - 30, x - 3, x + 3, x + 30])
+                    .chain([left + 30, right - 30].into_iter().filter(|&x| selected[x]))
+                    .filter(|x| (left + 14..right - 14).contains(x))
+                    .collect();
+                places.sort_unstable();
+                // Two presses in 3 pixels are a double click, also for the next
+                // selection: it gets another height.
+                places.dedup_by(|b, a| *b - *a <= 3);
+                for x in places {
+                    let at = (x as i32, y + 5 + n as i32 % 2 * 6);
+                    x11::press(window, at);
+                    rig.wait();
+                    let drag = buffer.selection_position() == Some((from, to));
+                    x11::drop(window, at);
+                    rig.wait();
+                    buffer.select(from, to);
+                    // The press can scroll the cursor into view.
+                    if rig.state.editor.scroll_col() != scrolled {
+                        rig.state.editor.scroll(1, scrolled);
+                        rig.wait();
+                    }
+                    if drag {
+                        drags += 1;
+                    } else {
+                        others += 1;
+                    }
+                    let around = &selected[x - 14..x + 14];
+                    let inside = around.iter().all(|&s| s);
+                    // The half of a letter next to the selection: FLTK's own
+                    // rule, in a line it draws itself.
+                    let half = !rtl && row == 1 && around.contains(&true);
+                    let editor = &rig.state.editor;
+                    let nearest = editor.xy_to_position(at.0, at.1, PositionType::Cursor);
+                    let held = (from..to).contains(&nearest);
+                    if (drag && !selected[x] && !half) || (!drag && inside && held) {
+                        wrong.push(format!(
+                            "right to left {rtl}, wrap {wrap}, {scrolled}, {name}, \
+                             row {row}, x {x}: drag {drag}, selected {}",
+                            selected[x]
+                        ));
+                    }
+                }
+            }
+        }
+        buffer.unselect();
+    }
+    rig.set_rtl(false);
+    rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
+    let few: Vec<_> = wrong.iter().step_by(wrong.len() / 40 + 1).collect();
+    assert!(wrong.is_empty(), "{} presses: {few:#?}", wrong.len());
+    assert!(drags > 25 && others > 50, "{drags} and {others}");
+}
+
 /// `n` lines of 40 times `ARABIC`, right to left with word wrap off, and the
 /// view `offset` pixels away from their start, at the right edge.
 fn scrolled(rig: &mut Rig, n: usize, offset: i32) -> i32 {
     let line = format!("{ARABIC} ").repeat(40);
     rig.load("side.txt", &format!("{line}\n").repeat(n));
-    set_paragraph_rtl(&mut rig.state.editor, true);
+    rig.set_rtl(true);
     rig.state.editor.wrap_mode(WrapMode::None, 0);
     rig.pump();
     let start = rig.state.editor.position_to_xy(0).0;
@@ -348,7 +536,7 @@ fn scrolled(rig: &mut Rig, n: usize, offset: i32) -> i32 {
 }
 
 fn not_scrolled(rig: &mut Rig) {
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     rig.pump();
 }
@@ -449,7 +637,7 @@ fn the_column_over_other_lines(rig: &mut Rig) {
     let mut wrong = Vec::new();
     for rtl in [true, false] {
         rig.load("side.txt", &text);
-        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        rig.set_rtl(rtl);
         rig.state.editor.wrap_mode(WrapMode::None, 0);
         rig.state.editor.scroll(1, 1500);
         rig.pump();
@@ -1153,12 +1341,12 @@ fn line_ends_with_cmd(rig: &mut Rig) {
         (true, Key::Left, end),
         (true, Key::Right, 0),
     ] {
-        set_paragraph_rtl(&mut rig.state.editor, rtl);
+        rig.set_rtl(rtl);
         set(rig, WORD);
         rig.state.editor.kf_meta_move(key);
         assert_eq!(rig.state.editor.insert_position(), want, "{rtl}, {key:?}");
     }
-    set_paragraph_rtl(&mut rig.state.editor, false);
+    rig.set_rtl(false);
 }
 
 /// The right pane of the split view is an editor too, with FLTK's own keys.

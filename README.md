@@ -40,6 +40,12 @@ flatpak install flatpark com.ferrispad.FerrisPad
 ```
 The Flatpak installs the official release binary and updates with `flatpak update`. Elsewhere, FerrisPad checks GitHub for a new release at startup (at most once a day; it can be turned off in Settings). The portable builds can replace themselves, and only with a binary that carries a valid ed25519 signature (the `.sig` files on each release). A `.deb` install is updated by installing the new `.deb`.
 
+## Right-to-Left Text
+
+For a document in Arabic, Hebrew or Persian, press **Ctrl + Right Shift** to lay out every line from the right edge, and **Ctrl + Left Shift** to go back; Format → Reading Order → **Right to Left** and **Left to Right** do the same. In Left to Right, the default, every line starts at the left edge and still reads in its own direction, so Arabic words are never turned round. Each document has its own choice, and nothing is written in the file. After a restart FerrisPad remembers it only if **Session Restore** is on in Settings; it is off by default.
+
+On Windows, Ctrl + Shift may also switch the keyboard layout, if more than one is installed, as it does in Notepad. Windows' own settings turn that off (*Advanced keyboard settings → Input language hot keys*).
+
 ## Build from Source
 
 **Prerequisites:** Rust (latest stable)
@@ -158,6 +164,7 @@ src/
     status_bar.rs        # Cursor position, file path, language
     menu.rs              # Menu bar with shortcut registry
     layout_shortcut.rs   # Ctrl+letter shortcuts across keyboard layouts
+    rtl_toggle.rs        # Ctrl + a Shift key: the document's reading order
     file_dialogs.rs      # Native file picker helpers
     theme.rs             # Dark/light themes, platform titlebar
     toast.rs             # Toast notifications

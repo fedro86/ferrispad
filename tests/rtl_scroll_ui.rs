@@ -18,7 +18,6 @@ mod support;
 use std::time::Instant;
 
 use ferris_pad::app::domain::zoom::ZoomStep;
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
 use fltk::draw;
 use fltk::enums::ColorDepth;
 use fltk::group::Group;
@@ -119,17 +118,15 @@ fn press(rig: &mut Rig, key: u64, times: usize) {
     for _ in 0..times {
         x11::key(window(rig), key, 0);
     }
-    // Less than `Rig::pump`, for the many presses of a key held.
-    for _ in 0..5 {
-        fltk::app::wait_for(0.01).unwrap();
-    }
+    // Quicker than `Rig::pump`, for the many presses of a key held.
+    rig.wait();
 }
 
 /// Shows `text` from its start, with the cursor there, laid out right to left
 /// (`rtl`) or each line in its own direction.
 fn load(rig: &mut Rig, text: &str, rtl: bool) {
     rig.load("rtl.txt", text);
-    set_paragraph_rtl(&mut rig.state.editor, rtl);
+    rig.set_rtl(rtl);
     rig.pump();
     rig.state.editor.scroll(1, 0);
     rig.pump();

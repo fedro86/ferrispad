@@ -396,8 +396,12 @@ pub enum PartSaveError {
     /// The file no longer holds the part's bytes where they were read:
     /// something changed them, or before them, or cut the file short.
     Changed,
-    /// The file could not be read or written (missing, permissions, ...).
+    /// The file could not be read or written (missing, permissions, ...):
+    /// it holds what it held before.
     Io(io::Error),
+    /// The write in place stopped (a full disk): the file may hold a piece
+    /// of the new text over the part (T0236).
+    HalfWritten(io::Error),
 }
 
 impl From<io::Error> for PartSaveError {
@@ -528,14 +532,18 @@ pub fn save_partial(
                 file.read_exact(&mut tail)?;
             }
             file.seek(SeekFrom::Start(start))?;
-            file.write_all(content.as_bytes())?;
-            file.write_all(&tail)?;
             let new_size = start + new_len + tail.len() as u64;
-            if new_len != end - start && new_size < file_size {
-                file.set_len(new_size)?;
-            }
-            file.flush()?;
-            return Ok(saved);
+            return file
+                .write_all(content.as_bytes())
+                .and_then(|()| file.write_all(&tail))
+                .and_then(|()| {
+                    if new_len != end - start && new_size < file_size {
+                        file.set_len(new_size)?;
+                    }
+                    file.flush()
+                })
+                .map(|()| saved)
+                .map_err(PartSaveError::HalfWritten);
         }
         suffix
     };

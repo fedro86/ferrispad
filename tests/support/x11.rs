@@ -26,10 +26,24 @@ struct XInputEvent {
     same_screen: c_int,
 }
 
+/// Xlib's `XFocusChangeEvent`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XFocusEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: c_ulong,
+    mode: c_int,
+    detail: c_int,
+}
+
 /// Xlib's `XEvent`: 24 longs.
 #[repr(C)]
 union XEvent {
     input: XInputEvent,
+    focus: XFocusEvent,
     pad: [c_long; 24],
 }
 
@@ -43,6 +57,17 @@ unsafe extern "C" {
     ) -> c_int;
     fn XFlush(display: *mut c_void) -> c_int;
     fn XSync(display: *mut c_void, discard: c_int) -> c_int;
+    fn XWarpPointer(
+        display: *mut c_void,
+        src: c_ulong,
+        dest: c_ulong,
+        src_x: c_int,
+        src_y: c_int,
+        src_width: c_uint,
+        src_height: c_uint,
+        dest_x: c_int,
+        dest_y: c_int,
+    ) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
 }
@@ -59,6 +84,8 @@ const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
+const FOCUS_IN: c_int = 9;
+const FOCUS_OUT: c_int = 10;
 
 fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     let display = fltk::app::display();
@@ -98,12 +125,39 @@ pub fn wheel(window: u64, x: i32, y: i32, up: bool, state: u32) {
 
 /// A press and release of the key `keysym` with `state` held.
 pub fn key(window: u64, keysym: u64, state: u32) {
+    key_event(window, keysym, state, true);
+    key_event(window, keysym, state, false);
+}
+
+/// The key `keysym` going down (`press`) or coming up, with `state` held
+/// before it.
+pub fn key_event(window: u64, keysym: u64, state: u32, press: bool) {
     let display = fltk::app::display();
     // SAFETY: as in `send`.
     let code = unsafe { XKeysymToKeycode(display, keysym as c_ulong) };
     assert_ne!(code, 0, "no keycode for keysym {keysym:#x}");
-    send(window, KEY_PRESS, 10, 10, state, u32::from(code));
-    send(window, KEY_RELEASE, 10, 10, state, u32::from(code));
+    let type_ = if press { KEY_PRESS } else { KEY_RELEASE };
+    send(window, type_, 10, 10, state, u32::from(code));
+}
+
+/// `window` gets the keyboard, or loses it.
+pub fn focus(window: u64, gets_it: bool) {
+    let display = fltk::app::display();
+    // SAFETY: as in `send`.
+    unsafe {
+        let mut ev = XEvent { pad: [0; 24] };
+        ev.focus = XFocusEvent {
+            type_: if gets_it { FOCUS_IN } else { FOCUS_OUT },
+            serial: 0,
+            send_event: 1,
+            display,
+            window: window as c_ulong,
+            mode: 0,
+            detail: 0,
+        };
+        XSendEvent(display, window as c_ulong, 0, 0, &mut ev);
+        XFlush(display);
+    }
 }
 
 /// A press and release of the left button at (`x`, `y`) in `window`. FLTK
@@ -130,6 +184,41 @@ pub fn drag(window: u64, from: (i32, i32), to: (i32, i32)) {
 /// The left button released at `at` in `window`.
 pub fn drop(window: u64, at: (i32, i32)) {
     send(window, BUTTON_RELEASE, at.0, at.1, BUTTON1_MASK, 1);
+}
+
+/// The press of button 1 at (`x`, `y`) in `window`; [`drop`] lets it go.
+pub fn press(window: u64, at: (i32, i32)) {
+    send(window, BUTTON_PRESS, at.0, at.1, 0, 1);
+}
+
+/// A whole drag, with the event loop run until the button is up. When it drags
+/// text, FLTK stays in a loop of its own until then, and asks the X server where
+/// the pointer is: the real pointer goes to `to` first, and a timeout lets the
+/// button go. FLTK handles a motion after all the other events that have
+/// arrived, so the release is sent a few passes of the event loop later.
+pub fn drag_and_drop(window: u64, from: (i32, i32), to: (i32, i32)) {
+    // SAFETY: as in `send`. A warp moves the private display's pointer only.
+    unsafe {
+        let display = fltk::app::display();
+        XWarpPointer(display, 0, window as c_ulong, 0, 0, 0, 0, to.0, to.1);
+    }
+    drag(window, from, to);
+    sync();
+    let released = std::rc::Rc::new(std::cell::Cell::new(false));
+    let done = released.clone();
+    let mut passes = 0;
+    fltk::app::add_timeout3(0.01, move |timeout| {
+        passes += 1;
+        if passes < 4 {
+            fltk::app::repeat_timeout3(0.01, timeout);
+        } else {
+            drop(window, to);
+            done.set(true);
+        }
+    });
+    while !released.get() {
+        let _ = fltk::app::wait_for(0.01);
+    }
 }
 
 /// Wait until the X server has delivered every event sent so far: they are

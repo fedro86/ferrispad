@@ -1,7 +1,7 @@
 ---
 id: T0240
 title: The viewer's Go to Line shows the first line of a range
-status: review
+status: done
 created: 2026-12-28
 severity: minor
 area: ui
@@ -56,7 +56,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 
 - [x] The first line asked for is in view after every Go to Line.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -168,3 +168,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 
 - Found while working on T0214 (PR #470); `master` has it too.
 - In 1.0.0 by the user's decision of 2026-12-28.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.

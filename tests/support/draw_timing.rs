@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use ferris_pad::app::domain::messages::Message;
+use ferris_pad::app::domain::reading_order::ReadingOrder;
 use ferris_pad::app::domain::settings::{AppSettings, TreePanelPosition};
 use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
 use ferris_pad::app::services::window_geometry::ScreenRect;
@@ -80,14 +81,18 @@ pub fn rig() -> Rig {
 }
 
 impl Rig {
+    /// Runs the event loop for a while.
     pub fn pump(&mut self) {
         for _ in 0..20 {
             let _ = fltk::app::wait_for(0.01);
             while self.receiver.recv().is_some() {}
         }
+        self.wait();
     }
 
-    /// Handles the events the X server has already sent.
+    /// Handles the events sent so far, then draws: FLTK scrolls to the cursor
+    /// only when it draws, and `wait_for` with a time to wait draws before it
+    /// handles the events, not after.
     pub fn wait(&mut self) {
         // SAFETY: FLTK's open X connection.
         unsafe { XSync(fltk::app::display(), 0) };
@@ -114,6 +119,21 @@ impl Rig {
         }
         state.editor.set_insert_position(0);
         self.pump();
+    }
+
+    /// The document's reading order, right to left (`rtl`) or the default
+    /// (T0231), as Ctrl + a Shift key sets it: the next `load` keeps it.
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.state
+            .tab_manager
+            .active_doc_mut()
+            .expect("a document")
+            .reading_order = if rtl {
+            ReadingOrder::RightToLeft
+        } else {
+            ReadingOrder::LeftToRight
+        };
+        self.state.reading_order_status(&mut self.split_panel);
     }
 
     /// Draws `pages` pages of `lines` lines from the top, `rounds` times;
