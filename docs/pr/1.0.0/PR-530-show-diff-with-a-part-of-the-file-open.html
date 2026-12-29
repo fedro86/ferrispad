@@ -88,7 +88,7 @@
   <p>Read in the code in the review of T0241 (PR #502), and reproduced here first. In 1.0.0 by the user's decision of 2026-12-29.</p>
   <div class="meta">
     <span class="chip"><strong>T0254</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +1129 / −11</span>
+    <span class="chip"><strong>8</strong> files · +1413 / −11</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/530">PR #530 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/529">issue #529</a></span>
@@ -102,6 +102,8 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">14b378c6</code></td>
       <td>The fix, its tests, the screenshot scenario and the ticket.</td></tr>
+    <tr><td><code class="sha">6e365167</code></td>
+      <td>Review fix: the part's edges, unsaved edits, the line after a range, the words of the answer; tests for each rule.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -117,10 +119,10 @@
     <li><strong>The start:</strong> the byte the part started at when it was opened, which the tab already keeps.</li>
     <li><strong>The end of a tail:</strong> the end of the file, so lines added to a log show as added.</li>
     <li><strong>The end of a range:</strong> after as many lines as before, or, when a line was added or removed in it, where as much of the file follows as before. Its tab is then named for the lines it holds, for example <code>app.log (lines 41-51)</code>.</li>
-    <li><strong>Shown only when the place is certain:</strong> the part's bytes are all still there, or an unchanged line near each edge proves that no line moved over it.</li>
-    <li><strong>Refused otherwise:</strong> lines added or removed before the part, a file cut before it or replaced, and an edit of the part's own first line, or of a range's last line. The tab stays as it was.</li>
+    <li><strong>Shown when the lines show the place:</strong> the part's bytes are all still there, or it still starts at a line start and an unchanged line near each edge, once in both texts, shows that no whole line moved over it.</li>
+    <li><strong>Refused otherwise:</strong> lines added or removed before the part, a file cut before it or replaced, and an edit of the part's own first line, or of a range's last line. With unsaved edits in the tab, any change in the part too: the tab's lines are then not the part's. The tab stays as it was.</li>
     <li><strong>Nothing is written to the file.</strong> The diff has only Close, as for a whole file; there is no Accept.</li>
-    <li><strong>The answer names the part</strong> in a new <code>part</code> object: tail or lines, which lines, first and last byte. A whole file's answer is exactly what it was.</li>
+    <li><strong>The answer names the part</strong> in a new <code>part</code> object: tail or lines, which lines, the first byte and the one after the last. A refusal recommends <code>reload_file</code>; with unsaved edits in the tab it says instead that <code>reload_file</code> would replace them. A whole file's answer is exactly what it was.</li>
     <li><strong>What is read:</strong> the part, one byte before it, and what a tail grew by. For a range, at most the editable limit from its start.</li>
   </ul>
   <figure>
@@ -147,13 +149,18 @@
   left: ["-line 100", "+line 001", "+line 002",
          ... "+line 090", "+line 100, changed"]
   right: ["-line 100", "+line 100, changed"]</pre></div>
-  <div class="bad"><strong class="tag">Tried and dropped.</strong> A first version also accepted an edit of the part's first or last line when the sizes and the line counts agreed. A random test, 20,000 files with one to three changed lines, found 213 wrong diffs in 6,319: a line from outside was shown as added. The rule was removed. The test stays, and finds none.</div>
+  <div class="bad"><strong class="tag">Tried and dropped.</strong> A first version also accepted an edit of the part's first or last line when the sizes and the line counts agreed. A random test, 20,000 files with one to three changed lines, found 213 wrong diffs in 6,319: a line from outside was shown as added. The rule was removed. The test stays, now with blank and repeated lines, and finds none.</div>
+  <div class="bad"><strong class="tag">Found in the review, fixed.</strong> 20 lines, line 11 blank, the last 10 open; another program removes line 1. The part's start then fell on the line end of line 12, which reads as a blank line, and the diff showed line 12 as removed. The part must now start, and a range end, at a line's edge. Red before the fix:
+    <pre>show_diff_compares_the_part_that_is_open
+  changed rows: ["-line 012"]
+part_now_never_takes_a_line_from_outside
+  237 wrong</pre></div>
   <div class="why"><strong>Why not read the same line numbers again, as Reload does?</strong> Once a line is added before a range, or after a tail, those numbers name other lines. The diff would show lines as added or removed that only moved over the edge.</div>
-  <div class="followup"><strong class="tag">Choices of the executor.</strong> (1) An edit of the first line of a part is refused, not shown: it cannot be told from a part that moved. (2) The two sides of the diff say the part, "Before (tail)"; a whole file's say "Before" and "After" as they did.</div>
+  <div class="followup"><strong class="tag">Choices of the executor.</strong> (1) An edit of the first line of a part is refused, not shown: it cannot be told from a part that moved. (2) A part that changed on disk while the tab has unsaved edits is refused. (3) The two sides of the diff say the part, "Before (tail)"; a whole file's say "Before" and "After" as they did.</div>
   <h3>How to test T0254</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --lib --test mcp_show_diff_ui -- part_now show_diff' scripts/gates.sh</code>
-      <span class="expect">6 tests ok; before the fix, the failure above.</span></li>
+      <span class="expect">11 tests ok; before the fix, the failure above.</span></li>
     <li>The app: the end-to-end verification below.
       <span class="expect">the changed line and the new one, nothing else.</span></li>
   </ol>
@@ -165,10 +172,10 @@
   <table>
     <tr><th>Case</th><th class="n">Before</th><th class="n">After</th></tr>
     <tr><td>Changed rows, one line of a 10-line tail changed in a 100-line file</td><td class="n">92</td><td class="n">2</td></tr>
-    <tr><td>Bytes read to find a two-line tail that grew by a line, in a file of 8 GiB</td><td class="n">all 8 GiB (*)</td><td class="n">132</td></tr>
+    <tr><td>Bytes read to find a two-line tail that grew by a line, in a file of 8 GiB</td><td class="n">all 8 GiB (*)</td><td class="n">36</td></tr>
   </table>
   </div>
-  <p>(*) By the code, not run. Linux, debug build. The bytes are the kernel's count for the thread, in <code>part_now_reads_the_part_of_a_huge_file_only</code>.</p>
+  <p>(*) By the code, not run. Linux, debug build. The bytes are the kernel's count for the thread, without the test's own reads, in <code>part_now_reads_the_part_of_a_huge_file_only</code>.</p>
 </section>
 
 <section class="card">
@@ -184,7 +191,8 @@
   <h2>What remains open</h2>
   <ul>
     <li><strong>Plugins:</strong> a plugin that compares the open text with a file, as Git Diff does, is not told that the tab holds a part. Out of this ticket's scope; the ticket lists the calls.</li>
-    <li><strong>Unsaved edits</strong> in the tab are compared and then replaced by the file's text, as with a whole file.</li>
+    <li><strong>Unsaved edits:</strong> when a diff is shown, they are compared and then replaced by the file's text, as with a whole file.</li>
+    <li><strong>Equal lines:</strong> when a line at the part's edge has an equal one just outside, removing either leaves the same file. The answer can then be "no changes" for a line removed from the part.</li>
   </ul>
 </section>
 
@@ -215,7 +223,7 @@
 </section>
 
 <footer>
-  Presentation of PR #530 · branch <code>ticket/T0254</code> · commit <code>14b378c6</code> and the page's ·
+  Presentation of PR #530 · branch <code>ticket/T0254</code> · commits <code>14b378c6</code> → <code>6e365167</code> and the page's ·
   ticket <code>docs/tickets/2-review/T0254-show-diff-with-a-part-of-the-file-open.md</code> · issue #529.
 </footer>
 </div>
