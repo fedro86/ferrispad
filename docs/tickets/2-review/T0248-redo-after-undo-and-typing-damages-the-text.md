@@ -92,8 +92,8 @@ same. The one visible effect besides the fix: after an Undo or a Redo, new typin
 undone alone, not with what was typed before it.
 
 **The fork**: tag `1.5.24-ferrispad.36` (`961146c1`) is the change on `.19`;
-`1.5.24-ferrispad.40` (`db521709`), the one pinned, joins it with `.33` of master.
-`.38` and `.39` are earlier joins and are not used.
+`1.5.24-ferrispad.42` (`2eda577d`), the one pinned, joins it with `.35` of master.
+`.38` to `.40` are earlier joins and are not used.
 `Fl_Text_Buffer.cxx`, +22 / -6 lines with the notice.
 
 **`can_undo()`, `can_redo()`** are right after every random edit. FerrisPad does not
