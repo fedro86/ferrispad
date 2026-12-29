@@ -57,8 +57,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- undo_a
 
 - [x] The example and the random test pass; Redo never gives a text that was not there
       before.
-- [ ] The random actions test (T0235) no longer leaves this case out. (Open: it is not
-      on master yet. Tried here without its exception, see *Checks*.)
+- [x] The random actions test (T0235) no longer leaves this case out.
 - [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
@@ -67,6 +66,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- undo_a
 - The fork's `src/Fl_Text_Buffer.cxx` (`insert_`, `remove_`, `undo`, `redo`)
 - `Cargo.toml`, `Cargo.lock`, the notices and the build guide: the new pin
 - `tests/support/undo_redo.rs`, `tests/fltk_main_thread.rs`
+- `tests/random_actions.rs`: its exception for this case is removed
 - `docs/pr/scenarios/redo-after-undo.sh`
 
 ## Notes
@@ -124,8 +124,9 @@ seed 2708: from "helo é\nworld"
 - The tests fail with each of three errors put into the fix on purpose: Undo does not
   close the step (183 sequences fail), Redo does not (176), a removal joins a closed
   step (57).
-- The random actions test of T0235 (PR #509), merged here only to try it, with its
-  exception for this case taken out: 600 sequences, 30,000 actions, no failure.
+- The random actions test of T0235 (PR #509): its exception for this case is removed.
+  Its long variant, from the seeds 1, 5001 and 900001: 450 sequences, 22,500 actions,
+  no failure. It was not run on the old FLTK without the exception.
 - `scripts/gates.sh`: 1506 tests passed, 0 failed, zero warnings.
 - `docs/pr/scenarios/redo-after-undo.sh`, light and dark, before and after, with the
   key and from the menu.
