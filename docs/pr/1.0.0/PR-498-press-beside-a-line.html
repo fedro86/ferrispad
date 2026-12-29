@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0243</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>15</strong> files · +676 / −14</span>
+    <span class="chip"><strong>15</strong> files · +684 / −14</span>
     <span class="chip green">gates green: 1443 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/498">PR #498 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/493">issue #493</a></span>
@@ -109,8 +109,10 @@
       <td>The fix: the new commit of the FLTK fork, three tests, the screenshot scenario and the ticket.</td></tr>
     <tr><td><code class="sha">3497be82</code></td>
       <td>The merge of master, which holds #467, #474, #480, #483, #484 and #479.</td></tr>
-    <tr><td><code>test: draw after the last key</code></td>
+    <tr><td><code class="sha">db5156a1</code></td>
       <td>A test fix: <code>rtl_scroll_ui</code> failed on a loaded machine, because it could look at the view before FLTK had scrolled it to the cursor.</td></tr>
+    <tr><td><code>test: press at the edges</code></td>
+      <td>After the review: a test that finds more errors in a quarter of the time, and corrections on this page.</td></tr>
     <tr><td>the others</td>
       <td>Docs only: this page and the ticket's record.</td></tr>
   </table>
@@ -150,24 +152,25 @@
   </figure>
 
   <div class="bad"><strong class="tag">The defect.</strong> FLTK asks which place in the text is nearest to the pointer, and drags if that place is selected. Beside a Latin line this is the end of the line. Beside an Arabic line it can be its first letter. The tests, before the fix:
-  <div class="scroll"><pre>a_press_beside_a_line, tests/rtl_cursor_ui.rs:367
+  <div class="scroll"><pre>a_press_beside_a_line, tests/rtl_cursor_ui.rs:369
 " word\nfirstsecond line\n", None
 not "first word\nsecond line\n", Some((0, 15))
-a_press_beside_a_very_long_line, :390
+a_press_beside_a_very_long_line, :392
 at 165, from 205: a text drag, 40 pixels left of the line
-a_text_drag_starts_on_selected_text, :512
-65 presses that drag where nothing is drawn as selected</pre></div></div>
-  <div class="why"><strong class="tag">The rule.</strong> Over text, the letter under the pointer has to be selected. Beside it, the line's end has to be, because that is what colours the empty space. So the pixels tell the user what a press will do. "Is the pointer inside the line's width" would be shorter, but in a selection of several lines the space after a line is blue, and a press there drags, in Latin text too.</div>
+a_text_drag_starts_on_selected_text, :519
+14 presses that drag where nothing is drawn as selected</pre></div></div>
+  <div class="why"><strong class="tag">The rule.</strong> Over text, the letter under the pointer has to be selected. Beside it, the line's end has to be, because that is what colours the empty space. So a press drags only where the background is blue. One blue place still starts a new selection, as before: the space beside a line whose last right-to-left word is selected only from its middle on. "Is the pointer inside the line's width" would be shorter, but in a selection of several lines the space after a line is blue, and a press there drags, in Latin text too.</div>
   <ul>
     <li><strong>The fork:</strong> tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.19"><code>1.5.24-ferrispad.19</code></a>, from <code>.16</code>. One condition in <code>Fl_Text_Display::handle()</code>, and the new function <code>Fl_Text_Display::bidi_on_selection()</code>. Nothing else in its code.</li>
     <li><strong>Next to a selected word:</strong> in a line with right-to-left text, the half letter beside the selection no longer starts a drag. In Latin text it still does, as in FLTK.</li>
+    <li><strong>The cost:</strong> in a right-to-left document, a press on a selection in a line over 16 KB takes about 2.5 times as long: for 17 KB, 80 to 250 ms in a debug build. That is what a press with nothing selected already took.</li>
   </ul>
   <p><strong>Pending user on Windows, macOS and native Wayland:</strong> the pictures and the tests with real mouse events are Linux, X11.</p>
   <h3>How to test T0243</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test rtl_cursor_ui' scripts/gates.sh</code>
-      <span class="expect">all pass. One of the tests presses all over the text area and compares with the screen: both orders, wrapped lines, scrolled sideways, tabs, an empty line in a selection.</span></li>
-    <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/press-beside-a-line.sh ~/.cache/ferrispad-uitest-T0243/c --before master --font 18</code>
+      <span class="expect">all pass. One of the tests presses on both sides of every edge of a selection and beside the lines, and compares with the screen: both orders, wrapped lines, scrolled sideways, tabs, an empty line in a selection.</span></li>
+    <li><code>.agents/skills/new-pr/compare.sh docs/pr/scenarios/press-beside-a-line.sh ~/.cache/ferrispad-uitest-T0243/c --before origin/master --font 18</code>
       <span class="expect">the pictures above.</span></li>
   </ol>
 </section>
@@ -191,7 +194,7 @@ a_text_drag_starts_on_selected_text, :512
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>The fork's other branches:</strong> T0234 and T0228 have tags of their own, <code>.17</code> and <code>.18</code>. They need one merge with this one.</li>
+    <li><strong>The fork's other branches:</strong> T0234 and T0228 have tags of their own, now <code>.23</code> and <code>.22</code>. They need one merge with this one.</li>
   </ul>
 </section>
 

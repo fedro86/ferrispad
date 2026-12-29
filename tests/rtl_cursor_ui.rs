@@ -400,12 +400,12 @@ fn a_press_beside_a_very_long_line(rig: &mut Rig) {
     not_scrolled(rig);
 }
 
-/// Where a press starts a text drag, all over the text area, against what
-/// is on screen: only on a background drawn as selected, and always well inside
-/// selected text. In both orders, wrapped or not, scrolled sideways, with tabs,
-/// over several lines, and on an empty line in a selection.
+/// Where a press starts a text drag, against what is on screen: only on a
+/// background drawn as selected, and always well inside one if FLTK's nearest
+/// position is selected too. On both sides of every edge of the selection, and
+/// beside the lines. In both orders, wrapped, scrolled sideways, with tabs, over
+/// several lines, and on an empty line in a selection.
 fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
-    const STEP: usize = 149; // another place in each row and selection
     let long = format!("{ARABIC} ").repeat(12);
     let lines = [
         ARABIC,
@@ -435,12 +435,7 @@ fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
     let mut buffer = rig.state.editor.buffer().unwrap();
     let mut wrong = Vec::new();
     let (mut drags, mut others) = (0, 0);
-    for (rtl, wrap, scrolled) in [
-        (false, true, 0),
-        (true, true, 0),
-        (false, false, 400),
-        (true, false, 400),
-    ] {
+    for (rtl, wrap, scrolled) in [(false, true, 0), (true, false, 60)] {
         rig.set_rtl(rtl);
         rig.load("side.txt", &text);
         let mode = if wrap {
@@ -470,8 +465,18 @@ fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
                         plain[at..at + 3] != marked[at..at + 3]
                     })
                     .collect();
-                for x in (left + (row as usize * 31 + n * 13) % STEP..right).step_by(STEP) {
-                    let at = (x as i32, y + height / 2);
+                let edges = (left + 1..right).filter(|&x| selected[x] != selected[x - 1]);
+                let mut places: Vec<usize> = edges
+                    .flat_map(|x| [x - 30, x - 3, x + 3, x + 30])
+                    .chain([left + 30, right - 30].into_iter().filter(|&x| selected[x]))
+                    .filter(|x| (left + 14..right - 14).contains(x))
+                    .collect();
+                places.sort_unstable();
+                // Two presses in 3 pixels are a double click, also for the next
+                // selection: it gets another height.
+                places.dedup_by(|b, a| *b - *a <= 3);
+                for x in places {
+                    let at = (x as i32, y + 5 + n as i32 % 2 * 6);
                     x11::press(window, at);
                     rig.wait();
                     let drag = buffer.selection_position() == Some((from, to));
@@ -493,8 +498,10 @@ fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
                     // The half of a letter next to the selection: FLTK's own
                     // rule, in a line it draws itself.
                     let half = !rtl && row == 1 && around.contains(&true);
-                    let text = drags_from(rig, at, to);
-                    if (drag && !selected[x] && !half) || (!drag && inside && text) {
+                    let editor = &rig.state.editor;
+                    let nearest = editor.xy_to_position(at.0, at.1, PositionType::Cursor);
+                    let held = (from..to).contains(&nearest);
+                    if (drag && !selected[x] && !half) || (!drag && inside && held) {
                         wrong.push(format!(
                             "right to left {rtl}, wrap {wrap}, {scrolled}, {name}, \
                              row {row}, x {x}: drag {drag}, selected {}",
@@ -510,18 +517,7 @@ fn a_text_drag_starts_on_selected_text(rig: &mut Rig) {
     rig.state.editor.wrap_mode(WrapMode::AtBounds, 0);
     let few: Vec<_> = wrong.iter().step_by(wrong.len() / 40 + 1).collect();
     assert!(wrong.is_empty(), "{} presses: {few:#?}", wrong.len());
-    assert!(drags > 200 && others > 200, "{drags} and {others}");
-}
-
-/// Whether a press on a selection that ends at `to` has to drag it: not on the
-/// far half of its last character (FLTK's own rule), nor beside a line.
-fn drags_from(rig: &Rig, at: (i32, i32), to: i32) -> bool {
-    let find = |x| {
-        rig.state
-            .editor
-            .xy_to_position(x, at.1, PositionType::Cursor)
-    };
-    find(at.0) != to && find(at.0 - 14) != find(at.0 + 14)
+    assert!(drags > 25 && others > 50, "{drags} and {others}");
 }
 
 /// `n` lines of 40 times `ARABIC`, right to left with word wrap off, and the

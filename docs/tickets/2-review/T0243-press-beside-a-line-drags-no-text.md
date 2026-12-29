@@ -24,7 +24,10 @@ happens to the left of a Latin line. Undo brings the text back.
   is drawn. Beside the line, before its start and after its end, it starts a new
   selection, as in Latin text. (Where a selection goes on to the next line, the
   space after the line end is drawn as selected too: there a press drags, also
-  in Latin text.)
+  in Latin text. One exception, as before the fix: where the selection begins
+  inside the last right-to-left word of the line, a press there starts a new
+  selection, because the nearest position, the start of that word, is not
+  selected.)
 - In both reading orders, wrapped and not, scrolled sideways, with a selection
   of several lines, with tabs, and on an empty line inside a selection.
 
@@ -107,22 +110,28 @@ helpers that send real keys now draw after the last event.
 The three tests, in `tests/rtl_cursor_ui.rs`, on `.16`:
 
 ```
-a_press_beside_a_line, :367
+a_press_beside_a_line, :369
   left to right: " الإصدار\nsecoهذاnd line\n", None
           not "هذا الإصدار\nsecond line\n", Some((0, 26))
   right to left: " word\nfirstsecond line\n", None
           not "first word\nsecond line\n", Some((0, 15))
-a_press_beside_a_very_long_line, :390
+a_press_beside_a_very_long_line, :392
   at 165, from 205: a text drag, 40 pixels left of the line
-a_text_drag_starts_on_selected_text, :512
-  65 presses that drag where nothing is drawn as selected
+a_text_drag_starts_on_selected_text, :519
+  14 presses that drag where nothing is drawn as selected
 ```
 
-- The third one presses all over the text area and compares with the screen: both
-  orders, wrapped rows, scrolled sideways, tabs, an empty line in a selection,
-  eleven selections. A press drags only on a selected background, and always
-  well inside selected text. Once, by hand, with many more places: 50,988
+- The third one presses 3 and 30 pixels from every edge of the selection and
+  beside the lines, and compares with the screen: both orders, wrapped rows,
+  scrolled sideways, tabs, an empty line in a selection, eleven selections. A
+  press drags only on a selected background, and always well inside one when the
+  nearest position is selected too. It fails with each of six small errors put
+  into the fork's rule on purpose. Once, by hand, with many more places: 50,988
   presses, of which 4,898 dragged, and none was wrong.
+- **The cost:** in a right-to-left document, a press on a selection in a line over
+  16 KB takes about 2.5 times as long: for 17 KB, 80 to 250 ms in a debug build.
+  That is what a press with nothing selected already took. Elsewhere it is a few
+  milliseconds at most.
 - **Latin text against master's FLTK** (`fltk-sys` 1.5.24 from crates.io), in a
   small program outside the repository: 10,000 random clicks, double and triple
   clicks, Shift+clicks and drags, five series, with wrapped rows, tabs, empty
