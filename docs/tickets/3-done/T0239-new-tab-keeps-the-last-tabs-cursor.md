@@ -1,7 +1,7 @@
 ---
 id: T0239
 title: A new tab does not lose the last tab's cursor
-status: review
+status: done
 created: 2026-12-28
 severity: minor
 area: ui
@@ -48,7 +48,7 @@ the first tab.
 - [x] Each way of opening a tab keeps the cursor of the tab that was active,
       and going back to it shows the same view a tab switch leaves.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -115,3 +115,7 @@ last tab is added, and does not change.
   makes the new tab active before `switch_to_document` stores the old one's
   cursor.
 - In 1.0.0 by the user's decision of 2026-12-28.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
