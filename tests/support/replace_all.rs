@@ -1,6 +1,9 @@
 //! T0249: Undo and Redo over a Replace All, in an editor of its own.
 
-use ferris_pad::app::infrastructure::buffer::{buffer_text_no_leak, change_text};
+use ferris_pad::app::infrastructure::buffer::{
+    Change, ChangeLimits, buffer_text_no_leak, change_text,
+};
+use ferris_pad::app::services::text_ops::ReplaceError;
 use ferris_pad::ui::dialogs::find::{SearchOptions, replace_all};
 use fltk::prelude::*;
 use fltk::text::{TextBuffer, TextEditor};
@@ -57,8 +60,16 @@ pub fn undo_goes_back_over_replace_all() {
         buffer.insert(0, " ");
         buffer.remove(0, 1);
         buffer.insert(15, ", no cat");
-        let done = replace_all(&mut buffer, &mut editor, query, by, opts).unwrap();
-        assert_eq!((done.count, done.can_undo), (3, true));
+        let done = replace_all(
+            &mut buffer,
+            &mut editor,
+            query,
+            by,
+            opts,
+            ChangeLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(done, (3, Change::CanUndo));
         walk(
             &mut buffer,
             &[
@@ -79,13 +90,29 @@ pub fn undo_goes_back_over_replace_all() {
 pub fn replace_all_joins_no_other_step() {
     let (_window, mut editor, mut buffer) = editor_with("a cat end");
     buffer.remove(5, 9);
-    replace_all(&mut buffer, &mut editor, "cat", "dog", PLAIN).unwrap();
+    let _ = replace_all(
+        &mut buffer,
+        &mut editor,
+        "cat",
+        "dog",
+        PLAIN,
+        ChangeLimits::default(),
+    )
+    .unwrap();
     buffer.insert(5, "s");
     let texts = ["a cat end", "a cat", "a dog", "a dogs"];
     walk(&mut buffer, &texts, "typed on");
 
     let (_window, mut editor, mut buffer) = editor_with("a cat");
-    replace_all(&mut buffer, &mut editor, "cat", "", PLAIN).unwrap();
+    let _ = replace_all(
+        &mut buffer,
+        &mut editor,
+        "cat",
+        "",
+        PLAIN,
+        ChangeLimits::default(),
+    )
+    .unwrap();
     buffer.remove(1, 2);
     walk(&mut buffer, &["a cat", "a ", "a"], "deleted on");
 }
@@ -97,19 +124,86 @@ pub fn a_whole_new_text_is_one_undo_step() {
         ("a cat, x", "a horse, x", 7, 9),
         ("a cat, x", "a horse, x", 1, 1),
         ("a cat, x", "a horse, x", 4, 4),
+        ("a cat, x", "a horse, x", 5, 7),
         ("a cat, x", "a é, x", 3, 2),
         ("a cat, x", "a cat, x", 4, 4),
     ] {
         let (_window, mut editor, mut buffer) = editor_with(old);
         editor.set_insert_position(cursor);
         buffer.select(0, 5);
-        assert!(change_text(&mut buffer, &mut editor, old.into(), new, None));
+        let change = change_text(
+            &mut buffer,
+            &mut editor,
+            old.into(),
+            new,
+            None,
+            ChangeLimits::default(),
+        );
+        assert_eq!(change, Change::CanUndo);
         assert_eq!(buffer_text_no_leak(&buffer), new);
         assert_eq!(editor.insert_position(), expected, "{new:?} from {cursor}");
         if old != new {
             // It could end inside a character of the new text.
             assert_eq!(buffer.selection_position(), None, "{new:?}: selected");
             walk(&mut buffer, &[old, new], new);
+        }
+    }
+}
+
+/// T0249: a new text that the editor cannot hold is refused. The document,
+/// its undo steps, the selection and the cursor stay.
+pub fn a_text_over_the_limit_is_refused() {
+    let limits = |text| ChangeLimits { text, undo: 100 };
+    for (opts, by) in [(PLAIN, "horse"), (REGEX, "horse"), (REGEX, "$0$0")] {
+        let (_window, mut editor, mut buffer) = editor_with("a cat");
+        buffer.insert(5, ", 2 cats");
+        editor.set_insert_position(4);
+        buffer.select(1, 3);
+        let mut replace = |text| {
+            let cat = "cat";
+            replace_all(&mut buffer, &mut editor, cat, by, opts, limits(text))
+        };
+        let new_len = "a , 2 s".len() + 2 * by.replace("$0", "cat").len();
+        assert_eq!(replace(new_len - 1), Err(ReplaceError::TooLong), "{by}");
+        assert_eq!(buffer.selection_position(), Some((1, 3)));
+        assert_eq!(editor.insert_position(), 4);
+        walk(&mut buffer, &["a cat", "a cat, 2 cats"], "refused");
+        let done = replace_all(&mut buffer, &mut editor, "cat", by, opts, limits(new_len));
+        assert_eq!(done, Ok((2, Change::CanUndo)), "{by} at the limit");
+    }
+
+    let (_window, mut editor, mut buffer) = editor_with("a");
+    buffer.insert(1, "b");
+    let (old, new) = ("ab".to_string(), "abc");
+    let change = change_text(&mut buffer, &mut editor, old, new, None, limits(2));
+    assert_eq!(change, Change::Refused);
+    walk(&mut buffer, &["a", "ab"], "a text from a plugin");
+    let old = "ab".to_string();
+    let change = change_text(&mut buffer, &mut editor, old, new, None, limits(3));
+    assert_eq!(change, Change::CanUndo);
+}
+
+/// T0249: Undo keeps what a change takes out and what it puts in, each up to
+/// a limit. Over it there is nothing to undo, and the caller is told.
+pub fn a_change_over_the_undo_limit_is_not_kept() {
+    for (by, undo, expected) in [
+        ("birds", 5, Change::CanUndo),
+        ("birds", 4, Change::CannotUndo),
+        ("x", 3, Change::CanUndo),
+        ("x", 2, Change::CannotUndo),
+    ] {
+        let (_window, mut editor, mut buffer) = editor_with("a ");
+        buffer.insert(2, "cat");
+        let limits = ChangeLimits { text: 100, undo };
+        let done = replace_all(&mut buffer, &mut editor, "cat", by, PLAIN, limits);
+        assert_eq!(done, Ok((1, expected)), "{by:?}, at most {undo}");
+        let new = format!("a {by}");
+        assert_eq!(buffer_text_no_leak(&buffer), new);
+        assert_eq!(editor.insert_position(), 0);
+        if expected == Change::CanUndo {
+            walk(&mut buffer, &["a ", "a cat", &new], by);
+        } else {
+            walk(&mut buffer, &[&new, &new], "nothing to undo");
         }
     }
 }

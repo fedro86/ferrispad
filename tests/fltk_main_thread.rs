@@ -51,6 +51,14 @@ const CHECKS: &[(&str, fn())] = &[
         "a_whole_new_text_is_one_undo_step",
         replace_all::a_whole_new_text_is_one_undo_step,
     ),
+    (
+        "a_text_over_the_limit_is_refused",
+        replace_all::a_text_over_the_limit_is_refused,
+    ),
+    (
+        "a_change_over_the_undo_limit_is_not_kept",
+        replace_all::a_change_over_the_undo_limit_is_not_kept,
+    ),
     ("popup_is_top_level", dialogs::popup_is_top_level),
     (
         "popup_wraps_a_word_longer_than_its_width",

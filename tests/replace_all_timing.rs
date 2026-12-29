@@ -70,7 +70,14 @@ fn time_and_memory_of_replace_all() {
             use_regex,
         };
         let start = Instant::now();
-        let done = replace_all(&mut buffer, &mut rig.state.editor, "cat", "bird", opts);
+        let done = replace_all(
+            &mut buffer,
+            &mut rig.state.editor,
+            "cat",
+            "bird",
+            opts,
+            Default::default(),
+        );
         let time = start.elapsed().as_secs_f64();
         eprintln!(
             "TIMING {what}, {} MB: {done:?}, {time:.3} s, peak +{:.0} MB, kept +{:.0} MB",

@@ -59,6 +59,7 @@ use ferris_pad::{app, ui};
 use app::domain::document::{DocumentId, TextVersion};
 use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
+use app::infrastructure::buffer::Change;
 use app::infrastructure::buffer::{buffer_text_no_leak, text_range_bytes_no_leak};
 use app::services::bidi::level_runs;
 use app::services::shortcut_registry::ShortcutRegistry;
@@ -729,8 +730,16 @@ impl Rig {
                     use_regex: false,
                 };
                 let mut buffer = self.state.active_buffer();
-                replace_all(&mut buffer, &mut self.state.editor, old, new, opts)
-                    .expect("no regular expression");
+                let (_, change) = replace_all(
+                    &mut buffer,
+                    &mut self.state.editor,
+                    old,
+                    new,
+                    opts,
+                    Default::default(),
+                )
+                .expect("no regular expression");
+                assert_ne!(change, Change::Refused);
                 self.settle();
                 same_text("EDIT", &self.text(), &expected)?;
             }

@@ -7,7 +7,6 @@ use fltk::app::Sender;
 use crate::app::controllers::tabs::TabManager;
 use crate::app::controllers::view::ViewController;
 use crate::app::domain::messages::Message;
-use crate::app::infrastructure::buffer::TOO_LARGE_TO_UNDO;
 use crate::app::plugins::{HookResult, TerminalViewRequest, WidgetManager};
 
 /// Bundles the mutable references needed by hook/lint result processing.
@@ -27,10 +26,10 @@ pub fn dispatch_hook_result(result: HookResult, plugin_name: &str, ctx: &mut Hoo
         && let Some(doc) = ctx.tab_manager.active_doc()
     {
         let mut buf = doc.buffer.clone();
-        if !ctx.view.change_text(&mut buf, &modified_content) {
+        if let Some(warning) = ctx.view.change_text(&mut buf, &modified_content).warning() {
             ctx.sender.send(Message::ToastShow(
                 crate::ui::toast::ToastLevel::Warning,
-                TOO_LARGE_TO_UNDO.to_string(),
+                warning,
             ));
         }
     }

@@ -41,7 +41,7 @@ times.
 - Before: Undo changes nothing. After: each step gives back the text before it.
 
 ```bash
-FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step' scripts/gates.sh
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- replace_all undo_step limit' scripts/gates.sh
 FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test split_read_only_pane' scripts/gates.sh
 ```
 
@@ -69,7 +69,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test spli
   notices and the build guide: the new pin
 - `tests/support/replace_all.rs`, `tests/replace_all_ui.rs`,
   `tests/replace_all_timing.rs`, `tests/random_actions.rs`
-- `docs/pr/scenarios/replace-all-undo.sh`
+- `docs/pr/scenarios/replace-all-undo.sh`, `replace-all-too-large.sh`
 
 ## Notes
 
@@ -82,8 +82,9 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test spli
 **One step.** `change_text()` in `buffer.rs` replaces only the part of the text from the
 first to the last difference, with the buffer's own `replace`. That is one undo step, and
 the steps before it stay. Replace All and the two places where a plugin gives a whole new
-text use it (`modified_content` of a hook, and Accept in a split view). A text that does
-not change is not an edit any more.
+text use it (`modified_content` of an action of its menu, and Accept in a split view). A
+text that does not change is not an edit any more. A text that the `on_document_save` hook
+returns goes to the file only, not into the document, so there is nothing to undo.
 
 **No other edit joins it.** FLTK joins an edit to the step before when it goes on at the
 same place: typing right after the last replaced word, or a deletion that ended where the
@@ -93,13 +94,26 @@ new function, `close_undo_action()`, which only sets the mark of T0248: tag
 `1.5.24-ferrispad.43` (`35b73242`), +31 lines.
 
 **The cursor and the view.** The cursor goes along with its text. In a replaced word it is
-as far into the new one. The first line in view stays.
+as far into the new one. The view keeps its row number: when the replacement adds or takes
+away lines above it, other lines are in view, and when the cursor was or gets out of view,
+the view moves to it.
 
 **The limit.** FLTK keeps the text that a step took out. A change of more than 100 MB
 (removed or inserted, first to last difference) is not kept: it goes the old way, and the
 message says "This change is too large to undo. Earlier edits cannot be undone any more
 either." For a plugin's text a toast says it. The limit is for one step: several large
-steps add up, as they do for typed or deleted text.
+steps add up, as they do for typed or deleted text. With a match in every line of a 60 MB
+file, each Replace All keeps about 60 MB (measured in the review). Closing the tab frees
+it.
+
+**A text that is too large.** FLTK keeps the length in a 32-bit number: a Replace All whose
+result was over 2 GiB crashed FerrisPad, and unsaved work was lost. It was so before this
+ticket. Now a new text over 1,900 MiB, the most FerrisPad edits at once, is refused while
+it is made: "The new text would be larger than the 1.9 GB FerrisPad edits at once. Nothing
+was changed.", with the title "Text too large". The document and its undo steps stay. The
+same check is in `change_text()`, with a toast, for a text from a plugin. A regular
+expression with many groups (`$0$0$0`) is expanded one group at a time, so at most one
+more copy of a match is made over the limit.
 
 **The styles** had an undo list too, which nobody used and which kept a second copy: it is
 off.
@@ -142,6 +156,33 @@ assertion `left == right` failed: cat: text 4, undo true
 taken out, "the text and colours" after the Replace All are not those of the same text just
 opened.
 
+A result over the limit, with the check taken out (a limit of a few bytes in the test):
+
+```
+a_text_over_the_limit_is_refused
+assertion `left == right` failed: horse
+  left: Ok((2, CanUndo))
+ right: Err(TooLong)
+```
+
+And the real case, once light and once dark: `replace-all-too-large.sh`, a 20 MB file
+whose Replace All would give 2 GB. FerrisPad says so and goes on, the file as it was.
+
+Each condition was changed on purpose, one at a time, and a test failed:
+
+| Changed | Test that fails |
+|---------|-----------------|
+| `highlight.rs`: no `+ 1` in `changed_to`; `existing_after` for the smaller of the two; no `changed_to` | `replace_all_keeps_the_colours_and_the_place` |
+| `buffer.rs`: the limit for Undo gone, `<`, or only one of the two sides | `a_change_over_the_undo_limit_is_not_kept` |
+| `buffer.rs`: `at > range.end`; the selection kept | `a_whole_new_text_is_one_undo_step` |
+| `buffer.rs`: no `show_insert_position` | `replace_all_keeps_the_colours_and_the_place` |
+| `buffer.rs`: no limit for the text, or `>=` | `a_text_over_the_limit_is_refused` |
+| `text_ops.rs`: no limit; none at the end | `replace_all_refuses_a_text_that_is_too_long`, `a_text_over_the_limit_is_refused` |
+| `text_ops.rs`: the check only after a whole match | `a_text_that_is_too_long_is_not_made` |
+| No message for a change that cannot be undone | `replace_all_says_what_became_of_it` |
+
+Without `ed.scroll` no test failed: FLTK keeps the row by itself, so that call is gone.
+
 Time and memory (`tests/replace_all_timing.rs`, release build without LTO, one run, word
 wrap on, lines of 50 bytes). "Peak" is above what the process had before, "kept" is after.
 
@@ -162,7 +203,7 @@ wrap on, lines of 50 bytes). "Peak" is above what the process had before, "kept"
 - The random actions test (T0235) has a new action, Replace All. It found that
   a selection stayed and could end inside a character of the new text; Replace All now
   takes the selection away, as before this ticket. After that, 209 sequences of 50
-  actions from three seeds: no failure. The new action joins no lines: a long line of many
+  actions from three seeds, and 199 more after the review: no failure. The new action joins no lines: a long line of many
   scripts is measured wider once it has its colours, and the cursor can go out of view. A
   paste of the same line does the same, so it is not of this ticket.
 - `scripts/gates.sh`: green, zero warnings. The commit hook ran it.
@@ -171,5 +212,8 @@ wrap on, lines of 50 bytes). "Peak" is above what the process had before, "kept"
 ## Not checked
 
 - Windows, macOS and Wayland by hand. CI runs the undo tests on Linux and macOS.
-- The message over the limit was seen in a build with a lower limit, not with a file of
+- The toast for a text from a plugin, on the screen. Its words are tested.
+- That a plugin's text over the limit reaches the toast: the check and the words are tested,
+  not the call between them.
+- The message over the limit for Undo was seen in a build with a lower limit, not with a file of
   100 MB.

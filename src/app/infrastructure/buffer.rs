@@ -1,6 +1,8 @@
 use fltk::prelude::*;
 use fltk::text::{TextBuffer, TextEditor};
 
+use crate::app::services::file_size::{format_size, max_editable_bytes};
+
 /// Read text from an FLTK TextBuffer without leaking the C-allocated copy.
 ///
 /// # Why This Exists
@@ -88,13 +90,55 @@ pub fn selection_text_no_leak(buf: &fltk::text::TextBuffer) -> String {
     }
 }
 
-/// The most text that one change of the whole text keeps for Undo, on each
-/// side: what it takes out and what it puts in (T0249).
-pub const MOST_KEPT_FOR_UNDO: usize = 100 * 1024 * 1024;
+/// The largest changes of the whole text, in bytes (T0249).
+#[derive(Clone, Copy, Debug)]
+pub struct ChangeLimits {
+    /// The new text.
+    pub text: usize,
+    /// What one change keeps for Undo, on each side: what it takes out and
+    /// what it puts in.
+    pub undo: usize,
+}
 
-/// What the user is told of a change over [`MOST_KEPT_FOR_UNDO`].
-pub const TOO_LARGE_TO_UNDO: &str =
-    "This change is too large to undo. Earlier edits cannot be undone any more either.";
+impl Default for ChangeLimits {
+    fn default() -> Self {
+        Self {
+            // FLTK's buffer crashes at 2 GiB.
+            text: usize::try_from(max_editable_bytes(u64::MAX)).unwrap_or(usize::MAX),
+            undo: 100 * 1024 * 1024,
+        }
+    }
+}
+
+/// What became of a change of the whole text.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// It is one undo step.
+    CanUndo,
+    /// It is over [`ChangeLimits::undo`]: nothing can be undone any more.
+    CannotUndo,
+    /// The new text is over [`ChangeLimits::text`]: nothing was changed.
+    Refused,
+}
+
+impl Change {
+    /// What the user is told, if anything.
+    pub fn warning(self) -> Option<String> {
+        match self {
+            Change::CanUndo => None,
+            Change::CannotUndo => Some(
+                "This change is too large to undo. Earlier edits cannot be undone any more either."
+                    .to_string(),
+            ),
+            Change::Refused => Some(format!(
+                "The new text would be larger than the {} FerrisPad edits at once. \
+                 Nothing was changed.",
+                format_size(max_editable_bytes(u64::MAX))
+            )),
+        }
+    }
+}
 
 /// Where `old` and `new` differ, from the first to the last difference: the
 /// range in `old`, and what `new` has there. `None` when they are the same.
@@ -123,23 +167,24 @@ fn close_undo_step(buf: &TextBuffer) {
 }
 
 /// Makes `new` the whole text of `buf`, which is `old` now, with the cursor
-/// of `ed` at `cursor` and the view where it was (T0249). With no `cursor` it
+/// of `ed` at `cursor`, in view (T0249). With no `cursor` it
 /// stays on its character, or as far into the changed part. `buf.set_text` would
 /// empty the undo list. This is one undo step, whatever was typed before it or
 /// is typed after it.
-///
-/// `false`: the change is over [`MOST_KEPT_FOR_UNDO`], and nothing can be
-/// undone any more.
 pub fn change_text(
     buf: &mut TextBuffer,
     ed: &mut TextEditor,
     old: String,
     new: &str,
     cursor: Option<usize>,
-) -> bool {
+    limits: ChangeLimits,
+) -> Change {
     let Some((range, by)) = changed_part(&old, new) else {
-        return true;
+        return Change::CanUndo;
     };
+    if new.len() > limits.text {
+        return Change::Refused;
+    }
     let cursor = cursor.unwrap_or_else(|| {
         let at = ed.insert_position() as usize;
         if at >= range.end {
@@ -149,8 +194,7 @@ pub fn change_text(
         }
     });
     drop(old);
-    let (row, col) = (ed.scroll_row(), ed.scroll_col());
-    let can_undo = range.len().max(by.len()) <= MOST_KEPT_FOR_UNDO;
+    let can_undo = range.len().max(by.len()) <= limits.undo;
     if can_undo {
         close_undo_step(buf);
         // As `set_text` does: a selection could end inside a character of `new`.
@@ -160,10 +204,13 @@ pub fn change_text(
     } else {
         buf.set_text(new);
     }
-    ed.scroll(row, col);
     ed.set_insert_position(cursor as i32);
     ed.show_insert_position();
-    can_undo
+    if can_undo {
+        Change::CanUndo
+    } else {
+        Change::CannotUndo
+    }
 }
 
 /// Convert a C-allocated string pointer to a Rust String and free the C memory.
