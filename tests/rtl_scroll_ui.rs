@@ -118,10 +118,8 @@ fn press(rig: &mut Rig, key: u64, times: usize) {
     for _ in 0..times {
         x11::key(window(rig), key, 0);
     }
-    // Less than `Rig::pump`, for the many presses of a key held.
-    for _ in 0..5 {
-        fltk::app::wait_for(0.01).unwrap();
-    }
+    // Quicker than `Rig::pump`, for the many presses of a key held.
+    rig.wait();
 }
 
 /// Shows `text` from its start, with the cursor there, laid out right to left

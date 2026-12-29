@@ -123,6 +123,7 @@ impl App {
     /// The main loop, for the reading order; the status bar's text for it.
     fn pump(&mut self) -> Option<&'static str> {
         let mut status = None;
+        x11::sync();
         for _ in 0..15 {
             fltk::app::wait_for(0.02).unwrap();
             while let Some(msg) = self.receiver.recv() {
@@ -132,6 +133,9 @@ impl App {
             }
             status = self.state.reading_order_status(&mut self.split);
         }
+        // `wait_for` draws before it handles the events, and FLTK scrolls when
+        // it draws.
+        fltk::app::flush();
         status
     }
 

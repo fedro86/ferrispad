@@ -18,7 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ferris_pad::app::services::bidi::set_paragraph_rtl;
+use ferris_pad::app::services::bidi::{is_control, set_paragraph_rtl};
 use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor};
 use fltk::window::Window;
@@ -215,14 +215,27 @@ fn bad_runs_leave_the_line_to_fltk() {
     let (xs, _) = answers(&mut editor, &line);
     assert_ne!(xs, plain.0, "many runs are laid out");
 
-    // The text's own controls are left out of the drawn copy: this PDF would
-    // end the override the piece is drawn in, and "cd" would read forwards.
+    // The text's own controls are drawn apart, as signs: this PDF would end the
+    // override that the letters are drawn in, and "cd" would read forwards.
     // (The Hebrew letter gets the line to the hook.)
     use_hook(vec![[0, 6, 1]], [1, 1]);
     let reversed = pixels(&mut window, &mut editor, "אabcd");
     use_hook(vec![[0, 9, 1]], [1, 1]);
     let with_control = pixels(&mut window, &mut editor, "אab\u{202c}cd");
-    assert!(reversed == with_control, "a PDF inside");
+    let place = |pos| editor.position_to_xy(pos).0;
+    assert!(
+        place(7) < place(4) && place(4) < place(3),
+        "the sign inside"
+    );
+    let columns = 3 * (place(7) - 1) as usize; // left of c's right edge
+    let left = |image: &[u8]| -> Vec<u8> {
+        let row = 3 * window.w() as usize;
+        image
+            .chunks(row)
+            .flat_map(|r| r[..columns].to_vec())
+            .collect()
+    };
+    assert!(left(&reversed) == left(&with_control), "\"cd\" after a PDF");
     use_hook(vec![[0, 6, 0]], [1, 1]);
     let forwards = pixels(&mut window, &mut editor, "אabcd");
     assert!(reversed != forwards, "the letters show on screen");
@@ -252,12 +265,9 @@ fn bad_runs_leave_the_line_to_fltk() {
     }
 
     // Which lines get to the hook at all: every one with a character that can
-    // turn it right to left, and none in another script.
+    // turn it right to left or a bidi control, and none in another script.
     use_hook(Vec::new(), [0, 0]);
-    let turns = |c: &char| {
-        use BidiClass::{AL, R, RLE, RLI, RLO};
-        matches!(bidi_class(*c), R | AL | RLE | RLO | RLI)
-    };
+    let turns = |c: &char| matches!(bidi_class(*c), BidiClass::R | BidiClass::AL) || is_control(*c);
     let mut characters: Vec<char> = ('\0'..=char::MAX).filter(turns).collect();
     // One of every four neighbors is enough, and takes a quarter of the time.
     characters.dedup_by_key(|c| *c as u32 / 4);

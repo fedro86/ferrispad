@@ -22,6 +22,7 @@ use fltk::prelude::*;
 use fltk::text::{PositionType, TextEditor, WrapMode};
 use support::caret::{Arrow, arrow_problem, caret, letters};
 use support::draw_timing::{Rig, rig};
+use support::pixels::Pixels;
 use support::ui_layout::display_available;
 use support::x11;
 
@@ -274,14 +275,17 @@ fn an_override_shows_reversed(rig: &mut Rig) {
     for (letter, next) in [("W", "X"), ("X", "Y"), ("Y", "Z")] {
         assert!(x(editor, at(letter)) > x(editor, at(next)));
     }
-    assert_eq!(x(editor, at("W")), x(editor, plain + 9), "after ZYXW");
-    assert_eq!(x(editor, at("Z")), x(editor, plain + 6), "after its Z");
-    assert_eq!(x(editor, at("right")), x(editor, plain + 10));
+    // The sign of the RLO is before the turned word, that of the PDF after it.
+    let rlo = x(editor, at("Z")) - x(editor, plain + 6);
+    assert!(rlo > 5, "a sign: {rlo}");
+    assert_eq!(x(editor, at("W")), x(editor, plain + 9) + rlo, "after ZYXW");
+    let both = x(editor, at("right")) - x(editor, plain + 10);
+    assert!(both > rlo + 5, "two signs: {both}");
     // The same pixels, letter by letter: the override changes the order only.
     rig.state.editor.set_insert_position(line.len() as i32 + 17);
-    let image = Pixels::of_window(rig);
+    let image = Pixels::of_window(&mut rig.state.window);
     let editor = &rig.state.editor;
-    let (x0, x1) = (x(editor, plain), x(editor, plain + 15));
+    let (x0, x1) = (x(editor, plain + 5), x(editor, plain + 9)); // ZYXW
     let (y0, y1) = (
         editor.position_to_xy(0).1,
         editor.position_to_xy(plain as i32).1,
@@ -289,7 +293,7 @@ fn an_override_shows_reversed(rig: &mut Rig) {
     for dy in 2..y1 - y0 - 2 {
         for px in x0..x1 {
             assert_eq!(
-                image.at(px, y0 + dy),
+                image.at(px + rlo, y0 + dy),
                 image.at(px, y1 + dy),
                 "\"ZYXW\" drawn from an override, at {px},{dy}"
             );
@@ -307,15 +311,17 @@ fn a_selection_colours_its_letters(rig: &mut Rig) {
         ("البند (1) مرحبا", "بند (1) م"),
         ("Hello مرحبا world 42", "llo مرح"),
         ("שלום FerrisPad עולם", "ום Ferr"),
+        ("if x \u{202e}abcd\u{202c} { }", "x \u{202e}ab"),
+        ("if x \u{202e}abcd\u{202c} { }", "d\u{202c}"),
     ] {
         rig.load("selection.txt", &format!("{line}\nend\n"));
         let start = line.find(selected).unwrap();
         let end = start + selected.len();
         rig.state.editor.set_insert_position(line.len() as i32 + 2);
-        let plain = Pixels::of_window(rig);
+        let plain = Pixels::of_window(&mut rig.state.window);
         let mut buffer = rig.state.editor.buffer().unwrap();
         buffer.select(start as i32, end as i32);
-        let image = Pixels::of_window(rig);
+        let image = Pixels::of_window(&mut rig.state.window);
         let editor = &rig.state.editor;
         let y = editor.position_to_xy(0).1 + 1; // over the letters
         let find = |px| editor.xy_to_position(px, y, PositionType::Character) as usize;
@@ -344,10 +350,10 @@ fn two_spaces_are_two_places(rig: &mut Rig) {
         rig.load("spaces.txt", &format!("{line}\nend\n"));
         let first = line.find("  ").unwrap();
         rig.state.editor.set_insert_position(line.len() as i32 + 2);
-        let plain = Pixels::of_window(rig);
+        let plain = Pixels::of_window(&mut rig.state.window);
         let mut buffer = rig.state.editor.buffer().unwrap();
         buffer.select(first as i32, first as i32 + 1);
-        let selected = Pixels::of_window(rig);
+        let selected = Pixels::of_window(&mut rig.state.window);
         buffer.unselect();
         let editor = &rig.state.editor;
         let (right, middle, left) = (x(editor, first), x(editor, first + 1), x(editor, first + 2));
@@ -454,7 +460,7 @@ fn one_baseline(rig: &mut Rig) {
     let lines = ["HHH HHH", "HHH םםם", "HHH مرحبا"];
     rig.load("baseline.txt", &lines.join("\n"));
     rig.state.editor.set_insert_position(0);
-    let image = Pixels::of_window(rig);
+    let image = Pixels::of_window(&mut rig.state.window);
     let editor = &rig.state.editor;
     let row = |line: usize| {
         let start: usize = lines[..line].iter().map(|l| l.len() + 1).sum();
@@ -605,30 +611,4 @@ fn prose_is_laid_out_and_a_patchwork_is_not(rig: &mut Rig) {
     let editor = &rig.state.editor;
     assert!(x(editor, 3) < x(editor, 0), "a wrapped patchwork");
     rig.state.editor.wrap_mode(WrapMode::None, 0);
-}
-
-/// The main window's pixels.
-struct Pixels {
-    data: Vec<u8>,
-    width: i32,
-}
-
-impl Pixels {
-    fn of_window(rig: &mut Rig) -> Self {
-        rig.state.window.redraw();
-        rig.pump();
-        rig.state.window.make_current();
-        let image = draw::capture_window(&mut rig.state.window).expect("the window's pixels");
-        let w = image.data_w();
-        let data = image
-            .convert(fltk::enums::ColorDepth::Rgb8)
-            .unwrap()
-            .to_rgb_data();
-        Self { data, width: w }
-    }
-
-    fn at(&self, x: i32, y: i32) -> [u8; 3] {
-        let i = 3 * (y * self.width + x) as usize;
-        [self.data[i], self.data[i + 1], self.data[i + 2]]
-    }
 }

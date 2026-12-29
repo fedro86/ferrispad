@@ -54,7 +54,8 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test arabic_rows_ui -- --nocapt
 - Shots, light and dark, with `compare.sh --before 28c70e02` (T0230):
   `arabic-rows.sh` and `rtl-today.sh` at sizes 12, 18 and 32,
   `rtl-today-sans-arabic.sh`, `arabic-marks.sh`, `arabic-nastaliq.sh`,
-  `arabic-diff.sh` and `fallback-fonts.sh` at 18.
+  `arabic-diff.sh` at 18; `fallback-fonts.sh` at 18 is `34d23641` (`master` then)
+  against `41eaa175`.
 - By hand: open `docs/pr/scenarios/fixtures/arabic-dots.txt`. Its first two
   lines name the dots: one under the letter after "one dot below:", two after
   "two:", three after "three:". Then `rtl-mixed.txt`, lines 2 and 3.
@@ -236,6 +237,10 @@ Arabic. In Noto Nastaliq Urdu, whose rows are 56 px there, ې takes 58 and the s
 - in Noto Nastaliq Urdu, 1 px at the top of some long vocalised words, as
   فَسَيَكْفِيكَهُمُ at 18 and 32 (found in the second review).
 
+**Not cut, but it moves:** a letter inserted inside a word can still lower the rows
+by 1 to 3 px, since it gives the letters next to it another form. Going on at the
+end of a word never does.
+
 Found by measuring all pairs of 57 letters with 10 marks or pairs of marks, in 6
 fonts and 4 sizes: 100,719 pairs each.
 
@@ -269,11 +274,36 @@ pixel. In a file with some they now stand on the line's baseline.
   `buffer()`, `recalc_display`, `buffer_modified_cb`, `draw_string`,
   `draw_line_numbers`.
 - `text_ink()` in `Fl_Graphics_Driver` and `Fl_Cairo_Graphics_Driver`.
-- Nothing in `Fl_Text_Display_bidi.cxx` or `Fl_Text_Editor.cxx`.
+- `bidi_draw_named` in `Fl_Text_Display_bidi.cxx`, with the join below; nothing
+  in `Fl_Text_Editor.cxx`.
 
-FerrisPad pins the fork's tag `1.5.24-ferrispad.25` (`a1a6dca9`), on its branch
-`T0234-fallback-font-baseline`. It has T0229's tag `1.5.24-ferrispad.16` and T0243's
-`1.5.24-ferrispad.19` merged in.
+### Joined with the signs of the bidi controls (T0228)
+
+FerrisPad pins the fork's tag `1.5.24-ferrispad.33` (`244fdbce`), on its branch
+`T0234-with-T0228`. It joins `1.5.24-ferrispad.32` (T0228 and T0243, as on
+`master`) and this ticket's `1.5.24-ferrispad.25` (`a1a6dca9`).
+
+- **Conflicts:** `draw_string()`, the notice at the top of `Fl_Text_Display.cxx`
+  and the README. In `draw_string()` the signs are drawn first; then all text is
+  on one baseline, as before, when a line is laid out or the file has Arabic
+  letters.
+- **A line over 16 KB,** which FLTK draws itself, has the sign in its text, as
+  «RLO». T0228 drew that text where the font's top is. In a row made higher for
+  Arabic letters a text with an Arabic letter, or with the Arabic mark U+061C, then
+  stood lower than the rest. `bidi_draw_named()` now puts it on the row's
+  baseline. In a file without Arabic letters it draws as before.
+- **The box and the flags** needed no change: they are placed from the baseline,
+  by the height of the text's own font, not of the row. Their kept widths are for
+  a font and a size, which the row's height does not change.
+- **Test:** `a_sign_in_a_higher_row` in `tests/bidi_signs_ui.rs`: each of the 12
+  signs, with the text next to it, has the same pixels in a file whose vowel marks
+  make the rows higher. And the Arabic mark in a long line there, which was red with
+  `bidi_draw_named()` as it was in `.32`: `panicked: the Arabic mark`.
+- **Shots,** `.32` against `.33` at size 18: `bidi-controls.rs`, the long lines, the
+  split view, `ltr-unchanged` and `fallback-fonts` without Arabic letters are the
+  same (in one shot 10 pixels of the frame's corners differ by 8 of 255; they
+  differ between two runs of `.32` too). `bidi-controls.txt` has a line of Arabic: its
+  rows are now 29 px high and not 25, and the signs in them are whole.
 
 ### The red test
 

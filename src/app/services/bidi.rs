@@ -13,8 +13,12 @@
 //! - right to left: every line is a right-to-left paragraph, laid out from
 //!   the right. The document's reading order sets it (T0231).
 //!
-//! A line with no character of a right-to-left script never gets here in the
-//! default mode (FLTK looks at its bytes first). One that needs no layout
+//! The characters that only change directions, the bidi controls, are drawn as
+//! small signs there (T0228), so a line with one is laid out too: see
+//! [`is_control`].
+//!
+//! A line with no character of a right-to-left script and no bidi control never
+//! gets here in the default mode (FLTK looks at its bytes first). One that needs no layout
 //! after all gets `None`: FLTK then draws it on its
 //! own, unchanged path.
 
@@ -23,7 +27,7 @@ use std::ops::Range;
 
 use fltk::prelude::*;
 use fltk::text::{TextDisplay, TextEditor};
-use unicode_bidi::{BidiInfo, Level};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 /// Bytes `start..end` of a logical line at one bidi embedding `level` (odd:
 /// right to left).
@@ -32,6 +36,43 @@ pub struct LevelRun {
     pub start: usize,
     pub end: usize,
     pub level: u8,
+}
+
+/// Whether `c` is one of the 12 characters that only change directions, which the
+/// editor shows as a sign (`bidi_control()` in our fork of FLTK): the overrides,
+/// embeddings and isolates with their ends, and the marks LRM, RLM and ALM.
+pub fn is_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}')
+}
+
+/// Whether the algorithm takes `c` out before it orders the text (rule X9): an
+/// override or an embedding, or the end of one.
+fn is_taken_out(c: char) -> bool {
+    use BidiClass::{LRE, LRO, PDF, RLE, RLO};
+    matches!(bidi_class(c), LRE | LRO | PDF | RLE | RLO)
+}
+
+/// Gives the controls that the algorithm takes out a level for their signs: the
+/// lower one of the text on their two sides (`edge` where the visual line ends).
+/// So the signs of an override stand outside it, one at each end, and since none
+/// is below both its neighbors, rule L2 orders the text as if they were not
+/// there. (`unicode-bidi` gives them the level of the character before.)
+fn place_controls(line: &str, visual: Range<usize>, levels: &mut [Level], edge: Level) {
+    let mut before = edge;
+    let mut from = visual.start;
+    while from < visual.end {
+        let rest = &line[from..visual.end];
+        let to = visual.end - rest.trim_start_matches(is_taken_out).len();
+        if to > from {
+            let after = if to < visual.end { levels[to] } else { edge };
+            levels[from..to].fill(before.min(after));
+        }
+        let Some(c) = line[to..visual.end].chars().next() else {
+            return;
+        };
+        before = levels[to];
+        from = to + c.len_utf8();
+    }
 }
 
 /// The level runs, in logical order, of the visual line `visual` of the
@@ -44,7 +85,7 @@ pub struct LevelRun {
 /// applied to the visual line alone, as the algorithm asks.
 ///
 /// `None` when FLTK draws the visual line on its own path: it all reads left
-/// to right in the default mode, or the logical line holds more than one
+/// to right in the default mode and has no bidi control, or the logical line holds more than one
 /// paragraph (a CR-only file is one line to FLTK), or `visual` is not a range
 /// of whole characters of `line`.
 pub fn level_runs(line: &str, visual: Range<usize>, rtl: bool) -> Option<Vec<LevelRun>> {
@@ -55,7 +96,8 @@ pub fn level_runs(line: &str, visual: Range<usize>, rtl: bool) -> Option<Vec<Lev
     let [paragraph] = info.paragraphs.as_slice() else {
         return None;
     };
-    let levels = info.reordered_levels(paragraph, visual.clone());
+    let mut levels = info.reordered_levels(paragraph, visual.clone());
+    place_controls(line, visual.clone(), &mut levels, paragraph.level);
     let mut runs: Vec<LevelRun> = Vec::new();
     for (at, level) in levels
         .iter()
@@ -73,7 +115,8 @@ pub fn level_runs(line: &str, visual: Range<usize>, rtl: bool) -> Option<Vec<Lev
             }),
         }
     }
-    (rtl || runs.iter().any(|run| run.level != 0)).then_some(runs)
+    (rtl || runs.iter().any(|run| run.level != 0) || line[visual].contains(is_control))
+        .then_some(runs)
 }
 
 /// The hook FLTK calls (`Fl_Text_Display::bidi_hook`): `len` bytes of UTF-8 at
@@ -269,18 +312,79 @@ mod tests {
         assert_eq!(runs("a (אב) c", false), [("a (", 0), ("אב", 1), (") c", 0)]);
     }
 
-    /// An override forces the level of the letters in it. The control itself
-    /// has the level of what is before it.
+    /// An override forces the level of the letters in it. Its two controls stand
+    /// outside it.
     #[test]
     fn overrides_force_the_level() {
         assert_eq!(
             runs("left \u{202e}WXYZ\u{202c} right", false),
-            [("left \u{202e}", 0), ("WXYZ\u{202c}", 1), (" right", 0)]
+            [("left \u{202e}", 0), ("WXYZ", 1), ("\u{202c} right", 0)]
         );
         assert_eq!(
             runs("אב \u{202d}גד\u{202c} ה", false),
-            [("אב \u{202d}", 1), ("גד\u{202c}", 2), (" ה", 1)]
+            [("אב \u{202d}", 1), ("גד", 2), ("\u{202c} ה", 1)]
         );
+    }
+
+    /// Each of the 12 controls makes its line one to lay out, though all of it
+    /// reads left to right; the invisible characters next to them do not.
+    #[test]
+    fn a_control_has_a_sign_and_its_neighbors_do_not() {
+        for c in "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}\
+                  \u{200e}\u{200f}\u{61c}"
+            .chars()
+        {
+            assert!(is_control(c), "{c:?}");
+            let line = format!("a{c}b");
+            assert!(level_runs(&line, 0..line.len(), false).is_some(), "{c:?}");
+        }
+        // Only the part of a wrapped line that shows it.
+        assert_eq!(level_runs("a\u{200e} b", 5..6, false), None);
+        for c in "\u{200b}\u{200c}\u{200d}\u{2010}\u{2029}\u{202f}\u{2060}\u{2065}\u{206a}\u{feff}\
+                  \u{61b}\u{61d}"
+            .chars()
+        {
+            assert!(!is_control(c), "{c:?}");
+        }
+        for c in "\u{200b}\u{200c}\u{200d}\u{2060}\u{206a}\u{feff}".chars() {
+            let line = format!("a{c}b");
+            assert_eq!(level_runs(&line, 0..line.len(), false), None, "{c:?}");
+        }
+    }
+
+    /// The level that a sign gets never moves the text: every line of up to 5 of
+    /// these characters is in the order it has without the signs' levels.
+    #[test]
+    fn a_sign_does_not_move_the_text() {
+        const CHARS: [char; 10] = [
+            'a', '1', ' ', 'א', '\u{202e}', '\u{202a}', '\u{202d}', '\u{202c}', '\u{2067}',
+            '\u{2069}',
+        ];
+        for n in 0..CHARS.len().pow(5) {
+            let chars: Vec<char> = (0..5)
+                .map(|i| CHARS[n / CHARS.len().pow(i) % CHARS.len()])
+                .collect();
+            let line: String = chars.iter().collect();
+            for rtl in [None, Some(Level::rtl())] {
+                let info = BidiInfo::new(&line, rtl);
+                let paragraph = &info.paragraphs[0];
+                // One level per character, at its first byte.
+                let of_chars = |levels: &[Level]| -> Vec<Level> {
+                    line.char_indices().map(|(i, _)| levels[i]).collect()
+                };
+                let before = info.reordered_levels(paragraph, 0..line.len());
+                let mut after = before.clone();
+                place_controls(&line, 0..line.len(), &mut after, paragraph.level);
+                let order = |levels: &[Level]| {
+                    let levels = of_chars(levels);
+                    BidiInfo::reorder_visual(&levels)
+                        .into_iter()
+                        .filter(|&i| !is_taken_out(chars[i]))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(order(&before), order(&after), "{line:?}");
+            }
+        }
     }
 
     /// A wrapped line: the second visual line starts with a neutral, "- ",
