@@ -4,6 +4,9 @@
 
 use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 
+use fltk::prelude::*;
+use fltk::text::{TextBuffer, TextEditor};
+
 /// `XButtonEvent` and `XKeyEvent` share this layout; `detail` is the
 /// button or the keycode.
 #[repr(C)]
@@ -226,4 +229,16 @@ pub fn drag_and_drop(window: u64, from: (i32, i32), to: (i32, i32)) {
 pub fn sync() {
     // SAFETY: as in `send`; 0 keeps the queued events.
     unsafe { XSync(fltk::app::display(), 0) };
+}
+
+/// The text a paste would bring.
+pub fn clipboard() -> String {
+    let mut scratch = TextEditor::default();
+    scratch.set_buffer(TextBuffer::default());
+    fltk::app::paste_text(&scratch);
+    sync();
+    fltk::app::check();
+    let text = scratch.buffer().unwrap().text();
+    fltk::app::delete_widget(scratch);
+    text
 }
