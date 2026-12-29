@@ -210,7 +210,7 @@ not measured by that rule. Consolas is clean before and after.
   corners of the editor's frame differ by a few pixels.
 - *Linux*: none of the 28 shots of `rtl-layout.sh` has a different pixel from
   `master` (4e2df785).
-- *Time*: the same within the noise of the runs. Windows is a debug build in
+- *Time*, before `master` was merged in: the same within the noise of the runs. Windows is a debug build in
   the VM, two runs of each; Linux is `draw_timing_keys`, release, medians.
 
   | Case | Before | After |
