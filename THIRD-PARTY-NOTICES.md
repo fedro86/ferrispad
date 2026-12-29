@@ -88,15 +88,16 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.36,
-commit 961146c1c210bed86d0ffd1a546734e68454c85f. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.38,
+commit 2cffde5aff2bf55eb32d338b4760535546023894. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 
 - src/Fl_Text_Display.cxx, FL/Fl_Text_Display.H and src/Fl_Text_Editor.cxx,
   changed by FerrisPad: lines with right-to-left text, and right-to-left
   paragraphs, have a layout of their own, in the new file
-  src/Fl_Text_Display_bidi.cxx;
+  src/Fl_Text_Display_bidi.cxx, and the bidi control characters are shown as
+  small signs;
 - src/fl_utf8.cxx, changed by FerrisPad: a line end, a space or a tab is
   never part of a composed character;
 - src/Fl_Text_Buffer.cxx, changed by FerrisPad: after an undo or a redo, the

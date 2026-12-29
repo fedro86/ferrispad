@@ -5,10 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
-use crate::app::domain::document::{
-    Document, DocumentId, FileText, PartialFileInfo, UnreadEdits, part_label,
-};
+use crate::app::domain::document::{Document, DocumentId, FileText, UnreadEdits, part_label};
 use crate::app::domain::settings::AppSettings;
+use crate::app::services::disk_state::DiskState;
 use crate::app::services::file_size::{
     FilePart, PartKind, format_size, max_editable_bytes, read_part, read_whole,
 };
@@ -386,14 +385,17 @@ impl SessionController {
                         ),
                         _ => format!("the file could not be read ({e})"),
                     };
+                    let disk = DiskState::stat(std::path::Path::new(path));
                     let read = read_whole(std::path::Path::new(path), max_bytes)
                         .map(|bytes| {
-                            FileText::from_bytes(bytes, doc_session.encoding.unwrap_or_default())
+                            let disk = disk.holding(&bytes);
+                            let encoding = doc_session.encoding.unwrap_or_default();
+                            (FileText::from_bytes(bytes, encoding), disk)
                         })
                         .map_err(not_read)
                         // Read in the session's encoding, it can be more
                         // text than on disk (review of #455).
-                        .and_then(|text| {
+                        .and_then(|(text, disk)| {
                             if text.exceeds(max_bytes) {
                                 Err(format!(
                                     "read as {}, the file is now too large to edit whole (more than {})",
@@ -401,12 +403,15 @@ impl SessionController {
                                     format_size(max_bytes)
                                 ))
                             } else {
-                                Ok(text)
+                                Ok((text, disk))
                             }
                         });
                     match (read, unsaved) {
-                        (Ok(content), unsaved) => {
+                        (Ok((content, disk)), unsaved) => {
                             let id = tab_manager.add_from_file(path.clone(), &content);
+                            if let Some(doc) = tab_manager.doc_by_id_mut(id) {
+                                doc.set_disk(disk);
+                            }
                             if let Some(temp_content) = unsaved
                                 && let Some(doc) = tab_manager.doc_by_id_mut(id)
                             {
@@ -429,6 +434,11 @@ impl SessionController {
                                 temp_content.format.encoding = content.format.encoding;
                                 if temp_content != content {
                                     doc.restore_unsaved_text(&temp_content);
+                                    // Edits of the file as it was then: a
+                                    // save asks if it changed since (T0236).
+                                    if let Some(edited) = &doc_session.disk {
+                                        doc.disk = edited.clone();
+                                    }
                                 }
                             }
                             Some(id)
@@ -498,7 +508,6 @@ impl SessionController {
                 doc.group_id = group_id;
                 doc.unread_edits.extend(unread_here);
                 if let Some(path) = doc.file_path.clone() {
-                    doc.disk_mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
                     highlight_docs.push((id, path));
                 }
             }
@@ -570,6 +579,7 @@ fn restore_part(
     unsaved: Option<String>,
     max_bytes: u64,
 ) -> Option<DocumentId> {
+    let disk = DiskState::stat(std::path::Path::new(path));
     let (text, part, edited) = match unsaved {
         Some(temp_content) => {
             // An edit undone before the session was saved left the part's
@@ -589,6 +599,7 @@ fn restore_part(
     let id = tab_manager.add_from_file(path.to_string(), &text);
     if let Some(doc) = tab_manager.doc_by_id_mut(id) {
         doc.set_part(part);
+        doc.set_disk(disk);
         doc.has_unsaved_changes.set(edited);
     }
     Some(id)
@@ -603,24 +614,13 @@ fn find_same_file(
     max_bytes: u64,
 ) -> Option<DocumentId> {
     let path = entry.file_path.as_deref()?;
-    let find = |part: Option<&FilePart>| {
-        let identity = session::file_identity(path, part);
-        let same = |doc: &&Document| {
-            let part = match &doc.partial_info {
-                PartialFileInfo::Part(part) => Some(part),
-                PartialFileInfo::Full => None,
-            };
-            doc.file_path
-                .as_deref()
-                .is_some_and(|p| session::file_identity(p, part) == identity)
-        };
-        tab_manager.documents().iter().find(same).map(|doc| doc.id)
-    };
-    find(entry.part.as_ref()).or_else(|| {
-        let kind = entry.part.as_ref()?.kind;
-        let (_, now) = read_part(std::path::Path::new(path), kind, max_bytes).ok()?;
-        find(Some(&now))
-    })
+    tab_manager
+        .find_file(path, entry.part.as_ref())
+        .or_else(|| {
+            let kind = entry.part.as_ref()?.kind;
+            let (_, now) = read_part(std::path::Path::new(path), kind, max_bytes).ok()?;
+            tab_manager.find_file(path, Some(&now))
+        })
 }
 
 /// Whether an entry from before T0211, which has no part record, held a
@@ -658,6 +658,7 @@ pub mod main_thread_checks {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
             reading_order: Default::default(),
         }
     }
@@ -710,6 +711,7 @@ pub mod main_thread_checks {
             owner: None,
             part: None,
             encoding: None,
+            disk: None,
             reading_order: Default::default(),
         }
     }
@@ -1160,7 +1162,15 @@ pub mod main_thread_checks {
             file.to_string_lossy().into_owned(),
             &FileText::from_file(raw),
         );
+        read_from(&mut open, file);
         open
+    }
+
+    /// The active document was just read from `file`, as the open records it
+    /// (T0236).
+    fn read_from(tabs: &mut TabManager, file: &std::path::Path) {
+        let doc = tabs.active_doc_mut().expect("the document");
+        doc.set_disk(DiskState::now(file));
     }
 
     /// Inserts `text` at `pos` of the active document, as typing does.
@@ -1258,6 +1268,7 @@ pub mod main_thread_checks {
             file.to_string_lossy().into_owned(),
             &FileText::decoded_as(LATIN.to_vec(), TextEncoding::Windows1252),
         );
+        read_from(&mut open, &file);
         type_at(&open, 0, "x");
         let data = write_session(&open, &dir);
         let recorded = data.documents.first().and_then(|d| d.encoding);
@@ -1887,7 +1898,7 @@ pub mod main_thread_checks {
     /// A write past it stops there, as on a full disk. It holds for the
     /// whole process: only for a child process that runs one check.
     #[cfg(unix)]
-    fn limit_file_size(bytes: Option<u64>) {
+    pub(crate) fn limit_file_size(bytes: Option<u64>) {
         // SAFETY: plain calls on a local struct; ignoring SIGXFSZ makes the
         // write return an error instead of ending the process.
         unsafe {
@@ -1899,24 +1910,34 @@ pub mod main_thread_checks {
         }
     }
 
+    /// Whether this is the child process that may call [`limit_file_size`]
+    /// for the check `name`. In the parent it runs that child, which must
+    /// pass.
+    #[cfg(unix)]
+    pub(crate) fn in_cut_short_child(name: &str) -> bool {
+        const CHILD: &str = "FERRISPAD_TEST_CUT_SHORT";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let exe = std::env::current_exe().expect("the test program");
+        let mut child = std::process::Command::new(exe);
+        let child = child.args(["--exact", name]).env(CHILD, "1").output();
+        let child = child.expect("run the child");
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        false
+    }
+
     /// T0216, red first: a save whose write is cut short, as on a full disk,
     /// leaves the session on disk and its unsaved edits as they were, and no
     /// file of its own. Run in a child process: see [`limit_file_size`].
     #[cfg(unix)]
     pub fn session_identity_a_save_cut_short_keeps_the_session() {
-        const NAME: &str = "session_identity_a_save_cut_short_keeps_the_session";
-        const CHILD: &str = "FERRISPAD_TEST_CUT_SHORT";
-        if std::env::var_os(CHILD).is_none() {
-            let exe = std::env::current_exe().expect("the test program");
-            let mut child = std::process::Command::new(exe);
-            let child = child.args(["--exact", NAME]).env(CHILD, "1").output();
-            let child = child.expect("run the child");
-            let said = String::from_utf8_lossy(&child.stdout);
-            assert!(
-                child.status.success() && said.contains("1 passed"),
-                "{said}{}",
-                String::from_utf8_lossy(&child.stderr)
-            );
+        if !in_cut_short_child("session_identity_a_save_cut_short_keeps_the_session") {
             return;
         }
         for case in WholeAndTail::all(Some(b"edited\n")) {
@@ -2543,7 +2564,15 @@ pub mod main_thread_checks {
             let mut tabs = restore_full(&data, &dir);
             let text = active_text(&tabs);
             let restored_dirty = tabs.active_doc().expect("the document").is_dirty();
-            let on_disk = save_active(&mut tabs, &file);
+            // The file changed since the edits, so the save asks (T0236).
+            crate::app::controllers::file::FileController::default().save_with(
+                &mut tabs,
+                &crate::app::plugins::PluginManager::new(false),
+                (0, 0, 0),
+                |_, _| true,
+                crate::app::controllers::file::main_thread_checks::never_picked,
+            );
+            let on_disk = std::fs::read(&file).expect("the file is still there");
             let _ = std::fs::remove_dir_all(&dir);
             assert!(
                 !text.starts_with('\u{FEFF}'),
@@ -2554,6 +2583,70 @@ pub mod main_thread_checks {
                 "{what}: the restored document's unsaved-changes mark"
             );
             assert_bytes(&on_disk, &saved, &format!("{what}: the saved bytes"));
+        }
+    }
+
+    /// T0236, red first: unsaved edits remember the file they were made on.
+    /// Restored after another program changed it, their save asks; restored
+    /// on the file as it was, touched or not, it asks nothing.
+    pub fn restored_edits_ask_before_they_replace_a_change() {
+        let mut wrong = Vec::new();
+        for (what, theirs, questions) in [
+            ("changed while closed", Some("other\n"), 1),
+            ("written again, the same", Some("old\n"), 0),
+            ("untouched", None, 0),
+        ] {
+            let (dir, file) = bom_fixture("t0236-restore", b"old\n");
+            let open = open_for_session(&file);
+            type_at(&open, 0, "x");
+            let data = write_session(&open, &dir);
+            // As it is read from session.json.
+            let json = serde_json::to_string(&data).expect("the session");
+            let data: SessionData = serde_json::from_str(&json).expect("the session");
+            if let Some(theirs) = theirs {
+                std::fs::write(&file, theirs).expect("the other program");
+            }
+            let mut tabs = restore_full(&data, &dir);
+            let asked = std::cell::Cell::new(0);
+            crate::app::controllers::file::FileController::default().save_with(
+                &mut tabs,
+                &crate::app::plugins::PluginManager::new(false),
+                (0, 0, 0),
+                |_, _| {
+                    asked.set(asked.get() + 1);
+                    false
+                },
+                crate::app::controllers::file::main_thread_checks::never_picked,
+            );
+            let on_disk = std::fs::read_to_string(&file).expect("the file");
+            let _ = std::fs::remove_dir_all(&dir);
+            let expected = if questions == 0 { "xold\n" } else { "other\n" };
+            if (asked.get(), on_disk.as_str()) != (questions, expected) {
+                wrong.push((what, asked.get(), on_disk));
+            }
+        }
+        assert_eq!(wrong, [], "(case, questions asked, the file after Cancel)");
+    }
+
+    /// T0236: a whole file and a part of it, restored: the focus check
+    /// reports a change of the file for both, so both know their file.
+    pub fn restored_tabs_notice_a_change() {
+        for case in WholeAndTail::all(Some(b"edited\n")) {
+            let (dir, data) = whole_file_and_tail_session("t0236-notice", case);
+            let (mut tabs, _) = restore_with_result(&data, &dir);
+            let file = data.documents[0].file_path.clone().expect("a file");
+            std::fs::write(&file, "another text, of another length\n").expect("the other program");
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+            let touched = std::fs::OpenOptions::new().write(true).open(&file);
+            touched
+                .and_then(|f| f.set_modified(time))
+                .expect("another time");
+            let reported =
+                crate::app::controllers::file::FileController::check_external_modifications(
+                    &mut tabs,
+                );
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(reported.len(), 2, "{case:?}: tabs reported");
         }
     }
 

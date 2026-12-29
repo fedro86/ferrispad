@@ -361,7 +361,7 @@ mod tests {
     }
 
     /// The project reached through a symlinked directory: the opened path keeps
-    /// the alias form the user's tabs use, so `TabManager::find_by_path` (an
+    /// the alias form the user's tabs use, so `TabManager::find_file` (an
     /// exact string compare) finds the already-open tab instead of opening a
     /// duplicate. (Asserted on the string: building a `TabManager` would touch
     /// FLTK, which unit tests avoid.)
