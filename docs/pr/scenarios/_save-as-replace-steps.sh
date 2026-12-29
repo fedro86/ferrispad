@@ -18,17 +18,18 @@ asks() {
 
 note() { echo "$1: asks $(asks && echo yes || echo no), the file: $(tr '\n' '|' < "$file")" >> "$log"; }
 
+# Accept the suggested name; wait until the chooser closes or asks (zenity 4
+# asks by itself, inside its own process, and stays open).
 save_as_kept_name() {
   local w p
   save_as
   read -r w p < <(save_as_windows "$pid" | tail -1)
   xdotool windowfocus --sync "$w"; sleep 0.5
   xdotool key Return
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 20); do
     [ -n "$(save_as_windows "$pid")" ] || break
     sleep 0.25
   done
-  [ -z "$(save_as_windows "$pid")" ] || die "the chooser is still open"
   wait_idle
 }
 
@@ -40,7 +41,18 @@ scenario() {
   save_as_kept_name
   note 'after Save As'
   shot_screen replace
-  if asks; then
+  if [ -n "$(save_as_windows "$pid")" ]; then
+    # Its question's default is Cancel, then Replace is one Tab away.
+    echo "the chooser is still open: it asks by itself" >> "$log"
+    xdotool key Tab; sleep 0.3; xdotool key Return
+    for _ in $(seq 1 20); do
+      [ -n "$(save_as_windows "$pid")" ] || break
+      sleep 0.25
+    done
+    wait_idle
+    note 'the chooser, Replace'
+    shot_screen replaced
+  elif asks; then
     shot question '^Confirm Save As$'
     focus '^Confirm Save As$'; key Return
     note 'Enter'

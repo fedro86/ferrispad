@@ -21,7 +21,9 @@ use crate::ui::dialogs::large_file::{
     StreamLoadResult, TooLargeAction, load_to_buffer_with_progress, show_file_too_large_dialog,
     show_large_file_warning,
 };
-use crate::ui::file_dialogs::{native_open_dialog, native_open_multi_dialog, native_save_dialog};
+use crate::ui::file_dialogs::{
+    native_open_dialog, native_open_multi_dialog, native_save_dialog, save_dialog_confirms,
+};
 
 /// Files larger than this threshold defer plugin hooks / tree refresh
 /// to the next event loop iteration so the UI stays responsive.
@@ -360,10 +362,9 @@ fn may_replace(
 }
 
 /// Whether Save As may write to `path`, the name as it will be written
-/// (T0251): `ask` when a file is there. FerrisPad asks on every system: no
-/// file dialog is told to (FLTK's `SAVEAS_CONFIRM` is off), so there is one
-/// question, never two. `Err`: what the save returns instead; when it cannot
-/// be told whether a file is there, nothing is written.
+/// (T0251): `ask` when a file is there. `Err`: what the save returns
+/// instead; when it cannot be told whether a file is there, nothing is
+/// written.
 fn may_replace_existing(
     path: &str,
     ask: impl FnOnce(&str, &str) -> bool,
@@ -453,6 +454,13 @@ fn ask_to_save(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
     save_anyway(crate::ui::dialogs::show_themed_choice(
         theme_bg, title, message, b0, b1, b2,
     ))
+}
+
+/// [`ask_to_save`] for the app's own saves, whose path [`native_save_dialog`]
+/// gives: a file dialog that asked about replacing the file is not repeated
+/// (T0251).
+fn ask_unless_the_dialog_did(theme_bg: (u8, u8, u8), title: &str, message: &str) -> bool {
+    (title == REPLACE_TITLE && save_dialog_confirms()) || ask_to_save(theme_bg, title, message)
 }
 
 /// The buttons of a save's questions, as `show_themed_choice`'s `b0`,
@@ -955,7 +963,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_to_save(theme_bg, title, message),
+            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
             native_save_dialog,
         )
     }
@@ -1095,7 +1103,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_to_save(theme_bg, title, message),
+            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
             native_save_dialog,
         )
     }
@@ -1330,7 +1338,7 @@ impl FileController {
             tab_manager,
             plugins,
             theme_bg,
-            |title, message| ask_to_save(theme_bg, title, message),
+            |title, message| ask_unless_the_dialog_did(theme_bg, title, message),
             native_save_dialog,
         )
     }
