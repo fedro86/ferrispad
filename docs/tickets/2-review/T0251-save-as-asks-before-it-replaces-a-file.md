@@ -160,7 +160,7 @@ and `a_save_cut_short_keeps_the_text_and_asks_nothing` now answer the new questi
    |--------|--------|--------|
    | FerrisPad's own | replaced | asks; Enter: the old text; Save As again, Replace: the new text |
    | GTK 3.24.52 | replaced | the same |
-   | zenity 4.2.2 | zenity asks | @ZENRUN@ |
+   | zenity 4.2.2 | zenity asks; its Replace: the new text | the same, and FerrisPad asks nothing more |
 
 3. Windows 11 x64 in the test VM, `windows/save-as-replace.sh`, with CI's builds of master
    `a2cd624d` and of the branch `deb681dc`: saved as `a.rs`, which held "old", master wrote
