@@ -87,12 +87,13 @@
   </div>
   <p>Asked by the user on 2026-12-27. In the review of T0223, a word retyped and then undone left a wrong column in the status bar, and only a reviewer's reasoning found it. This test finds that case by itself.</p>
   <ul>
-    <li>a new test, <code>tests/random_actions.rs</code>: 30 sequences in the gates, 100 in CI, as many as asked in an ignored variant;</li>
+    <li>a new test, <code>tests/random_actions.rs</code>: 30 sequences in the gates, 100 in CI, as many as asked in an ignored variant; one in four starts with word wrap off and long lines;</li>
+    <li>on a desktop, a bare <code>cargo test</code> now skips the UI tests that ask <code>display_available()</code>, instead of opening windows there;</li>
     <li>no change in <code>src/</code> and no new dependency.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0235</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +1689 / −118</span>
+    <span class="chip"><strong>8</strong> files · +1755 / −132</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/509">PR #509 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/499">issue #499</a></span>
@@ -110,6 +111,10 @@
       <td>Docs only: this page, and the long runs in the ticket.</td></tr>
     <tr><td><code class="sha">52d3295c</code></td>
       <td>Review fixes: panics and hangs are failures with a seed, more arrows are checked, the Edit menu's commands are actions, 100 sequences in CI.</td></tr>
+    <tr><td><code class="sha">984420cb</code></td>
+      <td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">cc2ccfbc</code></td>
+      <td>Second review: UI tests run only on a private display, more sequences scroll sideways, and fewer actions may leave the cursor out of view there.</td></tr>
   </table>
   </div>
   <p>The last commit updates this page. The branch starts from <code>master</code> at <code>34d23641</code>, with T0229 (#484), T0230 (#483) and T0231 (#479).</p>
@@ -152,6 +157,8 @@
     <tr><td>STATUS</td><td>the column counts bytes</td><td class="n">1</td><td><code>Type('،')</code>: “Ln 1, Col 3”, not “Ln 1, Col 2”</td></tr>
     <tr><td>INSIDE</td><td>Enter puts the cursor one byte too far</td><td class="n">7</td><td>Ctrl+Tab, then Enter in a text of one Arabic character: 2 is not between two of the 3 bytes</td></tr>
     <tr><td>VIEW</td><td>Enter does not scroll to the cursor</td><td class="n">30</td><td>6 actions: the row of the cursor, at 9, is out of view</td></tr>
+    <tr><td>VIEW</td><td>Enter does not scroll when the view is scrolled sideways</td><td class="n">32</td><td>3 actions: the cursor, at 3, is at x -5, out of 40..640 (among CI's 100)</td></tr>
+    <tr><td>VIEW</td><td>a change of tab does not scroll to the cursor</td><td class="n">3</td><td>opening the files: the row of the cursor, at 0, is out of view</td></tr>
     <tr><td>CLICK</td><td>releasing the button moves the cursor right</td><td class="n">1</td><td>a click on the cursor, at 0, puts it at 1</td></tr>
     <tr><td>ARROW</td><td>Left follows the file's order</td><td class="n">2</td><td>Left ends the line at position 0, before position 2</td></tr>
     <tr><td>EDIT</td><td>the menu's Cut only copies</td><td class="n">23</td><td>a drag, then Cut: the text is still there</td></tr>
@@ -182,7 +189,7 @@
   <h3>How to test T0235</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test random_actions -- --nocapture' scripts/gates.sh</code>, twice
-      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 154 by Left and Right”.</span></li>
+      <span class="expect">ok both times, with “RANDOM ACTIONS: 1500 actions in 30 runs, 154 by Left and Right, 50 scrolled sideways”.</span></li>
     <li>In <code>src/ui/status_bar.rs</code>, replace <code>.filter(|&amp;&amp;b| b &amp; 0xC0 != 0x80)</code> with <code>.filter(|_| true)</code>, so that the column counts bytes, and run it again
       <span class="expect">it fails with “STATUS, seed 1”, an empty text and one action, <code>Type('،')</code>.</span></li>
     <li><code>git checkout src/ui/status_bar.rs</code>
@@ -194,16 +201,15 @@
   <h2>Measurements</h2>
   <div class="scroll">
   <table>
-    <tr><th>Long run, seeds</th><th class="n">Actions</th><th class="n">Seconds</th><th class="n">Failures</th></tr>
-    <tr><td>601–1200</td><td class="n">30,000</td><td class="n">418</td><td class="n">0</td></tr>
-    <tr><td>51001–51600</td><td class="n">30,000</td><td class="n">243</td><td class="n">0</td></tr>
-    <tr><td>52001–52600</td><td class="n">30,000</td><td class="n">427</td><td class="n">0</td></tr>
-    <tr><td>53001–53600</td><td class="n">30,000</td><td class="n">324</td><td class="n">0</td></tr>
-    <tr><td>1–250, only Noto Sans and Noto Sans Mono</td><td class="n">12,500</td><td class="n">78</td><td class="n">0</td></tr>
-    <tr><td>1–250, only DejaVu</td><td class="n">12,500</td><td class="n">132</td><td class="n">0</td></tr>
+    <tr><th>Long run, seeds</th><th class="n">Actions</th><th class="n">Scrolled sideways</th><th class="n">Failures</th></tr>
+    <tr><td>601–1800</td><td class="n">60,000</td><td class="n">2,211</td><td class="n">0</td></tr>
+    <tr><td>51001–52200</td><td class="n">60,000</td><td class="n">2,260</td><td class="n">0</td></tr>
+    <tr><td>1–400, only DejaVu</td><td class="n">20,000</td><td class="n">1,048</td><td class="n">0</td></tr>
+    <tr><td>1–400, only Noto Sans and Noto Sans Mono</td><td class="n">20,000</td><td class="n"></td><td class="n">2</td></tr>
   </table>
   </div>
-  <p>Linux host, debug build, a 4 GB memory limit, with other builds on the same machine. The 1500 actions of the gates took 6 to 9 s, and up to a minute with many other builds running.</p>
+  <p>Linux host, debug build, a 4 GB memory limit, each run in eight parts at the same time. The 1500 actions of the gates took 9 s.</p>
+  <p>The two failures (seeds 324 and 356) are of the VIEW rule: with those two fonts alone, FLTK measures some long lines of mixed scripts much shorter than it draws them. The seeds of the gates and of CI hold with all these fonts.</p>
 </section>
 
 <section class="card">
@@ -247,7 +253,7 @@
 </section>
 
 <footer>
-  Presentation of PR #509 · branch <code>ticket/T0235</code> · commits <code>9c85b12e</code> → <code>52d3295c</code> and the one that updates this page ·
+  Presentation of PR #509 · branch <code>ticket/T0235</code> · commits <code>9c85b12e</code> → <code>cc2ccfbc</code> and the one that updates this page ·
   ticket <code>docs/tickets/2-review/T0235-random-action-tests.md</code> · issue #499.
 </footer>
 </div>
