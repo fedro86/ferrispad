@@ -35,6 +35,7 @@ use ferris_pad::ui::scrollbar::main_thread_checks as scrollbar;
 use ferris_pad::ui::status_bar::main_thread_checks as status_bar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
+use support::undo_redo;
 
 const CHECKS: &[(&str, fn())] = &[
     ("popup_is_top_level", dialogs::popup_is_top_level),
@@ -698,6 +699,18 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "status_bar_position_is_not_counted_again",
         status_bar::status_bar_position_is_not_counted_again,
+    ),
+    (
+        "redo_after_undo_and_typing_does_nothing",
+        undo_redo::redo_after_undo_and_typing_does_nothing,
+    ),
+    (
+        "typing_after_undo_or_redo_is_a_step_of_its_own",
+        undo_redo::typing_after_undo_or_redo_is_a_step_of_its_own,
+    ),
+    (
+        "undo_and_redo_give_back_every_text",
+        undo_redo::undo_and_redo_give_back_every_text,
     ),
 ];
 

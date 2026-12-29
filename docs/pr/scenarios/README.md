@@ -187,6 +187,7 @@ Coordinates are relative to the main window.
 | `reading-order-split.sh` | the diff tab of `plugins/diff-demo`, as opened and after Ctrl + Right Shift (T0231) | - |
 | `reading-order-restored.sh` | a saved session with one right-to-left document and one without the field (T0231) | - |
 | `press-beside-a-line.sh` | `fixtures/rtl-mixed.txt`, and `fixtures/press-beside-a-line.txt` right to left: a first word selected, a press beside its line and a drag to the next line (T0243) | a drag with the mouse (`drag`) |
+| `redo-after-undo.sh` | a new document: text deleted and brought back with Undo, new typing at the place of the step before, then Redo with the key and from the Edit menu; before T0248 `ald`, after it the text as typed | a menu item chosen with the arrow keys |
 | `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
 | `rtl-long.sh` | `fixtures/rtl-long.txt`, one wrapped line of about 5,900 bytes with Arabic and Latin words: the cursor, a selection and typed letters in it (T0227) | `_rtl-arabic-font.sh`, a line over the limit of T0226 |
 | `rtl-keys.sh` | `fixtures/rtl-mixed.txt`: Left, Right, Shift and Ctrl with the arrows through Arabic, Persian and Latin words (T0229) | keys counted from the start of a line |

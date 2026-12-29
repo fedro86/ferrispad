@@ -7,5 +7,6 @@ pub mod caret;
 #[cfg(target_os = "linux")]
 pub mod draw_timing;
 pub mod ui_layout;
+pub mod undo_redo;
 #[cfg(target_os = "linux")]
 pub mod x11;
