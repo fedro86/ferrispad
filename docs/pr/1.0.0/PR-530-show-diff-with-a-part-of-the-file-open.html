@@ -88,7 +88,7 @@
   <p>Read in the code in the review of T0241 (PR #502), and reproduced here first. In 1.0.0 by the user's decision of 2026-12-29.</p>
   <div class="meta">
     <span class="chip"><strong>T0254</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +1423 / −11</span>
+    <span class="chip"><strong>8</strong> files · +1440 / −11</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/530">PR #530 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/529">issue #529</a></span>
@@ -106,6 +106,8 @@
       <td>Review fix: the part's edges, unsaved edits, the line after a range, the words of the answer; tests for each rule.</td></tr>
     <tr><td><code class="sha">c928d1b8</code></td>
       <td>Second review fix: a range's lines are no longer counted; less code, and a refusal in its place.</td></tr>
+    <tr><td><code class="sha">b98b206d</code></td>
+      <td>The answer for an unchanged part says that it speaks of the part only.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -124,7 +126,7 @@
     <li><strong>Shown when the lines show the place:</strong> the part's bytes are all still there, or an unchanged line near each edge, once in both texts, shows that no whole line moved over it. In both cases the part must still start and end at a line's edge.</li>
     <li><strong>Refused otherwise:</strong> lines added or removed before the part, a file cut before it or replaced, and an edit of the part's own first line, or of a range's last line; also a range edited inside while the rest of the file grew or shrank. With unsaved edits in the tab, any change in the part too: the tab's lines are then not the part's. The tab stays as it was.</li>
     <li><strong>Nothing is written to the file.</strong> The diff has only Close, as for a whole file; there is no Accept.</li>
-    <li><strong>The answer names the part</strong> in a new <code>part</code> object: tail or lines, which lines, the first byte and the one after the last. A refusal recommends <code>reload_file</code>; with unsaved edits in the tab it says instead that <code>reload_file</code> would replace them. A whole file's answer is exactly what it was.</li>
+    <li><strong>The answer names the part</strong> in a new <code>part</code> object: tail or lines, which lines, the first byte and the one after the last. A refusal recommends <code>reload_file</code>; with unsaved edits in the tab it says instead that <code>reload_file</code> would replace them. When nothing in the part changed, the reason is "no changes in this part of the file". A whole file's answer is exactly what it was.</li>
     <li><strong>What is read:</strong> the part, one byte before each of its edges, and what it grew by, at most the editable limit.</li>
   </ul>
   <figure>
@@ -198,7 +200,7 @@ part_now_never_takes_a_line_from_outside
   <ul>
     <li><strong>Plugins:</strong> a plugin that compares the open text with a file, as Git Diff does, is not told that the tab holds a part. Out of this ticket's scope; the ticket lists the calls.</li>
     <li><strong>Unsaved edits:</strong> when a diff is shown, they are compared and then replaced by the file's text, as with a whole file.</li>
-    <li><strong>Equal lines:</strong> when a line at the part's edge has an equal one just outside, removing either leaves the same file. The answer can then be "no changes" for a line removed from the part. When equal lines near an edge are added, removed or moved, a line from outside can be shown as the part's.</li>
+    <li><strong>Equal lines:</strong> when a line at the part's edge has an equal one just outside, removing either leaves the same file. The answer can then be "no changes in this part of the file" for a line removed from the part. When equal lines near an edge are added, removed or moved, a line from outside can be shown as the part's.</li>
     <li><strong>A range edited inside while the rest of the file also grew or shrank</strong> is refused: the file's size cannot say how much of the change is the range's.</li>
   </ul>
 </section>
@@ -230,7 +232,7 @@ part_now_never_takes_a_line_from_outside
 </section>
 
 <footer>
-  Presentation of PR #530 · branch <code>ticket/T0254</code> · commits <code>14b378c6</code> → <code>c928d1b8</code> and the page's ·
+  Presentation of PR #530 · branch <code>ticket/T0254</code> · commits <code>14b378c6</code> → <code>b98b206d</code> and the page's ·
   ticket <code>docs/tickets/2-review/T0254-show-diff-with-a-part-of-the-file-open.md</code> · issue #529.
 </footer>
 </div>
