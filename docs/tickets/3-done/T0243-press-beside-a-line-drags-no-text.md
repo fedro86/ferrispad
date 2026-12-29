@@ -1,7 +1,7 @@
 ---
 id: T0243
 title: A press in the empty space beside a line starts no text drag
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: ui
@@ -59,7 +59,7 @@ word selected, press beside the line, move to another line, release.
 - [x] No press beside a line moves text or marks the file as modified.
 - [x] Left-to-right text behaves as before.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -147,3 +147,7 @@ a_text_drag_starts_on_selected_text, :519
 
 - Windows, macOS and Wayland by hand. The rule is in the shared code; CI builds
   and tests it there, but the tests with real mouse events are X11 only.
+
+## Approved (2026-12-29)
+
+The user approved the PR and its merge.
