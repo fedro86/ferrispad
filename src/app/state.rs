@@ -1789,10 +1789,11 @@ impl AppState {
 
     // --- Syntax highlighting (delegates to HighlightController) ---
 
-    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32) {
+    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32, after: i32) {
         self.highlight.schedule_rehighlight(
             id,
             pos,
+            after,
             &mut self.tab_manager,
             &self.sender,
             &mut HighlightWidgets {

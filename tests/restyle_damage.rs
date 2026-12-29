@@ -103,7 +103,8 @@ fn restyle_repaints_only_its_range() {
         .unwrap()
         .buffer
         .insert(pos, "\"");
-    state.schedule_rehighlight(id, pos);
+    let after = state.active_buffer().length() - pos - 1;
+    state.schedule_rehighlight(id, pos, after);
     state.editor.clear_damage();
     state.do_pending_rehighlight();
     let mut failures = Vec::new();

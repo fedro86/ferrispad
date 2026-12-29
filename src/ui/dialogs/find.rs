@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::app::buffer_text_no_leak;
+use crate::app::infrastructure::buffer::{TOO_LARGE_TO_UNDO, change_text};
 use crate::app::services::text_ops::{
     find_in_text, find_in_text_backward, find_in_text_regex, find_in_text_regex_backward,
     replace_all_in_text, replace_all_in_text_regex, replace_at_position_regex,
@@ -38,9 +39,9 @@ enum Direction {
 
 /// The dialog's "Match case" / "Use regex" checkboxes.
 #[derive(Clone, Copy, Debug)]
-struct SearchOptions {
-    case_sensitive: bool,
-    use_regex: bool,
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub use_regex: bool,
 }
 
 impl Direction {
@@ -199,6 +200,34 @@ impl FindState {
             Err(e) => show_themed_message(theme_bg, "Invalid regex", &e),
         }
     }
+}
+
+/// What Replace All did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    pub count: usize,
+    /// `false` when the change is too large for Undo.
+    pub can_undo: bool,
+}
+
+/// Replace All, as one undo step. The cursor stays at its place in the text.
+pub fn replace_all(
+    buf: &mut TextBuffer,
+    ed: &mut TextEditor,
+    query: &str,
+    replacement: &str,
+    opts: SearchOptions,
+) -> Result<Replaced, String> {
+    let text = buffer_text_no_leak(buf);
+    let mut cursor = ed.insert_position() as usize;
+    let case = opts.case_sensitive;
+    let (new_text, count) = if opts.use_regex {
+        replace_all_in_text_regex(&text, query, replacement, case, &mut cursor)?
+    } else {
+        replace_all_in_text(&text, query, replacement, case, &mut cursor)
+    };
+    let can_undo = count == 0 || change_text(buf, ed, text, &new_text, Some(cursor));
+    Ok(Replaced { count, can_undo })
 }
 
 /// Minimum width of the "Use regex" checkbox; the case-folding hint sits
@@ -542,32 +571,22 @@ pub fn show_replace_dialog(buffer: &TextBuffer, editor: &mut TextEditor, theme_b
             return;
         }
 
-        let text = buffer_text_no_leak(&tb3);
-        let case_sensitive = case_check3.is_checked();
-
-        let (new_text, count) = if regex_check3.is_checked() {
-            match replace_all_in_text_regex(&text, &query, &replacement, case_sensitive) {
-                Ok(v) => v,
-                Err(e) => {
-                    show_themed_message(theme_bg, "Invalid regex", &e);
-                    return;
-                }
-            }
-        } else {
-            replace_all_in_text(&text, &query, &replacement, case_sensitive)
+        let opts = SearchOptions {
+            case_sensitive: case_check3.is_checked(),
+            use_regex: regex_check3.is_checked(),
         };
-
-        if count > 0 {
-            tb3.set_text(&new_text);
-            te3.set_insert_position(0);
-            show_themed_message(
-                theme_bg,
-                "Replace All",
-                &format!("Replaced {} occurrence(s)", count),
-            );
-        } else {
-            show_themed_message(theme_bg, "Find", &format!("Cannot find '{}'", query));
-        }
+        let (title, message) = match replace_all(&mut tb3, &mut te3, &query, &replacement, opts) {
+            Ok(Replaced { count: 0, .. }) => ("Find", format!("Cannot find '{query}'")),
+            Ok(Replaced { count, can_undo }) => {
+                let mut message = format!("Replaced {count} occurrence(s)");
+                if !can_undo {
+                    message = format!("{message}\n\n{TOO_LARGE_TO_UNDO}");
+                }
+                ("Replace All", message)
+            }
+            Err(e) => ("Invalid regex", e),
+        };
+        show_themed_message(theme_bg, title, &message);
     });
 
     // Enter key on find input triggers Find Next
