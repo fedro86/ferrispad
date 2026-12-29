@@ -815,6 +815,19 @@ mod tests {
         names
     }
 
+    /// The Lua `rename`, for a user whose home and settings are not here: on
+    /// Windows the temp folder is in `AppData`, where no plugin may write.
+    fn rename(root: &Path, old: &str, new: &str) -> (bool, String) {
+        let api = EditorApi {
+            write_policy: Some(HomeWritePolicy {
+                home: Some(root.with_file_name("no-home")),
+                protected: Vec::new(),
+            }),
+            ..api_with_root(root)
+        };
+        call2(api, "rename", old, new)
+    }
+
     #[test]
     fn plugin_rename_keeps_an_existing_file() {
         let dir = tempdir().unwrap();
@@ -822,7 +835,7 @@ mod tests {
         std::fs::write(root.join("a.txt"), "text of a").unwrap();
         std::fs::write(root.join("b.txt"), "text of b").unwrap();
 
-        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "b.txt");
+        let (ok, err) = rename(root, "a.txt", "b.txt");
 
         let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
         assert_eq!(read("b.txt").as_deref(), Some("text of b"), "b.txt is lost");
@@ -830,7 +843,7 @@ mod tests {
         assert!(!ok, "rename onto an existing file returned true");
         assert_eq!(err, "'b.txt' already exists");
 
-        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "c.txt");
+        let (ok, err) = rename(root, "a.txt", "c.txt");
         assert!(ok, "a new name: {err}");
         assert_eq!(names_in(root), ["b.txt", "c.txt"]);
         assert_eq!(read("c.txt").as_deref(), Some("text of a"));
@@ -853,7 +866,7 @@ mod tests {
             ("a.txt", "empty"),
             ("a.txt", "full"),
         ] {
-            let (ok, err) = call2(api_with_root(root), "rename", old, new);
+            let (ok, err) = rename(root, old, new);
             assert!(!ok, "{old} replaced {new}");
             assert_eq!(err, format!("'{new}' already exists"));
         }
@@ -861,7 +874,7 @@ mod tests {
         assert_eq!(names_in(&root.join("full")), ["x"]);
 
         // Into a folder, under a name that is free there: the explorer's move.
-        let (ok, err) = call2(api_with_root(root), "rename", "a.txt", "full/a.txt");
+        let (ok, err) = rename(root, "a.txt", "full/a.txt");
         assert!(ok, "a move: {err}");
         assert_eq!(names_in(&root.join("full")), ["a.txt", "x"]);
     }
@@ -880,7 +893,7 @@ mod tests {
         let before = names_in(&root);
 
         for new in ["hard", "to-a", "to-b", "dangling"] {
-            let (ok, _) = call2(api_with_root(&root), "rename", "a.txt", new);
+            let (ok, _) = rename(&root, "a.txt", new);
             assert!(!ok, "a.txt replaced {new}");
             assert_eq!(names_in(&root), before, "{new}");
         }
@@ -901,11 +914,11 @@ mod tests {
         std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
         let before = names_in(root);
         for name in &before {
-            let (ok, err) = call2(api_with_root(root), "rename", name, name);
+            let (ok, err) = rename(root, name, name);
             assert!(ok, "{name}: {err}");
             assert_eq!(names_in(root), before);
         }
-        let (ok, _) = call2(api_with_root(root), "rename", "none", "none");
+        let (ok, _) = rename(root, "none", "none");
         assert!(!ok, "a missing file was renamed");
     }
 
@@ -918,7 +931,7 @@ mod tests {
         std::fs::write(root.join("readme"), "text").unwrap();
         std::fs::create_dir(root.join("docs")).unwrap();
         for (old, new) in [("readme", "README"), ("docs", "Docs")] {
-            let (ok, err) = call2(api_with_root(root), "rename", old, new);
+            let (ok, err) = rename(root, old, new);
             assert!(ok, "{old} to {new}: {err}");
         }
         assert_eq!(names_in(root), ["Docs", "README"]);
@@ -926,7 +939,7 @@ mod tests {
         // Another file's name in another case is taken where case is ignored.
         std::fs::write(root.join("other"), "other").unwrap();
         if root.join("OTHER").exists() {
-            let (ok, _) = call2(api_with_root(root), "rename", "README", "OTHER");
+            let (ok, _) = rename(root, "README", "OTHER");
             assert!(!ok, "README replaced other");
             assert_eq!(names_in(root), ["Docs", "README", "other"]);
         }
