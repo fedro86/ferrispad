@@ -4,6 +4,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use fltk::text::TextEditor;
+
 use super::tabs::{GroupColor, GroupId, TabGroup, TabManager};
 use crate::app::domain::document::{Document, DocumentId, FileText, UnreadEdits, part_label};
 use crate::app::domain::settings::AppSettings;
@@ -42,7 +44,8 @@ pub struct RestoreResult {
 
 /// Manages session persistence (auto-save, restore, dirty tracking).
 pub struct SessionController {
-    last_auto_save: Instant,
+    /// Public for the tests, which cannot wait for the interval (T0253).
+    pub last_auto_save: Instant,
     session_dirty: bool,
     /// Name of the currently active session (e.g. "default", "my-project").
     current_session_name: String,
@@ -103,13 +106,16 @@ impl SessionController {
 
     /// Save the session now (every save goes through here, T0101): this
     /// instance's documents, merged with what other instances have in the
-    /// file, minus the copies this instance closed.
+    /// file, minus the copies this instance closed. The cursor of the
+    /// document `editor` shows is stored first (T0253).
     pub fn save_now(
         &mut self,
-        tab_manager: &TabManager,
+        tab_manager: &mut TabManager,
+        editor: &TextEditor,
         mode: SessionRestore,
         last_open_directory: Option<&str>,
     ) -> Result<(), crate::app::infrastructure::error::AppError> {
+        tab_manager.store_cursor(editor);
         session::save_session(
             tab_manager,
             mode,
@@ -187,7 +193,8 @@ impl SessionController {
     /// Force-save the current session immediately, regardless of dirty state.
     pub fn force_save(
         &mut self,
-        tab_manager: &TabManager,
+        tab_manager: &mut TabManager,
+        editor: &TextEditor,
         settings: &Rc<RefCell<AppSettings>>,
         last_open_directory: Option<&str>,
     ) {
@@ -195,7 +202,7 @@ impl SessionController {
         if session_mode == SessionRestore::Off {
             return;
         }
-        if let Err(e) = self.save_now(tab_manager, session_mode, last_open_directory) {
+        if let Err(e) = self.save_now(tab_manager, editor, session_mode, last_open_directory) {
             eprintln!("Force-save session failed: {}", e);
         }
         self.session_dirty = false;
@@ -205,7 +212,8 @@ impl SessionController {
     /// Auto-save the session every 30 seconds if something changed.
     pub fn auto_save_if_needed(
         &mut self,
-        tab_manager: &TabManager,
+        tab_manager: &mut TabManager,
+        editor: &TextEditor,
         settings: &Rc<RefCell<AppSettings>>,
         last_open_directory: Option<&str>,
     ) {
@@ -223,7 +231,7 @@ impl SessionController {
             return;
         }
 
-        if let Err(e) = self.save_now(tab_manager, session_mode, last_open_directory) {
+        if let Err(e) = self.save_now(tab_manager, editor, session_mode, last_open_directory) {
             eprintln!("Auto-save session failed: {}", e);
         }
         self.session_dirty = false;
@@ -503,7 +511,9 @@ impl SessionController {
             }
 
             if let Some(doc) = tab_manager.doc_by_id_mut(id) {
-                doc.cursor_position = doc_session.cursor_position;
+                // The text may be shorter now, or other text (T0253).
+                let saved = doc_session.cursor_position.clamp(0, doc.buffer.length());
+                doc.cursor_position = doc.buffer.utf8_align(saved);
                 doc.reading_order = doc_session.reading_order;
                 doc.group_id = group_id;
                 doc.unread_edits.extend(unread_here);
@@ -795,6 +805,38 @@ pub mod main_thread_checks {
             past_the_end, "c.txt",
             "an index past the end keeps the last tab"
         );
+    }
+
+    /// T0253: a restored cursor is inside its tab's text and never inside a
+    /// character. The file may have changed since the save, and in SavedFiles
+    /// mode the position may be one in unsaved text, which is not restored.
+    pub fn a_restored_cursor_fits_the_text() {
+        let (dir, paths) = fixture_files("cursor");
+        let path = &paths[0];
+        fs::write(path, "aéé\n").expect("write the file"); // 6 bytes
+        let restored = |cursor_position| {
+            let (sender, _receiver) = fltk::app::channel::<Message>();
+            let mut tabs = TabManager::new(sender);
+            let settings = Rc::new(RefCell::new(AppSettings::default()));
+            let data = SessionData {
+                version: 1,
+                active_index: 0,
+                documents: vec![DocumentSession {
+                    cursor_position,
+                    ..file_session(path)
+                }],
+                last_open_directory: None,
+                groups: vec![],
+                instance_id: None,
+            };
+            let mode = SessionRestore::SavedFiles;
+            SessionController::restore_data(&mut tabs, &settings, mode, &data, |_| Ok(None));
+            tabs.active_doc().expect("the tab").cursor_position
+        };
+        let saved = [0, 1, 2, 3, 4, 5, 6, 7, i32::MAX, -1, i32::MIN];
+        let cursors = saved.map(restored);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(cursors, [0, 1, 1, 3, 3, 5, 6, 6, 6, 0, 0]);
     }
 
     /// One tab of [`saved_then_restored_active`]: a file of the fixture

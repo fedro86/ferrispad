@@ -1005,7 +1005,8 @@ fn main() {
         editor_context.update(&state.editor, file_path);
 
         state.session.auto_save_if_needed(
-            &state.tab_manager,
+            &mut state.tab_manager,
+            &state.editor,
             &state.settings,
             state.file.last_open_directory.as_deref(),
         );
@@ -1027,7 +1028,8 @@ fn main() {
         let _ = state
             .session
             .save_now(
-                &state.tab_manager,
+                &mut state.tab_manager,
+                &state.editor,
                 session_mode,
                 state.file.last_open_directory.as_deref(),
             )

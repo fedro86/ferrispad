@@ -706,6 +706,10 @@ const CHECKS: &[(&str, fn())] = &[
         session::restore_keeps_the_active_document,
     ),
     (
+        "a_restored_cursor_fits_the_text",
+        session::a_restored_cursor_fits_the_text,
+    ),
+    (
         "save_keeps_the_active_document",
         session::save_keeps_the_active_document,
     ),
