@@ -1,0 +1,5 @@
+name = "edit-pane-demo"
+version = "0.1.0"
+description = "Screenshot fixture: opening diff-me.txt shows a split view with an editable right pane"
+
+[permissions]

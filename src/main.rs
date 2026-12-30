@@ -760,18 +760,21 @@ fn run() -> bool {
                 | Message::TabGroupMove(..)
                 | Message::TabMoveToGroup(..) => dispatch::handle_tab(msg, &mut state, &mut lw),
 
-                // Edit (skip if no tabs open — editor has no document)
+                // Edit
                 Message::EditUndo
                 | Message::EditRedo
                 | Message::EditCut
                 | Message::EditCopy
                 | Message::EditPaste
-                | Message::SelectAll
-                | Message::ShowFind
-                | Message::ShowReplace
-                | Message::ShowGoToLine => {
+                | Message::SelectAll => {
+                    dispatch::handle_edit(msg, &state, &lw.split_panel);
+                    dispatch::DispatchResult::Continue
+                }
+
+                // Find (skip if no tabs open — editor has no document)
+                Message::ShowFind | Message::ShowReplace | Message::ShowGoToLine => {
                     if state.tab_manager.count() > 0 {
-                        dispatch::handle_edit(msg, &mut state);
+                        dispatch::handle_find(msg, &mut state);
                     }
                     dispatch::DispatchResult::Continue
                 }
