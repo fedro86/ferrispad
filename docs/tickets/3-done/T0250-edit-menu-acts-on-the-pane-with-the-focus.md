@@ -1,7 +1,7 @@
 ---
 id: T0250
 title: The Edit menu acts on the split view's pane that has the focus
-status: review
+status: done
 created: 2026-12-29
 severity: severe
 area: ui
@@ -135,3 +135,7 @@ After the merge with T0235, its random actions ran on this change: 150 sequences
 ## Not checked
 
 - Windows, macOS and native Wayland by hand.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge.
