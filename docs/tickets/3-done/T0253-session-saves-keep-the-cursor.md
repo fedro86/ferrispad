@@ -1,7 +1,7 @@
 ---
 id: T0253
 title: Every save of the session keeps the cursor of the tab that is shown
-status: review
+status: done
 created: 2026-12-29
 severity: moderate
 area: session
@@ -59,7 +59,7 @@ recipe uses the 30 second save. With a throwaway config:
 - [x] The three ways, and a quit, keep the cursor.
 - [x] No work when nothing changed: 0 % CPU when idle.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -154,3 +154,7 @@ The scenario shares its restart with the `session-part-*.sh` ones, whose
 
 - Read in the code in the review of T0239 (PR #495), whose function stores the cursor.
 - In 1.0.0 by the user's decision of 2026-12-29.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge.
