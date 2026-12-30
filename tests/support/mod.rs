@@ -11,5 +11,6 @@ pub mod draw_timing;
 pub mod pixels;
 pub mod random;
 pub mod ui_layout;
+pub mod undo_redo;
 #[cfg(target_os = "linux")]
 pub mod x11;
