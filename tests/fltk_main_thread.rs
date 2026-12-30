@@ -36,9 +36,33 @@ use ferris_pad::ui::split_panel::main_thread_checks as split_panel;
 use ferris_pad::ui::status_bar::main_thread_checks as status_bar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
-use support::undo_redo;
+use support::{replace_all, undo_redo};
 
 const CHECKS: &[(&str, fn())] = &[
+    (
+        "undo_goes_back_over_replace_all",
+        replace_all::undo_goes_back_over_replace_all,
+    ),
+    (
+        "replace_all_joins_no_other_step",
+        replace_all::replace_all_joins_no_other_step,
+    ),
+    (
+        "a_whole_new_text_is_one_undo_step",
+        replace_all::a_whole_new_text_is_one_undo_step,
+    ),
+    (
+        "a_text_over_the_limit_is_refused",
+        replace_all::a_text_over_the_limit_is_refused,
+    ),
+    (
+        "a_change_over_the_undo_limit_is_not_kept",
+        replace_all::a_change_over_the_undo_limit_is_not_kept,
+    ),
+    (
+        "a_plugin_message_does_not_hide_the_notice",
+        replace_all::a_plugin_message_does_not_hide_the_notice,
+    ),
     ("popup_is_top_level", dialogs::popup_is_top_level),
     (
         "popup_wraps_a_word_longer_than_its_width",

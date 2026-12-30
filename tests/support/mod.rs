@@ -10,6 +10,7 @@ pub mod draw_timing;
 #[cfg(target_os = "linux")]
 pub mod pixels;
 pub mod random;
+pub mod replace_all;
 pub mod ui_layout;
 pub mod undo_redo;
 #[cfg(target_os = "linux")]

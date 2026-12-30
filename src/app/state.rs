@@ -553,7 +553,7 @@ impl AppState {
             sender: self.sender,
             approved_commands: approved,
         };
-        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx);
+        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
 
         // If the plugin didn't produce a new tree view, hide the panel.
         if self.widget.widget_manager.any_tree_view_session().is_none() {
@@ -998,7 +998,7 @@ impl AppState {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx);
+            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
         }
 
         // Re-save immediately so on-disk state matches restored state.
@@ -1776,10 +1776,11 @@ impl AppState {
 
     // --- Syntax highlighting (delegates to HighlightController) ---
 
-    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32) {
+    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32, after: i32) {
         self.highlight.schedule_rehighlight(
             id,
             pos,
+            after,
             &mut self.tab_manager,
             &self.sender,
             &mut HighlightWidgets {
@@ -1851,7 +1852,7 @@ impl AppState {
             approved_commands: approved,
         };
         let plugin_name = path.as_deref().unwrap_or("");
-        hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx);
+        hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx, Default::default());
     }
 
     pub fn do_pending_rehighlight(&mut self) {

@@ -369,6 +369,9 @@ fn run() {
     );
     let accepted = state.editor.buffer().unwrap().text();
     assert_eq!(accepted, format!("qro{proposed}"), "the reader's own text");
+    let mut document = state.editor.buffer().unwrap();
+    document.undo().unwrap();
+    assert_eq!(document.text(), proposed, "one Undo of the accepted text");
 
     // And read-only again.
     show(&mut state, &mut w.split_panel, true);

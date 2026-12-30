@@ -462,9 +462,10 @@ pub fn handle_highlight(msg: Message, state: &mut AppState) {
             pos,
             inserted,
             deleted,
+            after,
         } => {
             state.on_buffer_modified(id);
-            state.schedule_rehighlight(id, pos);
+            state.schedule_rehighlight(id, pos, after);
             state.schedule_text_change_hook(id, pos, inserted, deleted);
             state.session.mark_dirty();
         }

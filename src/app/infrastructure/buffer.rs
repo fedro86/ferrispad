@@ -1,3 +1,8 @@
+use fltk::prelude::*;
+use fltk::text::{TextBuffer, TextEditor};
+
+use crate::app::services::file_size::{format_size, max_editable_bytes};
+
 /// Read text from an FLTK TextBuffer without leaking the C-allocated copy.
 ///
 /// # Why This Exists
@@ -85,6 +90,129 @@ pub fn selection_text_no_leak(buf: &fltk::text::TextBuffer) -> String {
     }
 }
 
+/// The largest changes of the whole text, in bytes (T0249).
+#[derive(Clone, Copy, Debug)]
+pub struct ChangeLimits {
+    /// The new text.
+    pub text: usize,
+    /// What one change keeps for Undo, on each side: what it takes out and
+    /// what it puts in.
+    pub undo: usize,
+}
+
+impl Default for ChangeLimits {
+    fn default() -> Self {
+        Self {
+            // FLTK's buffer crashes at 2 GiB.
+            text: usize::try_from(max_editable_bytes(u64::MAX)).unwrap_or(usize::MAX),
+            undo: 100 * 1024 * 1024,
+        }
+    }
+}
+
+/// What became of a change of the whole text.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// It is one undo step.
+    CanUndo,
+    /// It is over [`ChangeLimits::undo`]: nothing can be undone any more.
+    CannotUndo,
+    /// The new text is over [`ChangeLimits::text`]: nothing was changed.
+    Refused,
+}
+
+impl Change {
+    /// What the user is told, if anything.
+    pub fn warning(self) -> Option<String> {
+        match self {
+            Change::CanUndo => None,
+            Change::CannotUndo => Some(
+                "This change is too large to undo. Earlier edits cannot be undone any more either."
+                    .to_string(),
+            ),
+            Change::Refused => Some(format!(
+                "The new text would be larger than the {} FerrisPad edits at once. \
+                 Nothing was changed.",
+                format_size(max_editable_bytes(u64::MAX))
+            )),
+        }
+    }
+}
+
+/// Where `old` and `new` differ, from the first to the last difference: the
+/// range in `old`, and what `new` has there. `None` when they are the same.
+fn changed_part<'a>(old: &str, new: &'a str) -> Option<(std::ops::Range<usize>, &'a str)> {
+    if old == new {
+        return None;
+    }
+    let same = |(a, b): &(u8, u8)| a == b;
+    let mut start = old.bytes().zip(new.bytes()).take_while(same).count();
+    while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
+        start -= 1;
+    }
+    let (old_rest, new_rest) = (old[start..].bytes().rev(), new[start..].bytes().rev());
+    let mut after = old_rest.zip(new_rest).take_while(same).count();
+    while !old.is_char_boundary(old.len() - after) || !new.is_char_boundary(new.len() - after) {
+        after -= 1;
+    }
+    Some((start..old.len() - after, &new[start..new.len() - after]))
+}
+
+/// The next change begins an undo step of its own, also where FLTK would join
+/// it to the step before (typing on, or where something was just deleted).
+fn close_undo_step(buf: &TextBuffer) {
+    // SAFETY: the buffer is alive as long as `buf` is.
+    unsafe { fltk_sys::text::Fl_Text_Buffer_close_undo_action(buf.as_ptr()) }
+}
+
+/// Makes `new` the whole text of `buf`, which is `old` now, with the cursor
+/// of `ed` at `cursor`, in view (T0249). With no `cursor` it
+/// stays on its character, or as far into the changed part. `buf.set_text` would
+/// empty the undo list. This is one undo step, whatever was typed before it or
+/// is typed after it.
+pub fn change_text(
+    buf: &mut TextBuffer,
+    ed: &mut TextEditor,
+    old: String,
+    new: &str,
+    cursor: Option<usize>,
+    limits: ChangeLimits,
+) -> Change {
+    let Some((range, by)) = changed_part(&old, new) else {
+        return Change::CanUndo;
+    };
+    if new.len() > limits.text {
+        return Change::Refused;
+    }
+    let cursor = cursor.unwrap_or_else(|| {
+        let at = ed.insert_position() as usize;
+        if at >= range.end {
+            at - range.len() + by.len()
+        } else {
+            new.floor_char_boundary(at.min(range.start + by.len()))
+        }
+    });
+    drop(old);
+    let can_undo = range.len().max(by.len()) <= limits.undo;
+    if can_undo {
+        close_undo_step(buf);
+        // As `set_text` does: a selection could end inside a character of `new`.
+        buf.unselect();
+        buf.replace(range.start as i32, range.end as i32, by);
+        close_undo_step(buf);
+    } else {
+        buf.set_text(new);
+    }
+    ed.set_insert_position(cursor as i32);
+    ed.show_insert_position();
+    if can_undo {
+        Change::CanUndo
+    } else {
+        Change::CannotUndo
+    }
+}
+
 /// Convert a C-allocated string pointer to a Rust String and free the C memory.
 /// Returns an empty string if the pointer is null.
 unsafe fn ffi_string_no_leak(ptr: *mut std::ffi::c_char) -> String {
@@ -100,5 +228,27 @@ unsafe fn ffi_string_no_leak(ptr: *mut std::ffi::c_char) -> String {
         let result = cstr.to_string_lossy().into_owned();
         free(ptr as *mut std::ffi::c_void);
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_part;
+
+    #[test]
+    fn the_changed_part_is_made_of_whole_characters() {
+        for (old, new, expected) in [
+            ("same", "same", None),
+            ("a cat b", "a dog b", Some((2..5, "dog"))),
+            ("aaa", "aa", Some((2..3, ""))),
+            ("aa", "aaa", Some((2..2, "a"))),
+            ("", "a", Some((0..0, "a"))),
+            // è and é begin with the same byte, é and ũ end with the same one.
+            ("xèy", "xéy", Some((1..3, "é"))),
+            ("xéy", "xũy", Some((1..3, "ũ"))),
+            ("日本", "日木", Some((3..6, "木"))),
+        ] {
+            assert_eq!(changed_part(old, new), expected, "{old:?} {new:?}");
+        }
     }
 }

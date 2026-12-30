@@ -277,6 +277,7 @@ fn register_modify_callback(
                     pos,
                     inserted,
                     deleted,
+                    after: text_buf.length() - pos - inserted,
                 });
                 if was_clean {
                     queue_dirty_refresh(&sender, doc_id);
@@ -549,7 +550,8 @@ impl Document {
         let display_name = Self::untitled_name(number);
 
         let buffer = TextBuffer::default();
-        let style_buffer = TextBuffer::default();
+        let mut style_buffer = TextBuffer::default();
+        style_buffer.can_undo(false);
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
         let text_facts = Rc::new(Cell::new(TextFacts::new(&buffer)));
@@ -785,6 +787,7 @@ impl Document {
         let display_name = extract_filename(&path);
 
         let mut style_buffer = TextBuffer::default();
+        style_buffer.can_undo(false);
         let has_unsaved_changes = Rc::new(Cell::new(false));
         let current_line = Rc::new(Cell::new(CurrentLineTwin::default()));
         let text_facts = Rc::new(Cell::new(TextFacts::new(&buffer)));

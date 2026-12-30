@@ -399,21 +399,17 @@ impl LowerMap {
     }
 }
 
-/// Case-insensitive forward search returning `(start, end)` byte offsets into
-/// the ORIGINAL `text`. Only whole-character matches are reported, so offsets
-/// are always valid indices into `text`.
-fn find_ci(map: &LowerMap, needle_lower: &str) -> Option<(usize, usize)> {
-    let mut from = 0;
-    while let Some(rel) = map.lowered[from..].find(needle_lower) {
+/// Case-insensitive forward search in the lowered text of `map`, from `from`:
+/// the match's range there. Only whole-character matches are reported, so
+/// [`LowerMap::orig_at`] gives valid indices into the original text.
+fn find_ci(map: &LowerMap, needle_lower: &str, mut from: usize) -> Option<(usize, usize)> {
+    while let Some(rel) = map.lowered.get(from..)?.find(needle_lower) {
         let pos = from + rel;
         let end = pos + needle_lower.len();
         if map.aligned(pos) && map.aligned(end) {
-            return Some((map.orig_at(pos), map.orig_at(end)));
+            return Some((pos, end));
         }
         from = map.next_boundary(pos);
-        if from >= map.lowered.len() {
-            break;
-        }
     }
     None
 }
@@ -462,7 +458,8 @@ pub fn find_in_text(
             .map(|pos| (start_pos + pos, start_pos + pos + search.len()))
     } else {
         let map = LowerMap::build(text, start_pos);
-        find_ci(&map, &search.to_lowercase())
+        find_ci(&map, &search.to_lowercase(), 0)
+            .map(|(start, end)| (map.orig_at(start), map.orig_at(end)))
     }
 }
 
@@ -514,38 +511,143 @@ pub fn line_number_to_byte_position(text: &str, line: usize) -> Option<usize> {
     None
 }
 
+/// Why nothing was replaced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplaceError {
+    InvalidRegex(String),
+    /// The new text would be longer than the editor holds.
+    TooLong,
+}
+
+/// A text while its matches are replaced, from the first to the last.
+struct Replacing<'a> {
+    text: &'a str,
+    /// The most bytes the new text can have.
+    max_len: usize,
+    /// The new text up to the last match, and where that one ended in `text`.
+    out: String,
+    done: usize,
+    count: usize,
+    cursor: usize,
+    new_cursor: usize,
+}
+
+impl<'a> Replacing<'a> {
+    fn new(text: &'a str, cursor: usize, max_len: usize) -> Self {
+        Self {
+            text,
+            max_len,
+            out: String::with_capacity(text.len()),
+            done: 0,
+            count: 0,
+            cursor,
+            new_cursor: cursor,
+        }
+    }
+
+    fn check_len(&self) -> Result<(), ReplaceError> {
+        if self.out.len() > self.max_len {
+            return Err(ReplaceError::TooLong);
+        }
+        Ok(())
+    }
+
+    /// Replaces the match `start..end`: `push` appends what each of `pieces`
+    /// gives. Stops at the piece that makes the new text too long.
+    fn replace(
+        &mut self,
+        (start, end): (usize, usize),
+        pieces: &[&str],
+        push: impl Fn(&str, &mut String),
+    ) -> Result<(), ReplaceError> {
+        self.out.push_str(&self.text[self.done..start]);
+        let new_start = self.out.len();
+        for piece in pieces {
+            push(piece, &mut self.out);
+            self.check_len()?;
+        }
+        self.done = end;
+        self.count += 1;
+        if end <= self.cursor {
+            self.new_cursor = self.out.len() + self.cursor - end;
+        } else if start < self.cursor {
+            // In the match: as far into what replaces it.
+            self.new_cursor = floor_char_boundary(&self.out, new_start + self.cursor - start);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, cursor: &mut usize) -> Result<(String, usize), ReplaceError> {
+        self.out.push_str(&self.text[self.done..]);
+        if self.count > 0 {
+            self.check_len()?;
+        }
+        *cursor = self.new_cursor;
+        Ok((self.out, self.count))
+    }
+}
+
+/// `replacement` in pieces with at most one reference to a group in each
+/// (`$1`, `${name}`), which expand to the same text as the whole.
+fn group_pieces(replacement: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut rest = replacement;
+    while !rest.is_empty() {
+        let start = if rest.starts_with("$$") {
+            2
+        } else if rest.starts_with("${") {
+            rest.find('}').map_or(1, |end| end + 1)
+        } else {
+            usize::from(rest.starts_with('$'))
+        };
+        let end = rest[start..].find('$').map_or(rest.len(), |i| start + i);
+        let (piece, after) = rest.split_at(end);
+        pieces.push(piece);
+        rest = after;
+    }
+    pieces
+}
+
 /// Replace all occurrences of search string with replacement
 ///
+/// `cursor`, a position in `text`, moves to the same place in the new one.
+/// A new text of more than `max_len` bytes is refused while it is made.
 /// Returns (new_text, count_of_replacements)
 pub fn replace_all_in_text(
     text: &str,
     search: &str,
     replace: &str,
     case_sensitive: bool,
-) -> (String, usize) {
+    cursor: &mut usize,
+    max_len: usize,
+) -> Result<(String, usize), ReplaceError> {
+    let mut new = Replacing::new(text, *cursor, max_len);
+    let push = |by: &str, out: &mut String| out.push_str(by);
     if search.is_empty() {
-        return (text.to_string(), 0);
+        return new.finish(cursor);
     }
-
-    let mut result = text.to_string();
-    let mut count = 0;
-    let mut pos = 0;
-
-    // `find_in_text` returns the match's real (start, end) in the original — for
-    // a case-insensitive match the byte length can differ from `search.len()`,
-    // so we must use `end`, not `start + search.len()`, for the replace range.
-    while let Some((start, end)) = find_in_text(&result, search, pos, case_sensitive) {
-        result.replace_range(start..end, replace);
-        count += 1;
-
-        // Continue past the inserted replacement. `end > start` always holds
-        // (matches span whole characters), so the string strictly shrinks when
-        // `replace` is empty and `pos` strictly advances otherwise — no infinite
-        // loop even when `replace` contains `search`.
-        pos = start + replace.len();
+    if case_sensitive {
+        for (start, found) in text.match_indices(search) {
+            new.replace((start, start + found.len()), &[replace], push)?;
+        }
+        return new.finish(cursor);
     }
-
-    (result, count)
+    // Line by line: a `LowerMap` takes ten times the memory of its text.
+    let needle = search.to_lowercase();
+    let by_line = !needle.contains('\n');
+    let mut line_start = 0;
+    for line in text.split_inclusive(|c| by_line && c == '\n') {
+        let map = LowerMap::build(line, 0);
+        let mut from = 0;
+        while let Some((start, end)) = find_ci(&map, &needle, from) {
+            let (start, end_in_line) = (map.orig_at(start), map.orig_at(end));
+            let found = (line_start + start, line_start + end_in_line);
+            new.replace(found, &[replace], push)?;
+            from = end;
+        }
+        line_start += line.len();
+    }
+    new.finish(cursor)
 }
 
 /// Snap a byte index to the nearest preceding UTF-8 codepoint boundary.
@@ -656,23 +758,40 @@ pub fn find_in_text_regex_backward(
 }
 
 /// Replace all regex matches; replacement may reference capture groups as $1, $2, etc.
+/// `cursor` and `max_len` as in [`replace_all_in_text`].
 pub fn replace_all_in_text_regex(
     text: &str,
     pattern: &str,
     replacement: &str,
     case_sensitive: bool,
-) -> Result<(String, usize), String> {
+    cursor: &mut usize,
+    max_len: usize,
+) -> Result<(String, usize), ReplaceError> {
+    let mut new = Replacing::new(text, *cursor, max_len);
     if pattern.is_empty() {
-        return Ok((text.to_string(), 0));
+        return new.finish(cursor);
     }
     let re = RegexBuilder::new(pattern)
         .case_insensitive(!case_sensitive)
         .multi_line(true)
         .build()
-        .map_err(|e| e.to_string())?;
-    let count = re.find_iter(text).count();
-    let result = re.replace_all(text, replacement).into_owned();
-    Ok((result, count))
+        .map_err(|e| ReplaceError::InvalidRegex(e.to_string()))?;
+    if replacement.contains('$') {
+        let pieces = group_pieces(replacement);
+        for found in re.captures_iter(text) {
+            let Some(whole) = found.get(0) else { continue };
+            new.replace((whole.start(), whole.end()), &pieces, |piece, out| {
+                found.expand(piece, out)
+            })?;
+        }
+    } else {
+        for found in re.find_iter(text) {
+            new.replace((found.start(), found.end()), &[replacement], |by, out| {
+                out.push_str(by)
+            })?;
+        }
+    }
+    new.finish(cursor)
 }
 
 /// Replace the regex match starting exactly at `start_pos`, expanding capture
@@ -1179,7 +1298,7 @@ mod tests {
     #[test]
     fn test_replace_all_simple() {
         let text = "cat cat cat";
-        let result = replace_all_in_text(text, "cat", "dog", false);
+        let result = replace_all_in_text(text, "cat", "dog", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result.0, "dog dog dog");
         assert_eq!(result.1, 3);
     }
@@ -1187,7 +1306,7 @@ mod tests {
     #[test]
     fn test_replace_all_case_sensitive() {
         let text = "Cat cat CAT";
-        let result = replace_all_in_text(text, "cat", "dog", true);
+        let result = replace_all_in_text(text, "cat", "dog", true, &mut 0, usize::MAX).unwrap();
         assert_eq!(result.0, "Cat dog CAT");
         assert_eq!(result.1, 1);
     }
@@ -1195,7 +1314,7 @@ mod tests {
     #[test]
     fn test_replace_all_case_insensitive() {
         let text = "Cat cat CAT";
-        let result = replace_all_in_text(text, "cat", "dog", false);
+        let result = replace_all_in_text(text, "cat", "dog", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result.0, "dog dog dog");
         assert_eq!(result.1, 3);
     }
@@ -1203,7 +1322,8 @@ mod tests {
     #[test]
     fn test_replace_all_no_matches() {
         let text = "hello world";
-        let result = replace_all_in_text(text, "rust", "ferris", false);
+        let result =
+            replace_all_in_text(text, "rust", "ferris", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result.0, "hello world");
         assert_eq!(result.1, 0);
     }
@@ -1224,7 +1344,8 @@ mod tests {
     // bounds) or corrupt: the offset from the lowercased haystack was wrong.
     #[test]
     fn test_replace_ci_near_multibyte_lowercasing() {
-        let (result, count) = replace_all_in_text("aİb", "b", "X", false);
+        let (result, count) =
+            replace_all_in_text("aİb", "b", "X", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "aİX");
         assert_eq!(count, 1);
     }
@@ -1233,7 +1354,8 @@ mod tests {
     #[test]
     fn test_replace_ci_replaces_full_original_char() {
         let needle = "İ".to_lowercase(); // "i̇" (i + combining dot)
-        let (result, count) = replace_all_in_text("aİb", &needle, "I", false);
+        let (result, count) =
+            replace_all_in_text("aİb", &needle, "I", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "aIb");
         assert_eq!(count, 1);
     }
@@ -1242,7 +1364,8 @@ mod tests {
     #[test]
     fn test_replace_all_ci_mixed_multibyte() {
         // x at original 0, 3, 6; İ at 1..3; ı (U+0131) at 4..6.
-        let (result, count) = replace_all_in_text("xİxıx", "x", "-", false);
+        let (result, count) =
+            replace_all_in_text("xİxıx", "x", "-", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "-İ-ı-");
         assert_eq!(count, 3);
     }
@@ -1259,7 +1382,7 @@ mod tests {
     #[test]
     fn test_replace_all_empty_replacement() {
         let text = "hello world hello";
-        let result = replace_all_in_text(text, "hello", "", false);
+        let result = replace_all_in_text(text, "hello", "", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result.0, " world ");
         assert_eq!(result.1, 2);
     }
@@ -1348,7 +1471,8 @@ mod tests {
     #[test]
     fn test_replace_empty_search() {
         let text = "hello world";
-        let (result, count) = replace_all_in_text(text, "", "X", false);
+        let (result, count) =
+            replace_all_in_text(text, "", "X", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "hello world");
         assert_eq!(count, 0);
     }
@@ -1356,7 +1480,8 @@ mod tests {
     #[test]
     fn test_replace_with_longer_string() {
         let text = "a b c";
-        let (result, count) = replace_all_in_text(text, " ", "---", false);
+        let (result, count) =
+            replace_all_in_text(text, " ", "---", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "a---b---c");
         assert_eq!(count, 2);
     }
@@ -1400,7 +1525,8 @@ mod tests {
     #[test]
     fn test_replace_unicode() {
         let text = "Hello 世界";
-        let (result, count) = replace_all_in_text(text, "世界", "World", false);
+        let (result, count) =
+            replace_all_in_text(text, "世界", "World", false, &mut 0, usize::MAX).unwrap();
         assert_eq!(result, "Hello World");
         assert_eq!(count, 1);
     }
@@ -1481,7 +1607,9 @@ mod tests {
 
     #[test]
     fn test_replace_all_regex_basic() {
-        let (result, count) = replace_all_in_text_regex("cat cat cat", "cat", "dog", true).unwrap();
+        let (result, count) =
+            replace_all_in_text_regex("cat cat cat", "cat", "dog", true, &mut 0, usize::MAX)
+                .unwrap();
         assert_eq!(result, "dog dog dog");
         assert_eq!(count, 3);
     }
@@ -1489,7 +1617,8 @@ mod tests {
     #[test]
     fn test_replace_all_regex_capture_groups() {
         let (result, count) =
-            replace_all_in_text_regex("foo bar baz", r"(\w+)", "[$1]", true).unwrap();
+            replace_all_in_text_regex("foo bar baz", r"(\w+)", "[$1]", true, &mut 0, usize::MAX)
+                .unwrap();
         assert_eq!(result, "[foo] [bar] [baz]");
         assert_eq!(count, 3);
     }
@@ -1497,14 +1626,15 @@ mod tests {
     #[test]
     fn test_replace_all_regex_case_insensitive() {
         let (result, count) =
-            replace_all_in_text_regex("Cat cat CAT", "cat", "dog", false).unwrap();
+            replace_all_in_text_regex("Cat cat CAT", "cat", "dog", false, &mut 0, usize::MAX)
+                .unwrap();
         assert_eq!(result, "dog dog dog");
         assert_eq!(count, 3);
     }
 
     #[test]
     fn test_replace_all_regex_invalid_pattern() {
-        let result = replace_all_in_text_regex("hello", "[", "x", true);
+        let result = replace_all_in_text_regex("hello", "[", "x", true, &mut 0, usize::MAX);
         assert!(result.is_err());
     }
 
@@ -1546,7 +1676,8 @@ mod tests {
 
     #[test]
     fn test_replace_all_regex_per_line_anchor() {
-        let (result, count) = replace_all_in_text_regex("a\nb\nc", "^", "> ", true).unwrap();
+        let (result, count) =
+            replace_all_in_text_regex("a\nb\nc", "^", "> ", true, &mut 0, usize::MAX).unwrap();
         // ^ matches before each line, so every line gets the prefix.
         assert_eq!(result, "> a\n> b\n> c");
         assert_eq!(count, 3);
@@ -1598,7 +1729,8 @@ mod tests {
         let text = "café CAFÉ";
         let back = find_in_text_regex_backward(text, "CAFé", text.len(), false).unwrap();
         assert_eq!(back, Some((0, 5)));
-        let (out, count) = replace_all_in_text_regex(text, "Café", "tea", false).unwrap();
+        let (out, count) =
+            replace_all_in_text_regex(text, "Café", "tea", false, &mut 0, usize::MAX).unwrap();
         assert_eq!((out.as_str(), count), ("tea CAFÉ", 1));
     }
 
@@ -1660,5 +1792,107 @@ mod tests {
     fn test_replace_at_position_no_match() {
         let r = replace_at_position_regex("hello", "xyz", "x", 0, true).unwrap();
         assert_eq!(r, None);
+    }
+
+    /// T0249: `|` is the cursor.
+    #[test]
+    fn replace_all_moves_the_cursor_with_its_text() {
+        for (text, search, by, regex, expected) in [
+            ("cat |x cat", "cat", "horse", false, "horse |x horse"),
+            ("|cat cat", "cat", "horse", false, "|horse horse"),
+            ("cat| cat", "cat", "horse", false, "horse| horse"),
+            ("cat c|at", "cat", "horse", false, "horse h|orse"),
+            ("cat ca|t", "cat", "ö", false, "ö ö|"),
+            ("cat ca|t", "cat", "", false, " |"),
+            ("cat\nCAT\ncat|", "Cat", "é", false, "é\né\né|"),
+            ("aİ\nİ|b", "b", "X", false, "aİ\nİ|X"),
+            ("a\nb|\nc", "^", "> ", true, "> a\n> b|\n> c"),
+            ("ab |ab", "(a)(b)", "$2-$1", true, "b-a |b-a"),
+            ("no| match", "cat", "dog", false, "no| match"),
+        ] {
+            let mut cursor = text.find('|').unwrap();
+            let text = text.replace('|', "");
+            let (mut new, _) = if regex {
+                replace_all_in_text_regex(&text, search, by, true, &mut cursor, usize::MAX)
+            } else {
+                replace_all_in_text(&text, search, by, false, &mut cursor, usize::MAX)
+            }
+            .unwrap();
+            new.insert(cursor, '|');
+            assert_eq!(new, expected);
+        }
+    }
+
+    #[test]
+    fn replace_all_finds_a_match_over_a_line_end() {
+        let (text, count) =
+            replace_all_in_text("a\nB\na\nb", "A\nb", "-", false, &mut 0, usize::MAX).unwrap();
+        assert_eq!((text.as_str(), count), ("-\n-", 2));
+    }
+
+    /// T0249: 12 bytes are the most.
+    #[test]
+    fn replace_all_refuses_a_text_that_is_too_long() {
+        for (text, search, by, regex, fits) in [
+            ("a a a", "a", "1234", false, false),
+            ("a a a", "a", "123", false, true),
+            ("a a a", "A", "1234", false, false),
+            ("a a a", "a", "1234", true, false),
+            ("a a a", "(a)", "$1234", true, true),
+            ("a a a", "(a) ", "$1$1$1$1$1$1", true, false),
+            ("a, and more", "a,", "1234", false, false),
+            ("no match in 12", "z", "", false, true),
+        ] {
+            let mut cursor = 1;
+            let found = if regex {
+                replace_all_in_text_regex(text, search, by, true, &mut cursor, 12)
+            } else {
+                replace_all_in_text(text, search, by, search == "a,", &mut cursor, 12)
+            };
+            assert_eq!(found.is_ok(), fits, "{text:?} {search:?} {by:?}: {found:?}");
+            if !fits {
+                assert_eq!((found, cursor), (Err(ReplaceError::TooLong), 1));
+            }
+        }
+        let bad = replace_all_in_text_regex("a", "[", "b", true, &mut 0, 12);
+        assert!(matches!(bad, Err(ReplaceError::InvalidRegex(_))), "{bad:?}");
+    }
+
+    /// T0249: gigabytes are not made first and refused after.
+    #[test]
+    fn a_text_that_is_too_long_is_not_made() {
+        let mut new = Replacing::new("a b", 0, 12);
+        let push = |by: &str, out: &mut String| out.push_str(by);
+        assert_eq!(new.replace((0, 1), &["12345", "12345"], push), Ok(()));
+        let more = ["12345"; 100];
+        let refused = new.replace((2, 3), &more, push);
+        assert_eq!(refused, Err(ReplaceError::TooLong));
+        assert_eq!(new.out.len(), "1234512345 12345".len());
+    }
+
+    #[test]
+    fn group_pieces_expand_to_the_same_text() {
+        let re = RegexBuilder::new("(?<x>b)(c)").build().unwrap();
+        let found = re.captures("abcd").unwrap();
+        for (by, count) in [
+            ("$1$2$0", 3),
+            ("é$1é${2}0$x", 4),
+            ("$$1$1", 2),
+            ("$$$1", 2),
+            ("$1$$", 2),
+            ("${1$2}$2", 2),
+            ("${1$2", 2),
+            ("$", 1),
+            ("a$ $", 3),
+            ("plain", 1),
+        ] {
+            let (mut whole, mut parts) = (String::new(), String::new());
+            found.expand(by, &mut whole);
+            let pieces = group_pieces(by);
+            pieces
+                .iter()
+                .for_each(|piece| found.expand(piece, &mut parts));
+            assert_eq!((parts, pieces.len()), (whole, count), "{by:?}");
+        }
     }
 }
