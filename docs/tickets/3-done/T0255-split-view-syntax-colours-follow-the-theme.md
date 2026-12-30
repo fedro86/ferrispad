@@ -1,7 +1,7 @@
 ---
 id: T0255
 title: The split view's syntax colours follow a theme change
-status: review
+status: done
 created: 2026-12-29
 severity: moderate
 area: ui
@@ -45,7 +45,7 @@ compares the panes' style colours and the button's with those of a view opened i
 - [x] Light to dark, dark to light, and a change of syntax theme.
 - [x] Before and after pictures, light and dark.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -149,3 +149,7 @@ colours is not part of this ticket.
 **In the app** (`split-theme.sh`, X11): the whole window after light to dark is,
 pixel by pixel, the one of a view opened in dark, and the other way round. A view
 that is just opened is the same before and after this ticket.
+
+## Approved (2026-12-30)
+
+The user approved the PR, with the changed look, and its merge.

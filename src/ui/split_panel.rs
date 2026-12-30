@@ -729,6 +729,22 @@ impl SplitPanel {
         app::focus().is_some_and(|w| self.pane_ptrs().contains(&(w.as_widget_ptr() as usize)))
     }
 
+    /// The text of the pane the keyboard is in, and the widget that edits it:
+    /// `None` in a read-only pane (T0250).
+    pub fn focused_text(&self) -> Option<(TextBuffer, Option<TextEditor>)> {
+        let focus = app::focus()?.as_widget_ptr() as usize;
+        let [left, right] = self.pane_ptrs();
+        if focus == left {
+            Some((self.left.buffer.clone(), None))
+        } else if focus == right {
+            let editable = !self.right_read_only.get();
+            let editor = editable.then(|| self.right.display.clone());
+            Some((self.right.buffer.clone(), editor))
+        } else {
+            None
+        }
+    }
+
     /// Update the editor font + size used by both panes.
     /// Picked up by `update_display_fonts()` on the next mode toggle and applied
     /// directly to the panes here for the current view.
