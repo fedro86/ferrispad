@@ -1,7 +1,7 @@
 ---
 id: T0252
 title: Rename and move in the file explorer do not replace an existing file
-status: review
+status: done
 created: 2026-12-29
 severity: severe
 area: plugins
@@ -144,3 +144,7 @@ plugin_rename_keeps_an_existing_link: a.txt replaced hard
   that look at the stored name fail there; no other one does.
 - An executable file on macOS: a case-only rename is refused by the check before the
   rename, which does not let a plugin write onto an executable. Read in the code.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge.

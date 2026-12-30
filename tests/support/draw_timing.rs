@@ -102,6 +102,12 @@ impl Rig {
 
     /// Loads `text` as the file `name` and highlights it from the top.
     pub fn load(&mut self, name: &str, text: &str) {
+        self.set(name, text);
+        self.pump();
+    }
+
+    /// The same, without waiting for the window's events.
+    pub fn set(&mut self, name: &str, text: &str) {
         let state = &mut self.state;
         let id = state.tab_manager.active_id().expect("a document");
         state
@@ -118,7 +124,6 @@ impl Rig {
             state.continue_chunked_highlight();
         }
         state.editor.set_insert_position(0);
-        self.pump();
     }
 
     /// The document's reading order, right to left (`rtl`) or the default

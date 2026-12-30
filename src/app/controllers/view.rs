@@ -96,13 +96,32 @@ impl ViewController {
     }
 
     pub fn toggle_word_wrap(&mut self) {
-        self.word_wrap = !self.word_wrap;
-        if self.word_wrap {
-            self.editor.wrap_mode(WrapMode::AtBounds, 0);
-        } else {
-            self.editor.wrap_mode(WrapMode::None, 0);
-        }
+        self.set_word_wrap(!self.word_wrap);
         self.editor.redraw();
+    }
+
+    /// Wrap the lines at the window's edge or not.
+    pub fn set_word_wrap(&mut self, on: bool) {
+        if on != self.word_wrap {
+            self.keep_cursor_in_view();
+        }
+        self.word_wrap = on;
+        let mode = if on {
+            WrapMode::AtBounds
+        } else {
+            WrapMode::None
+        };
+        self.editor.wrap_mode(mode, 0);
+    }
+
+    /// Called before a change that lays the text out again: if the cursor's
+    /// row is in view, the next layout shows the cursor. If not, the view does
+    /// not go to it (T0231, T0246).
+    pub fn keep_cursor_in_view(&mut self) {
+        // (0, 0), above the editor, is a row that is not in view.
+        if self.editor.position_to_xy(self.editor.insert_position()).1 >= self.editor.y() {
+            self.editor.show_insert_position();
+        }
     }
 
     /// Navigate to a specific line number (1-indexed).
