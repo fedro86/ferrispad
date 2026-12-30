@@ -490,7 +490,7 @@ impl Rig {
             | Message::EditCut
             | Message::EditCopy
             | Message::EditPaste
-            | Message::SelectAll => dispatch::handle_edit(msg, state),
+            | Message::SelectAll => dispatch::handle_edit(msg, state, &lw.split_panel),
             Message::ToggleWordWrap | Message::Zoom(_) => dispatch::handle_view(msg, state, lw),
             Message::RunShortcut(_) => dispatch::handle_settings(msg, state, lw),
             Message::DirtyChanged(_) => dispatch::refresh_dirty_markers(state),
