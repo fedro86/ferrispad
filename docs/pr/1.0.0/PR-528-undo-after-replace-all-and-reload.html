@@ -93,7 +93,7 @@
     <li>a reload from disk is left out, with the reasons below.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0249</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0249</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>28</strong> files · +1522 / −129 on #518</span>
     <span class="chip green">gates green: 1542 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/528">PR #528 on GitHub</a></span>
@@ -111,6 +111,8 @@
     <tr><td><code class="sha">684c25b4</code></td><td>After the review: the limit for the size of the text, and tests for the conditions that none caught.</td></tr>
     <tr><td><code class="sha">bf63feb7</code></td><td>After the second review: a plugin's own message does not hide the notice.</td></tr>
     <tr><td>the others</td><td>Docs only: this page and the ticket's record.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -207,7 +209,7 @@ assertion `left == right` failed: horse
     <li><strong>The view</strong> keeps its row number. When the replacement adds or takes away lines above it, other lines are in view. When the cursor was or gets out of view, the view moves to it.</li>
     <li><strong>Speed:</strong> the matches are replaced in one pass. Before, each match moved the rest of the text.</li>
   </ul>
-  <div class="followup"><strong class="tag">For the user to confirm.</strong> The limit of 100 MB and its words are the agent's choice: "This change is too large to undo. Earlier edits cannot be undone any more either." It holds for one step, and several steps add up, as they do for typed or deleted text: with a match in every line of a 60 MB file, each Replace All keeps about 60 MB. Closing the tab frees it. The words for a text that is too large are the agent's too.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user.</strong> The limit of 100 MB and its words are the agent's choice: "This change is too large to undo. Earlier edits cannot be undone any more either." It holds for one step, and several steps add up, as they do for typed or deleted text: with a match in every line of a 60 MB file, each Replace All keeps about 60 MB. Closing the tab frees it. The words for a text that is too large are the agent's too.</div>
   <h3>Time and memory</h3>
   <p>Release build without LTO, one run, word wrap on, lines of 50 bytes. "Peak" is above what the process had before, "kept" is after.</p>
   <div class="scroll">
@@ -256,7 +258,7 @@ assertion `left == right` failed: horse
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>#518 lands first.</strong> Then master is merged into this branch.</li>
+    <li><strong>#518 landed first</strong>, and master is merged into this branch.</li>
     <li><strong>Undo after a reload from disk</strong> needs more than this helper:
       <ul>
         <li>a reload also changes the encoding, the byte order mark, how NUL bytes are shown and which part of the file is open. Undo would have to bring them back, or a save would write the old text the wrong way;</li>
@@ -292,7 +294,7 @@ assertion `left == right` failed: horse
 
 <footer>
   Presentation of PR #528 · branch <code>ticket/T0249</code> · head of the code <code>bf63feb7</code> ·
-  ticket <code>docs/tickets/2-review/T0249-undo-after-replace-all-and-reload.md</code> · issue #525.
+  ticket <code>docs/tickets/3-done/T0249-undo-after-replace-all-and-reload.md</code> · issue #525.
 </footer>
 </div>
 </body>

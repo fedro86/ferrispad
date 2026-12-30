@@ -1,7 +1,7 @@
 ---
 id: T0249
 title: Undo brings the text back after Replace All
-status: review
+status: done
 created: 2026-12-29
 severity: severe
 area: editor
@@ -56,7 +56,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test replace_all_ui --test spli
 - [x] Memory and time of a Replace All with many matches in a large file, measured before
       and after.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green (yes), zero warnings (yes); CI green on every platform.
+- [x] `scripts/gates.sh` green (yes), zero warnings (yes); CI green on every platform.
 
 ## Affected files
 
@@ -227,3 +227,8 @@ wrap on, lines of 50 bytes). "Peak" is above what the process had before, "kept"
   (`a_plugin_message_does_not_hide_the_notice`) for a menu action, not for Accept in a split view.
 - The message over the limit for Undo was seen in a build with a lower limit, not with a file of
   100 MB.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge, with the choices the page marks:
+the limit of 100 MB, the words, the message for plugins and the place of the cursor.
