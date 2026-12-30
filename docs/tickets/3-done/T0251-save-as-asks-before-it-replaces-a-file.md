@@ -1,7 +1,7 @@
 ---
 id: T0251
 title: Save As asks before it replaces another file
-status: review
+status: done
 created: 2026-12-29
 severity: severe
 area: files
@@ -49,7 +49,7 @@ chooser: a file that exists, Save As onto it, No.
 - [x] One question with GTK, zenity and FerrisPad's own chooser; none for a new name.
 - [x] A name to which FerrisPad adds an extension is checked with the extension.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -190,3 +190,7 @@ the dialog is looked for once in the running system.
    it at once; the branch asks, and the file still holds "old". Saved as `notes` (`.txt`
    added), both ask once.
 4. Not run: macOS, zenity 3, and a real GNOME or KDE desktop.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge, with the choices the page marks.
