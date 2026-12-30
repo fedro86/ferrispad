@@ -1,7 +1,7 @@
 ---
 id: T0254
 title: show_diff compares the same part when only a part of the file is open
-status: review
+status: done
 created: 2026-12-29
 severity: moderate
 area: mcp
@@ -55,7 +55,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --lib --test mcp_show_diff_ui -- 
 - [x] A part from the middle and a tail; a file that got longer or shorter meanwhile.
 - [x] A whole file behaves as before.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -243,3 +243,7 @@ Each rule was changed in turn, and a test fails each time.
 | a range's name stays | `part_now_has_every_line_of_a_range_that_grew`, `part_now_does_not_need_the_line_after_a_range`, `part_now_at_a_parts_edges`, `part_now_is_the_same_part_or_none` |
 | same_place: top edge not looked at | `part_now_of_an_empty_part`, `part_now_is_the_same_part_or_none`, `part_now_at_a_parts_edges`, `part_now_never_takes_a_line_from_outside` |
 | same_place: bottom edge not looked at | `part_now_is_the_same_part_or_none`, `part_now_never_takes_a_line_from_outside` |
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge, with the choices the page marks.
