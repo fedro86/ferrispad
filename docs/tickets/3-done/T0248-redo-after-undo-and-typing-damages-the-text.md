@@ -1,7 +1,7 @@
 ---
 id: T0248
 title: Redo after an undo and new typing does not damage the text
-status: review
+status: done
 created: 2026-12-29
 severity: severe
 area: editor
@@ -59,7 +59,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test fltk_main_thread -- undo_a
       before.
 - [x] The random actions test (T0235) no longer leaves this case out.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -136,3 +136,7 @@ seed 2708: from "helo é\nworld"
 
 - Windows, macOS and Wayland by hand. CI runs the three tests on Linux and macOS; on
   Windows it only builds FerrisPad with the changed fork.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge.
