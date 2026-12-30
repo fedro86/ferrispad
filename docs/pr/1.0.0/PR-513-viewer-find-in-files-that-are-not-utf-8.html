@@ -92,7 +92,7 @@
     <li>Find previous no longer skips a match, and Find next after it no longer finds the same one again.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0244</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0244</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>5</strong> files · +564 / −73</span>
     <span class="chip warn">a match out of view opens at the top</span>
     <span class="chip warn">slower in lines of 100 KB and more</span>
@@ -118,6 +118,8 @@
       <td>Merge of master, with #491 (T0240).</td></tr>
     <tr><td>this commit</td>
       <td>After the review: the match leaves the cut row in every case tried, Find previous skips none, less work for most finds, more tests. The ticket and this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>Find uses #491's way to show a line. #491 is on master.</p>
@@ -180,7 +182,7 @@ Find "key0030": line 1 asked for, None to None in view, the end not
   </ul>
   A find can need three scrolls, and the loop stops at four. With two, the test fails.</div>
   <div class="bad"><strong class="tag">The cut row, found twice.</strong> CI's font showed it first: the viewer took a match on the cut last row for in view. The correction for that asked FLTK to scroll again, and the review found that this is not always enough: 22 of 100 finds stayed on the cut row in one-line JSON records of 9 KB, at 14 points, and 25 of 100 at 33 points. Now it is none of 700 finds in those records, at seven font sizes, and none of 825 at random places in lines of 5 bytes to 120 KB, at eleven sizes. A test looks in 12 records at two sizes; it fails on the earlier code with this machine's font and with CI's.</div>
-  <div class="followup"><strong class="tag">For the user to confirm: the place.</strong> A match that was out of view now has its line at the top of the window, as after Go to Line. Before, FLTK put it at the top or at the bottom of the window, by its estimate. The ticket asked for Go to Line's way; the place follows from it.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user: the place.</strong> A match that was out of view now has its line at the top of the window, as after Go to Line. Before, FLTK put it at the top or at the bottom of the window, by its estimate. The ticket asked for Go to Line's way; the place follows from it.</div>
   <div class="followup"><strong class="tag">Not changed.</strong> The match is not highlighted, and the text's cursor is drawn only when the text has the focus. After a click on Find the focus stays in the toolbar. Searching for accented letters in a file that is not UTF-8 is out of the ticket's scope.</div>
   <h3>How to test T0244</h3>
   <ol class="steps">
@@ -205,14 +207,14 @@ Find "key0030": line 1 asked for, None to None in view, the end not
   </table>
   </div>
   <p>Millions of processor instructions for one find, average of the same 12 finds at random places. Counted, not timed, because other builds ran on the machine. Release build without LTO, Linux, private Xvfb. "Before" is master, "now" is this commit's code. The time of the search itself is not in it.</p>
-  <p><strong>Find is slower in very long lines.</strong> FLTK wraps the whole line again for each scroll, and a match beyond the first windowful of its line needs one or two more. In lines of 100 KB a find took about 0.5 s before and 1 s now, on the busy machine. In shorter lines it is a little faster.</p>
+  <p><strong>Find is slower in very long lines.</strong> FLTK wraps the whole line again for each scroll, and a match beyond the first windowful of its line needs one or two more. In lines of 100 KB a find took about 0.5 s before and 1 s now, on the busy machine. In lines of up to 1,000 bytes it is a little faster; at 10 KB it takes about 11 % more instructions.</p>
   <p>Go to Line to a page's last windowful lays the text out once more than before. That was not measured by itself.</p>
 </section>
 
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG (1.0.0, Fixed), proposed:</strong> "In the read-only viewer, Find shows the line of the match in files that are not UTF-8, such as Latin-1, and in files with long lines that wrap. Before, it could stop at another line." It is not in this PR: the release-prep ticket writes the entry.</li>
+    <li><strong>CHANGELOG (1.0.0, Fixed), proposed:</strong> "In the read-only viewer, Find shows the line of the match in files that are not UTF-8, such as Latin-1, and in files with long lines that wrap. Before, it could stop at another line. Find Previous no longer skips a match." It is not in this PR: the release-prep ticket writes the entry.</li>
     <li><strong>Existing files:</strong> no setting, session file, plugin or theme changes.</li>
   </ul>
 </section>
@@ -253,7 +255,7 @@ Find "key0030": line 1 asked for, None to None in view, the end not
 
 <footer>
   Presentation of PR #513 · branch <code>ticket/T0244</code> · commits <code>ac4c52c</code> → <code>3e35417</code> → this commit ·
-  ticket <code>docs/tickets/2-review/T0244-viewer-find-in-files-that-are-not-utf-8.md</code> · issue #511.
+  ticket <code>docs/tickets/3-done/T0244-viewer-find-in-files-that-are-not-utf-8.md</code> · issue #511.
 </footer>
 </div>
 </body>

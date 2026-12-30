@@ -1,7 +1,7 @@
 ---
 id: T0244
 title: The read-only viewer's Find lands on the match in a file that is not UTF-8
-status: review
+status: done
 created: 2026-12-28
 severity: moderate
 area: viewer
@@ -70,7 +70,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 - [x] Find Next and Find Previous land on the match in Latin-1 and in UTF-8 files.
 - [x] A page is not decoded more often than today.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -170,3 +170,8 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 - Found in the review of T0240 (PR #491), which changes the same file: start
   after it has landed.
 - In 1.0.0 by the user's decision of 2026-12-28.
+
+## Approved (2026-12-30)
+
+The user approved the PR and its merge, with the choices the page marks:
+a match out of view has its line at the top of the window.
