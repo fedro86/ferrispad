@@ -121,6 +121,9 @@ pub enum Message {
     BackgroundUpdateResult(Option<ReleaseInfo>),
     ShowBannerUpdate,
     DismissBanner,
+    /// The update is installed: quit as `FileQuit` does, then start the new
+    /// version (T0260).
+    RestartAfterUpdate,
 
     // Live preview from the Settings dialog. Dispatched from inside the modal
     // (see `dispatch::handle_settings`), whose loop blocks the channel.

@@ -228,6 +228,17 @@ fn forwarded_request_handler(
 }
 
 fn main() {
+    // The new version of an update starts once this one has saved, cleaned up
+    // and dropped everything: it then reads a finished session (T0260).
+    if run()
+        && let Err(e) = env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn())
+    {
+        eprintln!("The new version did not start: {}", e);
+    }
+}
+
+/// Run the editor until it quits; true when an installed update is to start.
+fn run() -> bool {
     // Parse CLI arguments before anything else (--help/--version exit immediately)
     let cli_args = parse_cli_args();
 
@@ -706,6 +717,7 @@ fn main() {
 
     // Track whether file_quit() completed successfully
     let mut quit_clean = false;
+    let mut restart = false;
 
     // Main event loop with message dispatch
     while app.wait() {
@@ -726,7 +738,8 @@ fn main() {
                 | Message::OpenRecentFile(_)
                 | Message::ClearRecentFiles
                 | Message::FileQuit
-                | Message::WindowClose => dispatch::handle_file(msg, &mut state),
+                | Message::WindowClose
+                | Message::RestartAfterUpdate => dispatch::handle_file(msg, &mut state),
 
                 // Tabs
                 Message::TabSwitch(_)
@@ -950,8 +963,9 @@ fn main() {
                     dispatch::DispatchResult::Continue
                 }
             };
-            if matches!(result, dispatch::DispatchResult::Quit) {
+            if !matches!(result, dispatch::DispatchResult::Continue) {
                 quit_clean = true;
+                restart = matches!(result, dispatch::DispatchResult::Restart);
                 fltk_app::quit();
             }
 
@@ -1030,4 +1044,6 @@ fn main() {
             )
             .inspect_err(|e| eprintln!("Post-loop session save failed: {}", e));
     }
+
+    restart
 }
