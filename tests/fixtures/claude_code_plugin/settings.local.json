@@ -22,7 +22,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true"
+            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true",
+            "timeout": 10
           }
         ]
       }
@@ -33,7 +34,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true"
+            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true",
+            "timeout": 10
           }
         ]
       }

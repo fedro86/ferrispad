@@ -127,6 +127,10 @@ pub fn handle_list(id: &Value) -> String {
                             "type": "string",
                             "description": "The replacement text"
                         },
+                        "replace_all": {
+                            "type": "boolean",
+                            "description": "Replace every occurrence of old_string, not only the first (default false)"
+                        },
                         "decision_fifo": {
                             "type": "string",
                             "description": "Path to a FIFO where the decision (accept/reject) will be written"
@@ -589,7 +593,12 @@ fn tool_preview_edit(state: &mut AppState, args: &Value) -> Result<String, Strin
     if !current_content.contains(old_string) {
         return Ok(json!({"shown": false, "reason": "old_string not found in file"}).to_string());
     }
-    let proposed_content = current_content.replacen(old_string, new_string, 1);
+    let all = args.get("replace_all").and_then(Value::as_bool) == Some(true);
+    let proposed_content = if all && !old_string.is_empty() {
+        current_content.replace(old_string, new_string)
+    } else {
+        current_content.replacen(old_string, new_string, 1)
+    };
 
     show_diff_view(
         state,

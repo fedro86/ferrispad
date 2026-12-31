@@ -220,15 +220,18 @@ fn edit_event(name: &str, project: &Path, file: &Path, old: &str, new: &str) -> 
             "file_path": file,
             "old_string": old,
             "new_string": new,
-            "replace_all": false
+            "replace_all": file.ends_with(EVERY)
         },
         "tool_use_id": "toolu_01ABC123"
     })
 }
 
+/// The file whose edit replaces every occurrence.
+const EVERY: &str = "every.txt";
+
 /// Names and texts that a shell, or a JSON string built by hand, would trip
-/// on. Each text is one the file holds once.
-const CASES: [(&str, &str, &str); 5] = [
+/// on. Each text is one the file holds once, but in [`EVERY`].
+const CASES: [(&str, &str, &str); 6] = [
     ("plain.txt", "two\n", "2\n"),
     ("in the line.txt", "wo", "WO"),
     (
@@ -241,6 +244,7 @@ const CASES: [(&str, &str, &str); 5] = [
         "two\nthree",
         "`touch ran`\n\"3\" \\n '; touch ran; '",
     ),
+    (EVERY, "o", "0"),
     ("back\\slash\nnewline.txt", "two", "\u{e8} \u{1f980} %s \\"),
 ];
 
@@ -253,7 +257,11 @@ fn run(root: &Path) {
     for (name, old, new) in CASES {
         let file = project.join(name);
         let before = "one\ntwo\nthree\n";
-        let after = before.replacen(old, new, 1);
+        let after = if name == EVERY {
+            before.replace(old, new)
+        } else {
+            before.replacen(old, new, 1)
+        };
         std::fs::write(&file, before).unwrap();
         let path = file.to_string_lossy().into_owned();
         let id = app

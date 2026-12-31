@@ -414,6 +414,9 @@ pub fn run_bridge() -> ! {
         }
     }
 
+    // stdin has closed: FerrisPad sends the answer still due, then closes the
+    // connection, which ends the thread.
+    let _ = tcp_writer.shutdown(std::net::Shutdown::Write);
     let _ = handle.join();
     std::process::exit(0);
 }
@@ -462,6 +465,7 @@ fn hook_request(event: &str) -> Option<serde_json::Value> {
                 "path": path,
                 "old_string": input["old_string"],
                 "new_string": input["new_string"],
+                "replace_all": input["replace_all"].as_bool().unwrap_or(false),
             }),
         ),
         ("PostToolUse", "Edit" | "Write") => ("reload_file", serde_json::json!({"path": path})),
@@ -806,11 +810,17 @@ mod tests {
             assert_eq!(answer(&mut client), "{\"ok\":true}\n");
             clients.push(client);
         }
+        // One more asks too: its connection ends, before the read times out.
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("read timeout");
-        assert!(!matches!(stream.read(&mut [0u8; 1]), Ok(n) if n > 0));
+        let _ = stream.write_all(call.as_bytes());
+        let end = stream.read(&mut [0u8; 1]).map_err(|e| e.kind());
+        assert!(
+            matches!(end, Ok(0) | Err(std::io::ErrorKind::ConnectionReset)),
+            "{end:?}"
+        );
         // A place that is left is taken again.
         clients.pop();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -838,7 +848,8 @@ mod tests {
         write_port_file(&port_file, port, TOKEN).expect("write");
         let path = "/a \"b\" $(c) `d`\n\\\u{e8}.txt";
         let (old, new) = ("'x'\n\t\\", "\u{1f980} $HOME \"y\"\n");
-        let edit = serde_json::json!({"file_path": path, "old_string": old, "new_string": new});
+        let edit = serde_json::json!({"file_path": path, "old_string": old, "new_string": new,
+            "replace_all": true});
         let write = serde_json::json!({"file_path": path, "content": new});
         for event in [
             event("PreToolUse", "Edit", edit.clone()),
@@ -849,7 +860,7 @@ mod tests {
             assert_eq!(answer.as_deref(), Some("{\"ok\":true}\n"), "{event}");
         }
         let preview = serde_json::json!({"name": "preview_edit",
-            "arguments": {"path": path, "old_string": old, "new_string": new}});
+            "arguments": {"path": path, "old_string": old, "new_string": new, "replace_all": true}});
         let reload = serde_json::json!({"name": "reload_file", "arguments": {"path": path}});
         let sent: Vec<_> = calls.lock().expect("calls").drain(..).collect();
         let call = |params| serde_json::json!({"method": "tools/call", "params": params});
@@ -894,5 +905,24 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// A FerrisPad that is there and does not answer, with a dialog open.
+    #[test]
+    fn mcp_hook_does_not_wait_for_a_silent_ferrispad() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let port_file = dir.path().join("mcp-port");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        write_port_file(&port_file, port, TOKEN).expect("write");
+        let edit = event(
+            "PostToolUse",
+            "Edit",
+            serde_json::json!({"file_path": "/a"}),
+        );
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(send_hook(&edit, &port_file)));
+        let answer = ended.recv_timeout(HOOK_TIMEOUT + Duration::from_secs(3));
+        assert_eq!(answer, Ok(None), "the hook still waits");
     }
 }
