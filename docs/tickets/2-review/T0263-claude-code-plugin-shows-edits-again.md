@@ -27,6 +27,9 @@ do nothing, and nobody is told.
 - When FerrisPad is not running, the hook ends at once and does not disturb Claude Code.
 - `FerrisPad --mcp-server` ends when its client closes its stdin (added in review).
 - The preview of an edit with `replace_all` shows every replacement (added in review).
+- The plugin writes only in projects where Claude Code is used, and git ignores what it
+  writes (added in review).
+- A project's `.gitignore` that is not UTF-8 stays as it is (a defect found in review).
 - The plugin says which version of FerrisPad it needs.
 
 ## Out of scope
@@ -108,11 +111,16 @@ On macOS they also looked in `~/.config`, and FerrisPad's folder there is
 - **`--mcp-server` ends with its stdin.** It passes the end on to FerrisPad, writes the last
   answer, and exits.
 - **`preview_edit` takes `replace_all`**, and then shows every replacement. The hook passes it.
-- **`setup_mcp_config` also returns the path of this FerrisPad**, for the plugin's hooks. An
-  `.mcp.json` that FerrisPad wrote from another path, left by a crash or an update, is
-  written again with the present path; any other existing file stays as it is.
+- **`setup_mcp_config` also returns the path of this FerrisPad**, for the plugin's hooks, also
+  when a file could not be written: then with the reason, for the log. An `.mcp.json` that a
+  FerrisPad with the same file name wrote from another path, left by a crash or an update,
+  is written again with the present path; any other existing file stays as it is.
+- **It lists `.claude/settings.local.json` in `.gitignore`** as it lists `.mcp.json`, also
+  where the user has an `.mcp.json`, which is then not listed.
+- **A `.gitignore` that cannot be read, or is not UTF-8, stays as it is.** It was replaced by the
+  one line `.mcp.json`: a defect of its own, as old as `setup_mcp_config`.
 - **`remove_mcp_config`** (new, for plugins) removes a project's `.mcp.json` only when it is
-  exactly what this FerrisPad writes.
+  exactly what this FerrisPad writes. It works in every project set up since the start.
 - The Windows job of CI also runs the `mcp_hook` tests.
 
 ### The plugin, version 0.6.0
@@ -128,10 +136,16 @@ Both files say 0.6.0: `init.lua` already said 0.5.0.
   write. Only hooks exactly as a version of the plugin wrote them are replaced; every other
   hook and setting stays, text for text. A second setup writes nothing. A file that is not
   JSON, or has the same key twice, is left alone, and the log says so.
-- **A new project** gets the hooks at the first start. The permission is added only when
-  `auto_approve_mcp` is on.
-- **At the end** `.mcp.json` is removed only when it is FerrisPad's own. After a crash it stays,
-  and the next start in that project puts it right.
+- **Which projects.** A project is set up when FerrisPad starts in it or opens a file of it, if
+  it has a `.claude` folder or a `CLAUDE.md`; and when the user chooses Plugins > Claude Code
+  in it, before the terminal opens. In any other project nothing is written: no settings, no
+  `.mcp.json`, no `.gitignore`. For a `claude` started outside FerrisPad in a new project, the
+  menu is chosen there once.
+- **The permission** is added only when `auto_approve_mcp` is on. It is off until the plugin's
+  settings are saved once, whatever `plugin.toml` says; the README says so.
+- **At the end** `.mcp.json` is removed from every project set up in that run, only when it is
+  FerrisPad's own. After a crash it stays, and the next start in that project puts it right,
+  if FerrisPad has the same file name.
 - **The version it needs** is in the description, which the permission question and the
   Plugin Manager show, and in the README. FerrisPad does not enforce it: with an older one
   the plugin writes no hooks for edits, and says so in the log.
@@ -171,6 +185,19 @@ bridge_ends_with_its_stdin_after_the_answer: the bridge still runs 5 s after its
 and `plugin_hooks_show_an_edit_and_load_it` failed on the sixth file: the proposed text had
 the first replacement only.
 
+Three more, for the project's files:
+
+```
+plugin_mcp_setup_leaves_a_gitignore_it_cannot_read: assertion `left == right` failed
+  left: [46, 109, 99, 112, 46, 106, 115, 111, 110, 10]
+ right: [116, 97, 114, 103, 101, 116, 10, 99, 97, 102, 102, 232, 47, 10]
+plugin_mcp_setup_keeps_its_files_out_of_git: assertion `left == right` failed: None
+  left: ".mcp.json\n"
+ right: ".mcp.json\n.claude/settings.local.json\n"
+plugin_mcp_config_is_removed_from_every_project_set_up:
+  assertion failed: remove(api_with_root(&root), &other)
+```
+
 `mcp_clients_past_the_limit_are_closed` fails without the limit, and
 `mcp_hook_does_not_wait_for_a_silent_ferrispad` without the time limit of the answer.
 
@@ -184,10 +211,15 @@ the first replacement only.
   (code.claude.com/docs/en/hooks). No real Claude Code session was started.
 - **The plugin itself**, in FerrisPad on the private display, in a project with the
   settings of 0.4.0 and hooks of a user: its hooks replaced, the others kept, then the
-  preview and the new text by the hooks it wrote. The same in a new project without a
-  settings file. Its `tests/setup_test.lua` passes.
-- **With the branch of T0261** (PR #542, `cc5d4f20`) merged in a throwaway build, before the
-  review's changes: the same test, that branch's own tests, and the plugin by hand as above, all green.
+  preview and the new text by the hooks it wrote. Its `tests/setup_test.lua` passes.
+- **Two projects in one run**, the plugin in FerrisPad on the private display, with a stand-in
+  for `claude`. The one without Claude Code had no new file when it was opened. The menu set
+  it up, and the stand-in found the hooks when it started. The one with a `.claude` folder and
+  a Latin-1 `.gitignore` got the hooks, and its `.gitignore` stayed as it was. At exit both
+  `.mcp.json` were gone.
+- **With the branch of T0261** (PR #542, `cc5d4f20`) merged on `409b51d9` in a throwaway
+  build: the unit tests, the UI tests of the hooks and of that branch, and the plugin in
+  FerrisPad, all green. Once more with this round's code: the same tests green.
 - **Without FerrisPad** (debug build, 20 runs each: fastest, middle, slowest), exit 0 and no
   output every time:
 
@@ -198,7 +230,7 @@ the first replacement only.
 | FerrisPad removed | 7, 8, 10 |
 
 - With FerrisPad running, a hook took 22 to 97 ms in the test.
-- `scripts/gates.sh`: 1594 tests passed, 0 failed, 12 ignored, zero warnings.
+- `scripts/gates.sh`: 1597 tests passed, 0 failed, 12 ignored, zero warnings.
 
 **Not checked:** a real Claude Code session, macOS and Windows by hand, a Flatpak.
 
@@ -207,4 +239,5 @@ the first replacement only.
 - An edit of a notebook (`NotebookEdit`) has no preview, and an open notebook is not loaded
   again after it.
 - A `Write` has no preview; the file is loaded again after it.
-- An `.mcp.json` left by a crash stays until FerrisPad opens that project again.
+- An `.mcp.json` left by a crash stays until FerrisPad opens that project again, and then is
+  put right only by a FerrisPad with the same file name.
