@@ -477,9 +477,10 @@ pub fn handle_highlight(msg: Message, state: &mut AppState) {
             pos,
             inserted,
             deleted,
+            after,
         } => {
             state.on_buffer_modified(id);
-            state.schedule_rehighlight(id, pos);
+            state.schedule_rehighlight(id, pos, after);
             state.schedule_text_change_hook(id, pos, inserted, deleted);
             state.session.mark_dirty();
         }
@@ -1392,7 +1393,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                 // Force-save current state under the new name
                 state.session.set_session_name(sanitized);
                 state.session.force_save(
-                    &state.tab_manager,
+                    &mut state.tab_manager,
+                    &state.editor,
                     &state.settings,
                     state.file.last_open_directory.as_deref(),
                 );

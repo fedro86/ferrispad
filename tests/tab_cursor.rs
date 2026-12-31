@@ -1,6 +1,7 @@
 //! T0239: a tab keeps its cursor when another one is opened, or when the
 //! tab beside it is closed, as it does on a switch between two tabs. So it
-//! does when the session is switched and when FerrisPad quits.
+//! does when the session is switched and when FerrisPad quits. Every save of
+//! the session keeps it, too (T0253).
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does) and opens
 //! tabs through the functions the menu, the file tree, the command line,
@@ -18,6 +19,7 @@ mod support;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use ferris_pad::app::controllers::file::FileAction;
 use ferris_pad::app::domain::document::DocumentId;
@@ -287,6 +289,40 @@ fn run(root: &Path) {
         place,
     );
 
+    let saved_cursor = |session: &str| {
+        load_session(SessionRestore::SavedFiles, session)
+            .expect("a saved session")
+            .documents
+            .iter()
+            .find(|d| d.file_path.as_deref() == long.to_str())
+            .expect("the first tab is saved")
+            .cursor_position
+    };
+
+    // The save every 30 seconds (T0253): only after a change, and a cursor
+    // that moved is not one.
+    let auto_save = |state: &mut AppState| {
+        state.session.last_auto_save = Instant::now()
+            .checked_sub(Duration::from_secs(31))
+            .expect("the machine is up for 31 s");
+        state.session.auto_save_if_needed(
+            &mut state.tab_manager,
+            &state.editor,
+            &state.settings,
+            state.file.last_open_directory.as_deref(),
+        );
+    };
+    state.session.mark_dirty();
+    auto_save(&mut state);
+    let session_file = root.join("data/ferrispad/session/default/session.json");
+    std::fs::remove_file(&session_file).expect("the session was saved");
+    move_cursor(&mut state);
+    auto_save(&mut state);
+    assert!(!session_file.exists(), "a cursor move alone saves nothing");
+    state.session.mark_dirty();
+    auto_save(&mut state);
+    check("the 30 second save", saved_cursor("default"), place);
+
     // Quit saves the place for the next start.
     move_cursor(&mut state);
     assert!(
@@ -294,13 +330,34 @@ fn run(root: &Path) {
         "Quit would ask"
     );
     assert!(state.file_quit());
-    let saved = load_session(SessionRestore::SavedFiles, "default").expect("a saved session");
-    let first = saved
-        .documents
-        .iter()
-        .find(|d| d.file_path.as_deref() == long.to_str())
-        .expect("the first tab is saved");
-    check("Quit, the saved cursor", first.cursor_position, place);
+    check("Quit, the saved cursor", saved_cursor("default"), place);
+
+    // Save As, as `dispatch.rs` does it (T0253).
+    move_cursor(&mut state);
+    state.session.set_session_name("copy".to_string());
+    state.session.force_save(
+        &mut state.tab_manager,
+        &state.editor,
+        &state.settings,
+        state.file.last_open_directory.as_deref(),
+    );
+    check("Save As", saved_cursor("copy"), place);
+
+    // The save after an unclean quit, as `main.rs` does it: the windows are
+    // hidden, the editor is still there (T0253).
+    move_cursor(&mut state);
+    fltk::app::quit();
+    fltk::app::wait_for(0.01).unwrap();
+    state
+        .session
+        .save_now(
+            &mut state.tab_manager,
+            &state.editor,
+            SessionRestore::SavedFiles,
+            state.file.last_open_directory.as_deref(),
+        )
+        .unwrap();
+    check("the unclean quit", saved_cursor("copy"), place);
 
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }

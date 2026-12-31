@@ -9,11 +9,12 @@ use super::hook_dispatch::{self, HookContext, process_widget_requests};
 use super::tabs::TabManager;
 use super::view::ViewController;
 use crate::app::domain::messages::Message;
-use crate::app::infrastructure::buffer::buffer_text_no_leak;
+use crate::app::infrastructure::buffer::{buffer_text_no_leak, change_text};
 use crate::app::infrastructure::defer::defer_send;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager, WidgetActionData, WidgetManager};
 use crate::ui::split_panel::SplitPanel;
 use crate::ui::theme::{PanelTheme, Themeable};
+use crate::ui::toast::ToastLevel;
 use crate::ui::tree_panel::TreePanel;
 
 /// Look up a plugin's approved commands by name.
@@ -141,7 +142,12 @@ impl WidgetController {
             && let Some(content) = result.modified_content
             && let Some(mut buf) = editor.buffer()
         {
-            buf.set_text(&content);
+            let old = buffer_text_no_leak(&buf);
+            let change = change_text(&mut buf, editor, old, &content, None, Default::default());
+            if let Some(warning) = change.warning() {
+                self.sender
+                    .send(Message::ToastShow(ToastLevel::Warning, warning));
+            }
         }
 
         self.hide_split_view(session_id, split_panel);
@@ -267,7 +273,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -325,7 +331,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -383,7 +389,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, &plugin_name, &mut ctx, Default::default());
         }
     }
 
@@ -448,7 +454,7 @@ impl WidgetController {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx);
+            hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx, Default::default());
         } else {
             eprintln!(
                 "[plugins] Plugin '{}' not found or not enabled for action '{}'",
