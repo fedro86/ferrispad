@@ -21,8 +21,10 @@ mod support;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 use std::fmt::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use ferris_pad::ui::dialogs::readonly_viewer::show_readonly_viewer;
 use fltk::{
@@ -75,6 +77,17 @@ impl Viewer {
             search_input,
             failures: Vec::new(),
         }
+    }
+
+    /// Nothing is laid out before the first draw, which can take long on a
+    /// busy machine: the steps never begin without it (T0245).
+    fn wait_for_first_draw(&self) {
+        let start = Instant::now();
+        while self.display.damage() || self.display.position_to_xy(0).1 <= 0 {
+            assert!(start.elapsed().as_secs() < 300, "the text was never drawn");
+            app::wait_for(0.01).unwrap();
+        }
+        settle();
     }
 
     fn click(&self, label: &str) {
@@ -236,27 +249,30 @@ fn drive_at(size: i32, bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rows.txt");
     std::fs::write(&path, bytes).unwrap();
-    let failures = Rc::new(RefCell::new(None));
-    let seen = failures.clone();
+    let outcome = Rc::new(RefCell::new(None));
+    let seen = outcome.clone();
     let mut steps = Some(steps);
     app::add_timeout3(0.2, move |_| {
-        let mut viewer = Viewer::find();
-        // On a busy machine the first draw can take longer than the timeout,
-        // and nothing is laid out before it (T0245).
-        for _ in 0..1000 {
-            if viewer.display.position_to_xy(0).1 > 0 {
-                break;
-            }
-            app::wait_for(0.01).unwrap();
+        let steps = steps.take().expect("one run");
+        // FLTK's callback swallows a panic, and the viewer would stay open for
+        // ever: close it whatever happens, and panic once it has returned.
+        *seen.borrow_mut() = Some(catch_unwind(AssertUnwindSafe(|| {
+            let mut viewer = Viewer::find();
+            viewer.wait_for_first_draw();
+            steps(&mut viewer);
+            viewer.failures
+        })));
+        for mut window in app::windows().unwrap_or_default() {
+            window.hide();
         }
-        settle();
-        steps.take().expect("one run")(&mut viewer);
-        *seen.borrow_mut() = Some(std::mem::take(&mut viewer.failures));
-        viewer.window.hide();
     });
     let opened = show_readonly_viewer(&path, (30, 30, 30), Font::Courier, size);
+    let failures = match outcome.take().expect("the viewer was driven") {
+        Ok(failures) => failures,
+        Err(panic) => resume_unwind(panic),
+    };
     assert!(opened.is_none());
-    failures.take().expect("the viewer was driven to the end")
+    failures
 }
 
 /// The line holding byte `at` of `bytes`.

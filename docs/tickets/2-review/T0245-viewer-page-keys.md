@@ -139,7 +139,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   (load near 30) failed in a Find step of T0244: the test's steps had begun
   before the window was drawn for the first time. When the
   steps begin at once it fails the same way on the code before this ticket
-  too. `drive` now waits for that draw.
+  too. `drive` now waits for that draw, however long it takes (it fails after 5
+  minutes without one). A panic in the steps closes the window and fails the
+  test at once: before, FLTK's callback swallowed it and the test hung. With a
+  panic put in on purpose it failed in 0.65 s, with that panic's message.
 - **The red run of the review's fixes**, on the code before them:
 
   ```
