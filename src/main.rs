@@ -39,6 +39,8 @@ use crate::ui::theme::set_windows_titlebar_theme;
 /// Parsed CLI arguments.
 struct CliArgs {
     mcp_server: bool,
+    /// Hand an agent's edit event to the running FerrisPad (T0263).
+    mcp_hook: bool,
     files: Vec<String>,
     goto_line: Option<usize>,
     new_tab: bool,
@@ -53,6 +55,7 @@ struct CliArgs {
 fn parse_cli_args() -> CliArgs {
     let mut args = CliArgs {
         mcp_server: false,
+        mcp_hook: false,
         files: Vec::new(),
         goto_line: None,
         new_tab: false,
@@ -84,6 +87,7 @@ fn parse_cli_args() -> CliArgs {
         if !flags_done && arg.starts_with('-') {
             match arg.as_str() {
                 "--mcp-server" => args.mcp_server = true,
+                "--mcp-hook" => args.mcp_hook = true,
                 "--help" | "-h" => {
                     print_help();
                     std::process::exit(0);
@@ -156,7 +160,8 @@ fn print_help() {
              -v, --version        Print version and exit\n    \
              --licenses           Print the third-party license notices and exit\n    \
              -h, --help           Print this help and exit\n    \
-             --mcp-server         Run as MCP bridge (internal)\n\n\
+             --mcp-server         Run as MCP bridge (internal)\n    \
+             --mcp-hook           Run as a hook of an AI agent (internal)\n\n\
          EXAMPLES:\n    \
              fpad                         Open FerrisPad\n    \
              fpad file.txt                Open a file\n    \
@@ -177,8 +182,8 @@ fn single_instance_forward(
 ) -> Option<single_instance::Endpoint> {
     let session = single_instance::named_session(cli.session_name.as_deref());
     let path = single_instance::endpoint(session)?;
-    // `--help`, `--version`, `--list-sessions` and `--mcp-server` have
-    // exited before this point: they never forward.
+    // `--help`, `--version`, `--list-sessions`, `--mcp-server` and
+    // `--mcp-hook` have exited before this point: they never forward.
     use std::io::IsTerminal;
     let launch = single_instance::Launch {
         new_tab: cli.new_tab,
@@ -233,6 +238,9 @@ fn main() {
 
     if cli_args.mcp_server {
         app::mcp::run_bridge();
+    }
+    if cli_args.mcp_hook {
+        app::mcp::run_hook();
     }
 
     // Migrate old flat session layout to named-session directories
