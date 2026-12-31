@@ -104,14 +104,21 @@ EDIT, seed 8: after action 2: MenuUndo leaves (0, 2) selected
   2. MenuUndo
 ```
 
-Its long variant without the exception, before the new rule was added: 150 sequences,
-7500 actions, no failure.
+Its long variant, 150 sequences and 7500 actions each time, no failure: from seed 1
+without the exception, before the new rule was added; from seed 5001 with the rule, on
+the merge with T0249 (PR #528) and the others of master.
 
 **The same code for the six commands.** Undo, Redo, Cut, Copy and Paste of the menu call
 the editor's functions, which the keys call too. Select All selects the same text as
 Ctrl+A, in one line that also serves the read-only pane. One difference stays: FLTK's
 Ctrl+A also copies the whole text for a paste with the middle button. The menu does not,
 and that was left so: it would hold a second copy of a large file in memory.
+
+`scripts/gates.sh` on that merge: 1578 tests passed, 0 failed, zero warnings. Draft PR
+#537.
+
+`undo-with-text-selected.sh`, light and dark, against the commit before #505: there
+`three` stays selected and the `q` replaces it; here neither happens.
 
 ## Not checked
 
