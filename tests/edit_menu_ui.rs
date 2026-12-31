@@ -258,17 +258,7 @@ fn open_split(rig: &mut Rig, read_only: bool) -> (TextDisplay, TextEditor) {
         },
         ..SplitViewRequest::default()
     };
-    rig.split_panel.show_request_with_syntax(
-        1,
-        &request,
-        None,
-        None,
-        &[],
-        (30, 30, 30),
-        (220, 220, 220),
-        fltk::enums::Font::Courier,
-        14,
-    );
+    rig.split_panel.show_request(1, &request, None);
     let panel = rig.split_panel.widget();
     // SAFETY: `build_main_window` puts the panel in a `Flex` column.
     let mut column = unsafe { Flex::from_widget_ptr(panel.parent().unwrap().as_widget_ptr()) };

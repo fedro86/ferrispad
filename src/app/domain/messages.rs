@@ -111,6 +111,8 @@ pub enum Message {
         pos: i32,
         inserted: i32,
         deleted: i32,
+        /// The bytes of the text after the change.
+        after: i32,
     },
     DoRehighlight,
     ContinueHighlight,

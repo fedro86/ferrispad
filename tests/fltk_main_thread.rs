@@ -36,9 +36,33 @@ use ferris_pad::ui::split_panel::main_thread_checks as split_panel;
 use ferris_pad::ui::status_bar::main_thread_checks as status_bar;
 use ferris_pad::ui::tab_bar::main_thread_checks as tab_bar;
 use ferris_pad::ui::tree_panel::main_thread_checks as tree_panel;
-use support::undo_redo;
+use support::{replace_all, undo_redo};
 
 const CHECKS: &[(&str, fn())] = &[
+    (
+        "undo_goes_back_over_replace_all",
+        replace_all::undo_goes_back_over_replace_all,
+    ),
+    (
+        "replace_all_joins_no_other_step",
+        replace_all::replace_all_joins_no_other_step,
+    ),
+    (
+        "a_whole_new_text_is_one_undo_step",
+        replace_all::a_whole_new_text_is_one_undo_step,
+    ),
+    (
+        "a_text_over_the_limit_is_refused",
+        replace_all::a_text_over_the_limit_is_refused,
+    ),
+    (
+        "a_change_over_the_undo_limit_is_not_kept",
+        replace_all::a_change_over_the_undo_limit_is_not_kept,
+    ),
+    (
+        "a_plugin_message_does_not_hide_the_notice",
+        replace_all::a_plugin_message_does_not_hide_the_notice,
+    ),
     ("popup_is_top_level", dialogs::popup_is_top_level),
     (
         "popup_wraps_a_word_longer_than_its_width",
@@ -318,6 +342,14 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "a_cancelled_save_is_not_asked_about_again_at_the_focus",
         file::a_cancelled_save_is_not_asked_about_again_at_the_focus,
+    ),
+    (
+        "a_save_as_onto_a_file_that_exists_asks_once",
+        file::a_save_as_onto_a_file_that_exists_asks_once,
+    ),
+    (
+        "a_save_as_in_ferrispads_own_chooser_asks",
+        file::a_save_as_in_ferrispads_own_chooser_asks,
     ),
     (
         "a_save_as_onto_its_own_changed_file_asks",
@@ -704,6 +736,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "restore_keeps_the_active_document",
         session::restore_keeps_the_active_document,
+    ),
+    (
+        "a_restored_cursor_fits_the_text",
+        session::a_restored_cursor_fits_the_text,
     ),
     (
         "save_keeps_the_active_document",

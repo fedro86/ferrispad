@@ -473,8 +473,9 @@ fn process_is_alive(_pid: u32) -> bool {
     false
 }
 
-/// Save the current session to disk under the given session name.
-pub fn save_session(
+/// Save the current session to disk under the given session name. Only for
+/// `SessionController::save_now`, which stores the cursor first (T0253).
+pub(crate) fn save_session(
     tab_manager: &TabManager,
     mode: SessionRestore,
     last_open_directory: Option<&str>,

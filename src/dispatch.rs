@@ -378,12 +378,18 @@ pub fn apply_tab_text_size(state: &mut AppState, lw: &mut LayoutWidgets) {
 /// theme change (dark-mode toggle, Settings, startup) calls this after
 /// `AppState` has re-themed the widgets it owns, so no panel can be left with
 /// the previous theme's colors.
-pub fn retheme_panels(state: &AppState, lw: &mut LayoutWidgets) {
+pub fn retheme_panels(state: &mut AppState, lw: &mut LayoutWidgets) {
     let theme = state.panel_theme();
     for panel in lw.themeable_panels() {
         if panel.wants_retheme() {
             panel.apply_theme(theme);
         }
+    }
+    // The split view's text needs the highlighter too (T0255).
+    if lw.split_panel.wants_retheme() {
+        state
+            .widget
+            .color_split_view(&mut lw.split_panel, &mut state.highlight);
     }
     // FLTK foreground for menu text
     let (r, g, b) = crate::ui::theme::menu_foreground(theme);
@@ -462,9 +468,10 @@ pub fn handle_highlight(msg: Message, state: &mut AppState) {
             pos,
             inserted,
             deleted,
+            after,
         } => {
             state.on_buffer_modified(id);
-            state.schedule_rehighlight(id, pos);
+            state.schedule_rehighlight(id, pos, after);
             state.schedule_text_change_hook(id, pos, inserted, deleted);
             state.session.mark_dirty();
         }
@@ -1376,7 +1383,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                 // Force-save current state under the new name
                 state.session.set_session_name(sanitized);
                 state.session.force_save(
-                    &state.tab_manager,
+                    &mut state.tab_manager,
+                    &state.editor,
                     &state.settings,
                     state.file.last_open_directory.as_deref(),
                 );
@@ -1654,7 +1662,7 @@ mod tests {
         );
         let main = without_whitespace(include_str!("main.rs"));
         assert!(
-            main.contains("dispatch::retheme_panels(&state,&mutlw)"),
+            main.contains("dispatch::retheme_panels(&mutstate,&mutlw)"),
             "startup must apply the initial theme through retheme_panels"
         );
         assert!(

@@ -60,6 +60,7 @@ use ferris_pad::{app, ui};
 use app::domain::document::{DocumentId, TextVersion};
 use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
+use app::infrastructure::buffer::Change;
 use app::infrastructure::buffer::{buffer_text_no_leak, text_range_bytes_no_leak};
 use app::services::bidi::level_runs;
 use app::services::shortcut_registry::ShortcutRegistry;
@@ -72,6 +73,7 @@ use support::composed::stops;
 use support::random::Random;
 use support::ui_layout::display_available;
 use support::x11;
+use ui::dialogs::find::{SearchOptions, replace_all};
 use ui::main_window::{LayoutWidgets, build_main_window};
 use ui::status_bar::StatusInfo;
 use unicode_bidi::{BidiClass, bidi_class};
@@ -127,6 +129,8 @@ enum Action {
     MenuCopy,
     MenuPaste,
     MenuSelectAll,
+    /// Replace All of the first text by the second one.
+    ReplaceAll(&'static str, &'static str),
     WordWrap,
 }
 
@@ -247,7 +251,14 @@ fn random_action(random: &mut Random) -> Action {
             _ => Action::MenuSelectAll,
         },
         92..=93 => key("Ctrl+Tab"),
-        94..=96 => key(one_of(random, &["Ctrl+equal", "Ctrl+minus", "Ctrl+0"])),
+        94..=95 => key(one_of(random, &["Ctrl+equal", "Ctrl+minus", "Ctrl+0"])),
+        // It joins no lines: the colours change how wide a long line of many
+        // scripts is measured, after the cursor was brought into view. A paste
+        // of such a line does the same: known.
+        96..=97 => Action::ReplaceAll(
+            one_of(random, &["a", "e", " ", "ا"]),
+            one_of(random, &["", "b", "ee", "ال", "日 ", "\n"]),
+        ),
         _ => Action::WordWrap,
     }
 }
@@ -712,6 +723,26 @@ impl Rig {
                 if let (.., Some(left)) = self.inside()? {
                     return Err(("EDIT", format!("{action:?} leaves {left:?} selected")));
                 }
+            }
+            Action::ReplaceAll(old, new) => {
+                let expected = self.text().replace(old, new);
+                let opts = SearchOptions {
+                    case_sensitive: true,
+                    use_regex: false,
+                };
+                let mut buffer = self.state.active_buffer();
+                let (_, change) = replace_all(
+                    &mut buffer,
+                    &mut self.state.editor,
+                    old,
+                    new,
+                    opts,
+                    Default::default(),
+                )
+                .expect("no regular expression");
+                assert_ne!(change, Change::Refused);
+                self.settle();
+                same_text("EDIT", &self.text(), &expected)?;
             }
             Action::WordWrap => self.send(Message::ToggleWordWrap),
         }

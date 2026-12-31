@@ -105,7 +105,9 @@ pub struct HighlightController {
     editor_colors: EditorColors,
     /// The theme last asked for (before any fallback).
     active: ThemeRef,
-    pub pending_rehighlight: Option<(DocumentId, i32)>,
+    /// The document, where its changes begin, and how many bytes come after
+    /// the last of them.
+    pub pending_rehighlight: Option<(DocumentId, i32, i32)>,
     pub rehighlight_timer_active: bool,
     pub highlight_queue: Vec<DocumentId>,
     pub highlighting_enabled: bool,
@@ -509,17 +511,23 @@ impl HighlightController {
         &mut self,
         id: DocumentId,
         pos: i32,
+        after: i32,
         tab_manager: &mut TabManager,
         sender: &Sender<Message>,
         widgets: &mut HighlightWidgets,
     ) {
-        let (syntax_name, text, edit_line, checkpoints_empty) = {
+        let (syntax_name, text, edit_line, changed_to, checkpoints_empty) = {
             if let Some(doc) = tab_manager.doc_by_id(id) {
                 match doc.syntax_name {
                     Some(ref name) => {
                         let text = buffer_text_no_leak(&doc.buffer);
                         let line = doc.buffer.count_lines(0, pos) as usize;
-                        (name.clone(), text, line, doc.checkpoints.is_empty())
+                        // The line after the changed ones: all these have lost
+                        // their styles, so no convergence before it (T0249).
+                        let end = (doc.buffer.length() - after).max(pos);
+                        let changed_to = line + doc.buffer.count_lines(pos, end) as usize + 1;
+                        let no_checkpoints = doc.checkpoints.is_empty();
+                        (name.clone(), text, line, changed_to, no_checkpoints)
                     }
                     None => return,
                 }
@@ -560,7 +568,7 @@ impl HighlightController {
             edit_line,
             &mut checkpoints,
             &syntax_name,
-            floor_line,
+            floor_line.max(changed_to),
         );
         self.apply_incremental(id, &result, checkpoints, tab_manager, widgets);
         // Not converged within the budget: continue in the background
@@ -582,6 +590,7 @@ impl HighlightController {
         &mut self,
         id: DocumentId,
         pos: i32,
+        after: i32,
         tab_manager: &mut TabManager,
         sender: &Sender<Message>,
         widgets: &mut HighlightWidgets,
@@ -612,11 +621,12 @@ impl HighlightController {
         }
 
         match self.pending_rehighlight {
-            Some((existing_id, existing_pos)) if existing_id == id => {
-                self.pending_rehighlight = Some((id, pos.min(existing_pos)));
+            Some((existing_id, existing_pos, existing_after)) if existing_id == id => {
+                self.pending_rehighlight =
+                    Some((id, pos.min(existing_pos), after.min(existing_after)));
             }
             _ => {
-                self.pending_rehighlight = Some((id, pos));
+                self.pending_rehighlight = Some((id, pos, after));
             }
         }
 
@@ -633,8 +643,8 @@ impl HighlightController {
         widgets: &mut HighlightWidgets,
     ) {
         self.rehighlight_timer_active = false;
-        if let Some((id, pos)) = self.pending_rehighlight.take() {
-            self.rehighlight_document(id, pos, tab_manager, sender, widgets);
+        if let Some((id, pos, after)) = self.pending_rehighlight.take() {
+            self.rehighlight_document(id, pos, after, tab_manager, sender, widgets);
         }
     }
 
@@ -1044,6 +1054,7 @@ mod tests {
             pos: 0,
             inserted: 1,
             deleted: 0,
+            after: 0,
         });
         assert!(!hc.claim_continue(), "other messages leave the flag alone");
     }

@@ -35,9 +35,7 @@ JSON
 }
 
 # restart_app: quit FerrisPad (Ctrl+Q, and Return for Quit Without Saving
-# when it asks), list the session's tabs in the log, and start it again as
-# shoot.sh does: the new one is then the run's app.
-# shellcheck disable=SC2154  # shoot.sh sets app_env, bin and log
+# when it asks), list the session's tabs in the log, and start it again.
 restart_app() {
   local i question
   xdotool key ctrl+q
@@ -55,7 +53,14 @@ restart_app() {
   wait "$pid" 2>/dev/null || true
   echo "session after the quit:" >> "$log"
   grep display_name "$session_dir/session.json" >> "$log"
+  start_app
+}
 
+# start_app: start FerrisPad again, once the last one is gone, as shoot.sh
+# does: the new one is then the run's app.
+# shellcheck disable=SC2154  # shoot.sh sets app_env, bin and log
+start_app() {
+  local i
   (cd "$work/files" && exec env -i "${app_env[@]}" setsid "$bin") >>"$log" 2>&1 &
   pid=$!
   wid=""

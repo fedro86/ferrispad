@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use fltk::app::Sender;
-use fltk::text::TextBuffer;
+use fltk::prelude::*;
+use fltk::text::{TextBuffer, TextEditor};
 
 use crate::app::domain::document::{Document, DocumentId, FileText, PartialFileInfo};
 use crate::app::domain::messages::Message;
@@ -422,6 +423,17 @@ impl TabManager {
     /// The document whose text `buffer` is.
     pub fn doc_by_buffer_mut(&mut self, buffer: &TextBuffer) -> Option<&mut Document> {
         self.documents.iter_mut().find(|d| d.buffer == *buffer)
+    }
+
+    /// Keep the editor's cursor in the document the editor shows. That is
+    /// not always the active one: a tab just opened, or the neighbour of one
+    /// just closed, is active before the editor shows it (T0239).
+    pub fn store_cursor(&mut self, editor: &TextEditor) {
+        if let Some(shown) = editor.buffer()
+            && let Some(doc) = self.doc_by_buffer_mut(&shown)
+        {
+            doc.cursor_position = editor.insert_position();
+        }
     }
 
     /// Get the next document id (for tab cycling)
