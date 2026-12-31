@@ -2,7 +2,8 @@
 # (T0259). The fixture plugin plugins/diff-theme-demo opens a read-only diff
 # tab for fixtures/diff-theme.rs. "typed", then a click on the document's tab,
 # then "back": before T0259 the first word is in the document that the tab hid,
-# after it only the second is.
+# after it only the second is. Then a click on the diff tab: the right pane has
+# the cursor, at the first change.
 
 SETTINGS_EXTRA='"plugins_enabled": true, "session_restore": "Off"'
 OPEN_FILES=(diff-theme.rs)
@@ -24,4 +25,8 @@ scenario() {
   type "back "
   wait_idle
   shot back
+  click 990 45
+  xdotool mousemove 1919 1199
+  wait_idle
+  shot chosen
 }

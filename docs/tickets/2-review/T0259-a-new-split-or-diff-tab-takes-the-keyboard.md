@@ -87,7 +87,7 @@ does not scroll to the top.
 | A plugin, or a diff review, opens a split tab | the right pane |
 | An MCP client opens a diff while the user types in the document | the right pane, read-only: the letters stop, none goes into the document |
 | The same while the user types in the terminal | the terminal keeps it |
-| The same with another program in front | that program keeps it; back in FerrisPad, a pane has it |
+| The same with another program in front | that program keeps it; back in FerrisPad, a pane has it, picked by FLTK |
 | A dialog that is open (tested with Go to Line) | the dialog keeps it, then a pane |
 | A click on the split tab, or on a document's tab | a pane, or the editor, from the terminal too |
 | The split tab closes | the editor; the terminal if it was there |
@@ -96,6 +96,10 @@ does not scroll to the top.
 | Ctrl+Tab, a tab that closes | the editor, as before |
 | The start page, then a new tab | nobody, then the editor |
 | A session restored at the start | the same step from the start page to the editor |
+
+At the launch a split tab can open before the window is active. Then too FLTK picks the
+pane: in the screenshots the right one shows no cursor until the tab is chosen. If it is
+the left one, which is read-only, letters go nowhere until a click.
 
 **The other views that can hide the editor:** the Markdown preview opens in the browser
 and the read-only viewer is a modal window of its own. Neither covers the editor, and
