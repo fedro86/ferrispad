@@ -128,6 +128,11 @@ tempfile = "3.27.0"
 name = "fltk_main_thread"
 harness = false
 
+# It starts copies of itself with FerrisPad's arguments (T0260).
+[[test]]
+name = "restart_program"
+harness = false
+
 [package.metadata.deb]
 maintainer = "FerrisPad Contributors <fc@ferrispad.com>"
 copyright = "2025, FerrisPad Contributors"

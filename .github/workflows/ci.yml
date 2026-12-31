@@ -179,3 +179,9 @@ jobs:
       - name: cargo test single_instance
         timeout-minutes: 10
         run: cargo test --locked --lib single_instance
+
+      # The restart after an update (T0260): copies of a test program, one
+      # installed over the other. No window.
+      - name: cargo test restart_program
+        timeout-minutes: 10
+        run: cargo test --locked --test restart_program

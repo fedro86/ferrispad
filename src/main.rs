@@ -21,7 +21,8 @@ use crate::app::services::shortcut_registry::ShortcutRegistry;
 #[cfg(any(unix, windows))]
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
-    UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, should_check_now,
+    UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, program_path,
+    restart_command, should_check_now,
 };
 use crate::app::services::window_geometry::{
     MaximizeOnMap, StartupMaximize, TITLE_BAR_ESTIMATE, WindowGeometryTracker, clamp_onto_screens,
@@ -228,17 +229,21 @@ fn forwarded_request_handler(
 }
 
 fn main() {
+    // Remembered while it is right: an update moves the running file aside.
+    let _ = program_path();
+
     // The new version of an update starts once this one has saved, cleaned up
     // and dropped everything: it then reads a finished session (T0260).
-    if run()
-        && let Err(e) = env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn())
+    if let Some(mut new_version) = run()
+        && let Err(e) = new_version.spawn()
     {
         eprintln!("The new version did not start: {}", e);
     }
 }
 
-/// Run the editor until it quits; true when an installed update is to start.
-fn run() -> bool {
+/// Run the editor until it quits; the command that starts the installed
+/// update, when there is one.
+fn run() -> Option<std::process::Command> {
     // Parse CLI arguments before anything else (--help/--version exit immediately)
     let cli_args = parse_cli_args();
 
@@ -1050,5 +1055,8 @@ fn run() -> bool {
             .inspect_err(|e| eprintln!("Post-loop session save failed: {}", e));
     }
 
-    restart
+    if !restart {
+        return None;
+    }
+    restart_command(state.session.current_session_name())
 }
