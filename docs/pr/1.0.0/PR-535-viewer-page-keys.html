@@ -94,7 +94,7 @@
     <li>After Go to Line with a range, Next Page and Prev Page skip no lines either.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0245</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0245</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>5</strong> files · +1081 / −62</span>
     <span class="chip warn">the text has the focus at first</span>
     <span class="chip warn">slow in lines of 100 KB and more</span>
@@ -124,6 +124,8 @@
       <td>Test, ticket and this page: a panic in the viewer test's steps now fails it at once. Before, the test hung. The steps wait for the first draw, however long it takes.</td></tr>
     <tr><td>this commit</td>
       <td>Enter in the three fields, and the page buttons after a range, with their tests, the ticket and this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -208,7 +210,7 @@ Go to Line, Enter: line 5000 asked for, Some(1) to Some(7) in view, the end not
 Find, Enter: line 700 asked for, Some(1) to Some(7) in view, the end not</pre></div></div>
   <div class="why"><strong>Why no line is skipped.</strong> The test reads over a page's edge with Page Down and back with Page Up, in lines of 16 bytes, 300 bytes and 10 KB. It checks that each view begins where the one before ended, or above. After a range, it checks that the line next to it is in view.</div>
   <div class="why"><strong>The focus.</strong> The viewer now opens with the focus on the text. Before, it was in the Go to Page field, where Page Down did nothing. A page number can still be typed at once: its first digit moves the focus to that field.</div>
-  <div class="followup"><strong class="tag">For the user to confirm: Page Up into very long lines.</strong> The Prev Page button opens a page that holds a line over 16 KB at its start, because its end is slow to reach (#491). Page Up goes to its end, as the ticket asks, and takes longer: see the measurements. The button is unchanged. The executor's choice.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user: Page Up into very long lines.</strong> The Prev Page button opens a page that holds a line over 16 KB at its start, because its end is slow to reach (#491). Page Up goes to its end, as the ticket asks, and takes longer: see the measurements. The button is unchanged. The executor's choice.</div>
   <h3>How to test T0245</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts/gates.sh</code>
@@ -288,7 +290,7 @@ Find, Enter: line 700 asked for, Some(1) to Some(7) in view, the end not</pre></
 
 <footer>
   Presentation of PR #535 · branch <code>ticket/T0245</code> · commits <code>15a66c9</code> → this commit ·
-  ticket <code>docs/tickets/2-review/T0245-viewer-page-keys.md</code> · issue #532.
+  ticket <code>docs/tickets/3-done/T0245-viewer-page-keys.md</code> · issue #532.
 </footer>
 </div>
 </body>
