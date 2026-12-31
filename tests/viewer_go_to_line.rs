@@ -2,7 +2,8 @@
 //! is in view after Go to Line, Next Page shows the page's start and Prev
 //! Page the end of the page before (its start, when it holds a very long
 //! line), wherever the text shown before was scrolled to and however its
-//! lines wrap. T0244: Find puts the cursor on the match, in view.
+//! lines wrap. T0244: Find puts the cursor on the match, in view. T0245: the
+//! page keys turn the pages.
 //!
 //! Runs the real `show_readonly_viewer` with its modal loop. Needs a
 //! display: like `tests/ui_dialogs.rs` it is skipped without one unless
@@ -35,6 +36,7 @@ use fltk::{
     window::Window,
 };
 use support::ui_layout::display_available;
+use support::x11;
 
 /// The viewer's widgets, found in its window as built.
 struct Viewer {
@@ -273,6 +275,239 @@ fn log_lines(len: usize, total: usize) -> Vec<u8> {
 }
 
 const PAGE: usize = 1 << 20;
+
+const XK_HOME: u64 = 0xff50;
+const XK_PAGE_UP: u64 = 0xff55;
+const XK_PAGE_DOWN: u64 = 0xff56;
+const XK_END: u64 = 0xff57;
+
+impl Viewer {
+    /// A real press of the key `keysym` with `state` held.
+    fn key(&self, keysym: u64, state: u32) {
+        x11::key(self.window.raw_handle() as u64, keysym, state);
+        x11::sync();
+        settle();
+    }
+
+    /// The position label, up to its first " | ": "Page 1/3".
+    fn page(&self) -> String {
+        descendants(&self.window)
+            .iter()
+            .map(|w| w.label())
+            .find(|label| label.starts_with("Page ") || label.starts_with("Lines "))
+            .and_then(|label| label.split(" | ").next().map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    fn check_page(&mut self, what: &str, page: &str) {
+        let shown = self.page();
+        if shown != page {
+            self.failures.push(format!("{what}: {shown}, not {page}"));
+        }
+    }
+
+    /// The first and the last byte in view, in the text shown.
+    fn bytes_in_view(&self) -> (i32, i32) {
+        let d = &self.display;
+        let at = |y| d.xy_to_position(d.x() + 5, y, PositionType::Cursor);
+        // The last row not cut by the window's edge.
+        draw::set_font(d.text_font(), d.text_size());
+        let last_row = at(d.y() + d.h() - 2 * draw::height());
+        let end = d.buffer().expect("the buffer").length();
+        let last = if self.end_in_view() { end } else { last_row };
+        (at(d.y() + 5), last)
+    }
+
+    /// Press Page Down or Page Up until the page changes: no row between two
+    /// views is left out, and the last one before the page's edge shows it.
+    fn read_page(&mut self, down: bool) {
+        let (key, what) = if down {
+            (XK_PAGE_DOWN, "Page Down")
+        } else {
+            (XK_PAGE_UP, "Page Up")
+        };
+        let page = self.page();
+        let mut view = self.bytes_in_view();
+        for _ in 0..200 {
+            self.key(key, 0);
+            let next = self.bytes_in_view();
+            if self.page() != page {
+                let end = self.display.buffer().expect("the buffer").length();
+                let at_edge = if down { next.0 == 0 } else { next.1 == end };
+                if !at_edge {
+                    let row = format!("{what} from {page}: opens at {next:?} of {end}");
+                    self.failures.push(row);
+                }
+                return;
+            }
+            let skipped = if down {
+                next.0 > view.1
+            } else {
+                next.1 < view.0
+            };
+            if skipped || next == view {
+                let wrong = format!("{what} in {page}: from {view:?} to {next:?}");
+                self.failures.push(wrong);
+                return;
+            }
+            view = next;
+        }
+        self.failures.push(format!("{what}: still {page}"));
+    }
+}
+
+/// Page Up, Page Down, Ctrl+Home and Ctrl+End, with the focus on the text
+/// (T0245).
+fn page_keys(failures: &mut Vec<String>) {
+    let short = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    let long_line = [&b"word ".repeat(12_000)[..], b"\n"].concat();
+    let mut long_last = log_lines(300, 2 * PAGE);
+    long_last.extend(&long_line);
+    let files = [
+        ("short lines", short),
+        ("300 bytes a line", log_lines(300, 5 * PAGE / 2)),
+        ("10 KB a line", log_lines(10_000, 5 * PAGE / 2)),
+        ("a very long last line", long_last),
+    ];
+    for (name, bytes) in files {
+        let last = line_at(&bytes, bytes.len() - 1);
+        // A few windows before the page's end.
+        let near_the_end = line_at(&bytes, PAGE - 12_000);
+        let wrong = drive(&bytes, move |viewer| {
+            viewer.display.take_focus().expect("the focus");
+            viewer.key(XK_END, x11::CONTROL_MASK);
+            viewer.check_page("Ctrl+End", "Page 3/3");
+            viewer.check_drawn(
+                "Ctrl+End",
+                &format!("the end, line {last}"),
+                Viewer::end_in_view,
+            );
+            viewer.key(XK_HOME, x11::CONTROL_MASK);
+            viewer.check_page("Ctrl+Home", "Page 1/3");
+            viewer.check("Ctrl+Home", 1);
+            viewer.go_to(&near_the_end.to_string());
+            viewer.read_page(true);
+            viewer.check_page("Page Down", "Page 2/3");
+            viewer.read_page(false);
+            viewer.check_page("Page Up", "Page 1/3");
+            // At the file's two ends there is no page to turn to.
+            viewer.key(XK_HOME, x11::CONTROL_MASK);
+            viewer.key(XK_PAGE_UP, 0);
+            viewer.check_page("Page Up at the file's start", "Page 1/3");
+            viewer.check("Page Up at the file's start", 1);
+            viewer.key(XK_END, x11::CONTROL_MASK);
+            viewer.key(XK_PAGE_DOWN, 0);
+            viewer.check_page("Page Down at the file's end", "Page 3/3");
+        });
+        failures.extend(wrong.iter().map(|w| format!("{name}: {w}")));
+    }
+    // To the end of a page of very long lines too, where the button shows
+    // the start.
+    failures.extend(drive(&long_line.repeat(20), |viewer| {
+        viewer.click("Next Page  @>");
+        viewer.key(XK_PAGE_UP, 0);
+        viewer.check_page("Page Up, 60 KB a line", "Page 1/2");
+        viewer.check_drawn("Page Up, 60 KB a line", "the end", Viewer::end_in_view);
+    }));
+}
+
+/// The keys go on from the lines of a range, at both its ends, from a button
+/// too, and when they come faster than the window is drawn (T0245).
+fn page_keys_from_a_range(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    failures.extend(drive(&bytes, |viewer| {
+        viewer.check_page("At first", "Page 1/3");
+        viewer.key(XK_END, x11::CONTROL_MASK);
+        viewer.check_page("Ctrl+End, nothing clicked", "Page 3/3");
+        viewer.go_to("20000-20040");
+        for _ in 0..5 {
+            viewer.key(XK_PAGE_DOWN, 0);
+        }
+        viewer.check_page("Page Down from a range", "Page 1/3");
+        let seen = viewer.starts_in_view();
+        if !(Some(20_041)..Some(20_300)).contains(&seen[0]) {
+            let wrong = format!("Page Down from a range: {seen:?} in view");
+            viewer.failures.push(wrong);
+        }
+        viewer.go_to("20000-20040");
+        viewer.key(XK_PAGE_UP, 0);
+        viewer.check_page("Page Up from a range", "Page 1/3");
+        let seen = viewer.starts_in_view();
+        if seen[0] >= Some(19_990) || seen.last() < Some(&Some(19_999)) {
+            let wrong = format!("Page Up from a range: {seen:?} in view");
+            viewer.failures.push(wrong);
+        }
+        // Page Up, then Page Down before the window is drawn.
+        viewer.go_to("65536");
+        viewer.key(XK_PAGE_DOWN, 0);
+        viewer.go_to("65536");
+        let window = viewer.window.raw_handle() as u64;
+        x11::key(window, XK_PAGE_UP, 0);
+        x11::key(window, XK_PAGE_DOWN, 0);
+        x11::sync();
+        settle();
+        viewer.check_page("Page Up and Page Down at once", "Page 1/3");
+        // The page turns, and one more press before the window is drawn.
+        x11::key(window, XK_PAGE_DOWN, 0);
+        x11::key(window, XK_PAGE_DOWN, 0);
+        x11::sync();
+        settle();
+        viewer.check_page("Page Down twice at once", "Page 2/3");
+        let row = viewer.display.scroll_row();
+        if !(2..100).contains(&row) {
+            let wrong = format!("Page Down twice at once: at row {row} of the page");
+            viewer.failures.push(wrong);
+        }
+        // From a button.
+        let button = descendants(&viewer.window)
+            .iter()
+            .filter_map(Button::from_dyn_widget)
+            .find(|b| b.label() == "Close");
+        button.expect("Close").take_focus().expect("the focus");
+        viewer.key(XK_HOME, x11::CONTROL_MASK);
+        viewer.check_page("Ctrl+Home from a button", "Page 1/3");
+        viewer.key(XK_PAGE_DOWN, 0);
+        viewer.check_page("Page Down from a button", "Page 1/3");
+        if !(2..100).contains(&viewer.display.scroll_row()) {
+            viewer
+                .failures
+                .push("Page Down from a button: no scroll".to_string());
+        }
+    }));
+}
+
+/// In the fields the keys are the field's own: no page turns, and Ctrl+Home
+/// and Ctrl+End move in the field (T0245).
+fn page_keys_in_the_fields(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    failures.extend(drive(&bytes, |viewer| {
+        viewer.go_to("100000");
+        viewer.check_page("Go to Line", "Page 2/3");
+        for mut field in [viewer.search_input.clone(), viewer.goto_input.clone()] {
+            field.set_value("12345");
+            field.take_focus().expect("the focus");
+            let row = viewer.display.scroll_row();
+            for (key, state, cursor) in [
+                (XK_HOME, x11::CONTROL_MASK, 0),
+                (XK_END, x11::CONTROL_MASK, 5),
+                (XK_PAGE_UP, 0, 5),
+                (XK_PAGE_DOWN, 0, 5),
+            ] {
+                viewer.key(key, state);
+                let what = format!("{key:#x} in a field");
+                viewer.check_page(&what, "Page 2/3");
+                if field.position() != cursor || viewer.display.scroll_row() != row {
+                    let wrong = format!(
+                        "{what}: at {}, not {cursor}, the text at row {}, not {row}",
+                        field.position(),
+                        viewer.display.scroll_row()
+                    );
+                    viewer.failures.push(wrong);
+                }
+            }
+        }
+    }));
+}
 
 /// Lines of one or two rows, some with a byte that is not UTF-8.
 fn short_lines(failures: &mut Vec<String>) {
@@ -583,6 +818,9 @@ fn the_line_asked_for_is_in_view() {
         return;
     }
     let mut failures = Vec::new();
+    page_keys(&mut failures);
+    page_keys_from_a_range(&mut failures);
+    page_keys_in_the_fields(&mut failures);
     short_lines(&mut failures);
     long_lines(&mut failures);
     a_very_long_first_line(&mut failures);

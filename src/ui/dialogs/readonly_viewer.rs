@@ -6,7 +6,7 @@
 
 use fltk::{
     app, draw,
-    enums::{Align, Damage, Event, Font, FrameType, Key},
+    enums::{Align, Damage, Event, Font, FrameType, Key, Shortcut},
     frame::Frame,
     group::Flex,
     prelude::*,
@@ -128,12 +128,67 @@ impl ViewerState {
     fn prev_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         if self.current_page > 0 {
             self.current_page -= 1;
-            self.load_current_page(View::End, display, pos_label);
+            self.load_current_page(View::QuickEnd, display, pos_label);
         }
     }
 
     fn next_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         self.go_to_page(self.current_page + 1, display, pos_label);
+    }
+
+    /// Page Down with the end of the bytes shown in view: go on from there,
+    /// at the next page or at the line after a range. False at the file's end.
+    fn read_on(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+        let end = self.current_span.1;
+        if end >= self.file_size {
+            return false;
+        }
+        if end.is_multiple_of(PAGE_SIZE) {
+            self.go_to_page(end / PAGE_SIZE, display, pos_label);
+        } else {
+            self.go_to_line(self.current_end_line + 1, display, pos_label);
+        }
+        lay_out(display);
+        true
+    }
+
+    /// Page Up with the start of the bytes shown in view: go on at the end of
+    /// the page before. False at the file's start, and before a range: its
+    /// page is then shown from the line before it, and FLTK scrolls up.
+    fn read_back(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+        let start = self.current_span.0;
+        if start == 0 {
+            return false;
+        }
+        if start.is_multiple_of(PAGE_SIZE) {
+            self.current_page = start / PAGE_SIZE - 1;
+            self.load_current_page(View::End, display, pos_label);
+            true
+        } else {
+            self.go_to_line(self.current_start_line - 1, display, pos_label);
+            false
+        }
+    }
+
+    /// The keys that turn the page (T0245). True when `key` did; the others,
+    /// and Page Up and Page Down inside the page, are FLTK's, which scrolls.
+    fn page_key(&mut self, key: Key, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+        let ctrl = app::event_state().contains(Shortcut::Ctrl);
+        match key {
+            Key::PageDown if at_end(display) => self.read_on(display, pos_label),
+            Key::PageUp if at_start(display) => self.read_back(display, pos_label),
+            Key::Home if ctrl => {
+                self.go_to_page(0, display, pos_label);
+                lay_out(display);
+                true
+            }
+            Key::End if ctrl => {
+                self.current_page = self.total_pages - 1;
+                self.load_current_page(View::End, display, pos_label);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn go_to_line(&mut self, target_line: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
@@ -366,8 +421,10 @@ fn shown_position(page: &[u8], at: usize, prefix_width: usize) -> usize {
 enum View {
     /// Its first row.
     Start,
-    /// Its last windowful, or its first row when it holds a `LONG_LINE`.
+    /// Its last windowful, with the cursor at its end.
     End,
+    /// Its last windowful, or its first row when it holds a `LONG_LINE`.
+    QuickEnd,
     /// This line of the text (1-based) on the first row, or the last
     /// windowful when less than one is left from there.
     Line(i32),
@@ -386,7 +443,7 @@ enum View {
 fn show_text(display: &mut TextDisplay, text: &str, view: View) {
     let view = match view {
         View::Line(..=1) => View::Start,
-        View::End if text.split('\n').any(|line| line.len() > LONG_LINE) => View::Start,
+        View::QuickEnd if text.split('\n').any(|line| line.len() > LONG_LINE) => View::Start,
         view => view,
     };
     display.wrap_mode(WrapMode::None, 0);
@@ -407,7 +464,12 @@ fn show_text(display: &mut TextDisplay, text: &str, view: View) {
     display.wrap_mode(WrapMode::AtBounds, 0);
     match view {
         View::Start => display.scroll(1, 0),
-        View::End => show_end(display),
+        View::QuickEnd => show_end(display),
+        View::End => {
+            // By the cursor: quicker than `show_end` in a very long line.
+            lay_out(display);
+            show_cursor_at(display, text.len() as i32);
+        }
         View::Line(_) => {
             hold_first_row(display);
             let row = display.scroll_row();
@@ -430,6 +492,33 @@ fn show_end(display: &mut TextDisplay) {
     display.scroll(i32::MAX, 0);
     lay_out(display);
     display.scroll(i32::MAX, 0);
+}
+
+/// Whether the text's end is in view, on a row not cut by the window's edge.
+fn at_end(display: &mut TextDisplay) -> bool {
+    let end = display.buffer().map_or(0, |buffer| buffer.length());
+    in_view_laid_out(display, |display| in_view(display, end))
+}
+
+/// Whether the text's first row is in view.
+fn at_start(display: &mut TextDisplay) -> bool {
+    in_view_laid_out(display, |display| display.position_to_xy(0).1 > 0)
+}
+
+/// Whether `seen` holds, also after a scroll not drawn yet: keys that are
+/// held down can come faster than the window is drawn (T0245).
+fn in_view_laid_out(display: &mut TextDisplay, seen: impl Fn(&TextDisplay) -> bool) -> bool {
+    seen(display) && {
+        lay_out(display);
+        seen(display)
+    }
+}
+
+/// Whether `position` is on a row in view, not cut by the window's edge.
+fn in_view(display: &TextDisplay, position: i32) -> bool {
+    let (_, y) = display.position_to_xy(position);
+    draw::set_font(display.text_font(), display.text_size());
+    y > 0 && y + draw::height() <= display.y() + display.h()
 }
 
 /// Keep the first row in view after `wrap_mode`, which estimates its number
@@ -634,11 +723,13 @@ pub fn build_readonly_viewer(
     btn_row.set_spacing(5);
 
     let mut prev_btn = theme.button().with_label("@<  Prev Page");
-    prev_btn.set_tooltip("Previous page (Page Up)");
+    prev_btn.set_tooltip(
+        "Previous page (Page Up at the start of a page)\nCtrl+Home: start of the file",
+    );
     btn_row.fixed(&prev_btn, page_nav_w);
 
     let mut next_btn = theme.button().with_label("Next Page  @>");
-    next_btn.set_tooltip("Next page (Page Down)");
+    next_btn.set_tooltip("Next page (Page Down at the end of a page)\nCtrl+End: end of the file");
     btn_row.fixed(&next_btn, page_nav_w);
 
     let mut spacer_left = Frame::default();
@@ -922,49 +1013,29 @@ pub fn show_readonly_viewer(
         win_open.hide();
     });
 
-    // Handle keyboard shortcuts
+    // The page keys (T0245). The text gets them first when it has the focus,
+    // as it does from the start; the window, when a button has it. A field
+    // keeps them.
     let state_key = Rc::clone(&state);
-    let mut display_key = display.clone();
     let mut pos_label_key = position_label.clone();
-    window.handle(move |_, ev| match ev {
-        Event::KeyDown => {
-            let key = app::event_key();
-            match key {
-                Key::PageUp => {
-                    state_key
-                        .borrow_mut()
-                        .prev_page(&mut display_key, &mut pos_label_key);
-                    true
-                }
-                Key::PageDown => {
-                    state_key
-                        .borrow_mut()
-                        .next_page(&mut display_key, &mut pos_label_key);
-                    true
-                }
-                Key::Home if app::event_state().contains(fltk::enums::Shortcut::Ctrl) => {
-                    state_key
-                        .borrow_mut()
-                        .go_to_page(0, &mut display_key, &mut pos_label_key);
-                    true
-                }
-                Key::End if app::event_state().contains(fltk::enums::Shortcut::Ctrl) => {
-                    let total = state_key.borrow().total_pages;
-                    state_key.borrow_mut().go_to_page(
-                        total - 1,
-                        &mut display_key,
-                        &mut pos_label_key,
-                    );
-                    true
-                }
-                Key::Escape => {
-                    // Don't close on Escape
-                    false
-                }
+    let mut display_key = display.clone();
+    // Before FLTK's own handler: a key that turns the page does not scroll too.
+    display_key.super_handle_first(false);
+    display_key.handle(move |display, ev| {
+        ev == Event::KeyDown
+            && state_key
+                .borrow_mut()
+                .page_key(app::event_key(), display, &mut pos_label_key)
+    });
+    let _ = display_key.take_focus();
+    window.handle(move |_, ev| {
+        let ctrl = app::event_state().contains(Shortcut::Ctrl);
+        ev == Event::KeyDown
+            && match app::event_key() {
+                Key::PageUp | Key::PageDown => display_key.handle_event(ev),
+                Key::Home | Key::End if ctrl => display_key.handle_event(ev),
                 _ => false,
             }
-        }
-        _ => false,
     });
 
     // Run the dialog event loop (shared modal loop with quit handling, T0017)
