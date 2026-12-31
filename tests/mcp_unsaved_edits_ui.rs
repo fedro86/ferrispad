@@ -41,6 +41,7 @@ use fltk::prelude::*;
 use serde_json::{Value, json};
 use support::ui_layout::display_available;
 use ui::main_window::{LayoutWidgets, build_main_window};
+use ui::toast::ToastLevel;
 
 #[test]
 fn mcp_tools_keep_unsaved_edits() {
@@ -316,6 +317,9 @@ fn run(root: &Path) {
     let tail = ("two\nthree\nmine\n".to_string(), true);
     rig.check("show_diff, a tail: the tab", rig.tab(), tail.clone());
     rig.check("show_diff, a tail: shown", &answer["shown"], &json!(true));
+    let names = rig.review.clone().map(|(_, names)| names);
+    let want = ["Unsaved edits (tail)", "On disk (tail)"].map(String::from);
+    rig.check("show_diff, a tail: the two sides", names, Some(want));
     rig.check_answer("show_diff, a tail", &answer, false, UNSAVED);
     let answer = rig.call("reload_file", json!({}));
     rig.check("reload_file, a tail: the tab", rig.tab(), tail);
@@ -334,6 +338,54 @@ fn run(root: &Path) {
         rig.check_answer(&format!("{tool}, no edits"), &answer, true, "");
     }
 
+    // One that loads the tab closes the review of its file.
+    rig.open(false);
+    rig.write(CHANGED);
+    rig.call("show_diff", json!({}));
+    rig.call("reload_file", json!({}));
+    let open = (
+        rig.state.pending_diff_reviews.len(),
+        rig.lw.split_panel.session_id(),
+    );
+    rig.check("reload_file: the diffs open", open, (0, None));
+
+    // Two tabs: the edits of the file's own tab count, not the active one's.
+    for tool in ["show_diff", "reload_file"] {
+        for edited in [true, false] {
+            rig.open(false);
+            if edited {
+                rig.type_line();
+            }
+            rig.write(CHANGED);
+            let id = rig.state.tab_manager.active_id().unwrap();
+            let other = root.join("other.txt").to_string_lossy().into_owned();
+            let text = FileText::from_file("other\n".to_string());
+            let active = rig.state.tab_manager.add_from_file(other, &text);
+            rig.state.switch_to_document(active);
+            if !edited {
+                rig.type_line();
+            }
+            rig.call(tool, json!({}));
+            let doc = rig.state.tab_manager.doc_by_id(id).unwrap();
+            let text = buffer_text_no_leak(&doc.buffer);
+            let want = if edited { MINE } else { CHANGED };
+            let what = format!("{tool}, another tab active, its own edited: {edited}");
+            rig.check(&what, text.as_str(), want);
+        }
+    }
+
+    // The load fails after the diff was made: the tab keeps the left side.
+    rig.open(false);
+    rig.write(CHANGED);
+    let limit = rig.state.settings.borrow().max_editable_size_mb;
+    rig.state.settings.borrow_mut().max_editable_size_mb = 0;
+    let answer = rig.call("show_diff", json!({}));
+    rig.state.settings.borrow_mut().max_editable_size_mb = limit;
+    rig.check_answer("show_diff, too large", &answer, false, "larger than");
+    let names = rig.review.clone().map(|(_, names)| names);
+    let want = ["In the tab", "On disk"].map(String::from);
+    rig.check("show_diff, too large: the two sides", names, Some(want));
+
     // The file is gone: not reloaded, the answer says so at once, and the
     // user is told that the tab has the old text.
     rig.open(false);
@@ -349,6 +401,31 @@ fn run(root: &Path) {
     rig.check("reload_file, no file: the tab", rig.tab(), old);
     let toasts = rig.toasts.len();
     rig.check("reload_file, no file: the toasts", toasts, 1);
+
+    // The notice fits the narrowest window, whatever the name.
+    let short = std::mem::replace(&mut rig.file, root.join("x"));
+    for name in ["W".repeat(200) + ".txt", "i".repeat(200) + ".txt"] {
+        rig.file = root.join(&name);
+        rig.open(false);
+        std::fs::remove_file(&rig.file).unwrap();
+        rig.call("reload_file", json!({}));
+        let notice = rig.toasts.pop().unwrap_or_default();
+        let toast = Message::ToastShow(ToastLevel::Warning, notice.clone());
+        dispatch::handle_toast(toast, &mut rig.lw);
+        let label = rig.lw.toast.widget();
+        fltk::draw::set_font(label.label_font(), label.label_size());
+        let (width, _) = fltk::draw::measure(&label.label(), false);
+        let narrowest = ui::menu::menu_bar_min_width(&rig.state.menu);
+        if width > narrowest {
+            rig.wrong.push(format!(
+                "the notice is {width} px wide, the window {narrowest}: {notice}"
+            ));
+        }
+        if !notice.starts_with(&name[..3]) || !notice.contains(".txt was not reloaded") {
+            rig.wrong.push(format!("the notice: {notice}"));
+        }
+    }
+    rig.file = short;
 
     // Not open.
     rig.state.tab_manager.clear();
@@ -373,6 +450,36 @@ fn run(root: &Path) {
     rig.close();
     let noticed = rig.noticed();
     rig.check("a diff closed: the later change is noticed", noticed, true);
+
+    // Nobody edited the tab; its file is deleted, which marks it as unsaved,
+    // and comes back, as with a git checkout away and back.
+    for (text, comes_back) in [(CHANGED, true), (TEXT, false)] {
+        rig.open(false);
+        std::fs::remove_file(&rig.file).unwrap();
+        rig.state.check_and_reload_external_changes();
+        let gone = (TEXT.to_string(), true);
+        rig.check("deleted: the tab", rig.tab(), gone);
+        let noticed = rig.noticed();
+        rig.check("deleted: told once", noticed, false);
+        rig.write(text);
+        let answer = rig.call("reload_file", json!({}));
+        rig.check_answer("back again", &answer, false, UNSAVED);
+        let noticed = rig.noticed();
+        let what = format!("back again, another text {comes_back}: noticed");
+        rig.check(&what, noticed, comes_back);
+        // "Keep Mine", as the question does.
+        let now = DiskState::now(&rig.file);
+        rig.state
+            .tab_manager
+            .active_doc_mut()
+            .unwrap()
+            .keep_mine(now);
+        let noticed = rig.noticed();
+        rig.check("back again: asked once", noticed, false);
+        rig.write("one\n");
+        let noticed = rig.noticed();
+        rig.check("back again: a later change is noticed", noticed, true);
+    }
 
     assert!(rig.wrong.is_empty(), "\n  {}", rig.wrong.join("\n  "));
 }

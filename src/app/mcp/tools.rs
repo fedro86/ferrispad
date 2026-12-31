@@ -462,7 +462,11 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
         return Ok(json!({"shown": false, "reason": "no changes"}).to_string());
     }
 
-    let (left, right) = side_names(state, doc_id);
+    // Auto-reload the buffer from disk so the editor is already up to date.
+    // First: the names of the two sides say whether it was.
+    let edited = is_edited(state, doc_id);
+    let loaded = load_unless_edited(state, doc_id, reload_from_disk);
+    let (left, right) = side_names(edited, loaded.is_ok());
     show_diff_view(
         state,
         path,
@@ -473,8 +477,6 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
         None,
     );
 
-    // Auto-reload the buffer from disk so the editor is already up to date
-    let loaded = load_unless_edited(state, doc_id, reload_from_disk);
     Ok(with_outcome(json!({"shown": true, "path": path}), loaded))
 }
 
@@ -499,20 +501,29 @@ fn load_unless_edited(
     if doc.is_dirty() {
         return Err(UNSAVED_EDITS.to_string());
     }
-    let notice = format!(
-        "Not reloaded from disk, the tab keeps the text it had: {}",
-        doc.display_name
-    );
+    let name = doc.display_name.clone();
     let mut loaded = Ok(());
     let mut actions = load(state, doc_id);
     for action in &mut actions {
         if let FileAction::ShowError(why) = action {
             loaded = Err(std::mem::take(why));
-            *action = FileAction::Notice(notice.clone());
+            *action = FileAction::Notice(not_reloaded_notice(&name, &state.menu));
         }
     }
     state.dispatch_file_actions(actions);
     loaded
+}
+
+/// The notice for a tab whose reload failed. The toast is one line that does
+/// not wrap: the name is shortened in its middle until the line fits the
+/// narrowest window, which is as wide as the menu bar needs (T0146).
+fn not_reloaded_notice(name: &str, menu: &fltk::menu::MenuBar) -> String {
+    use crate::app::services::text_ops::shorten_middle_to_fit;
+    use crate::ui::{dialogs::label_width, menu::menu_bar_min_width, toast};
+    let notice = |name: &str| format!("{name} was not reloaded");
+    let width = menu_bar_min_width(menu);
+    let fits = |name: &str| label_width(&toast::line(&notice(name)), toast::TEXT_SIZE) <= width;
+    notice(&shorten_middle_to_fit(name, fits))
 }
 
 fn reload_from_disk(state: &mut AppState, doc_id: DocumentId) -> Vec<FileAction> {
@@ -531,12 +542,21 @@ fn with_outcome(mut answer: Value, loaded: Result<(), String>) -> String {
     answer.to_string()
 }
 
+fn is_edited(state: &AppState, doc_id: DocumentId) -> bool {
+    state
+        .tab_manager
+        .doc_by_id(doc_id)
+        .is_some_and(|doc| doc.is_dirty())
+}
+
 /// The names of the two sides of `show_diff`'s view, the tab's text and the
-/// file's. With unsaved edits the tab keeps the left one (T0261).
-fn side_names(state: &AppState, doc_id: DocumentId) -> (&'static str, &'static str) {
-    match state.tab_manager.doc_by_id(doc_id) {
-        Some(doc) if doc.is_dirty() => ("Unsaved edits", "On disk"),
-        _ => ("Before", "After"),
+/// file's. A tab with unsaved edits, or whose load failed, keeps the left
+/// one (T0261).
+fn side_names(edited: bool, loaded: bool) -> (&'static str, &'static str) {
+    match (edited, loaded) {
+        (true, _) => ("Unsaved edits", "On disk"),
+        (false, true) => ("Before", "After"),
+        (false, false) => ("In the tab", "On disk"),
     }
 }
 
@@ -583,7 +603,8 @@ fn show_part_diff(
         return Ok(json!({"shown": false, "reason": reason, "part": info}).to_string());
     }
 
-    let (left, right) = side_names(state, doc_id);
+    // Its text is read already: loading a tab without edits cannot fail.
+    let (left, right) = side_names(is_edited(state, doc_id), true);
     show_diff_view(
         state,
         path,

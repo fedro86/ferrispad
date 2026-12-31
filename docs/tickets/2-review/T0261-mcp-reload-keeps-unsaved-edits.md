@@ -65,8 +65,11 @@ it on a private display; the PR page has the steps for a person.
 ## Affected files
 
 - `src/app/mcp/tools.rs` (`show_diff`, `reload_file`), `src/dispatch.rs` (a review closes)
+- `src/app/controllers/file.rs` (the focus check: a file that is back), `src/ui/toast.rs` (the
+  line to measure)
 - `tests/mcp_unsaved_edits_ui.rs`, `tests/mcp_show_diff_ui.rs` (the answers)
-- `docs/pr/scenarios/`: `mcp-show-diff-unsaved.sh`, `mcp-reload-file-gone.sh`, `_mcp-call.sh`
+- `docs/pr/scenarios/`: `mcp-show-diff-unsaved.sh`, `mcp-reload-file-gone.sh`,
+  `mcp-reload-file-gone-min.sh`, `_mcp-call.sh`
 
 ## Notes
 
@@ -124,3 +127,34 @@ a diff closed: the later change is noticed
   and the answer says so.
 - The user is asked about the file at the next focus of the window, as for any change on
   disk, not when the diff closes.
+- A file that is deleted and comes back with the same text: its tab stays marked as unsaved
+  since the deletion, as before, so the tools do not reload it. The user is not asked: the
+  texts are the same.
+
+## Review of PR #542 (at 0d572557)
+
+The red test, before the changes:
+
+```
+show_diff, too large: the two sides
+  got  ["Before", "After"]      want ["In the tab", "On disk"]
+the notice is 2517 px wide, the window 316: Not reloaded from disk, the tab keeps ... WWW
+the notice is 917 px wide, the window 316: Not reloaded from disk, the tab keeps ... iii
+back again, another text true: noticed
+  got  false                    want true
+```
+
+1. **The notice was cut at the window's edge** for a long file name in the smallest window. It
+   is now "NAME was not reloaded", the name shortened in its middle until the line fits the
+   width the menu bar needs, which is the narrowest window. It is measured, not counted: 40
+   characters, as in the notice of an open, do not fit there. The test measures the real toast
+   with a name of 200 wide and of 200 narrow letters.
+2. **A file that is deleted and comes back with another text** was never noticed: the focus
+   check marks the tab of a deleted file as unsaved and forgets the file's time, and then
+   skipped a tab without a time. It now looks at the file again once it is back. The user is
+   asked once, as for any change on disk. `src/app/state.rs` is unchanged.
+3. **Tests for three rules that nothing checked**: `reload_file` closes the open review of the
+   file it loaded; the left name of a part with unsaved edits; the edits of the file's own tab
+   count, not those of the active one. Each rule was changed in turn, and the test failed.
+4. **The names of the two sides** are chosen after the load: when the load of a tab without
+   edits fails, they are "In the tab" and "On disk".
