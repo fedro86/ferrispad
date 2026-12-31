@@ -236,6 +236,7 @@ Coordinates are relative to the main window.
 | `arabic-nastaliq.sh` | `arabic-dots.txt` in Noto Nastaliq Urdu, a very tall font (T0234) | another font put in `_rtl-arabic-font.sh`'s place |
 | `fallback-fonts.sh` | `fixtures/fallback-fonts.txt`, Chinese, Japanese, Korean, Hindi, Thai, emoji and Hebrew: alone, which must be pixel-identical to the build before, then in a second tab under Arabic lines, then the first tab again (T0234) | two tabs, one of which must not change |
 | `arabic-diff.sh` | a diff tab with Arabic letters on its right side only: the rows of the two sides stay level (T0234) | a small plugin that opens a diff, `plugins/arabic-diff-demo` |
+| `notice-time.sh` | a second notice and a second "All checks passed" bar 3 s after the first ones, shot 3 s later, then when their time is over (T0268) | a shot at a set time after an action; a plugin's shortcut |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at
