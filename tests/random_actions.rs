@@ -15,7 +15,8 @@
 //! - ARROW: Left always goes left on screen, and Right right
 //!   (`tests/support/caret.rs`);
 //! - EDIT: Cut, Copy, Paste and Select All, by key or from the menu, do what
-//!   their names say to the text and the selection;
+//!   their names say to the text and the selection, and Undo and Redo from the
+//!   menu leave nothing selected;
 //! - PANIC: no code panics, also in a callback, where fltk-rs drops the panic.
 //!
 //! At the end of a sequence, in each tab:
@@ -703,14 +704,14 @@ impl Rig {
                 self.inside()?;
                 self.same_place(before, self.spot(self.cursor()), true)?;
             }
-            // Undo and Redo of the menu can leave a selection that ends in the
-            // wrong place: T0256.
             Action::MenuUndo | Action::MenuRedo => {
-                self.state.active_buffer().unselect();
                 self.send(match action {
                     Action::MenuUndo => Message::EditUndo,
                     _ => Message::EditRedo,
                 });
+                if let (.., Some(left)) = self.inside()? {
+                    return Err(("EDIT", format!("{action:?} leaves {left:?} selected")));
+                }
             }
             Action::WordWrap => self.send(Message::ToggleWordWrap),
         }
