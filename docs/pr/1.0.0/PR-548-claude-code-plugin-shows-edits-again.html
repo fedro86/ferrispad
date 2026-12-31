@@ -93,7 +93,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0263</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>13</strong> files · +1423 / −95</span>
+    <span class="chip"><strong>13</strong> files · +1484 / −99</span>
     <span class="chip warn">works with plugin 0.6.0 only</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/548">PR #548 on GitHub</a></span>
@@ -113,7 +113,10 @@
     <tr><td><code class="sha">409b51d9</code></td><td>Docs only: the ticket and this page.</td></tr>
     <tr><td><code class="sha">93aa0d0b</code></td><td>From the second look: <code>.gitignore</code> keeps its text and lists the plugin's files, and the clean-up reaches every project.</td></tr>
     <tr><td><code class="sha">91c7bad1</code></td><td>Docs only: the ticket and this page.</td></tr>
-    <tr><td>the next one</td><td>One of the new tests is built on Unix only, as its helper is; this page.</td></tr>
+    <tr><td><code class="sha">e7ed808e</code></td><td>One of the new tests is built on Unix only, as its helper is; this page.</td></tr>
+    <tr><td>merges</td><td><code>master</code>, with PR #542 (T0261).</td></tr>
+    <tr><td><code class="sha">a8315fe7</code></td><td>From the third look: git ignores the plugin's settings also when FerrisPad's MCP server did not start.</td></tr>
+    <tr><td>the last one</td><td>Docs only: the ticket and this page.</td></tr>
   </table>
   </div>
 </section>
@@ -178,7 +181,8 @@
   <div class="why"><strong>The connections.</strong> Each has a thread of its own that waits in a read, so FerrisPad still does nothing when idle. There are at most 16. The token is asked of each, as before.</div>
   <div class="why"><strong>The end of a session.</strong> When Claude Code closes the stdin of <code>FerrisPad --mcp-server</code>, that process writes the last answer and ends.</div>
   <div class="why"><strong>The project's files.</strong> The plugin adds its permission and its hooks to the settings in one write. It replaces only hooks exactly as it wrote them, and leaves a file alone that is not valid JSON or has the same key twice. At the end FerrisPad removes <code>.mcp.json</code> from every project set up in that run, only when it is its own. One left by a crash or an update, with an old path, is put right at the next start in that project, by a FerrisPad with the same file name.</div>
-  <div class="why"><strong>Which projects.</strong> One where Claude Code is used: it has a <code>.claude</code> folder or a <code>CLAUDE.md</code> when it is opened, or the user chooses Plugins &gt; Claude Code in it. In any other project nothing at all is written. For a <code>claude</code> started outside FerrisPad in a new project, the menu is chosen there once.</div>
+  <div class="why"><strong>Which projects.</strong> One where Claude Code is used: it has a <code>.claude</code> folder or a <code>CLAUDE.md</code> when it is opened, or the user chooses Plugins &gt; Claude Code in it. In any other project nothing at all is written. For a <code>claude</code> started outside FerrisPad in a new project, the menu is chosen there once. Version 0.4.0 wrote the settings file in the projects it opened, so those count as projects that use Claude Code.</div>
+  <div class="why"><strong>With T0261 (PR #542), on <code>master</code>.</strong> A reload keeps a tab that has unsaved edits. All the tests of this page were run with it merged.</div>
   <div class="bad"><strong class="tag">One more defect, cured.</strong> A project's <code>.gitignore</code> that is not UTF-8 was replaced by the one line <code>.mcp.json</code>. Now a file that cannot be read stays as it is, and the log says so. The test <code>plugin_mcp_setup_leaves_a_gitignore_it_cannot_read</code> failed before.</div>
   <h3>What is written in a project</h3>
   <div class="scroll">
@@ -186,7 +190,7 @@
     <tr><th>File</th><th>What</th><th>Git</th></tr>
     <tr><td><code>.claude/settings.local.json</code></td><td>the hooks, with this computer's path of FerrisPad, and the permission for the MCP tools if <code>auto_approve_mcp</code> is on</td><td>ignored</td></tr>
     <tr><td><code>.mcp.json</code></td><td>FerrisPad as an MCP server; the user's own stays; removed at the end</td><td>ignored, if FerrisPad's</td></tr>
-    <tr><td><code>.gitignore</code></td><td>a line for each of the two, if it has none</td><td>the user's</td></tr>
+    <tr><td><code>.gitignore</code></td><td>a line for each of the two, if it has none; without FerrisPad's MCP server, only the one for the settings</td><td>the user's</td></tr>
   </table>
   </div>
   <p><code>auto_approve_mcp</code> is off until the plugin's settings are saved once, whatever <code>plugin.toml</code> says. The plugin's README now says so.</p>
@@ -208,9 +212,11 @@
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test claude_code_hook_ui' scripts/gates.sh</code>
       <span class="expect">ok. Six files, one with every occurrence replaced, with spaces, quotes, <code>$(…)</code>, backquotes, a line end, accents, Arabic and an emoji in names and texts. Before the fix: the failure above.</span></li>
     <li><code>nix develop -c cargo test --lib mcp_</code> (macOS: <code>scripts/linux-container.sh -- nix develop -c cargo test --lib mcp_</code>)
-      <span class="expect">27 passed. <code>mcp_second_client_is_served_while_the_first_stays_connected</code> failed with an empty answer when one connection was served at a time.</span></li>
+      <span class="expect">28 passed. <code>mcp_second_client_is_served_while_the_first_stays_connected</code> failed with an empty answer when one connection was served at a time.</span></li>
     <li><code>nix develop -c cargo test --test mcp_bridge_ends</code> (macOS: in <code>scripts/linux-container.sh --</code>)
       <span class="expect">1 passed. Before the change: "the bridge still runs 5 s after its stdin closed".</span></li>
+    <li><code>nix develop -c cargo test --lib plugin_mcp_setup_without_a_server_still_ignores_the_settings</code> (macOS: in <code>scripts/linux-container.sh --</code>)
+      <span class="expect">1 passed. Before the change <code>.gitignore</code> was not written.</span></li>
     <li>In the plugin's repository, on its branch: <code>lua tests/setup_test.lua</code>
       <span class="expect">"all passed": the hooks of 0.4.0 are replaced, hooks and settings of the user stay, a second setup writes nothing, a file that is not JSON stays as it is, a project without Claude Code stays untouched, and the menu sets it up.</span></li>
   </ol>
@@ -243,7 +249,6 @@
 <section class="card">
   <h2>What remains open</h2>
   <ul>
-    <li><strong>PR #542 (T0261) lands before this one.</strong> It changes what a reload does to a tab with unsaved edits: the tab is kept. The tests of the hooks and of that branch, and the plugin in FerrisPad, were run with it merged on <code>409b51d9</code>: all green. Once more with the code of <code>93aa0d0b</code>: the same tests are green.</li>
     <li><strong>Not checked:</strong> a real Claude Code session (the event is the one its documentation gives), macOS and Windows by hand, a Flatpak.</li>
     <li><strong>The plugin's release:</strong> the user's, after this one.</li>
   </ul>
@@ -280,12 +285,12 @@
   <h3>The gates</h3>
   <ol class="steps">
     <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
-      <span class="expect">all green, zero warnings (1597 tests passed, 12 ignored).</span></li>
+      <span class="expect">all green, zero warnings (1641 tests passed, 12 ignored).</span></li>
   </ol>
 </section>
 
 <footer>
-  Presentation of PR #548 · branch <code>ticket/T0263</code> · head of the code <code>93aa0d0b</code> ·
+  Presentation of PR #548 · branch <code>ticket/T0263</code> · head of the code <code>a8315fe7</code> ·
   ticket <code>docs/tickets/2-review/T0263-claude-code-plugin-shows-edits-again.md</code> · issue #547.
 </footer>
 </div>

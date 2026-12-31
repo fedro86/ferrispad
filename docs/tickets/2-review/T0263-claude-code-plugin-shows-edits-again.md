@@ -116,7 +116,8 @@ On macOS they also looked in `~/.config`, and FerrisPad's folder there is
   FerrisPad with the same file name wrote from another path, left by a crash or an update,
   is written again with the present path; any other existing file stays as it is.
 - **It lists `.claude/settings.local.json` in `.gitignore`** as it lists `.mcp.json`, also
-  where the user has an `.mcp.json`, which is then not listed.
+  where the user has an `.mcp.json`, which is then not listed, and when FerrisPad's MCP
+  server did not start: the plugin writes its settings in that case too.
 - **A `.gitignore` that cannot be read, or is not UTF-8, stays as it is.** It was replaced by the
   one line `.mcp.json`: a defect of its own, as old as `setup_mcp_config`.
 - **`remove_mcp_config`** (new, for plugins) removes a project's `.mcp.json` only when it is
@@ -139,7 +140,8 @@ Both files say 0.6.0: `init.lua` already said 0.5.0.
 - **Which projects.** A project is set up when FerrisPad starts in it or opens a file of it, if
   it has a `.claude` folder or a `CLAUDE.md`; and when the user chooses Plugins > Claude Code
   in it, before the terminal opens. In any other project nothing is written: no settings, no
-  `.mcp.json`, no `.gitignore`. For a `claude` started outside FerrisPad in a new project, the
+  `.mcp.json`, no `.gitignore`. Version 0.4.0 wrote the settings file in the projects it
+  opened, so those count as projects that use Claude Code. For a `claude` started outside FerrisPad in a new project, the
   menu is chosen there once.
 - **The permission** is added only when `auto_approve_mcp` is on. It is off until the plugin's
   settings are saved once, whatever `plugin.toml` says; the README says so.
@@ -198,6 +200,14 @@ plugin_mcp_config_is_removed_from_every_project_set_up:
   assertion failed: remove(api_with_root(&root), &other)
 ```
 
+And one for a FerrisPad whose MCP server did not start:
+
+```
+plugin_mcp_setup_without_a_server_still_ignores_the_settings: assertion `left == right` failed
+  left: ""
+ right: ".claude/settings.local.json\n"
+```
+
 `mcp_clients_past_the_limit_are_closed` fails without the limit, and
 `mcp_hook_does_not_wait_for_a_silent_ferrispad` without the time limit of the answer.
 
@@ -217,9 +227,9 @@ plugin_mcp_config_is_removed_from_every_project_set_up:
   it up, and the stand-in found the hooks when it started. The one with a `.claude` folder and
   a Latin-1 `.gitignore` got the hooks, and its `.gitignore` stayed as it was. At exit both
   `.mcp.json` were gone.
-- **With the branch of T0261** (PR #542, `cc5d4f20`) merged on `409b51d9` in a throwaway
-  build: the unit tests, the UI tests of the hooks and of that branch, and the plugin in
-  FerrisPad, all green. Once more with this round's code: the same tests green.
+- **With T0261** (PR #542), which is on `master` and merged here: all the tests, those of the
+  hooks and of T0261 among them, and the plugin in FerrisPad with a stand-in for `claude`:
+  the preview, then the new text in the tab.
 - **Without FerrisPad** (debug build, 20 runs each: fastest, middle, slowest), exit 0 and no
   output every time:
 
@@ -230,7 +240,7 @@ plugin_mcp_config_is_removed_from_every_project_set_up:
 | FerrisPad removed | 7, 8, 10 |
 
 - With FerrisPad running, a hook took 22 to 97 ms in the test.
-- `scripts/gates.sh`: 1597 tests passed, 0 failed, 12 ignored, zero warnings.
+- `scripts/gates.sh`: 1641 tests passed, 0 failed, 12 ignored, zero warnings.
 
 **Not checked:** a real Claude Code session, macOS and Windows by hand, a Flatpak.
 
