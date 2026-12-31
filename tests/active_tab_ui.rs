@@ -248,8 +248,10 @@ impl Rig {
             read_only: true,
             highlights: Vec::new(),
         };
+        let sessions = &mut self.state.widget.widget_manager;
+        let session_id = sessions.create_split_view_session("test");
         self.send(Message::SplitViewShow {
-            session_id: app::plugins::widgets::next_session_id(),
+            session_id,
             plugin_name: "test".to_string(),
             request: SplitViewRequest {
                 title: "a view".to_string(),

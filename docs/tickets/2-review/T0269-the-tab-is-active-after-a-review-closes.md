@@ -44,8 +44,8 @@ Accept and by Reject.
 
 ## Acceptance criteria
 
-- [ ] Whenever no split or diff tab is in front, exactly one tab is drawn as active.
-- [ ] The regression test failed before the fix, for the bug's reason.
+- [x] Whenever no split or diff tab is in front, exactly one tab is drawn as active.
+- [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
