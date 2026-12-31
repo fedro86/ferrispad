@@ -1051,6 +1051,9 @@ impl FileController {
                 content: text.clone(),
             });
             let text_to_save = hook_result.modified_content.unwrap_or(text);
+            // A plugin may just have renamed the file (T0258).
+            let moved = plugins.moved_path(path);
+            let path = moved.as_ref().unwrap_or(path);
 
             let save_result = match &partial_info {
                 // In the file's encoding (T0221): a character it cannot
@@ -1253,11 +1256,10 @@ impl FileController {
                     let saved = format.without_bom(text);
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
-                            doc.file_path = Some(path.clone());
                             // The new file is this text, whole: a part's
                             // range was in the file it came from (T0209).
                             doc.partial_info = PartialFileInfo::Full;
-                            doc.update_display_name();
+                            doc.set_path(path.clone());
                             doc.mark_clean();
                             // The new file holds what the text says (T0210).
                             doc.written_whole();
@@ -1722,8 +1724,7 @@ impl FileController {
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&text);
-                doc.file_path = Some(path.clone());
-                doc.update_display_name();
+                doc.set_path(path.clone());
                 doc.set_disk(disk);
             }
             let mut actions = Vec::new();
@@ -1785,8 +1786,7 @@ impl FileController {
                     format,
                 });
                 doc.set_disk(disk);
-                doc.file_path = Some(path);
-                doc.update_display_name();
+                doc.set_path(path);
             }
             let mut actions = vec![FileAction::UpdateWindowTitle];
             actions.extend(notice);

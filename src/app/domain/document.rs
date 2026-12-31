@@ -604,8 +604,7 @@ impl Document {
     ) -> Self {
         let mut doc = Self::new_untitled(id, 0, sender);
         doc.untitled_number = None;
-        doc.display_name = extract_filename(&path);
-        doc.file_path = Some(path);
+        doc.set_path(path);
         doc.load_text(text);
         doc
     }
@@ -938,10 +937,14 @@ impl Document {
         }
     }
 
-    pub fn update_display_name(&mut self) {
-        if let Some(ref path) = self.file_path {
-            self.display_name = extract_filename(path);
-        }
+    /// The document's file is at `path` now: saved there, or moved there
+    /// (T0258). A part's tab keeps naming the part.
+    pub fn set_path(&mut self, path: String) {
+        self.display_name = match &self.partial_info {
+            PartialFileInfo::Full => extract_filename(&path),
+            PartialFileInfo::Part(part) => part_label(&path, part.kind),
+        };
+        self.file_path = Some(path);
     }
 
     /// Clean up FFI resources. Called automatically by Drop.

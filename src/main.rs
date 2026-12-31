@@ -953,6 +953,7 @@ fn main() {
                     dispatch::DispatchResult::Continue
                 }
             };
+            state.follow_moves();
             if matches!(result, dispatch::DispatchResult::Quit) {
                 quit_clean = true;
                 fltk_app::quit();

@@ -29,6 +29,8 @@ use std::path::PathBuf;
 
 use mlua::Table;
 
+use crate::app::services::file_moves::{self, FileMove};
+
 pub use annotations::{AnnotationColor, GutterMark, InlineHighlight, LineAnnotation};
 pub use hooks::{Diagnostic, DiagnosticLevel, HookResult, PluginHook, WidgetActionData};
 pub use loader::{ConfigParamDef, PluginConfigDef, PluginMenuItem, get_plugin_dir};
@@ -447,6 +449,19 @@ impl PluginManager {
             Some(r) => hook_dispatch::call_hook(r, &self.plugins, hook),
             None => HookResult::default(),
         }
+    }
+
+    /// The renames and moves the plugins did since the last call (T0258).
+    pub fn take_moves(&self) -> Vec<FileMove> {
+        self.runtime
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.moves.take())
+    }
+
+    /// Where `path` is after the moves nobody has taken yet; `None`: where
+    /// it was.
+    pub fn moved_path(&self, path: &str) -> Option<String> {
+        file_moves::follow(&self.runtime.as_ref()?.moves.borrow(), path)
     }
 
     // ── Plugin access / configuration / lifecycle ──

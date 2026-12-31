@@ -21,6 +21,7 @@ use std::path::PathBuf;
 
 use super::security::find_project_root;
 use crate::app::services::disk_state::DiskState;
+use crate::app::services::file_moves::FileMove;
 
 /// Editor state passed to plugin hooks.
 /// This is a snapshot of the current document state.
@@ -71,6 +72,9 @@ pub struct EditorApi {
     /// removed, as it left them: `write_file` refuses to replace one that
     /// changed since (T0236).
     seen: std::cell::RefCell<HashMap<PathBuf, DiskState>>,
+
+    /// Where `rename` tells what it moved: the runtime's list (T0258).
+    pub(super) moves: std::rc::Rc<std::cell::RefCell<Vec<FileMove>>>,
 }
 
 impl EditorApi {

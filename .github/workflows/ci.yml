@@ -176,10 +176,11 @@ jobs:
       # filters keep only the unit tests of those names, none of which
       # builds an FLTK widget or opens a window.
       # plugin_rename (T0252): MoveFileExW, on names that ignore case.
+      # file_moves (T0258): where a tab's file went, by the paths of Windows.
       # A hung pipe test must not hold the runner for the 6-hour default.
-      - name: cargo test single_instance plugin_rename
+      - name: cargo test single_instance plugin_rename file_moves
         timeout-minutes: 10
-        run: cargo test --locked --lib -- single_instance plugin_rename
+        run: cargo test --locked --lib -- single_instance plugin_rename file_moves
 
       # The cursor, clicks and widths in right-to-left text, on random lines
       # with Windows' own fonts and text drawing (T0232). The variable says that
