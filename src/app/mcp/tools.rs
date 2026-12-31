@@ -3,7 +3,7 @@
 use fltk::prelude::DisplayExt;
 use serde_json::{Value, json};
 
-use crate::app::controllers::file::FileController;
+use crate::app::controllers::file::{FileAction, FileController};
 use crate::app::domain::document::{DocumentId, FileText, PartialFileInfo};
 use crate::app::domain::messages::Message;
 use crate::app::infrastructure::buffer::{buffer_text_no_leak, selection_text_no_leak};
@@ -97,7 +97,7 @@ pub fn handle_list(id: &Value) -> String {
             },
             {
                 "name": "show_diff",
-                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which: its kind, its lines, and its bytes from start_byte up to but not including end_byte. When the same part cannot be told in the file as it is now, nothing is shown ('shown' is false) and 'reason' says why.",
+                "description": "Show a diff view comparing the editor buffer with the file on disk. Call this after editing a file that is open in the editor so the user can review changes before accepting them. The editor then loads the file, unless its tab has unsaved edits, which are never replaced: 'reloaded' in the answer says whether it did, and 'reason' why not. When nothing is shown, the tab stays as it is. When the editor holds only a part of the file (its tail, or some lines), that part is compared, and the answer's 'part' says which: its kind, its lines, and its bytes from start_byte up to but not including end_byte. When the same part cannot be told in the file as it is now, nothing is shown ('shown' is false) and 'reason' says why.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -137,7 +137,7 @@ pub fn handle_list(id: &Value) -> String {
             },
             {
                 "name": "reload_file",
-                "description": "Reload a file from disk into the editor buffer.",
+                "description": "Reload a file from disk into the editor buffer. A tab with unsaved edits is left as it is: ask the user what to do with them. 'reloaded' in the answer says whether the file was loaded; when it is false, 'reason' says why: the file is not open, the tab has unsaved edits, or the reload failed.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -462,32 +462,88 @@ fn tool_show_diff(state: &mut AppState, args: &Value) -> Result<String, String> 
         return Ok(json!({"shown": false, "reason": "no changes"}).to_string());
     }
 
+    let (left, right) = side_names(state, doc_id);
     show_diff_view(
         state,
         path,
         &buffer_content,
         &disk_content,
-        "Before",
-        "After",
+        left,
+        right,
         None,
     );
 
     // Auto-reload the buffer from disk so the editor is already up to date
-    let actions = {
-        let max_bytes = state.max_editable_bytes();
-        state
-            .file
-            .reload_file(doc_id, &mut state.tab_manager, max_bytes)
-    };
-    state.dispatch_file_actions(actions);
+    let loaded = load_unless_edited(state, doc_id, reload_from_disk);
+    Ok(with_outcome(json!({"shown": true, "path": path}), loaded))
+}
 
-    Ok(json!({"shown": true, "path": path}).to_string())
+/// Why a tool did not replace a tab's text (T0261).
+const UNSAVED_EDITS: &str =
+    "the tab has unsaved edits and was left as it is: ask the user what to do with them";
+
+/// The one way a tool replaces a tab's text (T0261): `load` puts the file's
+/// text in it, unless the tab has unsaved edits, which only the user may
+/// throw away. `Err` says why the tab was not loaded. A failed load is told
+/// to the user in a notice, not in a message box, which would hold the
+/// client's answer back until it is closed.
+fn load_unless_edited(
+    state: &mut AppState,
+    doc_id: DocumentId,
+    load: impl FnOnce(&mut AppState, DocumentId) -> Vec<FileAction>,
+) -> Result<(), String> {
+    let doc = state
+        .tab_manager
+        .doc_by_id(doc_id)
+        .ok_or("Document not found")?;
+    if doc.is_dirty() {
+        return Err(UNSAVED_EDITS.to_string());
+    }
+    let notice = format!(
+        "Not reloaded from disk, the tab keeps the text it had: {}",
+        doc.display_name
+    );
+    let mut loaded = Ok(());
+    let mut actions = load(state, doc_id);
+    for action in &mut actions {
+        if let FileAction::ShowError(why) = action {
+            loaded = Err(std::mem::take(why));
+            *action = FileAction::Notice(notice.clone());
+        }
+    }
+    state.dispatch_file_actions(actions);
+    loaded
+}
+
+fn reload_from_disk(state: &mut AppState, doc_id: DocumentId) -> Vec<FileAction> {
+    let max_bytes = state.max_editable_bytes();
+    state
+        .file
+        .reload_file(doc_id, &mut state.tab_manager, max_bytes)
+}
+
+/// A tool's `answer`, with whether the tab was `loaded` and why not.
+fn with_outcome(mut answer: Value, loaded: Result<(), String>) -> String {
+    answer["reloaded"] = json!(loaded.is_ok());
+    if let Err(why) = loaded {
+        answer["reason"] = json!(why);
+    }
+    answer.to_string()
+}
+
+/// The names of the two sides of `show_diff`'s view, the tab's text and the
+/// file's. With unsaved edits the tab keeps the left one (T0261).
+fn side_names(state: &AppState, doc_id: DocumentId) -> (&'static str, &'static str) {
+    match state.tab_manager.doc_by_id(doc_id) {
+        Some(doc) if doc.is_dirty() => ("Unsaved edits", "On disk"),
+        _ => ("Before", "After"),
+    }
 }
 
 /// `show_diff` when the tab holds only `part` of the file (T0254): the
 /// tab's text next to the same part of the file now, which the tab then
-/// holds. When that part cannot be told, nothing is shown and the tab stays
-/// as it is.
+/// holds, unless it has unsaved edits (T0261). When that part cannot be
+/// told, nothing is shown and the tab stays as it is.
 fn show_part_diff(
     state: &mut AppState,
     path: &str,
@@ -512,7 +568,7 @@ fn show_part_diff(
     let Some((raw, now)) = found else {
         let info = part_json(part, &held);
         let what_next = if doc.is_dirty() {
-            "The tab has unsaved edits, and reload_file would replace them: ask the user first"
+            "The tab has unsaved edits, which reload_file does not replace: ask the user what to do with them"
         } else {
             "Use reload_file to load the part again"
         };
@@ -527,25 +583,22 @@ fn show_part_diff(
         return Ok(json!({"shown": false, "reason": reason, "part": info}).to_string());
     }
 
+    let (left, right) = side_names(state, doc_id);
     show_diff_view(
         state,
         path,
         &before,
         &text.text,
-        &format!("Before ({})", part.kind.label()),
-        &format!("After ({})", now.kind.label()),
+        &format!("{left} ({})", part.kind.label()),
+        &format!("{right} ({})", now.kind.label()),
         None,
     );
-    let actions = FileController::loaded_again(
-        doc_id,
-        &mut state.tab_manager,
-        (path.to_string(), disk),
-        text,
-        Some(now),
-    );
-    state.dispatch_file_actions(actions);
-
-    Ok(json!({"shown": true, "path": path, "part": info}).to_string())
+    let loaded = load_unless_edited(state, doc_id, |state, doc_id| {
+        let file = (path.to_string(), disk);
+        FileController::loaded_again(doc_id, &mut state.tab_manager, file, text, Some(now))
+    });
+    let answer = json!({"shown": true, "path": path, "part": info});
+    Ok(with_outcome(answer, loaded))
 }
 
 /// Why `show_diff` compared nothing: [`part_now`] could not tell the part.
@@ -614,31 +667,26 @@ fn tool_reload_file(state: &mut AppState, args: &Value) -> Result<String, String
         .and_then(|p| p.as_str())
         .ok_or("Missing 'path' argument")?;
 
-    if let Some(doc_id) = state.tab_manager.find_by_path(path) {
-        let actions = {
-            let max_bytes = state.max_editable_bytes();
-            state
-                .file
-                .reload_file(doc_id, &mut state.tab_manager, max_bytes)
-        };
-        state.dispatch_file_actions(actions);
+    let Some(doc_id) = state.tab_manager.find_by_path(path) else {
+        return Ok(json!({"reloaded": false, "reason": "file not open"}).to_string());
+    };
+    let loaded = load_unless_edited(state, doc_id, reload_from_disk);
 
-        // Close any pending diff review for this file
-        let session_to_close: Option<u32> = state
-            .pending_diff_reviews
-            .iter()
-            .find(|(_, (p, _))| p == path)
-            .map(|(id, _)| *id);
-        if let Some(session_id) = session_to_close {
-            state.pending_diff_reviews.remove(&session_id);
-            state.sender.send(Message::SplitViewReject(session_id));
-            fltk::app::awake();
-        }
-
-        Ok(json!({"reloaded": true, "path": path}).to_string())
-    } else {
-        Ok(json!({"reloaded": false, "reason": "file not open"}).to_string())
+    // Close any pending diff review for this file: the tab now has its text
+    let session_to_close: Option<u32> = state
+        .pending_diff_reviews
+        .iter()
+        .find(|(_, (p, _))| p == path)
+        .map(|(id, _)| *id);
+    if loaded.is_ok()
+        && let Some(session_id) = session_to_close
+    {
+        state.pending_diff_reviews.remove(&session_id);
+        state.sender.send(Message::SplitViewReject(session_id));
+        fltk::app::awake();
     }
+
+    Ok(with_outcome(json!({"path": path}), loaded))
 }
 
 /// Get the 1-indexed line number of the cursor position.

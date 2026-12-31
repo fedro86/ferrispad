@@ -1,0 +1,126 @@
+---
+id: T0261
+title: An MCP client's show_diff and reload_file keep unsaved edits
+status: review
+created: 2026-12-30
+severity: severe
+area: mcp
+release: 1.0.0
+depends-on: [T0249, T0254]
+issue: 541
+---
+
+## Goal
+
+The MCP tools `show_diff` and `reload_file` load the file from disk into its tab, also
+when the tab has unsaved edits. The edits are lost without a question, and Undo is empty,
+so they do not come back. `reload_file` also answers `"reloaded": true` when the reload
+failed.
+
+## In scope
+
+- A tab with unsaved edits is never replaced without the user's yes. The simplest rule:
+  the tool leaves the tab as it is and says so in its answer; `show_diff` still shows the
+  difference.
+- A tab without unsaved edits reloads as today.
+- The answer says what happened: reloaded, not open, not reloaded because of unsaved
+  edits, or failed and why.
+- The descriptions of both tools say this.
+
+## Out of scope
+
+- Undo after a reload of a document without unsaved edits.
+- The other MCP tools.
+
+## How to test
+
+### Regression test (red first)
+
+A document with an unsaved edit, the file changed on disk, then each of the two tools.
+
+- Before: the edit is gone. After: it is there, and the answer says that nothing was
+  reloaded. A file that was deleted: the answer says that the reload failed.
+
+`tests/mcp_unsaved_edits_ui.rs`, on the real application:
+
+```bash
+FERRISPAD_GATES_CMD='nix develop -c cargo test --test mcp_unsaved_edits_ui --test mcp_show_diff_ui' scripts/gates.sh
+```
+
+### By hand
+
+1. Open a file, type a letter, and change the file in another program.
+2. Call `show_diff` through `FerrisPad --mcp-server`. Expect the letter still there.
+
+The scenarios `docs/pr/scenarios/mcp-show-diff-unsaved.sh` and `mcp-reload-file-gone.sh` do
+it on a private display; the PR page has the steps for a person.
+
+## Acceptance criteria
+
+- [x] No MCP call throws unsaved edits away.
+- [x] No answer says that a reload happened when it did not.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+
+## Affected files
+
+- `src/app/mcp/tools.rs` (`show_diff`, `reload_file`), `src/dispatch.rs` (a review closes)
+- `tests/mcp_unsaved_edits_ui.rs`, `tests/mcp_show_diff_ui.rs` (the answers)
+- `docs/pr/scenarios/`: `mcp-show-diff-unsaved.sh`, `mcp-reload-file-gone.sh`, `_mcp-call.sh`
+
+## Notes
+
+- Found while working on T0254 (PR #530), by reading the code; to be confirmed by the red
+  test first.
+- In 1.0.0 by the user's decision of 2026-12-30.
+
+## The red test (before the fix)
+
+`mcp_tools_keep_unsaved_edits`: a tab with "one, two, three" and the unsaved line "mine", the
+second line changed on disk. From its output:
+
+```
+reload_file, unsaved edits: the tab
+  got  ("one\ntwo, changed\nthree\n", false)
+  want ("one\ntwo\nthree\nmine\n", true)
+reload_file, unsaved edits: the answer is {"path":".../notes.txt","reloaded":true}
+the diff closed: the tab                     (the same loss, by show_diff)
+show_diff, a tail: the tab                   (the same loss, a part open)
+reload_file answered only after a message box closed
+reload_file, no file: the answer is {"path":".../notes.txt","reloaded":true}
+a preview closed: the change is noticed
+  got  false
+  want true
+a diff closed: the later change is noticed
+  got  false
+  want true
+```
+
+## What was done
+
+- **One rule for both tools**, `load_unless_edited`: a tab with unsaved edits is left as it is,
+  a whole file or a part. Only a tab without edits is loaded.
+- **`show_diff` still shows the difference.** With unsaved edits its two sides are named
+  "Unsaved edits" and "On disk", because the tab keeps the left one; "Before" and "After"
+  stay for a tab that was loaded.
+- **The answer** has `reloaded`, true or false, whenever a diff is shown and always for
+  `reload_file`; when it is false, `reason` says why: "file not open", unsaved edits, or the
+  reload's own error. Both descriptions say so.
+- **A reload that fails** is told to the user in a notice over the editor. It was a message
+  box, which held the client's answer back until the user closed it; after 10 seconds the
+  client got "Request timed out". File > Reload and the check at the window's focus keep the
+  box.
+- **`reload_file` closes an open review of the file** only when it has loaded the tab.
+- **Closing a review no longer marks the tab as up to date with the disk.** After a
+  `show_diff` that loaded the tab this did nothing useful, the load sets the mark. After a
+  `preview_edit` without a FIFO, or when the file was written again while the diff was open,
+  it hid the change: a tab without edits kept the old text without a word. Now the next focus
+  of the window notices: it reloads a tab without edits, and asks "Reload" or "Keep Mine" for
+  one with edits.
+
+## Known limits
+
+- A tab whose edits were undone by hand still counts as edited: it is then not reloaded,
+  and the answer says so.
+- The user is asked about the file at the next focus of the window, as for any change on
+  disk, not when the diff closes.
