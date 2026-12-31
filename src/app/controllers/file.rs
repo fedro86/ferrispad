@@ -1046,10 +1046,7 @@ impl FileController {
                 return vec![];
             }
             // Call plugin hook - plugins can modify content before save
-            let hook_result = plugins.call_hook(PluginHook::OnDocumentSave {
-                path: path.clone(),
-                content: text.clone(),
-            });
+            let hook_result = plugins.call_save_hook(path.clone(), text.clone());
             // A changed part cannot be told from the whole file, which would
             // damage the file in the part's place: not used (T0267).
             let mut left_out = false;
@@ -1061,6 +1058,9 @@ impl FileController {
                 }
                 None => text,
             };
+            // A plugin may just have renamed a folder above it (T0258).
+            let moved = plugins.moved_path(path);
+            let path = moved.as_ref().unwrap_or(path);
 
             let save_result = match &partial_info {
                 // In the file's encoding (T0221): a character it cannot
@@ -1271,11 +1271,10 @@ impl FileController {
                     let saved = format.without_bom(text);
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
-                            doc.file_path = Some(path.clone());
                             // The new file is this text, whole: a part's
                             // range was in the file it came from (T0209).
                             doc.partial_info = PartialFileInfo::Full;
-                            doc.update_display_name();
+                            doc.set_path(path.clone());
                             doc.mark_clean();
                             // The new file holds what the text says (T0210).
                             doc.written_whole();
@@ -1741,8 +1740,7 @@ impl FileController {
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&text);
-                doc.file_path = Some(path.clone());
-                doc.update_display_name();
+                doc.set_path(path.clone());
                 doc.set_disk(disk);
             }
             let mut actions = Vec::new();
@@ -1804,8 +1802,7 @@ impl FileController {
                     format,
                 });
                 doc.set_disk(disk);
-                doc.file_path = Some(path);
-                doc.update_display_name();
+                doc.set_path(path);
             }
             let mut actions = vec![FileAction::UpdateWindowTitle];
             actions.extend(notice);

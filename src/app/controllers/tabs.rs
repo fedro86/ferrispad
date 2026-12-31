@@ -7,6 +7,7 @@ use fltk::text::{TextBuffer, TextEditor};
 
 use crate::app::domain::document::{Document, DocumentId, FileText, PartialFileInfo};
 use crate::app::domain::messages::Message;
+use crate::app::services::file_moves::{self, FileMove};
 use crate::app::services::file_size::FilePart;
 use crate::app::services::session::file_identity;
 
@@ -418,6 +419,23 @@ impl TabManager {
 
     pub fn doc_by_id_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
         self.documents.iter_mut().find(|d| d.id == id)
+    }
+
+    /// The tabs of the files that were moved get the new paths (T0258):
+    /// those tabs, and the paths they had. The text, its unsaved edits and
+    /// what is known of the file on disk stay.
+    pub fn follow_moves(&mut self, moves: &[FileMove]) -> Vec<(DocumentId, String)> {
+        let mut followed = Vec::new();
+        for doc in &mut self.documents {
+            let Some(old) = &doc.file_path else {
+                continue;
+            };
+            if let Some(new) = file_moves::follow(moves, old) {
+                followed.push((doc.id, old.clone()));
+                doc.set_path(new);
+            }
+        }
+        followed
     }
 
     /// The document whose text `buffer` is.
@@ -870,8 +888,7 @@ pub mod main_thread_checks {
         let open = tabs.add_from_file("/y/main.rs".to_string(), &FileText::default());
         let other = tabs.add_from_file("/x/notes.txt".to_string(), &FileText::default());
         let doc = tabs.doc_by_id_mut(other).unwrap();
-        doc.file_path = Some("/x/main.rs".to_string());
-        doc.update_display_name();
+        doc.set_path("/x/main.rs".to_string());
         assert_eq!(label(&tabs, open), "main.rs (y)");
         assert_eq!(label(&tabs, other), "main.rs (x)");
         tabs.remove(file);
@@ -885,8 +902,7 @@ pub mod main_thread_checks {
         let mut tabs = tabs();
         let first = tabs.add_untitled();
         let doc = tabs.doc_by_id_mut(first).unwrap();
-        doc.file_path = Some("/tmp/t0091/notes.txt".to_string());
-        doc.update_display_name();
+        doc.set_path("/tmp/t0091/notes.txt".to_string());
         assert_eq!(name(&tabs, first), "notes.txt");
         let next = tabs.add_untitled();
         assert_eq!(name(&tabs, next), "Untitled");

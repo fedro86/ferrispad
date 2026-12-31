@@ -39,6 +39,7 @@ use super::services::bidi;
 use super::services::current_line::{cursor_line, twin_bytes, untwin_bytes};
 use super::services::custom_themes::{ThemeStore, themes_dir};
 use super::services::disk_state::DiskState;
+use super::services::file_moves;
 use super::services::line_endings::LineEnding;
 use super::services::session;
 use super::services::shortcut_registry::ShortcutRegistry;
@@ -412,6 +413,59 @@ impl AppState {
             theme_bg,
             self.tabs_enabled,
         );
+        self.dispatch_file_actions(actions);
+    }
+
+    /// What plugins renamed or moved since the last call is followed by the
+    /// tabs, the recent files, the Open dialog's folder and the reviews
+    /// (T0258). The main loop calls it after each message, so a Save finds
+    /// the new path.
+    pub fn follow_moves(&mut self) {
+        let moves = self.plugins.take_moves();
+        if moves.is_empty() {
+            return;
+        }
+        self.session.mark_dirty();
+        let follow = |path: &mut String| {
+            if let Some(new) = file_moves::follow(&moves, path) {
+                *path = new;
+            }
+        };
+        self.file.last_open_directory.iter_mut().for_each(follow);
+        let reviews = self.pending_diff_reviews.values_mut();
+        reviews.for_each(|(path, _)| follow(path));
+        let mut recent = Vec::new();
+        for mut path in self.recent_files.clone() {
+            follow(&mut path);
+            if !recent.contains(&path) {
+                recent.push(path);
+            }
+        }
+        if recent != self.recent_files {
+            self.recent_files = recent;
+            self.recent_files_changed();
+        }
+        let followed = self.tab_manager.follow_moves(&moves);
+        if followed.is_empty() {
+            return;
+        }
+        let mut actions = Vec::new();
+        for (id, old) in followed {
+            let extension = |path| std::path::Path::new(path).extension();
+            // The language is the extension's.
+            if let Some(doc) = self.tab_manager.doc_by_id(id)
+                && let Some(new) = doc.file_path.clone()
+                && extension(&new) != extension(&old)
+            {
+                actions.push(FileAction::DetectAndHighlight(id, new));
+                if self.tab_manager.active_id() == Some(id) {
+                    actions.push(FileAction::BindHighlightData(id));
+                }
+            }
+        }
+        actions.push(FileAction::UpdateWindowTitle);
+        actions.push(FileAction::RebuildTabBar);
+        actions.push(FileAction::UpdateMenusForFileType);
         self.dispatch_file_actions(actions);
     }
 
@@ -1131,6 +1185,7 @@ impl AppState {
                     std::env::current_dir().ok().as_deref(),
                 ),
             });
+            self.follow_moves();
 
             let _ = self
                 .session
