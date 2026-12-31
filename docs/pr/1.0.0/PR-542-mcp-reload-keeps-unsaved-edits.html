@@ -87,7 +87,7 @@
   </div>
   <p>Found by reading the code while working on T0254 (PR #530), and reproduced here first. In 1.0.0 by the user's decision of 2026-12-30.</p>
   <div class="meta">
-    <span class="chip"><strong>T0261</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0261</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>15</strong> files · +949 / −101</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/542">PR #542 on GitHub</a></span>
@@ -106,6 +106,8 @@
       <td>Review fix: the notice fits the smallest window, a file that is back is noticed, the names of the two sides; tests for three more rules.</td></tr>
     <tr><td><code class="sha">99d5fa7d</code></td>
       <td>Second look: the notice starts with its words; a test for a tab that knows no file.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -193,7 +195,7 @@ show_diff, too large: the two sides
     The review also found three rules that no test checked: <code>reload_file</code> closes the review of the file it loaded, the names over a part with unsaved edits, and that the edits of the file's own tab count, not those of the active one. Each was broken on purpose, and the test now fails.</div>
   <div class="bad"><strong class="tag">Found in the second look, fixed.</strong> The notice first had the name in front, and an Arabic name turned the whole line round. The words now come first, and the test checks it. A tab for a new file, which knows no file on disk, now has a test too: it is not reported when such a file is there later, as before.</div>
   <div class="why"><strong>Why not ask the user during the call?</strong> The client waits for its answer, at most 10 seconds, and the user may be typing. The question already exists: it comes when the window next gets the focus.</div>
-  <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> (1) The names "Unsaved edits" and "On disk" over the two sides. (2) The notice instead of the message box when a client's reload fails. (3) After a diff is closed, the question comes at the next focus of the window, not at once.</div>
+  <div class="followup"><strong class="tag">Choices of the executor, confirmed by the user.</strong> (1) The names "Unsaved edits" and "On disk" over the two sides. (2) The notice instead of the message box when a client's reload fails. (3) After a diff is closed, the question comes at the next focus of the window, not at once.</div>
   <h3>How to test T0261</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test mcp_unsaved_edits_ui --test mcp_show_diff_ui' scripts/gates.sh</code>
@@ -254,7 +256,7 @@ show_diff, too large: the two sides
 
 <footer>
   Presentation of PR #542 · branch <code>ticket/T0261</code> · commits <code>23708635</code> → <code>99d5fa7d</code> and the page's ·
-  ticket <code>docs/tickets/2-review/T0261-mcp-reload-keeps-unsaved-edits.md</code> · issue #541.
+  ticket <code>docs/tickets/3-done/T0261-mcp-reload-keeps-unsaved-edits.md</code> · issue #541.
 </footer>
 </div>
 </body>

@@ -1,7 +1,7 @@
 ---
 id: T0261
 title: An MCP client's show_diff and reload_file keep unsaved edits
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: mcp
@@ -172,3 +172,7 @@ the notice: ملاحظاتملاحظا…اتملاحظات.txt was not reloaded
 
 - A test for a tab that knows no file (`FerrisPad new.txt`, no such file yet): when the file
   is there later, the focus check does not report it, as before. A save asks (T0236).
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge, with the choices the page marks.
