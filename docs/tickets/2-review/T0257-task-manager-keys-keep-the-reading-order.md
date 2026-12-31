@@ -113,9 +113,18 @@ In `src/ui/rtl_toggle.rs`, the release of Shift sets no order when
 - the release of another key is the next keyboard message (`PeekMessageW`, which leaves
   it there): FerrisPad was late, and the key is up again.
 
-FerrisPad asks Windows at the release of a key, so nothing runs while idle.
+FerrisPad asks Windows only when a Shift comes up that would set an order, with the
+keyboard in the text: never in ordinary typing, and nothing runs while idle. (The first
+two versions asked at every release of a key; found in the review.) There is no hook on
+the keyboard and no timer. On Linux and macOS only the first rule is new.
 
-No hook on the keyboard and no timer. On Linux and macOS only the first rule is new.
+*Why `GetAsyncKeyState`.* `GetKeyState` and `GetKeyboardState` follow the key messages
+FerrisPad gets, and the press of Esc is not among them. The later release of Esc may
+never come, and waiting for it needs a timer.
+
+*Which keys.* All but Ctrl, Shift and the mouse's buttons, and without the codes 0xF0 to
+0xFD. Those are states of Japanese keyboards, and one of a pair may always read as
+down, which would stop the switch for good. Not tried on such a keyboard.
 
 ### The red test
 
@@ -132,11 +141,21 @@ shift_up_while_a_kept_key_is_down_sets_no_order ... FAILED
  right: None
 ```
 
+Tests added after the review: when Windows is asked, that a cancel meanwhile counts, which
+key codes count, the release of Right Ctrl, and a Shift that repeats after the release of
+Esc. Each of the three changes to the code that no test had found fails one now, and so
+does asking at every release.
+
 ### Known limits
 
 - A letter still held from typing when Ctrl + Shift goes down, and released before
   Shift comes up or held on, now cancels the switch. Before, it did not. Pressing
   Ctrl + Shift again works.
+- A key that Windows believes to be down, though nobody holds it, stops the switch until
+  that key is pressed and released. Seen in the VM, where simulated keys were dropped.
+- FerrisPad late to read the keys, two short gaps. Shift, Ctrl and then Esc all up before
+  it reads them: the next message is Ctrl's, and the order still changes. Ctrl + Shift
+  alone and a letter right after: the letter is down by then, and the switch is lost.
 - A program that takes both the press and the release of a key with a keyboard hook of
   its own: FerrisPad may learn of neither. Not tried.
 
@@ -147,8 +166,8 @@ was up again when FerrisPad read the release of Shift (`down []`).
 ### In the VM
 
 How often the reading order was the right one, keys 40 ms apart, read from the status
-bar. "K" is registered by another program. After: half of the runs with all four
-processors of the VM busy.
+bar. "K" is registered by another program. After: `0c99fef7`, before the
+review, half of the runs with all four processors of the VM busy.
 
 | Keys | Before | After |
 |---|---|---|
@@ -172,8 +191,9 @@ processors of the VM busy.
 - Ctrl + each Shift alone, 30 times each, with `master` and with the first two rules:
   all right. In one earlier series, with no log and one look at the status bar, 1 of 5
   presses of Ctrl + Left Shift alone was read as not done. The cause is not known; it
-  did not come back in 48 logged presses.
-- `windows/reading-order-keys.sh` (T0232), on CI's build of `0c99fef7`: its 13 results are
+  did not come back in 48 logged presses. A key left down by the step before is a
+  candidate, not proven.
+- `windows/reading-order-keys.sh` (T0232), on CI's build of `b4a70690`: its 13 results are
   those of T0232's ticket, also with held keys and a moving mouse.
 - `windows/task-manager-keys.sh`: the eight shots, of `master` and of CI's build of
-  `0c99fef7`, are on the PR page.
+  `b4a70690`, are on the PR page. Run by itself with `winvm.sh scenario`, as above.
