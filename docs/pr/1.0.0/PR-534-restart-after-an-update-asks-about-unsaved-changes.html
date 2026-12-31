@@ -92,10 +92,11 @@
     <li>The program is started again only after the old one has saved and cleaned up.</li>
     <li>What starts is the new version. On Linux the restart ran the old one again.</li>
     <li>A window on a named session comes back on that session.</li>
+    <li>After Cancel, a session window you open is the new version too.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0260</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>11</strong> files · +588 / −15</span>
+    <span class="chip"><strong>12</strong> files · +725 / −38</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/534">PR #534 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/531">issue #531</a></span>
@@ -109,6 +110,8 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">439bd2d5</code></td><td>The fix, the regression test and the ticket.</td></tr>
     <tr><td><code class="sha">db74ba4d</code></td><td>The restart starts the new version, on the same session, with its test.</td></tr>
+    <tr><td><code class="sha">d9eb896a</code></td><td>Docs only.</td></tr>
+    <tr><td>the head</td><td>Review fixes: session windows start the new version, more checks in the tests. This page is in the same commit.</td></tr>
   </table>
   </div>
   <p>Not listed: the merges of master (one conflict, in <code>ci.yml</code>: both sides added a step, both are kept; the last one brings #514, #517 and #527) and the commits that only add or update this page and the ticket.</p>
@@ -163,12 +166,17 @@ got: after the install current_exe() is app.old
 started app.old []</code></pre>
   FerrisPad now remembers its path when it starts, before anything can be installed. After the same install, macOS answered <code>app</code> and Windows <code>app.exe</code>. In the test a copy of the test program updates itself with the real install function; CI runs it on all three systems.</div>
   <div class="why"><strong>The named session.</strong> The restart passes <code>--session</code> with the name of the open session, an option FerrisPad already has. For the default session it passes nothing, as before.</div>
+  <div class="bad"><strong class="tag">After Cancel, session windows ran the old version on Linux.</strong> Found in the review. The session windows and the <code>.mcp.json</code> a plugin asks for took the path from the system too. They now take the remembered one, and a test keeps <code>current_exe</code> out of the rest of the code. Before the fix:
+<pre><code>window, expected: started app ["--session", "work"]
+got: after the install current_exe() is app.old
+started app.old ["--session", "work"]</code></pre></div>
+  <div class="followup"><strong class="tag">Known limit.</strong> If the program's folder is renamed or moved while FerrisPad runs, the restart looks for the old path: FerrisPad closes and does not come back. Start it by hand.</div>
   <h3>How to test T0260</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test restart_program' scripts/gates.sh</code>
-      <span class="expect">"started app []" and "started app ["--session", "work"]". Before the fix: "started app.old []" twice.</span></li>
+      <span class="expect">"started app []" for the restart, and "started app ["--session", "work"]" for the restart and the session window. Before the fixes: "started app.old".</span></li>
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test update_restart' scripts/gates.sh</code>
-      <span class="expect">ok: tabs on and off, each with Cancel, Quit Without Saving and Save. Before the fix: the failure above.</span></li>
+      <span class="expect">ok: tabs on and off, each with Cancel, Quit Without Saving and Save; an ordinary Quit never restarts. Before the fix: the failure above.</span></li>
     <li>By hand: the end-to-end verification below.</li>
   </ol>
 </section>

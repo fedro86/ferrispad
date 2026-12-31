@@ -22,7 +22,7 @@ use crate::app::services::shortcut_registry::ShortcutRegistry;
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
     UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, program_path,
-    restart_command, should_check_now,
+    session_command, should_check_now,
 };
 use crate::app::services::window_geometry::{
     MaximizeOnMap, StartupMaximize, TITLE_BAR_ESTIMATE, WindowGeometryTracker, clamp_onto_screens,
@@ -1058,5 +1058,5 @@ fn run() -> Option<std::process::Command> {
     if !restart {
         return None;
     }
-    restart_command(state.session.current_session_name())
+    session_command(state.session.current_session_name())
 }

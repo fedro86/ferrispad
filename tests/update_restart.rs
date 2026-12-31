@@ -49,8 +49,8 @@ const EDITED: &str = "typed saved\n";
 fn the_restart_after_an_update_asks_as_a_quit_does() {
     let root = tempfile::tempdir().unwrap();
     // SAFETY: set before this test creates any thread or reads the
-    // environment elsewhere; this binary has a single test function. Keeps
-    // AppState (themes, plugins, session, settings) away from the user's
+    // environment elsewhere; this binary's other tests read only sources and
+    // plain values, never the environment. Keeps AppState (themes, plugins, session, settings) away from the user's
     // real dirs.
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", root.path().join("config"));
@@ -242,6 +242,14 @@ fn run(root: &Path) {
                 if titles(&dialogs) != ["Update Installed"] {
                     wrong.push(format!("{what}: the banner afterwards: {dialogs:?}"));
                 }
+            }
+
+            // An ordinary quit starts nothing, also after a Cancel.
+            let (result, dialogs) = answering("Quit Without Saving", || {
+                handle_file(Message::FileQuit, &mut state)
+            });
+            if !matches!(result, DispatchResult::Quit) {
+                wrong.push(format!("{what}, then File > Quit: no Quit; {dialogs:?}"));
             }
 
             // Nothing unsaved: no question.

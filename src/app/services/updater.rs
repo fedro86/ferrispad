@@ -518,9 +518,15 @@ pub fn program_path() -> Option<&'static Path> {
     PATH.get_or_init(|| std::env::current_exe().ok()).as_deref()
 }
 
-/// The command that starts FerrisPad again after an update, on the session
-/// that is open (T0260).
-pub fn restart_command(session: &str) -> Option<Command> {
+/// Open the session `name` in another window, as a program of its own.
+pub fn open_session_window(name: &str) {
+    if let Some(mut command) = session_command(name) {
+        let _ = command.spawn();
+    }
+}
+
+/// The command that starts FerrisPad on `session` (T0260).
+pub fn session_command(session: &str) -> Option<Command> {
     let mut command = Command::new(program_path()?);
     if session != DEFAULT_SESSION_NAME {
         command.args(["--session", session]);

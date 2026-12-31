@@ -17,7 +17,7 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::mcp;
 use crate::app::plugins::widgets::SplitDisplayMode;
 use crate::app::services::session;
-use crate::app::services::updater::current_timestamp;
+use crate::app::services::updater::{current_timestamp, open_session_window};
 use crate::app::state::AppState;
 use crate::ui::dialogs::about::show_about_dialog;
 use crate::ui::dialogs::find::{show_find_dialog, show_replace_dialog};
@@ -1367,12 +1367,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                     lw.wind.redraw();
                 }
                 SessionPickerResult::NewWindow(name) => {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe)
-                            .arg("--session")
-                            .arg(&name)
-                            .spawn();
-                    }
+                    open_session_window(&name);
                 }
                 SessionPickerResult::Delete(name) => {
                     if let Err(e) = session::delete_session(&name) {
@@ -1387,12 +1382,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
             lw.wind.redraw();
         }
         Message::SessionOpenInNewWindow(name) => {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
-            }
+            open_session_window(&name);
         }
         Message::SessionSaveAs(name) => {
             if let Some(sanitized) = session::sanitize_session_name(&name) {
@@ -1414,13 +1404,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
         }
         Message::SessionNewWindow => {
             let theme_bg = state.highlight.highlighter().theme_background();
-            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg)
-                && let Ok(exe) = std::env::current_exe()
-            {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
+            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg) {
+                open_session_window(&name);
             }
         }
         _ => {}
