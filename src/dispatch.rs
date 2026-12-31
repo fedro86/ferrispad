@@ -264,9 +264,13 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
 
 /// The menu's six commands on text, for the text that has the focus (T0250):
 /// a pane of the split view or, from anywhere else, the document's editor.
-/// By now the menu is closed: it does not take the focus.
+/// By now the menu is closed: it does not take the focus. A document behind a
+/// split tab is not that text, whatever has the focus (T0259).
 pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
     let document = || {
+        if split.covers_editor() {
+            return None;
+        }
         let buffer = state.tab_manager.active_buffer()?;
         Some((buffer, Some(state.editor.clone())))
     };
@@ -1475,7 +1479,7 @@ pub struct Keyboard {
     shown: Shown,
     /// It was in the document or in a pane of the split view.
     in_text: bool,
-    /// The user picks a tab.
+    /// The user picks a tab, or opens one.
     chosen: bool,
 }
 
@@ -1485,26 +1489,31 @@ impl Keyboard {
         Self {
             shown: Shown::now(state, lw),
             in_text: lw.split_panel.has_focus() || state.editor.has_focus(),
-            chosen: matches!(msg, Message::TabSwitch(_) | Message::DiffTabActivate(_)),
+            chosen: matches!(
+                msg,
+                Message::TabSwitch(_)
+                    | Message::DiffTabActivate(_)
+                    | Message::FileNew
+                    | Message::OpenRecentFile(_)
+            ),
         }
     }
 
-    /// Gives it to the text that is shown now: when the user picked a tab,
-    /// when nothing has it, and when it was in a text and another view took its
-    /// place. It stays in a terminal, a tree or a dialog, and in a pane that
-    /// is still in view.
+    /// Gives it to the text that is shown now: when the user picked or opened
+    /// a tab, and when it was in a text and another view took its place. It
+    /// stays in a terminal, a tree or a dialog, and in a pane that is still in
+    /// view.
     pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
         let shown = Shown::now(state, lw);
         // The editor behind a split tab refuses it, whoever offers it: FLTK
         // when the window becomes active, a click on a tree node.
         state.editor.visible_focus(shown != Shown::Split);
         // No focus: another program has the keyboard.
-        let Some(focus) = fltk::app::focus().filter(|w| w.inside(&lw.wind)) else {
+        if fltk::app::focus().is_none() {
             return;
-        };
-        let nobody = focus.is_same(&lw.wind);
+        }
         let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
-        if self.chosen || nobody || replaced {
+        if self.chosen || replaced {
             focus_shown_text(state, lw);
         }
     }
@@ -1514,11 +1523,11 @@ impl Keyboard {
 /// of the split tab over it.
 pub fn focus_shown_text(state: &mut AppState, lw: &mut LayoutWidgets) {
     match Shown::now(state, lw) {
-        Shown::Split if !lw.split_panel.has_focus() => lw.split_panel.take_focus(),
+        Shown::Split => lw.split_panel.take_focus(),
         Shown::Editor => {
             let _ = state.editor.take_focus();
         }
-        Shown::Split | Shown::StartPage => {}
+        Shown::StartPage => {}
     }
 }
 

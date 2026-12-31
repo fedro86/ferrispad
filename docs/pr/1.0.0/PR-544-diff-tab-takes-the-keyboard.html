@@ -88,7 +88,7 @@
   <p>Found while working on T0250 (PR #520). In 1.0.0 by the user's decision of 2026-12-30.</p>
   <div class="meta">
     <span class="chip"><strong>T0259</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>8</strong> files · +817 / −9</span>
+    <span class="chip"><strong>8</strong> files · +1022 / −10</span>
     <span class="chip warn">a tab click takes the keyboard</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/544">PR #544 on GitHub</a></span>
@@ -103,7 +103,8 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">814ce364</code></td>
       <td>The fix, its test, the ticket and the screenshot scenario.</td></tr>
-    <tr><td>the last commit</td><td>This page, one more step in the screenshot scenario, a note in the ticket.</td></tr>
+    <tr><td><code class="sha">49cd8c5c</code></td><td>This page, one more step in the screenshot scenario, a note in the ticket.</td></tr>
+    <tr><td>the last commit</td><td>Review fix: the Edit menu's commands leave a hidden document alone, New and a recent file take the keyboard, three conditions less. Nothing in the pictures changes.</td></tr>
   </table>
   </div>
 </section>
@@ -114,7 +115,7 @@
     <div><strong>Before</strong> · a split tab left the editor no height, but for FLTK it was still there and kept the keyboard.</div>
     <div><strong>After</strong> · while a split tab covers it, the editor refuses the keyboard. The main loop gives it to the text that is shown.</div>
   </div>
-  <p>The keyboard moves in three cases: the user picks a tab; nothing in the window has it; it was in a text and another view took its place. In every other case it stays where it is.</p>
+  <p>The keyboard moves in two cases: the user picks a tab or opens one (New, a recent file); it was in a text and another view took its place. In every other case it stays where it is.</p>
   <div class="scroll">
   <table>
     <tr><th>What happens</th><th>Who has the keyboard</th></tr>
@@ -126,7 +127,9 @@
     <tr><td>a click on the split tab, or on a document's tab</td><td>a pane, or the editor</td></tr>
     <tr><td>the split tab closes</td><td>the editor, or the terminal if it was there</td></tr>
     <tr><td>a split panel opens beside the editor</td><td>it does not move</td></tr>
-    <tr><td>Ctrl+Tab, a tab that closes, a new tab from the start page</td><td>the editor</td></tr>
+    <tr><td>Ctrl+Tab, a tab that closes</td><td>the editor, as before</td></tr>
+    <tr><td>New, or a recent file, from the start page</td><td>the editor, also with the file tree open</td></tr>
+    <tr><td>another file that opens from the start page</td><td>the editor; a tree or a terminal that has it keeps it</td></tr>
   </table>
   </div>
   <p>The Markdown preview opens in the browser, and the read-only viewer is a modal window of its own. Neither covers the editor, so nothing changed there.</p>
@@ -166,9 +169,12 @@
 <pre><code>split tab, q: the document: "oneq two", not "one two"
 split tab, Cut: the document: "", not "one two"
 MCP diff, q: the document: "qone two\nmore\n", not "one two\nmore\n"</code></pre></div>
+  <div class="bad"><strong class="tag">Found in the review.</strong> With a diff tab in front and the keyboard in the file tree's empty filter, Ctrl+X still cut in the hidden document; so did Edit → Paste from the terminal. The Edit menu's six commands now act on a pane or do nothing. The new checks failed 19 times before this fix, 17 of them on these commands:
+<pre><code>in the tree's filter, Cut by key: the document: " two | ", not "one two | one"
+in the terminal, Paste by menu: the document: "clip two | ", not "one two | one"</code></pre></div>
   <div class="why"><strong>The cursor in the pane.</strong> It starts at the first change, where the view is. At the top of the text, the first key would have scrolled the change out of view.</div>
   <div class="why"><strong>At the launch</strong> the diff can open before the window is active, as in the first pictures. FLTK then picks the pane itself, and the right one shows no cursor. The file is safe in that case too.</div>
-  <div class="followup"><strong class="tag">Two choices to confirm.</strong> When an MCP client opens a diff while you type in the document, the diff still comes to the front, as before, and the letters typed then are lost. And a click on a tab now takes the keyboard from the terminal or the file tree too; before, it stayed there.</div>
+  <div class="followup"><strong class="tag">Two choices to confirm.</strong> When an MCP client opens a diff while you type in the document, the diff still comes to the front, as before, and the letters typed then are lost. And a click on a tab, New or a recent file now takes the keyboard from the terminal or the file tree too; before, it stayed there.</div>
   <h3>How to test T0259</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh</code>
@@ -190,7 +196,7 @@ MCP diff, q: the document: "qone two\nmore\n", not "one two\nmore\n"</code></pre
   <h2>What remains open</h2>
   <ul>
     <li><strong>Not checked by hand:</strong> Windows, macOS and native Wayland. The test runs on X11 only.</li>
-    <li><strong>Not tested:</strong> a letter composed by an input method, as the private display has none, and a session restored at the start.</li>
+    <li><strong>Not tested:</strong> a letter composed by an input method, as the private display has none, and a file opened from the start page with File → Open or by a restored session.</li>
   </ul>
 </section>
 
@@ -223,7 +229,7 @@ MCP diff, q: the document: "qone two\nmore\n", not "one two\nmore\n"</code></pre
 </section>
 
 <footer>
-  Presentation of PR #544 · branch <code>ticket/T0259</code> · commits <code>814ce364</code> → the last commit, this page ·
+  Presentation of PR #544 · branch <code>ticket/T0259</code> · commits <code>814ce364</code> → the last commit, the review fix ·
   ticket <code>docs/tickets/2-review/T0259-a-new-split-or-diff-tab-takes-the-keyboard.md</code> · issue #543.
 </footer>
 </div>

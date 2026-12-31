@@ -52,7 +52,7 @@ In a UI test: a document with text, a plugin's split view in a tab, a typed lett
 
 ## Affected files
 
-- `src/dispatch.rs` (`Keyboard`, `focus_shown_text`), `src/main.rs`,
+- `src/dispatch.rs` (`Keyboard`, `focus_shown_text`, `handle_edit`), `src/main.rs`,
   `src/ui/split_panel.rs`, `src/ui/main_window.rs` (`editor_slot`, the same check by
   its new name)
 - `tests/keyboard_focus_ui.rs`, `docs/pr/scenarios/diff-tab-typing.sh`
@@ -72,9 +72,19 @@ view opens (`Keyboard` in `src/dispatch.rs`):
 
 - While a split tab covers the editor, the editor refuses the keyboard, whoever offers
   it: FLTK when the window becomes active, a dialog that closes, a click on a tree node.
-- The text that is shown gets the keyboard in three cases: the user picks a tab; nothing
-  in the window has it; it was in a text and another view took its place.
+- The text that is shown gets the keyboard in two cases: the user picks a tab or opens
+  one (New, a recent file); it was in a text and another view took its place.
 - In every other case it stays where it is.
+
+**The Edit menu's six commands** (found in the review). With the keyboard in neither a
+pane nor the editor, `handle_edit` took the document. So with a split tab in front,
+Ctrl+X in the file tree's empty filter, which the field declines, cut in the hidden
+document, and so did Edit > Paste with the keyboard in the terminal. Now a document
+behind a split tab is never the text of these commands: they act on a pane, or do
+nothing. All six go through this one place. The Edit menu has no Delete.
+
+Format > Line Endings also changes the document's text. It does not go through there: it
+is a command on the whole file, as Save and Reload are, and is unchanged.
 
 In a split tab it goes to the right pane, the new text and the only one that can be
 editable. Its cursor starts at the first change, where the view is, so the first key
@@ -94,8 +104,9 @@ does not scroll to the top.
 | A split panel opens beside the editor | does not move |
 | Tab Mode and Panel Mode | a pane; in Panel Mode the pane that had it keeps it |
 | Ctrl+Tab, a tab that closes | the editor, as before |
-| The start page, then a new tab | nobody, then the editor |
-| A session restored at the start | the same step from the start page to the editor |
+| New, or a recent file, from the start page | the editor, also from the tree's filter, where FLTK puts the keyboard when the last tab closes |
+| Another file that opens from the start page (File > Open, another launch, a session restored) | the editor; a tree or a terminal that has it keeps it |
+| The Edit menu or its keys, from the tree or the terminal, a split tab in front | does not move; the command does nothing |
 
 At the launch a split tab can open before the window is active. Then too FLTK picks the
 pane: in the screenshots the right one shows no cursor until the tab is chosen. If it is
@@ -108,7 +119,7 @@ nothing changed there.
 ### The regression test
 
 `the_keyboard_follows_what_is_shown`, in `tests/keyboard_focus_ui.rs`: real X key events
-and the main loop's own code, for the rows above except the session's. Before the fix
+and the main loop's own code, for the rows above except File > Open and the session. Before the fix
 24 checks failed. Among them:
 
 ```
@@ -120,6 +131,30 @@ MCP diff, q: the document: "qone two\nmore\n", not "one two\nmore\n"
 the window is active, q: the document: "qqwqone two...", not "qwqone two..."
 ```
 
+Two expectations were changed after that run, both about the pane, not the document:
+
+- Paste and Undo: the clipboard now holds "clip", not the text just cut, and Undo is
+  expected to bring back the text from before the Cut. FLTK undoes a paste over a cut as
+  one step; the first version expected an empty pane.
+- "the split tab chosen, w": the letter may be anywhere in the pane. The first version
+  expected it at the start, and the cursor is where the user left it.
+
+The case of a diff far down was added with the fix and has no red run.
+
+The review's cases, run on the first version of the fix, failed 19 checks: 17 on the six
+commands from the tree's filter and from the terminal, 2 on the start page:
+
+```
+in the tree's filter, Cut by key: the document: " two | ", not "one two | one"
+in the terminal, Paste by menu: the document: "clip two | ", not "one two | one"
+New beside a tree, w: typed: "false", not "true"
+```
+
+Each condition of the rule was then taken out in turn, and each time a check failed. Three
+that no check needed are gone: "nothing in the window has the keyboard" (FLTK gives it to
+the editor by itself when the editor shows again), "the keyboard is in the main window"
+(the main loop waits while a dialog is open), and "a pane has it already".
+
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh`
 
 ## Not checked
@@ -127,4 +162,4 @@ To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus
 - A letter composed by an input method: the private display has none (`XOpenIM() failed`).
   FLTK sends it to the widget that has the keyboard, as any key.
 - Windows, macOS and native Wayland by hand.
-- A session restored at the start, by a test of its own.
+- File > Open and a session restored at the start, by a test of their own.

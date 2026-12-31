@@ -24,20 +24,24 @@ use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
 use app::mcp::tools;
 use app::plugins::widgets::split_view::{HighlightColor, LineHighlight};
-use app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest, TerminalViewRequest};
+use app::plugins::widgets::{
+    SplitDisplayMode, SplitPane, SplitViewRequest, TerminalViewRequest, TreeNode, TreeViewRequest,
+};
 use app::services::shortcut_registry::ShortcutRegistry;
 use app::services::window_geometry::ScreenRect;
 use app::state::AppState;
 use fltk::prelude::*;
 use serde_json::json;
 use support::ui_layout::display_available;
-use support::x11::{self, CONTROL_MASK};
+use support::x11::{self, CONTROL_MASK, SHIFT_MASK};
 use ui::dialogs::DialogTheme;
 use ui::dialogs::goto_line::build_goto_line_dialog;
 use ui::main_window::{LayoutWidgets, build_main_window};
 
 /// The split view's session.
 const SPLIT: u32 = 7;
+/// The tree's.
+const TREE: u32 = 8;
 
 struct Rig {
     state: AppState,
@@ -119,7 +123,7 @@ impl Rig {
         let (state, lw) = (&mut self.state, &mut self.lw);
         let keyboard = dispatch::Keyboard::before(&msg, state, lw);
         match msg {
-            Message::FileNew => {
+            Message::FileNew | Message::OpenRecentFile(_) => {
                 dispatch::handle_file(msg, state);
             }
             Message::TabSwitch(_) | Message::TabClose(_) | Message::TabNext => {
@@ -139,6 +143,15 @@ impl Rig {
             | Message::TerminalViewHide(_)
             | Message::TerminalOutput(_)
             | Message::TerminalExited => dispatch::handle_terminal_view(msg, state, lw),
+            Message::TreeViewHide(0) => {} // the document has no tree: the test's stays
+            Message::TreeViewShow { .. }
+            | Message::TreeViewHide(_)
+            | Message::TreeViewSearch { .. } => dispatch::handle_tree_view(msg, state, lw),
+            Message::DeferredOpenCliFile(_)
+            | Message::DeferredPluginHooks { .. }
+            | Message::DeferredTreeRefresh { .. } => {
+                dispatch::handle_deferred(msg, state, lw, true);
+            }
             Message::BufferModified { .. }
             | Message::DoRehighlight
             | Message::ContinueHighlight
@@ -146,7 +159,7 @@ impl Rig {
             Message::DirtyChanged(_) => dispatch::refresh_dirty_markers(state),
             Message::DiagnosticsUpdate(_)
             | Message::DiagnosticsClear
-            | Message::TreeViewHide(_)
+            | Message::TreeViewLoading
             | Message::MallocTrim
             | Message::WindowFocusGained => {}
             other => panic!("a message this test does not expect: {other:?}"),
@@ -243,6 +256,72 @@ impl Rig {
         });
     }
 
+    fn open_tree(&mut self) {
+        self.send(Message::TreeViewShow {
+            session_id: TREE,
+            plugin_name: "test".into(),
+            request: TreeViewRequest {
+                root: Some(TreeNode::new("root")),
+                persistent: true,
+                ..TreeViewRequest::default()
+            },
+        });
+    }
+
+    /// A click in the tree's filter field.
+    fn click_filter(&mut self) {
+        let row = self.lw.tree_panel.widget().child(1).unwrap();
+        self.click(row.x() + 30, row.y() + row.h() / 2);
+        assert!(self.in_tree(), "a click gives the filter the keyboard");
+    }
+
+    fn in_tree(&self) -> bool {
+        fltk::app::focus().is_some_and(|w| w.inside(self.lw.tree_panel.widget()))
+    }
+
+    /// The Edit menu's six commands from a panel, by key and from the menu, with
+    /// document `id` behind a split tab: its text and selection stay.
+    fn edit_commands_behind_a_split_tab(&mut self, id: DocumentId, place: &str) {
+        let commands = [
+            ("Cut", 'x', CONTROL_MASK, Message::EditCut),
+            ("Paste", 'v', CONTROL_MASK, Message::EditPaste),
+            ("Undo", 'z', CONTROL_MASK, Message::EditUndo),
+            ("Redo", 'z', CONTROL_MASK | SHIFT_MASK, Message::EditRedo),
+            ("Copy", 'c', CONTROL_MASK, Message::EditCopy),
+            ("Select All", 'a', CONTROL_MASK, Message::SelectAll),
+        ];
+        for (name, key, mask, message) in commands {
+            for from_menu in [false, true] {
+                let mut buffer = self.state.tab_manager.doc_by_id(id).unwrap().buffer.clone();
+                // A step to undo and a step to redo.
+                buffer.set_text("one");
+                buffer.insert(3, " two");
+                buffer.insert(0, "zero ");
+                buffer.undo().unwrap();
+                buffer.select(0, 3);
+                self.settle();
+                fltk::app::copy("clip");
+                if from_menu {
+                    self.send(message.clone());
+                } else {
+                    self.key(key.into(), mask);
+                }
+                let how = if from_menu { "menu" } else { "key" };
+                let got = format!("{} | {}", buffer.text(), buffer.selection_text());
+                self.check(
+                    &format!("in the {place}, {name} by {how}: the document"),
+                    got,
+                    "one two | one",
+                );
+                self.check(
+                    &format!("in the {place}, {name} by {how}: the clipboard"),
+                    x11::clipboard(),
+                    "clip",
+                );
+            }
+        }
+    }
+
     /// Another program adds a line to `file`, open as document `id`, and an MCP
     /// client calls `show_diff`, which reloads it too. Its session.
     fn mcp_diff(&mut self, file: &Path, id: DocumentId) -> u32 {
@@ -276,9 +355,10 @@ fn the_keyboard_follows_what_is_shown() {
 
     split_tab(&mut rig, id);
     read_only_and_docked(&mut rig, id);
+    tree_and_split_tab(&mut rig, id);
     panels_and_dialogs(&mut rig, &root.path().join("notes.txt"));
     cursor_at_the_first_change(&mut rig);
-    documents_and_start_page(&mut rig);
+    documents_and_start_page(&mut rig, root.path());
 
     let failures = rig.failures;
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -369,6 +449,35 @@ fn read_only_and_docked(rig: &mut Rig, id: DocumentId) {
     rig.send(Message::SplitViewReject(SPLIT));
 }
 
+/// With the tree open, FLTK has another widget to give the keyboard to.
+fn tree_and_split_tab(rig: &mut Rig, id: DocumentId) {
+    rig.open_tree();
+    rig.click_filter();
+    rig.split(SplitDisplayMode::Tab, true);
+    rig.check(
+        "a split tab: in the tree",
+        rig.in_tree().to_string(),
+        "true",
+    );
+    rig.edit_commands_behind_a_split_tab(id, "tree's filter");
+
+    // The keyboard is in the pane, and the view that has it closes.
+    rig.set_doc(id, "one two", 3);
+    rig.send(Message::DiffTabActivate(SPLIT));
+    rig.send(Message::SplitViewReject(SPLIT));
+    rig.type_letter('q');
+    rig.check("the pane closes beside a tree, q", rig.doc(id), "oneq two");
+
+    // While a message is handled (a dialog runs the event loop) the user
+    // clicks in the tree: the same view is shown, and the click counts.
+    let keyboard = dispatch::Keyboard::before(&Message::ShowGoToLine, &rig.state, &rig.lw);
+    rig.click_filter();
+    keyboard.after(&mut rig.state, &mut rig.lw);
+    rig.check("a click during a dialog", rig.in_tree().to_string(), "true");
+    rig.send(Message::TreeViewHide(TREE));
+    let _ = rig.state.editor.take_focus();
+}
+
 /// A diff from an MCP client, whatever the user does then.
 fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
     std::fs::write(file, "one two\n").unwrap();
@@ -408,6 +517,9 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
         in_terminal().to_string(),
         "true",
     );
+    let text = rig.doc(id);
+    rig.edit_commands_behind_a_split_tab(id, "terminal");
+    rig.set_doc(id, &text, 0);
     rig.send(Message::SplitViewReject(session));
     rig.check(
         "it closes: in the terminal",
@@ -452,6 +564,16 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
     x11::focus(rig.window(), false);
     rig.settle();
     assert!(fltk::app::focus().is_none(), "the window is not active");
+    rig.send(Message::FileNew); // a launch sends it before the window is active
+    let taken = fltk::app::focus().is_some();
+    rig.check(
+        "New: taken from another program",
+        taken.to_string(),
+        "false",
+    );
+    let new = rig.state.tab_manager.active_id().unwrap();
+    rig.send(Message::TabClose(new));
+    rig.send(Message::TabSwitch(id));
     let session = rig.mcp_diff(file, id);
     let taken = fltk::app::focus().is_some();
     rig.check(
@@ -509,7 +631,7 @@ fn cursor_at_the_first_change(rig: &mut Rig) {
 }
 
 /// Tabs that change and close, and the start page.
-fn documents_and_start_page(rig: &mut Rig) {
+fn documents_and_start_page(rig: &mut Rig, dir: &Path) {
     let ids: Vec<_> = rig
         .state
         .tab_manager
@@ -542,10 +664,48 @@ fn documents_and_start_page(rig: &mut Rig) {
         .unwrap()
         .mark_clean();
     rig.send(Message::TabClose(second));
-    assert!(rig.lw.start_page.visible(), "the start page");
-    rig.type_letter('q');
-    rig.send(Message::FileNew);
-    let id = rig.state.tab_manager.active_id().unwrap();
-    rig.type_letter('w');
-    rig.check("New from the start page, w", rig.doc(id), "w");
+
+    // From the start page, with and without a tree that takes the keyboard.
+    let file = dir.join("again.txt");
+    std::fs::write(&file, "one").unwrap();
+    let path = file.to_string_lossy().into_owned();
+    for (what, tree, message, before) in [
+        ("New", false, Message::FileNew, ""),
+        (
+            "a file from another launch",
+            false,
+            Message::DeferredOpenCliFile(path.clone()),
+            "one",
+        ),
+        ("New beside a tree", true, Message::FileNew, ""),
+        (
+            "a recent file beside a tree",
+            true,
+            Message::OpenRecentFile(path),
+            "one",
+        ),
+    ] {
+        assert!(rig.lw.start_page.visible(), "the start page");
+        if tree {
+            rig.open_tree();
+            rig.click_filter();
+        }
+        rig.type_letter('q');
+        rig.send(message);
+        let id = rig.state.tab_manager.active_id().unwrap();
+        rig.type_letter('w');
+        let text = rig.doc(id).replacen('w', "", 1);
+        rig.check(
+            &format!("{what}, w: typed"),
+            rig.doc(id).contains('w').to_string(),
+            "true",
+        );
+        rig.check(&format!("{what}, w: the rest"), text, before);
+        rig.state
+            .tab_manager
+            .doc_by_id_mut(id)
+            .unwrap()
+            .mark_clean();
+        rig.send(Message::TabClose(id));
+    }
 }
