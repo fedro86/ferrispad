@@ -29,6 +29,8 @@ use std::path::PathBuf;
 
 use mlua::Table;
 
+use crate::app::services::file_moves::{self, FileMove};
+
 pub use annotations::{AnnotationColor, GutterMark, InlineHighlight, LineAnnotation};
 pub use hooks::{Diagnostic, DiagnosticLevel, HookResult, PluginHook, WidgetActionData};
 pub use loader::{ConfigParamDef, PluginConfigDef, PluginMenuItem, get_plugin_dir};
@@ -438,6 +440,23 @@ impl PluginManager {
         hook_dispatch::call_hook_on_plugin(runtime, &self.plugins, plugin_name, hook)
     }
 
+    /// [`Self::call_hook`] for the file at `path`, about to be saved. A
+    /// plugin that renames this file sets its old text aside: that rename is
+    /// not one to follow (T0258).
+    pub fn call_save_hook(&self, path: String, content: String) -> HookResult {
+        let earlier = self.take_moves();
+        let saved = std::fs::canonicalize(&path);
+        let result = self.call_hook(PluginHook::OnDocumentSave { path, content });
+        if let Some(runtime) = &self.runtime {
+            let mut moves = runtime.moves.borrow_mut();
+            if let Ok(saved) = saved {
+                file_moves::keep_saved_file(&mut moves, saved);
+            }
+            moves.splice(0..0, earlier);
+        }
+        result
+    }
+
     /// Call a hook on all enabled plugins
     pub fn call_hook(&self, hook: PluginHook) -> HookResult {
         if !self.enabled {
@@ -447,6 +466,19 @@ impl PluginManager {
             Some(r) => hook_dispatch::call_hook(r, &self.plugins, hook),
             None => HookResult::default(),
         }
+    }
+
+    /// The renames and moves the plugins did since the last call (T0258).
+    pub fn take_moves(&self) -> Vec<FileMove> {
+        self.runtime
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.moves.take())
+    }
+
+    /// Where `path` is after the moves nobody has taken yet; `None`: where
+    /// it was.
+    pub fn moved_path(&self, path: &str) -> Option<String> {
+        file_moves::follow(&self.runtime.as_ref()?.moves.borrow(), path)
     }
 
     // ── Plugin access / configuration / lifecycle ──
