@@ -194,6 +194,7 @@ Coordinates are relative to the main window.
 | `reading-order-split.sh` | the diff tab of `plugins/diff-demo`, as opened and after Ctrl + Right Shift (T0231) | - |
 | `reading-order-restored.sh` | a saved session with one right-to-left document and one without the field (T0231) | - |
 | `press-beside-a-line.sh` | `fixtures/rtl-mixed.txt`, and `fixtures/press-beside-a-line.txt` right to left: a first word selected, a press beside its line and a drag to the next line (T0243) | a drag with the mouse (`drag`) |
+| `plugin-rename-taken.sh` | a file renamed in a plugin's tree to a name that is taken: before T0252 one file is left, after it a message and both files (T0252) | the tree's context menu by keys, the Rename dialog filled in, the files listed in the log |
 | `redo-after-undo.sh` | a new document: text deleted and brought back with Undo, new typing at the place of the step before, then Redo with the key and from the Edit menu; before T0248 `ald`, after it the text as typed | a menu item chosen with the arrow keys |
 | `replace-all-too-large.sh` | a Replace All whose text would be 2 GB is refused, on a generated 20 MB fixture; only for `shoot.sh`: before T0249 it crashes | a regular expression typed in a dialog, then a message box found by its title |
 | `replace-all-undo.sh` | a new document: Edit → Replace with Replace All, its message, then Undo twice and Redo twice; before T0249 Undo changes nothing | two fields and a button clicked in a dialog, then its message box |
