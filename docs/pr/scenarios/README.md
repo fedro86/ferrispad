@@ -230,6 +230,8 @@ Coordinates are relative to the main window.
 | `arabic-nastaliq.sh` | `arabic-dots.txt` in Noto Nastaliq Urdu, a very tall font (T0234) | another font put in `_rtl-arabic-font.sh`'s place |
 | `fallback-fonts.sh` | `fixtures/fallback-fonts.txt`, Chinese, Japanese, Korean, Hindi, Thai, emoji and Hebrew: alone, which must be pixel-identical to the build before, then in a second tab under Arabic lines, then the first tab again (T0234) | two tabs, one of which must not change |
 | `arabic-diff.sh` | a diff tab with Arabic letters on its right side only: the rows of the two sides stay level (T0234) | a small plugin that opens a diff, `plugins/arabic-diff-demo` |
+| `git-diff-revert-tail.sh` | the published Git Diff plugin in a real git repository, with the last ten lines of `notes.log` open and one changed: Show Git Diff, Revert to HEAD, File → Save. Before T0262 the tab gets the whole file and the save writes its first lines twice; after it the tab is as at HEAD (T0262) | a repository made in `$work/files`, an official plugin from `tests/fixtures/` or `GIT_DIFF_PLUGIN`, the file's line count and `git diff` in the log |
+| `git-diff-revert-tail-refused.sh` | the same, with the file's first line changed too: nothing changes, and a message (T0262) | as `git-diff-revert-tail.sh` |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at

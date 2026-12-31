@@ -531,6 +531,36 @@ pub fn part_now(
     Ok(Some((text, now)))
 }
 
+/// `part`'s own text in `whole`, another text of the whole file at `path`
+/// (T0262), or `Ok(None)` when that cannot be told: `whole` must have what the
+/// file has before the part and after it, byte for byte, and the file must
+/// still hold the part. So a save of the part with this text makes the file
+/// `whole`, exactly.
+///
+/// Reads no more of the file than the part and as much as `whole` is long.
+pub fn part_in_text<'a>(
+    path: &Path,
+    part: &FilePart,
+    whole: &'a str,
+) -> io::Result<Option<&'a str>> {
+    let (mut file, size) = open_regular(path)?;
+    let len = whole.len() as u64;
+    let after = size.saturating_sub(part.end);
+    let Some(end) = len.checked_sub(after).filter(|end| part.start <= *end) else {
+        return Ok(None);
+    };
+    let (start, end) = (part.start as usize, end as usize);
+    let bytes = whole.as_bytes();
+    let head = FilePart::new(0, &bytes[..start], part.kind);
+    let rest = FilePart::new(part.end, &bytes[end..], part.kind);
+    for held in [&head, &rest, part] {
+        if !holds_part(&mut file, size, held)? {
+            return Ok(None);
+        }
+    }
+    Ok(whole.get(start..end))
+}
+
 /// Whether `now` is the part whose text was `held`, edited in between
 /// (T0254), with nothing in it that was outside the part. `from_start`,
 /// `to_end`: the part starts, or ends, with the file, so that edge is known.
@@ -729,6 +759,72 @@ mod tests {
     /// (so that a line added or removed before the part leaves its start at
     /// a line start). What is found is the part, never a line from outside
     /// it; else nothing.
+    /// T0262: every part of small files, in every text of a few lines: the
+    /// part is found exactly when a save of it makes the file that text.
+    #[test]
+    fn part_in_text_makes_the_file_that_text_or_is_none() {
+        let texts: Vec<String> = (0..=3u32)
+            .flat_map(|n| (0..3usize.pow(n)).map(move |i| (n, i)))
+            .flat_map(|(n, mut i)| {
+                let mut text = String::new();
+                for _ in 0..n {
+                    text += ["\n", "a\n", "é\n"][i % 3];
+                    i /= 3;
+                }
+                let no_line_end = text.trim_end_matches('\n').to_string();
+                [text, no_line_end]
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        let mut found = 0;
+        for disk in texts.iter().step_by(3) {
+            std::fs::write(&path, disk).unwrap();
+            let lines = disk.lines().count();
+            let tails = (1..=lines).map(|lines| PartKind::Tail { lines });
+            let ranges = (1..=lines)
+                .flat_map(|first| (first..=lines).map(move |last| PartKind::Lines { first, last }));
+            for kind in tails.chain(ranges) {
+                let (_, part) = read_part(&path, kind, u64::MAX).unwrap();
+                let (start, end) = (part.start as usize, part.end as usize);
+                let (before, after) = (&disk[..start], &disk[end..]);
+                for whole in &texts {
+                    let text = part_in_text(&path, &part, whole).unwrap();
+                    let exists = whole.len() >= before.len() + after.len()
+                        && whole.starts_with(before)
+                        && whole.ends_with(after);
+                    assert_eq!(text.is_some(), exists, "{disk:?} {kind:?} {whole:?}");
+                    if let Some(text) = text {
+                        assert_eq!(&format!("{before}{text}{after}"), whole);
+                        found += 1;
+                    }
+                }
+            }
+        }
+        assert!(found > 1000, "only {found} found");
+    }
+
+    /// T0262: a file that no longer holds the part, is shorter, or is gone.
+    #[test]
+    fn part_in_text_of_a_file_that_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, "a\nb\nc\n").unwrap();
+        let kind = PartKind::Lines { first: 2, last: 2 };
+        let (_, part) = read_part(&path, kind, u64::MAX).unwrap();
+        let found = |disk: &str| {
+            std::fs::write(&path, disk).unwrap();
+            part_in_text(&path, &part, "a\nB\nc\n").unwrap()
+        };
+        assert_eq!(found("a\nb\nc\n"), Some("B\n"));
+        assert_eq!(found("a\nx\nc\n"), None, "the part changed");
+        assert_eq!(found("a\nb\nc\nd\n"), None, "the file grew");
+        assert_eq!(found("a\n"), None, "the part is gone");
+        assert_eq!(found(""), None);
+        std::fs::remove_file(&path).unwrap();
+        assert!(part_in_text(&path, &part, "a\nB\nc\n").is_err());
+    }
+
     #[test]
     fn part_now_is_the_same_part_or_none() {
         let line = |n: usize| format!("line {n:02}\n");

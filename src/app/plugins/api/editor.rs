@@ -8,6 +8,26 @@ pub fn get_text(_: &mlua::Lua, this: &EditorApi, _: ()) -> mlua::Result<Option<S
     Ok(this.text.clone())
 }
 
+/// `api:part_of(text)` (T0262): the open tab's own text in `text`, a text of
+/// the whole file, and the part's name (`tail`, `lines 2-10`).
+///
+/// - The tab holds the whole file: `text`, nil.
+/// - It holds a part: its text in `text`, or nil when that cannot be told;
+///   then the name.
+///
+/// To put a text in the tab, return the whole file's as `modified_content`:
+/// FerrisPad finds the part in it the same way.
+pub fn part_of(
+    _: &mlua::Lua,
+    this: &EditorApi,
+    text: String,
+) -> mlua::Result<(Option<String>, Option<String>)> {
+    let open = this.open.as_ref().ok_or_else(|| {
+        mlua::Error::RuntimeError("part_of: only in on_menu_action, with a tab open".to_string())
+    })?;
+    Ok((open.of(text), open.part_label()))
+}
+
 /// Get current file path.
 pub fn get_file_path(_: &mlua::Lua, this: &EditorApi, _: ()) -> mlua::Result<Option<String>> {
     Ok(this.file_path.clone())
