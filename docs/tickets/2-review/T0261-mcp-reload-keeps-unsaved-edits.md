@@ -60,7 +60,7 @@ it on a private display; the PR page has the steps for a person.
 - [x] No MCP call throws unsaved edits away.
 - [x] No answer says that a reload happened when it did not.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform (at `23708635`).
 
 ## Affected files
 
