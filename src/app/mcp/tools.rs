@@ -516,11 +516,13 @@ fn load_unless_edited(
 
 /// The notice for a tab whose reload failed. The toast is one line that does
 /// not wrap: the name is shortened in its middle until the line fits the
-/// narrowest window, which is as wide as the menu bar needs (T0146).
+/// narrowest window, which is as wide as the menu bar needs (T0146). The
+/// words come first: a name that starts with right-to-left letters would
+/// else turn the whole line round.
 fn not_reloaded_notice(name: &str, menu: &fltk::menu::MenuBar) -> String {
     use crate::app::services::text_ops::shorten_middle_to_fit;
     use crate::ui::{dialogs::label_width, menu::menu_bar_min_width, toast};
-    let notice = |name: &str| format!("{name} was not reloaded");
+    let notice = |name: &str| format!("Not reloaded: {name}");
     let width = menu_bar_min_width(menu);
     let fits = |name: &str| label_width(&toast::line(&notice(name)), toast::TEXT_SIZE) <= width;
     notice(&shorten_middle_to_fit(name, fits))

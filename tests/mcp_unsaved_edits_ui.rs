@@ -404,7 +404,8 @@ fn run(root: &Path) {
 
     // The notice fits the narrowest window, whatever the name.
     let short = std::mem::replace(&mut rig.file, root.join("x"));
-    for name in ["W".repeat(200) + ".txt", "i".repeat(200) + ".txt"] {
+    let names = ["W".repeat(200), "i".repeat(200), "ملاحظات".repeat(17)];
+    for name in names.map(|name| name + ".txt") {
         rig.file = root.join(&name);
         rig.open(false);
         std::fs::remove_file(&rig.file).unwrap();
@@ -421,7 +422,9 @@ fn run(root: &Path) {
                 "the notice is {width} px wide, the window {narrowest}: {notice}"
             ));
         }
-        if !notice.starts_with(&name[..3]) || !notice.contains(".txt was not reloaded") {
+        // The words first: the line runs from left to right for any name.
+        let start = format!("Not reloaded: {}", name.chars().next().unwrap());
+        if !notice.starts_with(&start) || !notice.contains('…') || !notice.ends_with(".txt") {
             rig.wrong.push(format!("the notice: {notice}"));
         }
     }
@@ -480,6 +483,19 @@ fn run(root: &Path) {
         let noticed = rig.noticed();
         rig.check("back again: a later change is noticed", noticed, true);
     }
+
+    // A tab for a new file knows no file: one that is there now is not
+    // reported. A save asks before it replaces it (T0236).
+    rig.state.tab_manager.clear();
+    rig.file = root.join("new.txt");
+    let open = Message::DeferredOpenCliFile(rig.file.display().to_string());
+    dispatch::handle_deferred(open, &mut rig.state, &mut rig.lw, true);
+    let doc = rig.state.tab_manager.active_doc().unwrap();
+    let knows = (doc.file_path.is_some(), doc.disk.clone());
+    rig.check("a new file: the tab", knows, (true, DiskState::NoFile));
+    rig.write(TEXT);
+    let noticed = rig.noticed();
+    rig.check("a new file, there now: noticed", noticed, false);
 
     assert!(rig.wrong.is_empty(), "\n  {}", rig.wrong.join("\n  "));
 }

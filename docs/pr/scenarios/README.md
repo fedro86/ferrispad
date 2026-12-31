@@ -222,6 +222,7 @@ Coordinates are relative to the main window.
 | `mcp-show-diff-unsaved.sh` | a line typed in `notes.txt` and not saved, the file changed by another program, then MCP's `show_diff` and `reload_file`: before T0261 the typed line is lost, after it the tab keeps it (T0261) | `_mcp-call.sh`: a call to the run's own MCP server |
 | `mcp-reload-file-gone.sh` | MCP's `reload_file` for a deleted file: a message box before T0261, a notice after it (T0261) | as `mcp-show-diff-unsaved.sh`, with a shot while the call runs |
 | `mcp-reload-file-gone-min.sh` | the same for a file with a long name, in the smallest window, 364 x 271: the notice whole, its name shortened (T0261) | a fixture under a long name |
+| `mcp-reload-file-gone-rtl.sh` | the same for an Arabic name: the notice starts with its words, at the left (T0261) | as `mcp-reload-file-gone-min.sh`, with another name |
 | `session-unread-discard.sh` | closing a tab whose unsaved edits could not be read back: the question, answered Keep Edits, then Discard Edits, with the temp files left in the log (T0213) | a session file's effect checked in the log |
 | `save-to-a-fifo.sh` | File → Save when a FIFO took the file's place: refused with a message (T0213) | a special file put in place of a fixture |
 | `lines-past-end.sh`, `lines-partly-past-end.sh` | Open Lines wholly and partly past the end of a 200,000-line log: the refusal with the line count, and the tab named up to the last line (T0215) | the File Too Large dialog's two fields filled in; shared steps in `_lines-past-end-steps.sh` |

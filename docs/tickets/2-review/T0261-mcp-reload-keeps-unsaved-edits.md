@@ -69,7 +69,7 @@ it on a private display; the PR page has the steps for a person.
   line to measure)
 - `tests/mcp_unsaved_edits_ui.rs`, `tests/mcp_show_diff_ui.rs` (the answers)
 - `docs/pr/scenarios/`: `mcp-show-diff-unsaved.sh`, `mcp-reload-file-gone.sh`,
-  `mcp-reload-file-gone-min.sh`, `_mcp-call.sh`
+  `mcp-reload-file-gone-min.sh`, `mcp-reload-file-gone-rtl.sh`, `_mcp-call.sh`
 
 ## Notes
 
@@ -130,6 +130,8 @@ a diff closed: the later change is noticed
 - A file that is deleted and comes back with the same text: its tab stays marked as unsaved
   since the deletion, as before, so the tools do not reload it. The user is not asked: the
   texts are the same.
+- For a part of a file, "Keep Mine" does not cover a file that goes away and comes back with
+  the text the user chose to keep theirs over: the user is asked again.
 
 ## Review of PR #542 (at 0d572557)
 
@@ -145,7 +147,7 @@ back again, another text true: noticed
 ```
 
 1. **The notice was cut at the window's edge** for a long file name in the smallest window. It
-   is now "NAME was not reloaded", the name shortened in its middle until the line fits the
+   is now "Not reloaded: NAME", the name shortened in its middle until the line fits the
    width the menu bar needs, which is the narrowest window. It is measured, not counted: 40
    characters, as in the notice of an open, do not fit there. The test measures the real toast
    with a name of 200 wide and of 200 narrow letters.
@@ -158,3 +160,15 @@ back again, another text true: noticed
    count, not those of the active one. Each rule was changed in turn, and the test failed.
 4. **The names of the two sides** are chosen after the load: when the load of a tab without
    edits fails, they are "In the tab" and "On disk".
+
+## Second look at PR #542 (at 4fc49772)
+
+- The notice first had the name in front, "NAME was not reloaded". A name that starts with
+  right-to-left letters turned the whole line round. The words are now first. Red before:
+
+```
+the notice: ملاحظاتملاحظا…اتملاحظات.txt was not reloaded
+```
+
+- A test for a tab that knows no file (`FerrisPad new.txt`, no such file yet): when the file
+  is there later, the focus check does not report it, as before. A save asks (T0236).
