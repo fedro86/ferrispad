@@ -12,7 +12,7 @@ use crate::app::plugins::{Diagnostic, TreeViewRequest};
 use crate::app::services::current_line::CurrentLineTwin;
 use crate::app::services::disk_state::DiskState;
 use crate::app::services::encoding::TextEncoding;
-use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes};
+use crate::app::services::file_size::{FilePart, PartKind, max_editable_bytes, part_in_text};
 use crate::app::services::line_endings::{
     LineEnding, LineEndingCounts, LineEndingScan, LineEndingStyle,
 };
@@ -386,6 +386,41 @@ pub enum PartialFileInfo {
     Part(FilePart),
 }
 
+/// What a tab holds of its file: all of it, or a part (T0262). It finds the
+/// tab's own text in a text of the whole file, such as the one a plugin read
+/// from git.
+#[derive(Debug, Clone)]
+pub struct OpenText {
+    path: Option<String>,
+    part: PartialFileInfo,
+    format: DiskFormat,
+}
+
+impl OpenText {
+    /// The part's name (`tail`, `lines 2-10`); `None` for a whole file.
+    pub fn part_label(&self) -> Option<String> {
+        match &self.part {
+            PartialFileInfo::Full => None,
+            PartialFileInfo::Part(part) => Some(part.kind.label()),
+        }
+    }
+
+    /// The tab's own text in `whole`, a text of the whole file: `whole`
+    /// itself for a whole file; for a part, the text that makes the file
+    /// `whole` when the part is saved ([`part_in_text`]), or `None` when
+    /// there is none or it cannot be told.
+    pub fn of(&self, whole: String) -> Option<String> {
+        let PartialFileInfo::Part(part) = &self.part else {
+            return Some(whole);
+        };
+        let path = std::path::Path::new(self.path.as_deref()?);
+        let raw = part_in_text(path, part, &whole).ok()??;
+        // As the tab shows it, only if a save writes the same bytes back.
+        let text = FileText::from_range(raw.to_string(), part.start == 0).text;
+        (self.format.encode(text.clone()).as_deref() == Some(raw)).then_some(text)
+    }
+}
+
 /// What [`Document::convert_line_endings`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEndingConversion {
@@ -604,8 +639,7 @@ impl Document {
     ) -> Self {
         let mut doc = Self::new_untitled(id, 0, sender);
         doc.untitled_number = None;
-        doc.display_name = extract_filename(&path);
-        doc.file_path = Some(path);
+        doc.set_path(path);
         doc.load_text(text);
         doc
     }
@@ -646,6 +680,34 @@ impl Document {
             self.display_name = part_label(path, part.kind);
         }
         self.partial_info = PartialFileInfo::Part(part);
+    }
+
+    /// What this tab holds of its file.
+    pub fn open_text(&self) -> OpenText {
+        OpenText {
+            path: self.file_path.clone(),
+            part: self.partial_info.clone(),
+            format: self.format,
+        }
+    }
+
+    /// What to put in this tab for `text`, a plugin's new text of the file
+    /// (T0262): every text that a plugin puts in a tab goes through here. In
+    /// a tab that holds a part it is the part's own text in it, or `Err` with
+    /// the message that says why nothing changes: the whole file in the place
+    /// of a part would damage the file at the next save.
+    pub fn text_from_plugin(&self, text: String) -> Result<String, String> {
+        let open = self.open_text();
+        if open.part_label().is_none() {
+            return Ok(text);
+        }
+        if text == crate::app::infrastructure::buffer::buffer_text_no_leak(&self.buffer) {
+            return Ok(text);
+        }
+        // Short, so that the narrowest window shows it whole. The tab's name
+        // says which part.
+        open.of(text)
+            .ok_or_else(|| "Not changed: only a part of the file is open".to_string())
     }
 
     /// How the loaded file's NUL bytes are shown (T0205).
@@ -938,10 +1000,14 @@ impl Document {
         }
     }
 
-    pub fn update_display_name(&mut self) {
-        if let Some(ref path) = self.file_path {
-            self.display_name = extract_filename(path);
-        }
+    /// The document's file is at `path` now: saved there, or moved there
+    /// (T0258). A part's tab keeps naming the part.
+    pub fn set_path(&mut self, path: String) {
+        self.display_name = match &self.partial_info {
+            PartialFileInfo::Full => extract_filename(&path),
+            PartialFileInfo::Part(part) => part_label(&path, part.kind),
+        };
+        self.file_path = Some(path);
     }
 
     /// Clean up FFI resources. Called automatically by Drop.
