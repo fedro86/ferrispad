@@ -1,7 +1,7 @@
 ---
 id: T0264
 title: Redo in a text field does not crash after an undo and new typing
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: ui
@@ -53,10 +53,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test field_undo_redo_ui' script
 
 ## Acceptance criteria
 
-- [ ] The example and the random test pass; Redo never gives a text that was not there
+- [x] The example and the random test pass; Redo never gives a text that was not there
       before.
-- [ ] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -124,3 +124,7 @@ seed 1: found "hello é world", not "hello é wd"
 - Every step of the page's recipe, key by key in the real app on the private display.
 - `scripts/gates.sh`: 1586 tests passed, 0 failed, zero warnings.
 - Draft PR #540.
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge.
