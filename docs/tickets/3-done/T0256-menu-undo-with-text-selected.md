@@ -1,7 +1,7 @@
 ---
 id: T0256
 title: Undo and Redo from the Edit menu leave a right selection
-status: review
+status: done
 created: 2026-12-29
 severity: moderate
 area: editor
@@ -127,3 +127,7 @@ and that was left so: it would hold a second copy of a large file in memory.
 ## Not checked
 
 - Windows, macOS and native Wayland by hand.
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge.
