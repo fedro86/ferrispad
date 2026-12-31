@@ -699,18 +699,16 @@ impl Document {
     /// of a part would damage the file at the next save.
     pub fn text_from_plugin(&self, text: String) -> Result<String, String> {
         let open = self.open_text();
-        let Some(label) = open.part_label() else {
+        if open.part_label().is_none() {
             return Ok(text);
-        };
+        }
         if text == crate::app::infrastructure::buffer::buffer_text_no_leak(&self.buffer) {
             return Ok(text);
         }
-        open.of(text).ok_or_else(|| {
-            format!(
-                "Only a part of this file is open ({label}), and the plugin's text \
-                 does not fit the rest. Nothing was changed."
-            )
-        })
+        // Short, so that the narrowest window shows it whole. The tab's name
+        // says which part.
+        open.of(text)
+            .ok_or_else(|| "Not changed: only a part of the file is open".to_string())
     }
 
     /// How the loaded file's NUL bytes are shown (T0205).

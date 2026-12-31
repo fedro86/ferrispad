@@ -27,10 +27,13 @@ use ferris_pad::app::infrastructure::buffer::buffer_text_no_leak;
 use ferris_pad::app::plugins::SplitViewRequest;
 use ferris_pad::app::services::disk_state::DiskState;
 use ferris_pad::app::services::file_size::{PartKind, read_part};
+use ferris_pad::app::services::shortcut_registry::ShortcutRegistry;
 use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::app::state::AppState;
 use ferris_pad::ui::main_window::build_main_window;
+use ferris_pad::ui::menu::{build_menu, menu_bar_min_width};
 use ferris_pad::ui::split_panel::SplitPanel;
+use ferris_pad::ui::toast::{Toast, ToastLevel};
 use fltk::app::Receiver;
 use fltk::prelude::*;
 use support::ui_layout::display_available;
@@ -104,6 +107,8 @@ fn app(root: &Path) -> App {
         "default".to_string(),
     );
     state.bind_active_buffer();
+    let registry = ShortcutRegistry::from_settings(&settings.shortcut_overrides);
+    build_menu(&mut w.menu, &sender, &settings, false, true, &registry);
     for plugin in state.plugins.plugins_mut() {
         plugin.approved_commands = plugin.permissions.execute.clone();
     }
@@ -226,6 +231,15 @@ impl App {
         self.sent().0
     }
 
+    /// The width the toast needs for `message`.
+    fn toast_width(&self, message: &str) -> i32 {
+        let mut toast = Toast::new(self.state.sender);
+        toast.show(ToastLevel::Warning, message);
+        let frame = toast.widget();
+        fltk::draw::set_font(frame.label_font(), frame.label_size());
+        fltk::draw::measure(&frame.label(), false).0
+    }
+
     /// File > Save, and the file on disk after it.
     fn save(&mut self) -> String {
         self.state.file_save();
@@ -279,32 +293,41 @@ fn run(root: &Path) {
 
     // The file is not HEAD's outside the part, before it or after it, or
     // another program changed the part: nothing changes, and a message.
-    let refused = |label: &str| {
-        [format!(
-            "Only a part of this file is open ({label}), and the plugin's text does not fit \
-             the rest. Nothing was changed."
-        )]
-    };
+    let refused = ["Not changed: only a part of the file is open".to_string()];
     let before = hundred.replace("line 001", "new 001");
     let after = hundred.replace("line 100", "new 100");
-    for (disk, kind, label) in [
-        (&before, TAIL, "tail"),
-        (&(lines(1, 1) + &hundred), TAIL, "tail"),
-        (&before, MIDDLE, "lines 41-50"),
-        (&after, MIDDLE, "lines 41-50"),
-        (&(hundred.clone() + "more\n"), MIDDLE, "lines 41-50"),
+    for (disk, kind) in [
+        (&before, TAIL),
+        (&(lines(1, 1) + &hundred), TAIL),
+        (&before, MIDDLE),
+        (&after, MIDDLE),
+        (&(hundred.clone() + "more\n"), MIDDLE),
     ] {
         app.open(&hundred, disk, kind);
         let mine = app.tab().replacen("line", "mine", 1);
         app.set_tab(&mine);
-        assert_eq!(app.revert(), refused(label));
+        assert_eq!(app.revert(), refused);
         assert_eq!(app.tab(), mine);
     }
     app.open(&hundred, &hundred, TAIL);
     std::fs::write(&app.file, &after).unwrap();
-    assert_eq!(app.revert(), refused("tail"));
+    assert_eq!(app.revert(), refused);
     assert_eq!(app.tab(), lines(91, 100));
     assert_eq!(std::fs::read_to_string(&app.file).unwrap(), after);
+
+    // The message shows whole in the narrowest window, which is as wide as
+    // the menu bar needs.
+    let [message] = &refused;
+    let width = app.toast_width(message);
+    let window = menu_bar_min_width(&app.state.menu);
+    assert!(width <= window, "{message:?}: {width} px of {window}");
+
+    // U+FEFF is a character of the text when the part is not the file's start.
+    let inside = hundred.replace("line 041", "\u{feff}line 041");
+    app.open(&inside, &inside, MIDDLE);
+    app.set_tab("mine\n");
+    assert_eq!(app.revert(), [""; 0]);
+    assert_eq!(app.save(), inside);
 
     // A byte order mark: the tab does not show it, and it is there once.
     let marked = format!("\u{feff}{hundred}");
@@ -316,7 +339,7 @@ fn run(root: &Path) {
     assert_eq!(app.save(), marked);
     // One that only HEAD has could not be saved back.
     app.open(&marked, &hundred, first);
-    assert_eq!(app.revert(), refused("lines 1-5"));
+    assert_eq!(app.revert(), refused);
     assert_eq!(app.tab(), lines(1, 5));
 
     // A whole file, as before.
@@ -330,7 +353,7 @@ fn run(root: &Path) {
     // text was refused.
     for (disk, tab, toasts) in [
         (&hundred, lines(91, 100), vec!["Demo: Done".to_string()]),
-        (&before, "mine\n".to_string(), refused("tail").to_vec()),
+        (&before, "mine\n".to_string(), refused.to_vec()),
     ] {
         app.open(&hundred, disk, TAIL);
         app.set_tab("mine\n");

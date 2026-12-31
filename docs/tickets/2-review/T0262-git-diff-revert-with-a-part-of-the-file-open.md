@@ -69,7 +69,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --lib --test plugin_text_in_part_
 - `src/app/controllers/widget.rs`, `src/app/controllers/hook_dispatch.rs` (the two places
   that put a plugin's text in a tab)
 - `src/app/plugins/` (the new `api:part_of`)
-- `tests/plugin_text_in_part_ui.rs`, two scenarios in `docs/pr/scenarios/`
+- `tests/plugin_text_in_part_ui.rs`, three scenarios in `docs/pr/scenarios/`
 - The `git-diff` plugin in `fedro86/ferrispad-plugins`: only what it shows for a part.
   `src/app/state.rs` and `src/dispatch.rs` did not need a change
 
@@ -107,10 +107,11 @@ part, the text is read as the whole file's:
   the file on disk has before the part, and end with what it has after it, byte for byte, and
   the file must still hold the part. What is between goes in the tab. So a Save makes the file
   exactly the text that the plugin gave: for "Revert to HEAD", the file at HEAD.
-- **Else nothing changes, and a message says why:** "Only a part of this file is open (tail),
-  and the plugin's text does not fit the rest. Nothing was changed." This is so when the rest
-  of the file differs from HEAD, and when another program changed the file. The plugin's own
-  message ("Done") is then not shown, as with a text that is too large.
+- **Else nothing changes, and a message says so:** "Not changed: only a part of the file is
+  open". It is short so that the narrowest window shows it whole; the tab's name says which
+  part. This is so when the rest of the file is not the same as at HEAD, and when another
+  program changed the file. The plugin's own message ("Done") is then not shown, as with a
+  text that is too large.
 - **Byte order mark and NUL bytes:** the tab shows its text as it does when a file is opened.
   If a save would not write the same bytes back (a mark that only HEAD has), it is refused.
 - **What is read:** the part, and at most as many bytes of the file as the plugin's text has.
@@ -126,8 +127,8 @@ own text in `text`, a text of the whole file, and the part's name (`tail`, `line
 whole file it gives `text` itself and nil; when the part cannot be told, nil and the name.
 Version 1.2.0 of the Git Diff plugin uses it: fedro86/ferrispad-plugins#2, a draft, because
 merging it signs and releases the plugin. It compares the part with the same part at HEAD,
-and its two sides say which part it is; when the rest of the file differs from HEAD, it says
-to open the whole file.
+and its two sides say which part it is; when the rest of the file is not the same as at HEAD,
+line ends included, it says "Not compared: only a part is open".
 
 | Git Diff | FerrisPad | The difference it shows for a part | Revert to HEAD |
 |---|---|---|---|
@@ -149,6 +150,7 @@ Each rule was changed in turn, and a test fails each time.
 | the plugin's own message shown with a refusal | the test with the plugin |
 | the split view's button does not ask | the test with the plugin |
 | the other hooks do not ask | the test with the plugin |
+| U+FEFF at the start of a part from the middle: taken for a byte order mark | the test with the plugin |
 
 The scenarios, the file after the save: before, 70 lines, `line 001` twice; after, 40 lines, and
 `git diff` shows nothing. With the first line changed too: before, 70 lines; after, 40, with the
@@ -165,3 +167,17 @@ message.
 - The Git Diff plugin compares at most 1 MiB for each side. With 1.1.0 a larger file at HEAD
   shows an error and no "Revert to HEAD". With 1.2.0 only the part has to be that
   small; the whole file at HEAD must still fit in the 16 MB that a plugin may use.
+- A file with CRLF line ends on disk and LF at HEAD (git's `core.autocrlf`, common on
+  Windows) is always refused in a part's tab, and Git Diff 1.2.0 does not compare it: the rest
+  of the file is not the same bytes as at HEAD. Nothing is damaged. With the whole file open
+  it works as before.
+
+## The review of PR #546
+
+- The first message, "Only a part of this file is open (tail), and the plugin's text does not
+  fit the rest. Nothing was changed.", needed about 550 px and was cut in the narrowest window
+  (316 px, the width of the menu bar), before the words that say that nothing changed. The new
+  one says that first. The test with the plugin measures it against the menu bar's width; it
+  failed with the old message. The scenario `git-diff-revert-tail-narrow.sh` shows it.
+- The plugin's message is short for the same reason, and true when only the line ends differ.
+- A test for U+FEFF at the start of a part from the middle (the last row of the table above).

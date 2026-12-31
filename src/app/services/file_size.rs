@@ -755,10 +755,6 @@ mod tests {
         Some((text, now.kind))
     }
 
-    /// T0254: a tail and a range of a file that changed, lines of one length
-    /// (so that a line added or removed before the part leaves its start at
-    /// a line start). What is found is the part, never a line from outside
-    /// it; else nothing.
     /// T0262: every part of small files, in every text of a few lines: the
     /// part is found exactly when a save of it makes the file that text.
     #[test]
@@ -825,6 +821,10 @@ mod tests {
         assert!(part_in_text(&path, &part, "a\nB\nc\n").is_err());
     }
 
+    /// T0254: a tail and a range of a file that changed, lines of one length
+    /// (so that a line added or removed before the part leaves its start at
+    /// a line start). What is found is the part, never a line from outside
+    /// it; else nothing.
     #[test]
     fn part_now_is_the_same_part_or_none() {
         let line = |n: usize| format!("line {n:02}\n");
