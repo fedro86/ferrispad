@@ -34,6 +34,10 @@ pub fn display_available() -> bool {
         eprintln!("skipping UI tests: not on a private display, run scripts/gates.sh");
         return false;
     }
+    // Windows always has a display, if only the invisible one of a service.
+    if cfg!(windows) {
+        return true;
+    }
     let has_display = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
         .any(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()));

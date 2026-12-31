@@ -28,10 +28,12 @@ use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
 use crate::app::domain::DocumentId;
 use crate::app::domain::reading_order::ReadingOrder;
+use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::plugins::widgets::{
     HighlightColor, LineHighlight, SplitDisplayMode, SplitPane, SplitViewAction, SplitViewRequest,
 };
 use crate::app::services::bidi::set_paragraph_rtl;
+use crate::app::services::syntax::FullHighlightResult;
 
 /// The scroll-sync half of a pane's event handler (FLTK's `handle()`
 /// replaces rather than stacks, so each pane installs one combined handler).
@@ -285,24 +287,6 @@ impl SyntaxDiffMap {
         ch
     }
 
-    /// Return the DiffBg variant index for each entry (parallel to entries vec).
-    /// First 6 entries are always [0,1,2,3,4,5]; additional entries
-    /// carry the DiffBg index from their combo key.
-    fn diff_bg_indices(&self) -> Vec<u8> {
-        let mut indices: Vec<u8> = (0..6.min(self.entries.len() as u8)).collect();
-        // For entries beyond the 6 base ones, look up via combos
-        // Combos map (fr,fg,fb, diff_idx) → char. Invert: char → diff_idx.
-        let mut char_to_diff: HashMap<char, u8> = HashMap::new();
-        for (&(_fr, _fg, _fb, diff_idx), &ch) in &self.combos {
-            char_to_diff.insert(ch, diff_idx);
-        }
-        for i in 6..self.entries.len() {
-            let ch = (b'A' + i as u8) as char;
-            indices.push(*char_to_diff.get(&ch).unwrap_or(&0));
-        }
-        indices
-    }
-
     /// Consume into the final style table.
     fn into_entries(self) -> Vec<StyleTableEntryExt> {
         self.entries
@@ -512,6 +496,8 @@ struct Pane<D: DisplayExt> {
     default_label: &'static str,
     /// Scrollbar marker data: (line, color) pairs
     markers: Markers,
+    /// The changed lines, to color the text again in another theme (T0255)
+    highlights: Vec<LineHighlight>,
     /// The line numbers' size at 100 % (FLTK's default); drawn zoomed
     /// with the text (T0219).
     linenumber_base_size: i32,
@@ -540,13 +526,17 @@ impl<D: DisplayExt> Pane<D> {
             label,
             default_label,
             markers: Rc::new(RefCell::new(Vec::new())),
+            highlights: Vec::new(),
             show_linenumbers: false,
         }
     }
 
-    /// Show one side of a request: its content, label and line-number gutter.
+    /// Show one side of a request: its content, label, line-number gutter
+    /// and a scrollbar marker per changed line.
     fn load(&mut self, side: &SplitPane) {
         self.buffer.set_text(&side.content);
+        self.highlights = side.highlights.clone();
+        *self.markers.borrow_mut() = side.highlights.iter().map(|h| (h.line, h.color)).collect();
         let label = if side.label.is_empty() {
             self.default_label
         } else {
@@ -590,19 +580,19 @@ impl<D: DisplayExt> Pane<D> {
         self.display.set_text_size(size);
     }
 
-    /// Fill the style buffer with combined syntax+diff highlighting for
-    /// `side`, registering any new style combinations in `sdm`.
+    /// Fill the style buffer with combined syntax+diff highlighting,
+    /// registering any new style combinations in `sdm`. `syntax` is the
+    /// highlighting of [`SplitPanel::texts`].
     fn apply_syntax_diff(
         &mut self,
-        side: &SplitPane,
-        syntax_result: Option<&crate::app::services::syntax::FullHighlightResult>,
+        syntax: Option<&FullHighlightResult>,
         main_style_table: &[StyleTableEntryExt],
         sdm: &mut SyntaxDiffMap,
     ) {
         let style_string = pane_style_string(
-            &side.content,
-            &side.highlights,
-            syntax_result.map(|result| result.style_string.as_bytes()),
+            &buffer_text_no_leak(&self.buffer),
+            &self.highlights,
+            syntax.map(|result| result.style_string.as_bytes()),
             main_style_table,
             sdm,
         );
@@ -615,15 +605,11 @@ impl<D: DisplayExt> Pane<D> {
             .set_highlight_data_ext(self.style_buffer.clone(), table);
     }
 
-    /// Replace the scrollbar markers with one per highlighted line.
-    fn set_markers(&self, highlights: &[LineHighlight]) {
-        *self.markers.borrow_mut() = highlights.iter().map(|h| (h.line, h.color)).collect();
-    }
-
     /// Empty the content and style buffers.
     fn clear(&mut self) {
         self.buffer.set_text("");
         self.style_buffer.set_text("");
+        self.highlights = Vec::new();
     }
 
     /// Apply theme colors to the label, display, line numbers and scrollbars.
@@ -701,9 +687,8 @@ pub struct SplitPanel {
     zoom_percent: u32,
     /// Cached style table for reapplying on mode toggle (font changes)
     cached_style_table: Vec<StyleTableEntryExt>,
-    /// DiffBg variant index for each cached style entry (parallel vec).
-    /// Used to rebuild bgcolors on theme change.
-    cached_diff_bg_indices: Vec<u8>,
+    /// The syntax both panes are highlighted in, if any (T0255).
+    syntax_name: Option<String>,
     /// Total line count in the aligned diff (same for both panes)
     marker_total_lines: Rc<Cell<u32>>,
     /// Whether markers are in dark mode
@@ -910,7 +895,7 @@ impl SplitPanel {
             editor_font_size: 13,
             zoom_percent: crate::app::domain::zoom::ZOOM_DEFAULT,
             cached_style_table: Vec::new(),
-            cached_diff_bg_indices: Vec::new(),
+            syntax_name: None,
             marker_total_lines: Rc::new(Cell::new(0)),
             markers_dark: Rc::new(Cell::new(false)),
         }
@@ -929,28 +914,17 @@ impl SplitPanel {
         divider::new_divider(sender, DragAxis::Y, Message::SplitViewResize)
     }
 
-    /// Show split view with syntax highlighting overlaid on diff backgrounds.
-    ///
-    /// `left_syntax` / `right_syntax` are the syntect style strings (one char per byte of content).
-    /// `main_style_table` is the editor's style table mapping style chars → foreground colors.
-    #[allow(clippy::too_many_arguments)]
-    pub fn show_request_with_syntax(
+    /// Show `request`, its text in the syntax `syntax_name`. The panel has
+    /// its theme and zoom already; [`Self::color_text`] comes next.
+    pub fn show_request(
         &mut self,
         session_id: u32,
         request: &SplitViewRequest,
-        left_syntax: Option<&crate::app::services::syntax::FullHighlightResult>,
-        right_syntax: Option<&crate::app::services::syntax::FullHighlightResult>,
-        main_style_table: &[StyleTableEntryExt],
-        theme_bg: (u8, u8, u8),
-        theme_fg: (u8, u8, u8),
-        font: Font,
-        font_size: i32,
+        syntax_name: Option<String>,
     ) {
-        // Store font settings for later use (show_existing, refresh_action_buttons)
-        self.editor_font = font;
-        self.editor_font_size = font_size;
+        self.syntax_name = syntax_name;
 
-        // Set up common state (title, labels, buffers, actions) — same as show_request
+        // Set up common state (title, labels, buffers, actions)
         self.session_id = Some(session_id);
         self.is_tab_mode
             .set(request.display_mode == SplitDisplayMode::Tab);
@@ -972,25 +946,6 @@ impl SplitPanel {
         self.right.set_zoom(self.zoom_percent);
         self.left.load(&request.left);
         self.right.load(&request.right);
-
-        // Both modes follow the user's editor font; panel mode no longer hardcodes
-        // (Font::Courier, 13) so custom fonts (Consolas, Fira Code, ...) propagate
-        // through the diff viewer too.
-        self.left.set_font(font, font_size);
-        self.right.set_font(font, font_size);
-
-        // Build combined syntax+diff style table, shared by both panes
-        let mut sdm = SyntaxDiffMap::new(self.is_dark, theme_bg, theme_fg, font, font_size);
-        self.left
-            .apply_syntax_diff(&request.left, left_syntax, main_style_table, &mut sdm);
-        self.right
-            .apply_syntax_diff(&request.right, right_syntax, main_style_table, &mut sdm);
-
-        // Cache diff bg indices before consuming the map, then cache and
-        // apply the style table to both panes
-        self.cached_diff_bg_indices = sdm.diff_bg_indices();
-        self.cached_style_table = sdm.into_entries();
-        self.apply_cached_style_table();
 
         // Set right pane editability based on request
         self.set_right_editable(!request.right.read_only);
@@ -1020,11 +975,40 @@ impl SplitPanel {
         // Update scrollbar marker data
         let total_lines = request.left.content.lines().count().max(1) as u32;
         self.marker_total_lines.set(total_lines);
-        self.markers_dark.set(self.is_dark);
-        self.left.set_markers(&request.left.highlights);
-        self.right.set_markers(&request.right.highlights);
         self.setup_scrollbar_markers();
 
+        self.container.redraw();
+    }
+
+    /// The syntax the panes are highlighted in, and the text of both.
+    pub fn texts(&self) -> (Option<&str>, [String; 2]) {
+        let texts = [&self.left.buffer, &self.right.buffer].map(buffer_text_no_leak);
+        (self.syntax_name.as_deref(), texts)
+    }
+
+    /// Color the text of both panes, when the view opens and at every theme
+    /// change (T0255): the syntax colors on the diff backgrounds.
+    ///
+    /// `syntax` is the highlighting of [`Self::texts`] (one style char per
+    /// byte). `main_style_table` is the editor's style table mapping style
+    /// chars → foreground colors.
+    pub fn color_text(
+        &mut self,
+        syntax: [Option<&FullHighlightResult>; 2],
+        main_style_table: &[StyleTableEntryExt],
+        theme_bg: (u8, u8, u8),
+        theme_fg: (u8, u8, u8),
+    ) {
+        // One style table, shared by both panes
+        let (font, size) = (self.editor_font, self.editor_font_size);
+        let mut sdm = SyntaxDiffMap::new(self.is_dark, theme_bg, theme_fg, font, size);
+        let [left, right] = syntax;
+        self.left
+            .apply_syntax_diff(left, main_style_table, &mut sdm);
+        self.right
+            .apply_syntax_diff(right, main_style_table, &mut sdm);
+        self.cached_style_table = sdm.into_entries();
+        self.apply_cached_style_table();
         self.container.redraw();
     }
 
@@ -1266,13 +1250,15 @@ impl SplitPanel {
 }
 
 impl Themeable for SplitPanel {
-    /// Apply theme colors derived from the syntax theme background.
+    /// Apply theme colors derived from the syntax theme background. The text
+    /// itself needs the highlighter: see [`SplitPanel::color_text`].
     fn apply_theme(&mut self, panel_theme: PanelTheme) {
         let theme_bg = panel_theme.bg;
         let theme = DialogTheme::from_theme_bg(theme_bg);
         let (r, g, b) = theme_bg;
         self.is_dark = theme.is_dark();
         self.theme_bg = theme_bg;
+        self.markers_dark.set(self.is_dark);
 
         if let Some(ref mut div) = self.divider {
             div.set_color(super::theme::divider_color_from_bg(theme_bg));
@@ -1315,33 +1301,14 @@ impl Themeable for SplitPanel {
 
         self.action_bar.set_color(theme.bg);
 
+        // The buttons of an open view (T0255); its show path makes them later.
+        if self.visible {
+            let actions = self.cached_actions.clone();
+            self.rebuild_action_buttons(&actions, self.cached_session_id);
+        }
+
         // In tab mode, override header/action_bar to match the diff tab's tinted background
         self.update_tab_mode_colors();
-
-        // Rebuild diff background colors in the cached style table.
-        // Each entry's bgcolor needs updating based on its DiffBg variant.
-        if !self.cached_style_table.is_empty()
-            && self.cached_diff_bg_indices.len() == self.cached_style_table.len()
-        {
-            // Update the foreground of the 6 base entries to theme fg
-            let theme_fg = theme.text;
-            for entry in self.cached_style_table.iter_mut().take(6) {
-                entry.color = theme_fg;
-            }
-
-            // Update all entries' bgcolor based on their DiffBg variant
-            for (entry, &diff_idx) in self
-                .cached_style_table
-                .iter_mut()
-                .zip(self.cached_diff_bg_indices.iter())
-            {
-                if let Some(&(r, g, b)) = diff_bgs.get(usize::from(diff_idx)) {
-                    entry.bgcolor = fltk_rgb(r, g, b);
-                }
-            }
-
-            self.apply_cached_style_table();
-        }
     }
 
     /// Re-themed by its show path, so a hidden panel is skipped.
@@ -1502,18 +1469,9 @@ pub mod main_thread_checks {
                     bg: colors.background,
                 });
                 if !opened {
-                    panel.show_request_with_syntax(
-                        1,
-                        &SplitViewRequest::default(),
-                        None,
-                        None,
-                        &[],
-                        colors.background,
-                        colors.text,
-                        Font::Courier,
-                        14,
-                    );
+                    panel.show_request(1, &SplitViewRequest::default(), None);
                 }
+                panel.color_text([None, None], &[], colors.background, colors.text);
                 let how = if opened { "re-themed" } else { "opened" };
                 for (pane, selection) in [
                     ("left", panel.left.display.selection_color()),

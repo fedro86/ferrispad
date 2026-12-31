@@ -143,6 +143,7 @@ fn a_click_in_a_long_line() {
         fltk::app::wait_for(0.02).unwrap(); // until the window is drawn
     }
     far_along_a_very_long_line(&mut editor);
+    past_many_digits(&mut editor);
     // The search keeps a row's height away from the pointer: with the large
     // font set above, that would hide a mistake.
     editor.set_text_font(Font::Courier);
@@ -214,6 +215,44 @@ fn far_along_a_very_long_line(editor: &mut TextEditor) {
         let letter = draw::width(&unit.repeat(20)) / (20 * unit.len()) as f64;
         for x in [20_000.0, 1_400_000.0, 1_750_000.0, 2_000_000.0] {
             click_at(editor, &line, (x / letter) as i32);
+        }
+    }
+}
+
+/// Digits, then words: the search looks for the pointer on one side of the first
+/// letter only. Too many digits may be too wide for Pango, so on both sides of
+/// that limit (about 90,000 of them at size 16, and 45,000 at 32), and with
+/// digits that really are too wide: near the start, inside the digits, and just
+/// and far past the first letter (T0232).
+fn past_many_digits(editor: &mut TextEditor) {
+    editor.set_text_font(Font::Courier);
+    for (size, digits) in [
+        (16, 80_000),
+        (16, 112_000),
+        (16, 300_000),
+        (32, 40_000),
+        (32, 60_000),
+        (32, 112_000),
+    ] {
+        editor.set_text_size(size);
+        let line = "1".repeat(digits) + &"some words ".repeat(200);
+        editor.buffer().unwrap().set_text(&line);
+        editor.set_insert_position(0);
+        editor.show_insert_position();
+        fltk::app::check();
+        draw::set_font(Font::Courier, size);
+        let digit = draw::width("11111") / 5.0;
+        for pos in [
+            40,
+            digits / 3,
+            digits - 20,
+            digits + 1,
+            digits + 100,
+            digits + 2_000,
+        ] {
+            if pos as f64 * digit < 2_000_000.0 {
+                click_at(editor, &line, pos as i32);
+            }
         }
     }
 }

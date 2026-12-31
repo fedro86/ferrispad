@@ -1,0 +1,5 @@
+name = "diff-theme-demo"
+version = "0.1.0"
+description = "Screenshot fixture: opening diff-theme.rs shows a diff tab of Rust code"
+
+[permissions]
