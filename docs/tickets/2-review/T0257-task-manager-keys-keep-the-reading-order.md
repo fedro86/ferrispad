@@ -56,16 +56,18 @@ scripts/linux-container.sh -- nix develop -c cargo test rtl_toggle   # macOS hos
 
 ## Acceptance criteria
 
-- [ ] Ctrl + Shift + Esc changes no reading order, with either Shift, 5 of 5 each.
-- [ ] Ctrl + each Shift alone still sets its order, 5 of 5 each.
-- [ ] A Ctrl + Shift + key registered by another program was tried, and the result is
+- [x] Ctrl + Shift + Esc changes no reading order, with either Shift, 5 of 5 each.
+- [x] Ctrl + each Shift alone still sets its order, 5 of 5 each.
+- [x] A Ctrl + Shift + key registered by another program was tried, and the result is
       written here.
-- [ ] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
-- `src/ui/rtl_toggle.rs` (`order_after`, `ShiftToggle`), `src/ui/layout_shortcut.rs`
+- `src/ui/rtl_toggle.rs` (`order_after`, `ShiftToggle`)
+- `docs/pr/scenarios/windows/task-manager-keys.sh`, `_rtl-helpers.sh` (Esc and K; a
+  longer wait for a busy host)
 
 ## Notes
 
@@ -107,8 +109,11 @@ message, each FLTK event and the state of the keys. Keys were sent by scan code
 In `src/ui/rtl_toggle.rs`, the release of Shift sets no order when
 
 - another key than Ctrl or Shift came up since Shift went down, or
-- another key is down at that moment. FerrisPad asks Windows
-  (`GetAsyncKeyState`) at the release of a key, so nothing runs while idle.
+- another key is down at that moment (`GetAsyncKeyState`), or
+- the release of another key is the next keyboard message (`PeekMessageW`, which leaves
+  it there): FerrisPad was late, and the key is up again.
+
+FerrisPad asks Windows at the release of a key, so nothing runs while idle.
 
 No hook on the keyboard and no timer. On Linux and macOS only the first rule is new.
 
@@ -132,6 +137,43 @@ shift_up_while_a_kept_key_is_down_sets_no_order ... FAILED
 - A letter still held from typing when Ctrl + Shift goes down, and released before
   Shift comes up or held on, now cancels the switch. Before, it did not. Pressing
   Ctrl + Shift again works.
-- Shift released first, and Esc within the few milliseconds FerrisPad takes to read
-  that release: Esc is up again when FerrisPad asks, so the order changes. Seen only
-  with all six key events sent at once, with no time between them.
+- A program that takes both the press and the release of a key with a keyboard hook of
+  its own: FerrisPad may learn of neither. Not tried.
+
+The third rule came from the measurements. With the first two alone, 1 of 8 runs of
+Ctrl + Right Shift + K, Shift up first, changed the order in a slow moment of the VM: K
+was up again when FerrisPad read the release of Shift (`down []`).
+
+### In the VM
+
+How often the reading order was the right one, keys 40 ms apart, read from the status
+bar. "K" is registered by another program. After: half of the runs with all four
+processors of the VM busy.
+
+| Keys | Before | After |
+|---|---|---|
+| Ctrl + Right Shift + Esc | 0 of 5 | 10 of 10 |
+| Ctrl + Right Shift + Esc, Shift up first | 0 of 5 | 10 of 10 |
+| Ctrl + Right Shift + Esc, Ctrl up first | 0 of 5 | 10 of 10 |
+| Ctrl + Left Shift + Esc | 0 of 5 | 9 of 9 |
+| Ctrl + Left Shift + Esc, Shift up first | 0 of 5 | 9 of 9 |
+| Ctrl + Right Shift + K | 0 of 5 | 10 of 10 |
+| Ctrl + Right Shift + K, Shift up first | 0 of 5 | 10 of 10 |
+| Ctrl + Left Shift + K | 0 of 5 | 10 of 10 |
+| Ctrl + Left Shift + K, Shift up first | 0 of 5 | 10 of 10 |
+| Ctrl + Right Shift alone | 5 of 5 | 10 of 10 |
+| Ctrl + Left Shift alone | 5 of 5 | 10 of 10 |
+| Ctrl + Right Shift held for a second, Ctrl up first | 5 of 5 | 10 of 10 |
+| Ctrl + Left Shift held for a second, Ctrl up first | 5 of 5 | 10 of 10 |
+
+- Two runs are left out (the 9s): Windows drops keys sent by a program while Task
+  Manager, which has more rights, is in front. Esc stayed down in the VM, and the order
+  to start from could not be set. The keys of a real keyboard are not dropped.
+- Ctrl + each Shift alone, 30 times each, with `master` and with the first two rules:
+  all right. In one earlier series, with no log and one look at the status bar, 1 of 5
+  presses of Ctrl + Left Shift alone was read as not done. The cause is not known; it
+  did not come back in 48 logged presses.
+- `windows/reading-order-keys.sh` (T0232), on CI's build of `0c99fef7`: its 13 results are
+  those of T0232's ticket, also with held keys and a moving mouse.
+- `windows/task-manager-keys.sh`: the eight shots, of `master` and of CI's build of
+  `0c99fef7`, are on the PR page.

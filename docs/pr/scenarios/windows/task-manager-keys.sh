@@ -34,7 +34,7 @@ PS1
 close_task_manager() {
   local i
   for ((i = 0; i < 20; i++)); do
-    if run 'taskkill /f /im Taskmgr.exe 2>&1' | grep -q SUCCESS; then sleep 1; return 0; fi
+    if run 'taskkill /f /im Taskmgr.exe 2>&1' | grep SUCCESS > /dev/null; then sleep 1; return 0; fi
     sleep 1
   done
   echo "Task Manager did not open" >&2
@@ -42,7 +42,7 @@ close_task_manager() {
 }
 
 scenario() {
-  local dir
+  local dir i
   start_app rtl-mixed.txt
   dir=$(mktemp -d)
   hotkey_ps1 > "$dir/hotkey.ps1"
@@ -51,6 +51,12 @@ scenario() {
   launch 'C:\Windows\System32\conhost.exe' --headless \
     'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile \
     -ExecutionPolicy Bypass -File 'C:\t\hotkey.ps1'
+  # Ready before the first key: a guest that has just booted is slow.
+  for ((i = 0; i < 45; i++)); do
+    if run 'type C:\t\hotkey.txt 2>nul & ver' | grep True > /dev/null; then break; fi
+    sleep 2
+  done
+  ((i < 45)) || { echo "Ctrl + Shift + K is not registered" >&2; return 1; }
   press +ctrl +rshift +esc -esc -rshift -ctrl
   close_task_manager
   shot 1-right-esc
@@ -65,7 +71,6 @@ scenario() {
   press +ctrl +lshift +esc -lshift -esc -ctrl
   close_task_manager
   shot 5-left-esc-shift-first
-  run 'type C:\t\hotkey.txt' | grep -q True
   press +ctrl +lshift +k -k -lshift -ctrl
   shot 6-left-registered
   press +ctrl +lshift +k -lshift -k -ctrl

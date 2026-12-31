@@ -45,7 +45,7 @@ press() {
   launch 'C:\Windows\System32\conhost.exe' --headless \
     'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile \
     -ExecutionPolicy Bypass -File 'C:\t\press.ps1' "$@"
-  for ((i = 0; i < 30; i++)); do
+  for ((i = 0; i < 90; i++)); do
     sleep 1
     if run 'if exist C:\t\pressed.txt echo yes' | grep -q yes; then sleep 1; return 0; fi
   done
