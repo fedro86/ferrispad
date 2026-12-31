@@ -25,6 +25,8 @@ do nothing, and nobody is told.
 - Hooks written by an older version of the plugin are replaced when the plugin's setup
   runs again, and the user's other hooks stay as they are.
 - When FerrisPad is not running, the hook ends at once and does not disturb Claude Code.
+- `FerrisPad --mcp-server` ends when its client closes its stdin (added in review).
+- The preview of an edit with `replace_all` shows every replacement (added in review).
 - The plugin says which version of FerrisPad it needs.
 
 ## Out of scope
@@ -103,6 +105,14 @@ On macOS they also looked in `~/.config`, and FerrisPad's folder there is
 - **Each connection has a thread of its own** (`accept_clients`), at most 16; one more is
   closed at once. The token is asked of each, as before. The threads wait in a read: no
   work when idle.
+- **`--mcp-server` ends with its stdin.** It passes the end on to FerrisPad, writes the last
+  answer, and exits.
+- **`preview_edit` takes `replace_all`**, and then shows every replacement. The hook passes it.
+- **`setup_mcp_config` also returns the path of this FerrisPad**, for the plugin's hooks. An
+  `.mcp.json` that FerrisPad wrote from another path, left by a crash or an update, is
+  written again with the present path; any other existing file stays as it is.
+- **`remove_mcp_config`** (new, for plugins) removes a project's `.mcp.json` only when it is
+  exactly what this FerrisPad writes.
 - The Windows job of CI also runs the `mcp_hook` tests.
 
 ### The plugin, version 0.6.0
@@ -110,26 +120,30 @@ On macOS they also looked in `~/.config`, and FerrisPad's folder there is
 Pull request https://github.com/fedro86/ferrispad-claude-code-plugin/pull/1 (a draft).
 Both files say 0.6.0: `init.lua` already said 0.5.0.
 
-- **The hook** is `'<FerrisPad>' '--mcp-hook' 2>/dev/null || true`. The program and its
-  arguments are those of `.mcp.json`, which FerrisPad writes with its own path, with
-  `--mcp-server` changed to `--mcp-hook`. The event goes from stdin to FerrisPad: the
-  shell never sees a path or a text. On Windows the program is started without a shell
-  (`command` and `args`), as the shell there is Git Bash or PowerShell.
-- **The settings file** is read as JSON. The plugin's hooks of any older version are
-  replaced; every other hook and setting stays, text for text (0.4.0 removed the whole
-  `hooks` block). A second setup writes nothing. A file that is not JSON is left alone.
+- **The hook** is `'<FerrisPad>' '--mcp-hook' 2>/dev/null || true`, with a timeout of 10 s. It
+  always runs the FerrisPad that wrote it, by its full path. The event goes from stdin to
+  FerrisPad: the shell never sees a path or a text of it. On Windows the program is started
+  without a shell (`command` and `args`), as the shell there is Git Bash or PowerShell.
+- **The settings file** is read as strict JSON, and the permission and the hooks go in with one
+  write. Only hooks exactly as a version of the plugin wrote them are replaced; every other
+  hook and setting stays, text for text. A second setup writes nothing. A file that is not
+  JSON, or has the same key twice, is left alone, and the log says so.
+- **A new project** gets the hooks at the first start. The permission is added only when
+  `auto_approve_mcp` is on.
+- **At the end** `.mcp.json` is removed only when it is FerrisPad's own. After a crash it stays,
+  and the next start in that project puts it right.
 - **The version it needs** is in the description, which the permission question and the
   Plugin Manager show, and in the README. FerrisPad does not enforce it: with an older one
-  the new hooks do nothing, and say nothing (on Linux and macOS).
+  the plugin writes no hooks for edits, and says so in the log.
 
 ### How the hook finds FerrisPad
 
 | Installed as | |
 |---|---|
 | `.deb`, raw binary, Nix, not in PATH | works: the full path is written |
-| moved, updated to another path, removed | does nothing; right again after the next start |
+| moved, updated to another path, removed | does nothing; right again after the next start in that project |
 | macOS app | by design the same; started from the disk image, until that is ejected |
-| Flatpak | the path is the one inside the sandbox: works only for a Claude Code that runs there too. For one outside, an `.mcp.json` with `flatpak run com.ferrispad.FerrisPad --mcp-server` gives the right hook |
+| Flatpak | the path is the one inside the sandbox: works for a Claude Code that runs there too, as the one in FerrisPad's terminal. For a Claude Code outside, the hook does nothing |
 | Windows | written for it, not run there |
 
 FerrisPad ships no AppImage.
@@ -148,19 +162,32 @@ With the new hooks and `--mcp-hook`, but one connection at a time: the same fail
 2.09 s, and `mcp_second_client_is_served_while_the_first_stays_connected` fails with `left: ""`,
 `right: "{\"ok\":true}\n"`. With both changes, green.
 
-- It runs the commands from a copy of the settings file the plugin writes
+The tests added in review, before their changes:
+
+```
+bridge_ends_with_its_stdin_after_the_answer: the bridge still runs 5 s after its stdin closed
+```
+
+and `plugin_hooks_show_an_edit_and_load_it` failed on the sixth file: the proposed text had
+the first replacement only.
+
+`mcp_clients_past_the_limit_are_closed` fails without the limit, and
+`mcp_hook_does_not_wait_for_a_silent_ferrispad` without the time limit of the answer.
+
+- The UI test runs the commands from a copy of the settings file the plugin writes
   (`tests/fixtures/claude_code_plugin/settings.local.json`, made by its `init.lua`;
   `settings-0.4.0.json` is the published version's), in `sh`, next to a connected bridge.
-  Five files: an edit of whole lines and one inside a line; names and texts with spaces,
-  quotes, `$(touch ran)`, backquotes, backslashes, a line end, accents, Arabic, an emoji.
+  Six files: an edit of whole lines, one inside a line and one with
+  `replace_all`; names and texts with spaces, quotes, `$(touch ran)`, backquotes, backslashes, a line end, accents, Arabic, an emoji.
   Nothing of it is run.
 - **The event** is the one of Claude Code's documentation, read on 2026-12-31
   (code.claude.com/docs/en/hooks). No real Claude Code session was started.
 - **The plugin itself**, in FerrisPad on the private display, in a project with the
   settings of 0.4.0 and hooks of a user: its hooks replaced, the others kept, then the
-  preview and the new text by the hooks it wrote. Its `tests/setup_test.lua` passes.
-- **With the branch of T0261** (PR #542, `cc5d4f20`) merged in a throwaway build: the same
-  test, that branch's own tests, and the plugin by hand as above, all green.
+  preview and the new text by the hooks it wrote. The same in a new project without a
+  settings file. Its `tests/setup_test.lua` passes.
+- **With the branch of T0261** (PR #542, `cc5d4f20`) merged in a throwaway build, before the
+  review's changes: the same test, that branch's own tests, and the plugin by hand as above, all green.
 - **Without FerrisPad** (debug build, 20 runs each: fastest, middle, slowest), exit 0 and no
   output every time:
 
@@ -171,9 +198,13 @@ With the new hooks and `--mcp-hook`, but one connection at a time: the same fail
 | FerrisPad removed | 7, 8, 10 |
 
 - With FerrisPad running, a hook took 22 to 97 ms in the test.
-- `scripts/gates.sh`: 1591 tests passed, 0 failed, 12 ignored, zero warnings.
+- `scripts/gates.sh`: 1594 tests passed, 0 failed, 12 ignored, zero warnings.
 
 **Not checked:** a real Claude Code session, macOS and Windows by hand, a Flatpak.
 
-**Left as it was:** the preview of an `Edit` with `replace_all` shows the first replacement
-only; a `Write` has no preview.
+## Known limits
+
+- An edit of a notebook (`NotebookEdit`) has no preview, and an open notebook is not loaded
+  again after it.
+- A `Write` has no preview; the file is loaded again after it.
+- An `.mcp.json` left by a crash stays until FerrisPad opens that project again.
