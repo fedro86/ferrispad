@@ -847,6 +847,27 @@ mod tests {
         }
     }
 
+    /// T0263: without FerrisPad's server there is no `.mcp.json` to write, but
+    /// the plugin gets the path and writes its settings: git ignores them.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_setup_without_a_server_still_ignores_the_settings() {
+        let (_d, root, outside) = root_and_outside();
+        let own = std::env::current_exe().unwrap();
+        for port_file in [None, Some(outside.join("mcp-port"))] {
+            let dir = root.to_string_lossy().into_owned();
+            let api = api_with_root(&root);
+            let (ok, why, program) = editor::setup_mcp_config_with(&api, dir, port_file).unwrap();
+            assert_eq!((ok, why.as_str()), (false, "MCP port not available"));
+            assert_eq!(program.as_deref(), own.to_str());
+            assert!(!root.join(".mcp.json").exists());
+            assert_eq!(
+                std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default(),
+                ".claude/settings.local.json\n"
+            );
+        }
+    }
+
     /// T0263: a `.gitignore` that is not UTF-8 stays byte for byte, and one
     /// that cannot be read or written costs the plugin nothing but the lines:
     /// it still gets FerrisPad's path, with the reason for the log.

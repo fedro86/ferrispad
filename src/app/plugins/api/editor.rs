@@ -147,6 +147,7 @@ thread_local! {
 /// FerrisPad, and keep it and `.claude/settings.local.json` out of git.
 /// An `.mcp.json` that exists stays (the user may have customized it), but one
 /// that a FerrisPad at another path left behind is written again.
+/// Without FerrisPad's server only `.gitignore` is written.
 /// Returns `(true, "", path)`, or `(false, reasons, path)` when a file could
 /// not be written. `path` is the running program's, for a plugin that writes
 /// a command which runs FerrisPad (T0263); nil when it is not known, or the
@@ -179,7 +180,12 @@ pub(super) fn setup_mcp_config_with(
     // The stdio bridge finds the port by itself: here it only says that
     // FerrisPad's server runs.
     if mcp_port_from(port_file).is_none() {
-        let why = "MCP port not available".to_string();
+        // The plugin writes its settings all the same.
+        let mut why = "MCP port not available".to_string();
+        let policy = this.home_write_policy();
+        if let Err(e) = ignore_plugin_files(&resolved_root, project_root, false, policy) {
+            why = format!("{why}; .gitignore not written: {e}");
+        }
         return Ok((false, why, Some(binary)));
     }
     SET_UP.with_borrow_mut(|roots| roots.insert(root));
@@ -279,15 +285,7 @@ pub(super) fn write_mcp_files(
     binary: &str,
     policy: &crate::app::plugins::security::HomeWritePolicy,
 ) -> Result<(), String> {
-    let in_root = |name: &str| {
-        super::sandbox::resolve_for_write(
-            &root.join(name).to_string_lossy(),
-            project_root,
-            super::sandbox::WriteKind::Create,
-            policy,
-        )
-    };
-    let mcp = in_root(".mcp.json").and_then(|path| {
+    let mcp = in_root(root, ".mcp.json", project_root, policy).and_then(|path| {
         let own = mcp_config_text(binary);
         // Don't overwrite existing .mcp.json (user may have customized it)
         if path.exists() {
@@ -299,11 +297,7 @@ pub(super) fn write_mcp_files(
         std::fs::write(&path, own).map_err(|e| e.to_string())?;
         Ok(true)
     });
-    let mut names = vec![".claude/settings.local.json"];
-    if mcp == Ok(true) {
-        names.insert(0, ".mcp.json");
-    }
-    let ignored = in_root(".gitignore").and_then(|path| ignore_in_git(&path, &names));
+    let ignored = ignore_plugin_files(root, project_root, mcp == Ok(true), policy);
 
     let failed = [(".mcp.json", mcp.err()), (".gitignore", ignored.err())];
     let why: Vec<String> = failed
@@ -315,6 +309,38 @@ pub(super) fn write_mcp_files(
     } else {
         Err(why.join("; "))
     }
+}
+
+/// `<root>/<name>`, when the sandbox rule lets a plugin write it.
+fn in_root(
+    root: &std::path::Path,
+    name: &str,
+    project_root: &std::path::Path,
+    policy: &crate::app::plugins::security::HomeWritePolicy,
+) -> Result<std::path::PathBuf, String> {
+    super::sandbox::resolve_for_write(
+        &root.join(name).to_string_lossy(),
+        project_root,
+        super::sandbox::WriteKind::Create,
+        policy,
+    )
+}
+
+/// Make sure `<root>/.gitignore` lists the settings the plugin writes, and
+/// `.mcp.json` when it is FerrisPad's (`own_mcp`).
+fn ignore_plugin_files(
+    root: &std::path::Path,
+    project_root: &std::path::Path,
+    own_mcp: bool,
+    policy: &crate::app::plugins::security::HomeWritePolicy,
+) -> Result<(), String> {
+    let settings = ".claude/settings.local.json";
+    let names: &[&str] = if own_mcp {
+        &[".mcp.json", settings]
+    } else {
+        &[settings]
+    };
+    in_root(root, ".gitignore", project_root, policy).and_then(|path| ignore_in_git(&path, names))
 }
 
 /// Add the `names` that the `.gitignore` at `path` does not have yet. A file
