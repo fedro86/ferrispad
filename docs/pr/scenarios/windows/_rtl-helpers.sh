@@ -20,7 +20,7 @@ public static void Key(ushort scan, bool up) { INPUT[] i = new INPUT[1]; i[0].ty
 public static void Mouse(uint flags, int data) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = flags; i[0].mi.mouseData = data; SendInput(1, i, 40); }
 public static void Move(int dx, int dy) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = 1; i[0].mi.dx = dx; i[0].mi.dy = dy; SendInput(1, i, 40); }
 '@
-$codes = @{ ctrl = 0x1D; lshift = 0x2A; rshift = 0x36; s = 0x1F }
+$codes = @{ ctrl = 0x1D; lshift = 0x2A; rshift = 0x36; s = 0x1F; esc = 0x01; k = 0x25 }
 foreach ($step in $args) {
   $step = [string]$step
   if ($step -match '^\d+$') { Start-Sleep -Milliseconds ([int]$step); continue }

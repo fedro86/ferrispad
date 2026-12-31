@@ -3,7 +3,8 @@
 //!
 //! Which Shift it is, is read when it goes down. The order changes when it
 //! comes up again, and only if nothing else was pressed in between: neither
-//! Ctrl+Shift+S nor Ctrl+Shift+click changes it.
+//! Ctrl+Shift+S nor Ctrl+Shift+click changes it. Nor does Ctrl+Shift+Esc on
+//! Windows, which keeps the press of Esc for itself (T0257).
 //!
 //! The events come from FLTK's dispatch hook (`layout_shortcut`), which sees
 //! each one once and before any widget. A widget's `handle` would not do: a
@@ -83,8 +84,18 @@ impl ShiftToggle {
     }
 
     /// A key came up: the order to set, when it is the waiting Shift.
-    fn key_up(&mut self, key: Key) -> Option<ReadingOrder> {
-        if !matches!(key, Key::ShiftL | Key::ShiftR) {
+    /// `another_down`: a key that is neither Ctrl nor Shift is down.
+    ///
+    /// Windows gives no press of the keys it keeps for itself (Ctrl+Shift+Esc)
+    /// or for a program that registered them, only their release (T0257). So
+    /// the release of another key cancels as its press does. When Shift comes
+    /// up first, that key is still down.
+    fn key_up(&mut self, key: Key, another_down: bool) -> Option<ReadingOrder> {
+        let shift = matches!(key, Key::ShiftL | Key::ShiftR);
+        if another_down || !(shift || matches!(key, Key::ControlL | Key::ControlR)) {
+            self.cancel();
+        }
+        if !shift {
             return None;
         }
         match std::mem::take(self) {
@@ -92,6 +103,36 @@ impl ShiftToggle {
             Self::Up | Self::Cancelled => None,
         }
     }
+}
+
+/// Whether a key that is neither Ctrl nor Shift is down now, also one whose
+/// press Windows kept from FerrisPad.
+#[cfg(windows)]
+fn another_key_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_OEM_CLEAR, VK_RCONTROL,
+        VK_RSHIFT, VK_SHIFT,
+    };
+    let ours = [
+        VK_SHIFT,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_CONTROL,
+        VK_LCONTROL,
+        VK_RCONTROL,
+    ];
+    // The codes before Backspace are the mouse's buttons.
+    (VK_BACK.0..=VK_OEM_CLEAR.0)
+        .filter(|vk| ours.iter().all(|o| o.0 != *vk))
+        // SAFETY: takes a key code and only reads the state of the keyboard.
+        // The highest bit, the sign, says that the key is down.
+        .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
+}
+
+/// Elsewhere no key is known to be kept this way.
+#[cfg(not(windows))]
+fn another_key_down() -> bool {
+    false
 }
 
 thread_local! {
@@ -114,7 +155,7 @@ pub(super) fn order_after(event: c_int, in_text: bool) -> Option<ReadingOrder> {
         let shifts = [Key::ShiftL, Key::ShiftR].map(app::event_key_down);
         toggle.key_down(app::event_key(), shifts, app::event_state());
     } else if event == Event::KeyUp.bits() {
-        order = toggle.key_up(app::event_key());
+        order = toggle.key_up(app::event_key(), another_key_down());
     } else if event == Event::Push.bits() || event == Event::MouseWheel.bits() {
         toggle.cancel();
     }
@@ -141,7 +182,7 @@ mod tests {
     fn press(key: Key, shifts: [bool; 2], state: Shortcut) -> Option<ReadingOrder> {
         let mut t = ShiftToggle::default();
         t.key_down(key, shifts, state);
-        t.key_up(key)
+        t.key_up(key, false)
     }
 
     #[test]
@@ -170,8 +211,8 @@ mod tests {
     fn a_repeated_release_acts_once() {
         let mut t = ShiftToggle::default();
         t.key_down(Key::ShiftR, RIGHT, CTRL);
-        assert!(t.key_up(Key::ShiftR).is_some());
-        assert_eq!(t.key_up(Key::ShiftR), None);
+        assert!(t.key_up(Key::ShiftR, false).is_some());
+        assert_eq!(t.key_up(Key::ShiftR, false), None);
     }
 
     #[test]
@@ -180,8 +221,8 @@ mod tests {
             let mut t = ShiftToggle::default();
             t.key_down(Key::ShiftR, RIGHT, CTRL);
             t.key_down(other, RIGHT, CTRL | Shortcut::Shift);
-            assert_eq!(t.key_up(other), None);
-            assert_eq!(t.key_up(Key::ShiftR), None, "{other:?}");
+            assert_eq!(t.key_up(other, false), None);
+            assert_eq!(t.key_up(Key::ShiftR, false), None, "{other:?}");
         }
     }
 
@@ -189,8 +230,11 @@ mod tests {
     fn shift_can_come_up_after_ctrl() {
         let mut t = ShiftToggle::default();
         t.key_down(Key::ShiftR, RIGHT, CTRL);
-        assert_eq!(t.key_up(Key::ControlL), None);
-        assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
+        assert_eq!(t.key_up(Key::ControlL, false), None);
+        assert_eq!(
+            t.key_up(Key::ShiftR, false),
+            Some(ReadingOrder::RightToLeft)
+        );
     }
 
     #[test]
@@ -199,7 +243,10 @@ mod tests {
         t.key_down(Key::ShiftR, RIGHT, CTRL);
         t.key_down(Key::ShiftR, RIGHT, CTRL | Shortcut::Shift);
         t.key_down(Key::ControlL, RIGHT, CTRL | Shortcut::Shift);
-        assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
+        assert_eq!(
+            t.key_up(Key::ShiftR, false),
+            Some(ReadingOrder::RightToLeft)
+        );
     }
 
     /// Windows goes on repeating a held Shift after Ctrl came up, under the
@@ -209,10 +256,13 @@ mod tests {
         let mut t = ShiftToggle::default();
         t.key_down(Key::ShiftL, RIGHT, CTRL | Shortcut::Shift);
         t.key_down(Key::ShiftL, RIGHT, CTRL | Shortcut::Shift);
-        assert_eq!(t.key_up(Key::ControlL), None);
+        assert_eq!(t.key_up(Key::ControlL, false), None);
         t.key_down(Key::ShiftL, RIGHT, Shortcut::Shift);
         t.key_down(Key::ShiftL, RIGHT, Shortcut::Shift);
-        assert_eq!(t.key_up(Key::ShiftL), Some(ReadingOrder::RightToLeft));
+        assert_eq!(
+            t.key_up(Key::ShiftL, false),
+            Some(ReadingOrder::RightToLeft)
+        );
     }
 
     /// With Ctrl up, only the repeats of the Shift that is held are its press.
@@ -228,14 +278,14 @@ mod tests {
             let mut t = ShiftToggle::default();
             t.key_down(first, held, CTRL);
             t.key_down(other, both, Shortcut::Shift);
-            assert_eq!(t.key_up(other), None, "{first:?} {held:?}");
+            assert_eq!(t.key_up(other, false), None, "{first:?} {held:?}");
         }
         // The same Shift again.
         let mut t = ShiftToggle::default();
         t.key_down(Key::ShiftL, RIGHT, CTRL);
-        assert!(t.key_up(Key::ShiftL).is_some());
+        assert!(t.key_up(Key::ShiftL, false).is_some());
         t.key_down(Key::ShiftL, RIGHT, Shortcut::Shift);
-        assert_eq!(t.key_up(Key::ShiftL), None);
+        assert_eq!(t.key_up(Key::ShiftL, false), None);
     }
 
     /// Something else between the repeats, before or after Ctrl came up.
@@ -249,7 +299,7 @@ mod tests {
             }
             t.cancel();
             t.key_down(Key::ShiftL, RIGHT, Shortcut::Shift);
-            assert_eq!(t.key_up(Key::ShiftL), None);
+            assert_eq!(t.key_up(Key::ShiftL, false), None);
         }
     }
 
@@ -262,10 +312,47 @@ mod tests {
         t.key_down(Key::ShiftR, RIGHT, CTRL);
         t.cancel();
         t.key_down(Key::ShiftR, RIGHT, held);
-        assert_eq!(t.key_up(Key::ShiftR), None);
+        assert_eq!(t.key_up(Key::ShiftR, false), None);
         // The next press counts again.
         t.key_down(Key::ShiftR, RIGHT, CTRL);
-        assert_eq!(t.key_up(Key::ShiftR), Some(ReadingOrder::RightToLeft));
+        assert_eq!(
+            t.key_up(Key::ShiftR, false),
+            Some(ReadingOrder::RightToLeft)
+        );
+    }
+
+    /// Windows keeps the press of Esc in Ctrl + Shift + Esc (Task Manager) for
+    /// itself, and of any key that a program registered for the whole system
+    /// (T0257). These are the events recorded there, with Shift up last.
+    #[test]
+    fn a_key_whose_press_windows_kept_cancels() {
+        let held = CTRL | Shortcut::Shift;
+        for shifts in [RIGHT, LEFT] {
+            for taken in [Key::Escape, Key::from_char('k')] {
+                let mut t = ShiftToggle::default();
+                t.key_down(Key::ControlL, NONE, CTRL);
+                t.key_down(Key::ShiftL, shifts, held);
+                assert_eq!(t.key_up(taken, false), None);
+                assert_eq!(t.key_up(Key::ShiftL, false), None, "{taken:?} {shifts:?}");
+                // The next press counts again.
+                t.key_down(Key::ShiftL, shifts, held);
+                assert!(t.key_up(Key::ShiftL, false).is_some());
+            }
+        }
+    }
+
+    /// The same keys with Shift up first: nothing has come of Esc by then, but
+    /// Windows says that a key is down.
+    #[test]
+    fn shift_up_while_a_kept_key_is_down_sets_no_order() {
+        for shifts in [RIGHT, LEFT] {
+            let mut t = ShiftToggle::default();
+            t.key_down(Key::ControlL, NONE, CTRL);
+            t.key_down(Key::ShiftL, shifts, CTRL | Shortcut::Shift);
+            assert_eq!(t.key_up(Key::ShiftL, true), None, "{shifts:?}");
+            assert_eq!(t.key_up(Key::Escape, false), None);
+            assert_eq!(t.key_up(Key::ControlL, false), None);
+        }
     }
 
     /// Windows: moving the mouse brings messages that FLTK has no event for,
@@ -277,7 +364,10 @@ mod tests {
         TOGGLE.set(t);
         assert_eq!(order_after(Event::NoEvent.bits(), false), None);
         let mut t = TOGGLE.take();
-        assert_eq!(t.key_up(Key::ShiftL), Some(ReadingOrder::RightToLeft));
+        assert_eq!(
+            t.key_up(Key::ShiftL, false),
+            Some(ReadingOrder::RightToLeft)
+        );
     }
 
     #[test]
