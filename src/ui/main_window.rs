@@ -98,7 +98,7 @@ impl LayoutWidgets {
 /// tab parked behind a normal tab (`TabSwitch`) has its container hidden
 /// directly, and a hidden Flex child keeps its last height.
 pub fn editor_slot(editor: &impl WidgetExt, split: &SplitPanel) -> (i32, i32) {
-    let over = if split.is_tab_mode() && split.widget().visible() {
+    let over = if split.covers_editor() {
         split.widget().h()
     } else {
         0

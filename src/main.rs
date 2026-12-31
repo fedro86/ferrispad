@@ -713,6 +713,7 @@ fn main() {
             // Pending flags are cleared on dequeue, even if the handler is
             // skipped below (T0096, T0093): one hook for all of them.
             state.note_dequeued(&msg);
+            let keyboard = dispatch::Keyboard::before(&msg, &state, &lw);
             let result = match msg {
                 // File
                 Message::FileNew
@@ -939,10 +940,10 @@ fn main() {
 
                 Message::ShowMainWindow => {
                     let raised = ui::main_window::bring_to_front(&mut lw.wind);
-                    // An activated window gives the editor the keyboard, as
+                    // An activated window gives its text the keyboard, as
                     // a click in it would (T0136).
-                    if raised == ui::main_window::Raised::Activated && state.editor.visible() {
-                        let _ = state.editor.take_focus();
+                    if raised == ui::main_window::Raised::Activated {
+                        dispatch::focus_shown_text(&mut state, &mut lw);
                     }
                     dispatch::DispatchResult::Continue
                 }
@@ -962,6 +963,7 @@ fn main() {
             if tabs_enabled {
                 dispatch::sync_start_page(&mut state, &mut lw);
             }
+            keyboard.after(&mut state, &mut lw);
             // The editor's minimum window size, when it shows (T0143).
             dispatch::sync_min_window_size(&mut state, &mut lw);
         }

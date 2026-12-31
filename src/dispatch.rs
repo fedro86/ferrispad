@@ -264,9 +264,13 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
 
 /// The menu's six commands on text, for the text that has the focus (T0250):
 /// a pane of the split view or, from anywhere else, the document's editor.
-/// By now the menu is closed: it does not take the focus.
+/// By now the menu is closed: it does not take the focus. A document behind a
+/// split tab is not that text, whatever has the focus (T0259).
 pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
     let document = || {
+        if split.covers_editor() {
+            return None;
+        }
         let buffer = state.tab_manager.active_buffer()?;
         Some((buffer, Some(state.editor.clone())))
     };
@@ -1446,6 +1450,88 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
+}
+
+/// What fills the editor's place in the main window.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    StartPage,
+    Editor,
+    /// A split or diff tab: the editor is behind it.
+    Split,
+}
+
+impl Shown {
+    fn now(state: &AppState, lw: &LayoutWidgets) -> Self {
+        if lw.split_panel.covers_editor() {
+            Self::Split
+        } else if state.editor.visible() {
+            Self::Editor
+        } else {
+            Self::StartPage
+        }
+    }
+}
+
+/// Who gets the keyboard when a message changes what is shown (T0259):
+/// decided here for every message, not where each view opens.
+pub struct Keyboard {
+    shown: Shown,
+    /// It was in the document or in a pane of the split view.
+    in_text: bool,
+    /// The user picks a tab.
+    chosen: bool,
+    /// The user opens a document: New, or a recent file that still exists.
+    opened: bool,
+}
+
+impl Keyboard {
+    /// Where it is before `msg` is handled.
+    pub fn before(msg: &Message, state: &AppState, lw: &LayoutWidgets) -> Self {
+        Self {
+            shown: Shown::now(state, lw),
+            in_text: lw.split_panel.has_focus() || state.editor.has_focus(),
+            chosen: matches!(msg, Message::TabSwitch(_) | Message::DiffTabActivate(_)),
+            opened: match msg {
+                Message::FileNew => true,
+                // As `AppState::open_recent`: one that is gone opens nothing.
+                Message::OpenRecentFile(path) => std::path::Path::new(path).is_file(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Gives it to the text that is shown now: when the user picked a tab,
+    /// when the user opened a document and the editor is in view, and when it
+    /// was in a text and another view took its place. Otherwise it stays, in a
+    /// terminal, a tree or a dialog, and in a pane that is still in view.
+    pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
+        let shown = Shown::now(state, lw);
+        // The editor behind a split tab refuses it, whoever offers it: FLTK
+        // when the window becomes active, a click on a tree node.
+        state.editor.visible_focus(shown != Shown::Split);
+        // No focus: another program has the keyboard.
+        if fltk::app::focus().is_none() {
+            return;
+        }
+        let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
+        let opened = self.opened && shown == Shown::Editor;
+        if self.chosen || opened || replaced {
+            focus_shown_text(state, lw);
+        }
+    }
+}
+
+/// Gives the keyboard to the text in the editor's place: the editor, or a pane
+/// of the split tab over it. A pane that has it keeps it, with its selection.
+pub fn focus_shown_text(state: &mut AppState, lw: &mut LayoutWidgets) {
+    match Shown::now(state, lw) {
+        Shown::Split if !lw.split_panel.has_focus() => lw.split_panel.take_focus(),
+        Shown::Editor => {
+            let _ = state.editor.take_focus();
+        }
+        Shown::Split | Shown::StartPage => {}
+    }
 }
 
 /// Show or hide the start page based on whether any tabs are open.
