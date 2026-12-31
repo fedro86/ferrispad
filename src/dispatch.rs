@@ -1479,8 +1479,10 @@ pub struct Keyboard {
     shown: Shown,
     /// It was in the document or in a pane of the split view.
     in_text: bool,
-    /// The user picks a tab, or opens one.
+    /// The user picks a tab.
     chosen: bool,
+    /// The user opens a document: New, or a recent file that still exists.
+    opened: bool,
 }
 
 impl Keyboard {
@@ -1489,20 +1491,20 @@ impl Keyboard {
         Self {
             shown: Shown::now(state, lw),
             in_text: lw.split_panel.has_focus() || state.editor.has_focus(),
-            chosen: matches!(
-                msg,
-                Message::TabSwitch(_)
-                    | Message::DiffTabActivate(_)
-                    | Message::FileNew
-                    | Message::OpenRecentFile(_)
-            ),
+            chosen: matches!(msg, Message::TabSwitch(_) | Message::DiffTabActivate(_)),
+            opened: match msg {
+                Message::FileNew => true,
+                // As `AppState::open_recent`: one that is gone opens nothing.
+                Message::OpenRecentFile(path) => std::path::Path::new(path).is_file(),
+                _ => false,
+            },
         }
     }
 
-    /// Gives it to the text that is shown now: when the user picked or opened
-    /// a tab, and when it was in a text and another view took its place. It
-    /// stays in a terminal, a tree or a dialog, and in a pane that is still in
-    /// view.
+    /// Gives it to the text that is shown now: when the user picked a tab,
+    /// when the user opened a document and the editor is in view, and when it
+    /// was in a text and another view took its place. Otherwise it stays, in a
+    /// terminal, a tree or a dialog, and in a pane that is still in view.
     pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
         let shown = Shown::now(state, lw);
         // The editor behind a split tab refuses it, whoever offers it: FLTK
@@ -1513,21 +1515,22 @@ impl Keyboard {
             return;
         }
         let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
-        if self.chosen || replaced {
+        let opened = self.opened && shown == Shown::Editor;
+        if self.chosen || opened || replaced {
             focus_shown_text(state, lw);
         }
     }
 }
 
 /// Gives the keyboard to the text in the editor's place: the editor, or a pane
-/// of the split tab over it.
+/// of the split tab over it. A pane that has it keeps it, with its selection.
 pub fn focus_shown_text(state: &mut AppState, lw: &mut LayoutWidgets) {
     match Shown::now(state, lw) {
-        Shown::Split => lw.split_panel.take_focus(),
+        Shown::Split if !lw.split_panel.has_focus() => lw.split_panel.take_focus(),
         Shown::Editor => {
             let _ = state.editor.take_focus();
         }
-        Shown::StartPage => {}
+        Shown::Split | Shown::StartPage => {}
     }
 }
 

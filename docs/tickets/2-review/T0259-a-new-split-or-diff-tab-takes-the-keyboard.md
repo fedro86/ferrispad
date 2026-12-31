@@ -72,8 +72,9 @@ view opens (`Keyboard` in `src/dispatch.rs`):
 
 - While a split tab covers the editor, the editor refuses the keyboard, whoever offers
   it: FLTK when the window becomes active, a dialog that closes, a click on a tree node.
-- The text that is shown gets the keyboard in two cases: the user picks a tab or opens
-  one (New, a recent file); it was in a text and another view took its place.
+- The text that is shown gets the keyboard in three cases: the user picks a tab; the user
+  opens a document with New or a recent file, when the editor is in view after it; it was
+  in a text and another view took its place. A pane that has it already keeps it.
 - In every other case it stays where it is.
 
 **The Edit menu's six commands** (found in the review). With the keyboard in neither a
@@ -105,6 +106,10 @@ does not scroll to the top.
 | Tab Mode and Panel Mode | a pane; in Panel Mode the pane that had it keeps it |
 | Ctrl+Tab, a tab that closes | the editor, as before |
 | New, or a recent file, from the start page | the editor, also from the tree's filter, where FLTK puts the keyboard when the last tab closes |
+| New, or a recent file, with documents open | the editor, from the terminal and the tree too |
+| New, or a recent file, with a split tab in front | does not move: the new document is behind the split tab |
+| A recent file that no longer exists | does not move: only a message opens |
+| A click on the split tab already in front, from its left pane | stays in the left pane, with its selection |
 | Another file that opens from the start page (File > Open, another launch, a session restored) | the editor; a tree or a terminal that has it keeps it |
 | The Edit menu or its keys, from the tree or the terminal, a split tab in front | does not move; the command does nothing |
 
@@ -150,12 +155,27 @@ in the terminal, Paste by menu: the document: "clip two | ", not "one two | one"
 New beside a tree, w: typed: "false", not "true"
 ```
 
-Each condition of the rule was then taken out in turn, and each time a check failed. Three
+The second look's cases, run on the version before it, failed 8 checks: the split tab
+chosen again from its left pane, New and a recent file each from the left pane, the tree's
+filter and the terminal, and a recent file that is gone:
+
+```
+left pane, its tab chosen again, q: the right pane: "qa pane\n", not "a pane\n"
+split tab, New from the terminal, q: the pane: "qa pane\n", not "a pane\n"
+a recent file that is gone: in the terminal: "false", not "true"
+```
+
+Each condition of the rule was then taken out in turn, and each time a check failed. Two
 that no check needed are gone: "nothing in the window has the keyboard" (FLTK gives it to
-the editor by itself when the editor shows again), "the keyboard is in the main window"
-(the main loop waits while a dialog is open), and "a pane has it already".
+the editor by itself when the editor shows again) and "the keyboard is in the main window"
+(the main loop waits while a dialog is open).
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh`
+
+## Known limits
+
+- A recent file that exists but does not open, because the user cancels a question about it
+  or it cannot be read, still moves the keyboard to the editor when the editor is in view.
 
 ## Not checked
 

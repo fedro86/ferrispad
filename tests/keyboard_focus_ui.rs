@@ -12,7 +12,7 @@
 mod dispatch;
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -42,6 +42,8 @@ use ui::main_window::{LayoutWidgets, build_main_window};
 const SPLIT: u32 = 7;
 /// The tree's.
 const TREE: u32 = 8;
+/// The terminal's.
+const TERMINAL: u32 = 9;
 
 struct Rig {
     state: AppState,
@@ -279,6 +281,38 @@ impl Rig {
         fltk::app::focus().is_some_and(|w| w.inside(self.lw.tree_panel.widget()))
     }
 
+    /// Opens the terminal and clicks in it.
+    fn open_terminal(&mut self) {
+        self.send(Message::TerminalViewShow {
+            session_id: TERMINAL,
+            plugin_name: "test".into(),
+            request: TerminalViewRequest {
+                title: "t".into(),
+                command: Some("/bin/cat".into()),
+                args: vec![],
+                working_dir: None,
+                persistent: false,
+            },
+        });
+        let panel = self.lw.terminal_panel.widget().clone();
+        self.click(panel.x() + 60, panel.y() + panel.h() / 2);
+        assert!(
+            self.in_terminal(),
+            "a click gives the terminal the keyboard"
+        );
+    }
+
+    fn in_terminal(&self) -> bool {
+        fltk::app::focus().is_some_and(|w| w.inside(self.lw.terminal_panel.widget()))
+    }
+
+    /// A click in the left pane.
+    fn click_left(&mut self) {
+        let (left, _) = self.lw.split_panel.panes();
+        self.click(left.x() + 60, left.y() + left.h() / 2);
+        assert!(left.has_focus(), "a click gives the left pane the keyboard");
+    }
+
     /// The Edit menu's six commands from a panel, by key and from the menu, with
     /// document `id` behind a split tab: its text and selection stay.
     fn edit_commands_behind_a_split_tab(&mut self, id: DocumentId, place: &str) {
@@ -357,6 +391,8 @@ fn the_keyboard_follows_what_is_shown() {
     read_only_and_docked(&mut rig, id);
     tree_and_split_tab(&mut rig, id);
     panels_and_dialogs(&mut rig, &root.path().join("notes.txt"));
+    split_tab_in_front(&mut rig, root.path());
+    missing_recent_file(&mut rig, root.path());
     cursor_at_the_first_change(&mut rig);
     documents_and_start_page(&mut rig, root.path());
 
@@ -496,25 +532,11 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
     rig.send(Message::SplitViewReject(session));
 
     // In the terminal: it keeps the keyboard.
-    rig.send(Message::TerminalViewShow {
-        session_id: 9,
-        plugin_name: "test".into(),
-        request: TerminalViewRequest {
-            title: "t".into(),
-            command: Some("/bin/cat".into()),
-            args: vec![],
-            working_dir: None,
-            persistent: false,
-        },
-    });
-    let panel = rig.lw.terminal_panel.widget().clone();
-    rig.click(panel.x() + 60, panel.y() + panel.h() / 2);
-    let in_terminal = || fltk::app::focus().is_some_and(|w| w.inside(&panel));
-    assert!(in_terminal(), "a click gives the terminal the keyboard");
+    rig.open_terminal();
     let session = rig.mcp_diff(file, id);
     rig.check(
         "MCP diff: in the terminal",
-        in_terminal().to_string(),
+        rig.in_terminal().to_string(),
         "true",
     );
     let text = rig.doc(id);
@@ -523,7 +545,7 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
     rig.send(Message::SplitViewReject(session));
     rig.check(
         "it closes: in the terminal",
-        in_terminal().to_string(),
+        rig.in_terminal().to_string(),
         "true",
     );
     let session = rig.mcp_diff(file, id);
@@ -533,7 +555,7 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
         rig.lw.split_panel.has_focus().to_string(),
         "true",
     );
-    rig.send(Message::TerminalViewHide(9));
+    rig.send(Message::TerminalViewHide(TERMINAL));
     rig.send(Message::SplitViewReject(session));
     let text = rig.doc(id);
     rig.type_letter('w');
@@ -592,6 +614,88 @@ fn panels_and_dialogs(rig: &mut Rig, file: &Path) {
         "true",
     );
     rig.send(Message::SplitViewReject(session));
+}
+
+/// The messages that pick or open a tab, with a split tab in front already.
+fn split_tab_in_front(rig: &mut Rig, dir: &Path) {
+    let id = rig.state.tab_manager.active_id().unwrap();
+    rig.split(SplitDisplayMode::Tab, false);
+    rig.click_left();
+    rig.send(Message::DiffTabActivate(SPLIT));
+    rig.type_letter('q');
+    rig.check(
+        "left pane, its tab chosen again, q: the right pane",
+        rig.right(),
+        "a pane\n",
+    );
+    rig.send(Message::SplitViewReject(SPLIT));
+
+    let file = dir.join("recent.txt");
+    std::fs::write(&file, "recent").unwrap();
+    let recent = Message::OpenRecentFile(file.to_string_lossy().into_owned());
+    for (what, message) in [("New", Message::FileNew), ("a recent file", recent)] {
+        for place in ["left pane", "tree's filter", "terminal"] {
+            rig.split(SplitDisplayMode::Tab, false);
+            match place {
+                "left pane" => rig.click_left(),
+                "terminal" => rig.open_terminal(),
+                _ => {
+                    rig.open_tree();
+                    rig.click_filter();
+                }
+            }
+            rig.send(message.clone());
+            let new = rig.state.tab_manager.active_id().unwrap();
+            assert_ne!(new, id, "{what} opens a tab");
+            let text = rig.doc(new);
+            rig.type_letter('q');
+            rig.check(
+                &format!("split tab, {what} from the {place}, q: the pane"),
+                rig.right(),
+                "a pane\n",
+            );
+            rig.check(
+                &format!("split tab, {what} from the {place}, q: the document"),
+                rig.doc(new),
+                &text,
+            );
+            rig.send(Message::TerminalViewHide(TERMINAL));
+            rig.send(Message::TreeViewHide(TREE));
+            rig.send(Message::SplitViewReject(SPLIT));
+            rig.send(Message::TabClose(new));
+            rig.send(Message::TabSwitch(id));
+        }
+    }
+}
+
+/// A recent file that is gone shows a message and opens nothing.
+fn missing_recent_file(rig: &mut Rig, dir: &Path) {
+    rig.open_terminal();
+    let window = rig.window();
+    // The message runs a loop of its own: closed from there, with the main
+    // window active again, as a window manager does.
+    let closed = Rc::new(Cell::new(false));
+    let done = closed.clone();
+    fltk::app::add_timeout3(0.05, move |timeout| {
+        let Some(mut message) = fltk::app::modal() else {
+            fltk::app::repeat_timeout3(0.05, timeout);
+            return;
+        };
+        x11::focus(window, true);
+        x11::sync();
+        fltk::app::check();
+        message.hide();
+        done.set(true);
+    });
+    let gone = dir.join("gone.txt").to_string_lossy().into_owned();
+    rig.send(Message::OpenRecentFile(gone));
+    assert!(closed.get(), "it shows its message");
+    rig.check(
+        "a recent file that is gone: in the terminal",
+        rig.in_terminal().to_string(),
+        "true",
+    );
+    rig.send(Message::TerminalViewHide(TERMINAL));
 }
 
 /// A diff far down: the pane that gets the keyboard has its cursor at the
