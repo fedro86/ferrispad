@@ -54,7 +54,7 @@ the whole text away.)
 - [x] The random actions test (T0235) no longer leaves this case out.
 - [x] The regression test failed before the fix, for the bug's reason (the fix is T0242's:
       see *What was done*).
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -75,13 +75,17 @@ Since then the menu calls the editor's own undo, the function behind Ctrl+Z, whi
 the selection first. The random actions test (T0235) kept its exception for this case
 when it was merged with T0242.
 
-So the app does not change. This ticket adds the test that was missing, and takes the
-exception away.
+So the app does not change. T0250's test already caught a part of the defect: Undo with
+the selection before the change, and Redo with the selection after it, from the menu.
+This ticket adds the other positions, the same cases with the key, and the letter typed
+next, and takes the exception of the random actions test away.
 
 **The regression test**, `menu_undo_and_redo_drop_the_selection` in
 `tests/edit_menu_ui.rs`: Undo and Redo, with the selection before, after and across the
 change, picked in the real menu and with the key. Each of the 12 cases compares the text
-and the selection, then types a letter, which must replace nothing.
+and the selection, then types a letter, which must replace nothing. The 12 cases drive
+the editor only, not the panes of the split view: for the editable pane T0250's test has
+the two cases named above.
 
 To see it fail, the two lines of T0242 in `handle_edit` were put back, by hand, to the
 buffer's undo and redo. T0242's own check was left out of that run, because it fails

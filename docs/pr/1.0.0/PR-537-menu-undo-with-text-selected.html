@@ -82,8 +82,8 @@
   <div class="kicker">Pull request #537 · ticket/T0256 → master · editor</div>
   <h1>Undo and Redo from the Edit menu leave nothing selected, and a test keeps it so</h1>
   <div class="flow">
-    <div><strong>Before</strong> · with text selected, Edit → Undo left a selection, and the next letter typed replaced it. #505 cured this on 2026-12-29, but no test looked at the selection.</div>
-    <div><strong>After</strong> · the app is as it is on master. Two tests now fail if the defect comes back.</div>
+    <div><strong>Before</strong> · with text selected, Edit → Undo left a selection, and the next letter typed replaced it. #505 cured this on 2026-12-29. The test of #520 (T0250) caught only a part of it: Undo with the selection before the change, and Redo with the selection after it.</div>
+    <div><strong>After</strong> · the app is as it is on master. New in the tests: the other positions of the selection, the same cases with the key, the letter typed next, and the random actions.</div>
   </div>
   <p>The ticket asked for a fix. On master the defect was already gone, so this PR changes tests only.</p>
   <ul>
@@ -92,7 +92,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0256</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>5</strong> files · +226 / −8</span>
+    <span class="chip"><strong>5</strong> files · +230 / −8</span>
     <span class="chip green">gates green: 1578 passed</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/537">PR #537 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/533">issue #533</a></span>
@@ -109,7 +109,7 @@
     <tr><td><code class="sha">49578c65</code></td>
       <td>Merge of master, with #528 (Undo after Replace All), #517, #522, #524 and #527. No conflict.</td></tr>
     <tr><td>the others</td>
-      <td>Docs only: this page and the ticket's record.</td></tr>
+      <td>Docs only: this page, the ticket's record, and the reviewer's three notes on words.</td></tr>
   </table>
   </div>
 </section>
@@ -148,7 +148,7 @@ Redo, 2..6 selected, menu: true: ("one two three", Some((2, 10)))</pre></div>
   1. Key("Shift+Left")
   2. MenuUndo</pre></div></div>
   <ul>
-    <li><strong>The regression test:</strong> 12 cases, Undo and Redo, three selections each, picked in the real menu and with the key. Each compares the text and the selection, then types a letter.</li>
+    <li><strong>The regression test:</strong> 12 cases, Undo and Redo, three selections each, picked in the real menu and with the key. Each compares the text and the selection, then types a letter. They drive the editor only, not the split view's panes.</li>
     <li><strong>The random actions test:</strong> it dropped the selection before the menu's Undo and Redo. It no longer does, and has a new rule: they leave nothing selected. By hand, 7500 actions without the exception, and 7500 others with the rule on the merge of master: no failure.</li>
   </ul>
   <div class="followup"><strong class="tag">Select All, left as it is.</strong> Five of the six Edit commands call the same functions as their keys. Select All selects the same text as Ctrl+A, but FLTK's Ctrl+A also copies the whole text for a paste with the middle button. The menu does not: with a large file that is a second copy in memory. The executor's choice; the user may want the two to be the same.</div>
