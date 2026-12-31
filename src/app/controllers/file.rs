@@ -1046,12 +1046,9 @@ impl FileController {
                 return vec![];
             }
             // Call plugin hook - plugins can modify content before save
-            let hook_result = plugins.call_hook(PluginHook::OnDocumentSave {
-                path: path.clone(),
-                content: text.clone(),
-            });
+            let hook_result = plugins.call_save_hook(path.clone(), text.clone());
             let text_to_save = hook_result.modified_content.unwrap_or(text);
-            // A plugin may just have renamed the file (T0258).
+            // A plugin may just have renamed a folder above it (T0258).
             let moved = plugins.moved_path(path);
             let path = moved.as_ref().unwrap_or(path);
 

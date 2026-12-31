@@ -440,6 +440,23 @@ impl PluginManager {
         hook_dispatch::call_hook_on_plugin(runtime, &self.plugins, plugin_name, hook)
     }
 
+    /// [`Self::call_hook`] for the file at `path`, about to be saved. A
+    /// plugin that renames this file sets its old text aside: that rename is
+    /// not one to follow (T0258).
+    pub fn call_save_hook(&self, path: String, content: String) -> HookResult {
+        let earlier = self.take_moves();
+        let saved = std::fs::canonicalize(&path);
+        let result = self.call_hook(PluginHook::OnDocumentSave { path, content });
+        if let Some(runtime) = &self.runtime {
+            let mut moves = runtime.moves.borrow_mut();
+            if let Ok(saved) = saved {
+                file_moves::keep_saved_file(&mut moves, saved);
+            }
+            moves.splice(0..0, earlier);
+        }
+        result
+    }
+
     /// Call a hook on all enabled plugins
     pub fn call_hook(&self, hook: PluginHook) -> HookResult {
         if !self.enabled {

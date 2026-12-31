@@ -417,16 +417,26 @@ impl AppState {
     }
 
     /// What plugins renamed or moved since the last call is followed by the
-    /// tabs, the recent files and the reviews (T0258). The main loop calls
-    /// it after each message, so a Save finds the new path.
+    /// tabs, the recent files, the Open dialog's folder and the reviews
+    /// (T0258). The main loop calls it after each message, so a Save finds
+    /// the new path.
     pub fn follow_moves(&mut self) {
         let moves = self.plugins.take_moves();
         if moves.is_empty() {
             return;
         }
+        self.session.mark_dirty();
+        let follow = |path: &mut String| {
+            if let Some(new) = file_moves::follow(&moves, path) {
+                *path = new;
+            }
+        };
+        self.file.last_open_directory.iter_mut().for_each(follow);
+        let reviews = self.pending_diff_reviews.values_mut();
+        reviews.for_each(|(path, _)| follow(path));
         let mut recent = Vec::new();
-        for path in &self.recent_files {
-            let path = file_moves::follow(&moves, path).unwrap_or_else(|| path.clone());
+        for mut path in self.recent_files.clone() {
+            follow(&mut path);
             if !recent.contains(&path) {
                 recent.push(path);
             }
@@ -434,11 +444,6 @@ impl AppState {
         if recent != self.recent_files {
             self.recent_files = recent;
             self.recent_files_changed();
-        }
-        for (path, _) in self.pending_diff_reviews.values_mut() {
-            if let Some(new) = file_moves::follow(&moves, path) {
-                *path = new;
-            }
         }
         let followed = self.tab_manager.follow_moves(&moves);
         if followed.is_empty() {
@@ -462,7 +467,6 @@ impl AppState {
         actions.push(FileAction::RebuildTabBar);
         actions.push(FileAction::UpdateMenusForFileType);
         self.dispatch_file_actions(actions);
-        self.session.mark_dirty();
     }
 
     /// File → Open Recent → Clear Recent.

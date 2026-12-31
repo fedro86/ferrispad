@@ -3,7 +3,9 @@
 //! follow.
 
 use std::fs;
-use std::path::{MAIN_SEPARATOR, Path, PathBuf, is_separator};
+use std::path::{Component, Components, MAIN_SEPARATOR, Path, PathBuf, is_separator};
+
+use crate::app::plugins::security::CASE_INSENSITIVE_NAMES;
 
 /// How many dangling links [`physical`] goes through.
 const MAX_LINKS: usize = 40;
@@ -21,28 +23,40 @@ pub struct FileMove {
 pub fn follow(moves: &[FileMove], path: &str) -> Option<String> {
     let mut now = path.to_string();
     for step in moves {
-        if let Some(new) = step.follow(&now) {
+        if let Some(new) = step.follow(&now, CASE_INSENSITIVE_NAMES) {
             now = new;
         }
     }
     (now != path).then_some(now)
 }
 
+/// `saved` was being saved while `moves` were done. A plugin that renames
+/// that very file sets the old text aside: the Save writes the file anew, so
+/// nothing follows that rename. A folder above it is followed.
+pub fn keep_saved_file(moves: &mut Vec<FileMove>, mut saved: PathBuf) {
+    moves.retain(|step| {
+        if step.old == saved {
+            return false;
+        }
+        if let Ok(rest) = saved.strip_prefix(&step.old) {
+            saved = step.new.join(rest);
+        }
+        true
+    });
+}
+
 impl FileMove {
     /// The new path of `path`, when it is what was moved or below it. It is
-    /// written as `path` is, from the last folder the move did not touch:
-    /// through the same link, with the same separator.
-    fn follow(&self, path: &str) -> Option<String> {
+    /// written as `path` is, from the last folder that holds the new place:
+    /// through the same link, with the same separator. `any_case`: names
+    /// that differ in upper and lower case only are the same.
+    fn follow(&self, path: &str, any_case: bool) -> Option<String> {
         let at = physical(Path::new(path))?;
-        let below = at.strip_prefix(&self.old).ok().or_else(|| {
-            // Where case does not count, the old name still finds the file.
-            self.only_case().then(|| at.strip_prefix(&self.new).ok())?
-        })?;
-        let (dir, name) = Path::new(path).ancestors().skip(1).find_map(|dir| {
-            let at = physical(dir)?;
-            let above = self.old != at && self.old.starts_with(&at);
-            let name = self.new.strip_prefix(&at).ok().filter(|_| above)?;
-            Some((dir.to_str()?, name))
+        let rest = below(&at, &self.old, any_case)?;
+        let (dir, name) = Path::new(path).ancestors().find_map(|dir| {
+            // Not the moved folder itself, found by its old name still.
+            let at = physical(dir).filter(|at| *at != self.new)?;
+            Some((dir.to_str()?, self.new.strip_prefix(&at).ok()?))
         })?;
         let sep = path[dir.len()..]
             .chars()
@@ -50,7 +64,7 @@ impl FileMove {
             .filter(|c| is_separator(*c));
         let mut new = dir.to_string();
         new.extend(sep);
-        for (i, part) in name.components().chain(below.components()).enumerate() {
+        for (i, part) in name.components().chain(rest).enumerate() {
             if i > 0 {
                 new.push(sep.unwrap_or(MAIN_SEPARATOR));
             }
@@ -58,12 +72,19 @@ impl FileMove {
         }
         Some(new)
     }
+}
 
-    /// Whether the two names differ in upper and lower case only.
-    fn only_case(&self) -> bool {
-        let lower = |p: &Path| p.to_string_lossy().to_lowercase();
-        lower(&self.old) == lower(&self.new)
+/// What is left of `path` below `dir`; `None`: it is elsewhere.
+fn below<'a>(path: &'a Path, dir: &Path, any_case: bool) -> Option<Components<'a>> {
+    let lower = |part: Component| part.as_os_str().to_string_lossy().to_lowercase();
+    let mut rest = path.components();
+    for part in dir.components() {
+        let here = rest.next()?;
+        if here != part && !(any_case && lower(here) == lower(part)) {
+            return None;
+        }
     }
+    Some(rest)
 }
 
 /// `path` with its links resolved, as `fs::canonicalize` gives it, also when
@@ -161,6 +182,27 @@ mod tests {
         ];
         assert_eq!(follow(&moves, &at("readme.txt")), Some(at("README.txt")));
         assert_eq!(follow(&moves, &at("src/a.txt")), Some(at("Src/a.txt")));
+    }
+
+    /// A tab opened with `FerrisPad readme.txt` when the disk has README.txt.
+    #[test]
+    fn file_moves_follow_a_path_typed_in_another_case() {
+        let (dir, real) = folder(&["README.txt", "Src/A.txt"]);
+        let at = |name: &str| format!("{}/{name}", dir.path().display());
+        let file = rename(&real, "README.txt", "GUIDE.txt");
+        let folder = rename(&real, "Src", "lib");
+        // The rule of Windows and macOS, on any system: the old names are
+        // gone, so the disk has no say.
+        let readme = at("readme.txt");
+        assert_eq!(file.follow(&readme, true), Some(at("GUIDE.txt")));
+        let below = at("src/a.txt");
+        assert_eq!(folder.follow(&below, true), Some(at("lib/a.txt")));
+        assert_eq!(file.follow(&readme, false), None);
+        // This system's own rule.
+        let here = |new: &str| CASE_INSENSITIVE_NAMES.then(|| at(new));
+        let moves = [file, folder];
+        assert_eq!(follow(&moves, &readme), here("GUIDE.txt"));
+        assert_eq!(follow(&moves, &below), here("lib/a.txt"));
     }
 
     #[cfg(unix)]
