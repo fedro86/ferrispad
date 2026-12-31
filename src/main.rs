@@ -972,6 +972,7 @@ fn run() -> Option<std::process::Command> {
                     dispatch::DispatchResult::Continue
                 }
             };
+            state.follow_moves();
             if !matches!(result, dispatch::DispatchResult::Continue) {
                 quit_clean = true;
                 restart = matches!(result, dispatch::DispatchResult::Restart);

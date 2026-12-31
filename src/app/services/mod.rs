@@ -13,6 +13,7 @@ pub mod custom_themes;
 pub mod disk_state;
 pub mod editor_context;
 pub mod encoding;
+pub mod file_moves;
 pub mod file_size;
 pub mod font_catalog;
 pub mod http;

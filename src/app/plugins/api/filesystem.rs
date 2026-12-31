@@ -11,6 +11,7 @@ use super::EditorApi;
 use super::sandbox::{WriteKind, resolve_and_validate, resolve_for_write, scan_dir_recursive};
 use crate::app::plugins::Truncated;
 use crate::app::services::disk_state::{DiskState, write_whole};
+use crate::app::services::file_moves::FileMove;
 
 /// Check if a file exists at the given path.
 /// Returns true if the file exists AND is within project root, false otherwise.
@@ -423,11 +424,16 @@ fn forget_below(this: &EditorApi, path: &Path) -> Vec<(PathBuf, DiskState)> {
 
 /// The plugin moved `old` to `new`: what it has seen moves along (of a
 /// folder's files, only those it had seen), what it had seen at `new` is
-/// replaced, and nothing is left at `old` (T0236).
+/// replaced, and nothing is left at `old` (T0236). The open tabs are to
+/// follow it (T0258).
 fn moved(this: &EditorApi, old: &Path, new: &Path) {
     if old == new {
         return;
     }
+    this.moves.borrow_mut().push(FileMove {
+        old: old.to_path_buf(),
+        new: new.to_path_buf(),
+    });
     let taken = forget_below(this, old);
     let mut seen = this.seen.borrow_mut();
     seen.retain(|p, _| !p.starts_with(new));
