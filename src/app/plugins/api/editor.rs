@@ -170,10 +170,10 @@ pub(super) fn setup_mcp_config_with(
     let _ = port;
 
     // Resolve binary path
-    let binary = match std::env::current_exe() {
-        Ok(p) => p.to_string_lossy().into_owned(),
-        Err(e) => return Ok((false, format!("Cannot determine binary path: {}", e))),
+    let Some(binary) = crate::app::services::updater::program_path() else {
+        return Ok((false, "Cannot determine binary path".to_string()));
     };
+    let binary = binary.to_string_lossy();
 
     match write_mcp_files(
         &resolved_root,
