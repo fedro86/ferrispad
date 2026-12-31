@@ -101,6 +101,8 @@ pub struct TabManager {
     sender: Sender<Message>,
     groups: Vec<TabGroup>,
     next_group_id: u64,
+    /// See [`Self::bring_to_front`].
+    to_front: bool,
 }
 
 impl TabManager {
@@ -112,7 +114,19 @@ impl TabManager {
             sender,
             groups: Vec::new(),
             next_group_id: 1,
+            to_front: false,
         }
+    }
+
+    /// A command opened or chose the active document, or went to a place in
+    /// it: the main loop shows it, in front of a split tab (T0266).
+    pub fn bring_to_front(&mut self) {
+        self.to_front = true;
+    }
+
+    /// Whether [`Self::bring_to_front`] was called since the last time.
+    pub fn take_to_front(&mut self) -> bool {
+        std::mem::take(&mut self.to_front)
     }
 
     fn next_document_id(&mut self) -> DocumentId {

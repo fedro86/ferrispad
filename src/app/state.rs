@@ -348,7 +348,8 @@ impl AppState {
     }
 
     /// Format → Reading Order, Ctrl + a Shift key: the order of the document
-    /// the keyboard is in, the split view's or the active one. The next
+    /// the keyboard is in, the split view's or the active one; the split
+    /// view's too while it covers the active one (T0266). The next
     /// [`AppState::reading_order_status`] shows it.
     pub fn set_reading_order(
         &mut self,
@@ -357,7 +358,7 @@ impl AppState {
     ) {
         // FLTK checked the clicked item, whatever becomes of it here.
         self.reading_order_menu.invalidate();
-        let id = if split.has_focus() {
+        let id = if split.has_focus() || split.covers_editor() {
             split.document()
         } else {
             self.tab_manager.active_id()
@@ -775,7 +776,10 @@ impl AppState {
     pub fn dispatch_file_actions(&mut self, actions: Vec<FileAction>) {
         for action in actions {
             match action {
-                FileAction::SwitchToDocument(id) => self.switch_to_document(id),
+                FileAction::SwitchToDocument(id) => {
+                    self.switch_to_document(id);
+                    self.tab_manager.bring_to_front();
+                }
                 FileAction::RebuildTabBar => self.rebuild_tab_bar(),
                 FileAction::DetectAndHighlight(id, path) => {
                     self.highlight.detect_and_highlight(
@@ -1106,6 +1110,7 @@ impl AppState {
             self.editor.set_insert_position(cursor);
             self.editor.show_insert_position();
         }
+        self.tab_manager.bring_to_front();
         self.update_window_title();
         self.rebuild_tab_bar();
     }
@@ -1223,6 +1228,7 @@ impl AppState {
     pub fn switch_to_next_tab(&mut self) {
         if let Some(next_id) = self.tab_manager.next_doc_id() {
             self.switch_to_document(next_id);
+            self.tab_manager.bring_to_front();
             self.rebuild_tab_bar();
         }
     }
@@ -1230,6 +1236,7 @@ impl AppState {
     pub fn switch_to_previous_tab(&mut self) {
         if let Some(prev_id) = self.tab_manager.prev_doc_id() {
             self.switch_to_document(prev_id);
+            self.tab_manager.bring_to_front();
             self.rebuild_tab_bar();
         }
     }

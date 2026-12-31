@@ -31,6 +31,7 @@ use crate::ui::main_window::LayoutWidgets;
 use crate::ui::split_panel::SplitPanel;
 use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
+use crate::ui::toast::ToastLevel;
 
 /// Result from a dispatch handler that may request quit.
 pub enum DispatchResult {
@@ -143,24 +144,9 @@ pub fn handle_file(msg: Message, state: &mut AppState) -> DispatchResult {
 pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) -> DispatchResult {
     match msg {
         Message::TabSwitch(id) => {
-            // If diff tab is active in tab mode, collapse the split panel first
-            if let Some(ref mut tb) = state.tab_bar
-                && tb.is_diff_tab_active()
-                && lw.split_panel.is_tab_mode()
-            {
-                lw.split_panel.container.hide();
-                let parent = split_parent!(lw);
-                parent.fixed(lw.split_panel.widget(), 0);
-                if let Some(ref mut div) = lw.split_panel.divider {
-                    div.hide();
-                    parent.fixed(div, 0);
-                }
-                parent.recalc();
-                if let Some(sid) = tb.diff_tab_session_id() {
-                    tb.set_diff_tab(sid, lw.split_panel.diff_title(), false);
-                }
-            }
             state.switch_to_document(id);
+            state.tab_manager.bring_to_front();
+            show_chosen_document(state, lw);
             state.rebuild_tab_bar();
             if let Some(ref mut tab_bar) = state.tab_bar {
                 tab_bar.ensure_active_visible(Some(id));
@@ -173,7 +159,12 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
             state.session.mark_dirty();
         }
         Message::TabCloseActive => {
-            if let Some(id) = state.tab_manager.active_id() {
+            // The tab in front: a split tab closes as with its own button.
+            if lw.split_panel.covers_editor()
+                && let Some(session_id) = lw.split_panel.session_id()
+            {
+                handle_split_view(Message::SplitViewReject(session_id), state, lw);
+            } else if let Some(id) = state.tab_manager.active_id() {
                 state.close_tab(id);
                 state.session.mark_dirty();
             }
@@ -302,9 +293,26 @@ pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
     }
 }
 
-/// The dialogs that search and move in the active document.
-pub fn handle_find(msg: Message, state: &mut AppState) {
+/// The commands that search, move or change the text of the document in front:
+/// not available while a split tab covers it (T0266).
+pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
+    if split.covers_editor() {
+        let command = match msg {
+            Message::ShowFind => "Find",
+            Message::ShowReplace => "Replace",
+            Message::ShowGoToLine => "Go To Line",
+            _ => "Line Endings",
+        };
+        // FLTK checked the clicked line ending: the next sync puts it back.
+        state.line_ending_menu.invalidate();
+        state.sender.send(Message::ToastShow(
+            ToastLevel::Info,
+            format!("{command} is not available while a split view covers the document."),
+        ));
+        return;
+    }
     match msg {
+        Message::SetLineEnding(ending) => state.set_line_ending(ending),
         Message::ShowFind => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_find_dialog(&state.active_buffer(), &mut state.editor, theme_bg);
@@ -692,6 +700,7 @@ pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         Message::DiagnosticGoto(_idx) => {
             if let Some(line) = lw.diagnostic_panel.selected_line() {
                 state.goto_line(line);
+                state.tab_manager.bring_to_front();
             }
         }
         Message::DiagnosticOpenDocs(_idx) => {
@@ -1341,6 +1350,9 @@ pub fn handle_mcp(msg: Message, state: &mut AppState) {
             _ => mcp::protocol::json_rpc_error(&json_rpc_id, -32601, "Method not found"),
         };
 
+        // A client's request does not take the split tab from the user.
+        state.tab_manager.take_to_front();
+
         if let Some(tx) = state.mcp_responses.lock().unwrap().remove(&request_id) {
             let _ = tx.send(response);
         }
@@ -1499,6 +1511,7 @@ impl Keyboard {
     /// was in a text and another view took its place. Otherwise it stays, in a
     /// terminal, a tree or a dialog, and in a pane that is still in view.
     pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
+        show_chosen_document(state, lw);
         let shown = Shown::now(state, lw);
         // The editor behind a split tab refuses it, whoever offers it: FLTK
         // when the window becomes active, a click on a tree node.
@@ -1513,6 +1526,34 @@ impl Keyboard {
             focus_shown_text(state, lw);
         }
     }
+}
+
+/// Brings the active document in front of a split tab when the message opened
+/// or chose it (T0266). The split tab stays in the tab bar; with tabs off
+/// nothing would lead back to it, so it becomes a panel beside the document.
+fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) {
+    if !state.tab_manager.take_to_front() || !lw.split_panel.covers_editor() {
+        return;
+    }
+    let Some(session_id) = lw.split_panel.session_id() else {
+        return;
+    };
+    if let Some(ref mut tb) = state.tab_bar {
+        lw.split_panel.container.hide();
+        let parent = split_parent!(lw);
+        parent.fixed(lw.split_panel.widget(), 0);
+        if let Some(ref mut div) = lw.split_panel.divider {
+            div.hide();
+            parent.fixed(div, 0);
+        }
+        parent.recalc();
+        tb.set_diff_tab(session_id, lw.split_panel.diff_title(), false);
+        state.rebuild_tab_bar(); // with the document's tab as the active one
+    } else {
+        handle_split_view(Message::SplitViewToggleMode(session_id), state, lw);
+    }
+    // The editor had no height when the cursor was placed.
+    state.editor.show_insert_position();
 }
 
 /// Gives the keyboard to the text in the editor's place: the editor, or a pane
