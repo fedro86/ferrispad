@@ -94,9 +94,9 @@
     <li>six new scenarios for the Windows test VM, one of them with real key presses.</li>
   </ul>
   <div class="meta">
-    <span class="chip"><strong>T0232</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0232</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>22</strong> files · +914 / −48, and this page</span>
-    <span class="chip warn">the look on Windows: yours to approve</span>
+    <span class="chip green">the look on Windows: approved by the user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/514">PR #514 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/512">issue #512</a></span>
@@ -122,9 +122,11 @@
       <td>Docs only: wording of this page.</td></tr>
     <tr><td>the last one</td>
       <td>After the second review: clicks past many digits, a mouse that moves while the keys are held, the right limit for long Arabic lines, the fork's next tag.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Merge of master, with the joined tag of the fork. The user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
-  <p>In the fork: two commits on the new branch <code>T0232-gdi-rtl</code>, and the branch <code>T0232-join</code>, which merges them into the tag <code>master</code> pins, and one commit more on <code>T0232-limits</code> after the second review. FerrisPad pins the new tag <code>1.5.24-ferrispad.45</code>, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.35...1.5.24-ferrispad.45">compared here with the one before</a>. The second commit makes that code simpler, and renames <code>BIDI_TEXT</code>, a name Windows' <code>winspool.h</code> has too: with it the cross-build of <code>docs/guides/BUILD_GUIDE.md</code> (<code>x86_64-pc-windows-gnu</code>) had failed since T0226. It works again. The fork's <code>main</code> was not touched.</p>
+  <p>In the fork: two commits on the new branch <code>T0232-gdi-rtl</code>, and the branch <code>T0232-join</code>, which merges them into the tag <code>master</code> pins, and one commit more on <code>T0232-limits</code> after the second review. The result is the tag <code>1.5.24-ferrispad.45</code>. FerrisPad pins <code>1.5.24-ferrispad.44</code>, which joins it with the tag of #528, <a href="https://github.com/fedro86/fltk-sys-ferrispad/compare/1.5.24-ferrispad.43...1.5.24-ferrispad.44">compared here with the one before</a>. The second commit makes that code simpler, and renames <code>BIDI_TEXT</code>, a name Windows' <code>winspool.h</code> has too: with it the cross-build of <code>docs/guides/BUILD_GUIDE.md</code> (<code>x86_64-pc-windows-gnu</code>) had failed since T0226. It works again. The fork's <code>main</code> was not touched.</p>
 </section>
 
 <section class="card ticket">
@@ -291,7 +293,7 @@
 
 <footer>
   Presentation of PR #514 · branch <code>ticket/T0232</code> · commits <code>c2fa7cee</code>, <code>c8c77606</code>, the review's and the merge of <code>master</code> ·
-  ticket <code>docs/tickets/2-review/T0232-rtl-on-windows.md</code> · issue #512.
+  ticket <code>docs/tickets/3-done/T0232-rtl-on-windows.md</code> · issue #512.
 </footer>
 </div>
 </body>

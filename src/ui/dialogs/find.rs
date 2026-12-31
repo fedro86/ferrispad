@@ -11,9 +11,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::app::buffer_text_no_leak;
+use crate::app::infrastructure::buffer::{Change, ChangeLimits, change_text};
 use crate::app::services::text_ops::{
-    find_in_text, find_in_text_backward, find_in_text_regex, find_in_text_regex_backward,
-    replace_all_in_text, replace_all_in_text_regex, replace_at_position_regex,
+    ReplaceError, find_in_text, find_in_text_backward, find_in_text_regex,
+    find_in_text_regex_backward, replace_all_in_text, replace_all_in_text_regex,
+    replace_at_position_regex,
 };
 
 use super::{DialogTheme, label_width, max_label_width, show_themed_message};
@@ -38,9 +40,9 @@ enum Direction {
 
 /// The dialog's "Match case" / "Use regex" checkboxes.
 #[derive(Clone, Copy, Debug)]
-struct SearchOptions {
-    case_sensitive: bool,
-    use_regex: bool,
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub use_regex: bool,
 }
 
 impl Direction {
@@ -198,6 +200,49 @@ impl FindState {
             }
             Err(e) => show_themed_message(theme_bg, "Invalid regex", &e),
         }
+    }
+}
+
+/// Replace All, as one undo step. The cursor stays at its place in the text.
+/// How many matches it replaced, and what became of the change.
+pub fn replace_all(
+    buf: &mut TextBuffer,
+    ed: &mut TextEditor,
+    query: &str,
+    replacement: &str,
+    opts: SearchOptions,
+    limits: ChangeLimits,
+) -> Result<(usize, Change), ReplaceError> {
+    let text = buffer_text_no_leak(buf);
+    let mut cursor = ed.insert_position() as usize;
+    let case = opts.case_sensitive;
+    let (new_text, count) = if opts.use_regex {
+        replace_all_in_text_regex(&text, query, replacement, case, &mut cursor, limits.text)?
+    } else {
+        replace_all_in_text(&text, query, replacement, case, &mut cursor, limits.text)?
+    };
+    let change = change_text(buf, ed, text, &new_text, Some(cursor), limits);
+    Ok((count, change))
+}
+
+/// The title and the text of the message after a Replace All of `query`.
+fn replaced_message(
+    query: &str,
+    result: Result<(usize, Change), ReplaceError>,
+) -> (&'static str, String) {
+    let (count, change) = match result {
+        Ok((0, _)) => return ("Find", format!("Cannot find '{query}'")),
+        Ok(done) => done,
+        Err(ReplaceError::InvalidRegex(e)) => return ("Invalid regex", e),
+        Err(ReplaceError::TooLong) => (0, Change::Refused),
+    };
+    match (change, change.warning()) {
+        (Change::Refused, Some(warning)) => ("Text too large", warning),
+        (_, Some(warning)) => (
+            "Replace All",
+            format!("Replaced {count} occurrence(s)\n\n{warning}"),
+        ),
+        (_, None) => ("Replace All", format!("Replaced {count} occurrence(s)")),
     }
 }
 
@@ -542,32 +587,14 @@ pub fn show_replace_dialog(buffer: &TextBuffer, editor: &mut TextEditor, theme_b
             return;
         }
 
-        let text = buffer_text_no_leak(&tb3);
-        let case_sensitive = case_check3.is_checked();
-
-        let (new_text, count) = if regex_check3.is_checked() {
-            match replace_all_in_text_regex(&text, &query, &replacement, case_sensitive) {
-                Ok(v) => v,
-                Err(e) => {
-                    show_themed_message(theme_bg, "Invalid regex", &e);
-                    return;
-                }
-            }
-        } else {
-            replace_all_in_text(&text, &query, &replacement, case_sensitive)
+        let opts = SearchOptions {
+            case_sensitive: case_check3.is_checked(),
+            use_regex: regex_check3.is_checked(),
         };
-
-        if count > 0 {
-            tb3.set_text(&new_text);
-            te3.set_insert_position(0);
-            show_themed_message(
-                theme_bg,
-                "Replace All",
-                &format!("Replaced {} occurrence(s)", count),
-            );
-        } else {
-            show_themed_message(theme_bg, "Find", &format!("Cannot find '{}'", query));
-        }
+        let limits = ChangeLimits::default();
+        let done = replace_all(&mut tb3, &mut te3, &query, &replacement, opts, limits);
+        let (title, message) = replaced_message(&query, done);
+        show_themed_message(theme_bg, title, &message);
     });
 
     // Enter key on find input triggers Find Next
@@ -1096,5 +1123,25 @@ mod tests {
         // A new query still resets the resume point to the cursor first.
         assert!(state.locate(Forward, "abc", "(", 1, REGEX).is_err());
         assert_eq!(*state.resume_span.borrow(), (1, 1));
+    }
+
+    /// T0249: what the user reads after a Replace All.
+    #[test]
+    fn replace_all_says_what_became_of_it() {
+        let message = |result| replaced_message("cat", result);
+        let plain = ("Replace All", "Replaced 2 occurrence(s)".to_string());
+        assert_eq!(message(Ok((2, Change::CanUndo))), plain);
+        let (title, text) = message(Ok((2, Change::CannotUndo)));
+        assert_eq!(title, "Replace All");
+        assert!(text.starts_with("Replaced 2 occurrence(s)\n\nThis change is too large to undo."));
+        for too_large in [Ok((2, Change::Refused)), Err(ReplaceError::TooLong)] {
+            let expected = "The new text would be larger than the 1.9 GB FerrisPad edits at \
+                            once. Nothing was changed.";
+            assert_eq!(message(too_large), ("Text too large", expected.to_string()));
+        }
+        let none = ("Find", "Cannot find 'cat'".to_string());
+        assert_eq!(message(Ok((0, Change::CanUndo))), none);
+        let bad = Err(ReplaceError::InvalidRegex("why".to_string()));
+        assert_eq!(message(bad), ("Invalid regex", "why".to_string()));
     }
 }

@@ -40,18 +40,23 @@ enum Backend {
     /// `NativeFileChooser` as is: GTK on Linux/BSD, the OS dialog elsewhere.
     Native,
     /// `NativeFileChooser` with FLTK's zenity backend switched on.
-    Zenity,
+    Zenity {
+        /// See [`zenity_confirms`].
+        confirms: bool,
+    },
     /// Our own `Fl_File_Chooser`, styled from the theme.
     Themed,
 }
 
 /// GTK first (unchanged behaviour where it loads), then zenity, then the
 /// themed FLTK chooser. The zenity probe runs only when GTK is missing.
-fn pick_backend(gtk_loadable: bool, zenity_found: impl FnOnce() -> bool) -> Backend {
+fn pick_backend(gtk_loadable: bool, zenity: impl FnOnce() -> Option<String>) -> Backend {
     if gtk_loadable {
         Backend::Native
-    } else if zenity_found() {
-        Backend::Zenity
+    } else if let Some(version) = zenity() {
+        Backend::Zenity {
+            confirms: zenity_confirms(&version),
+        }
     } else {
         Backend::Themed
     }
@@ -60,7 +65,39 @@ fn pick_backend(gtk_loadable: bool, zenity_found: impl FnOnce() -> bool) -> Back
 /// Probed once, at the first file dialog (not at startup).
 fn backend() -> Backend {
     static BACKEND: OnceLock<Backend> = OnceLock::new();
-    *BACKEND.get_or_init(|| pick_backend(gtk_loadable(), zenity_found))
+    *BACKEND.get_or_init(|| pick_backend(gtk_loadable(), zenity_version))
+}
+
+/// Whether zenity's Save As asks by itself before a file is replaced
+/// (T0251). From 4.0 it does, always: it uses GTK 4, whose save dialog has
+/// no way to turn the question off. Before, it asks only when told to, and
+/// it is not. An unknown version counts as one that does not ask.
+fn zenity_confirms(version: &str) -> bool {
+    version
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 4)
+}
+
+impl Backend {
+    /// Whether its Save As asks by itself before a file is replaced (T0251).
+    /// Only zenity 4 does. The others are not told to (FLTK's
+    /// `SAVEAS_CONFIRM` is off): GTK 3, Windows' and macOS' dialogs then ask
+    /// nothing, and `Fl_File_Chooser` has no question.
+    fn confirms(self) -> bool {
+        match self {
+            Self::Zenity { confirms } => confirms,
+            Self::Native | Self::Themed => false,
+        }
+    }
+}
+
+/// Whether the Save As dialog itself asks before a file is replaced, so
+/// that the caller of [`native_save_dialog`] does not ask again (T0251).
+pub fn save_dialog_confirms() -> bool {
+    backend().confirms()
 }
 
 /// Whether FLTK's GTK probe will succeed: the same `dlopen` from the same
@@ -90,13 +127,16 @@ fn gtk_loadable() -> bool {
     true
 }
 
-/// FLTK's own check: `zenity --version` prints something.
-fn zenity_found() -> bool {
-    std::process::Command::new("zenity")
+/// What `zenity --version` prints; `None` when there is no zenity. FLTK's
+/// own check: it prints something.
+fn zenity_version() -> Option<String> {
+    let out = std::process::Command::new("zenity")
         .arg("--version")
         .stderr(std::process::Stdio::null())
         .output()
-        .is_ok_and(|out| out.status.success() && !out.stdout.trim_ascii().is_empty())
+        .ok()?;
+    (out.status.success() && !out.stdout.trim_ascii().is_empty())
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// FLTK hands the start folder to zenity as `--filename=<dir>`, and zenity
@@ -138,7 +178,7 @@ fn choose(
     let directory = directory.filter(|dir| !dir.is_empty());
     match backend() {
         Backend::Native => show_native(title, native_type, directory, preset),
-        Backend::Zenity => {
+        Backend::Zenity { .. } => {
             app::set_option(FNFC_USES_ZENITY, true);
             let folder = directory.map(zenity_folder);
             let preset = preset.map(|name| preset_in_folder(directory, name));
@@ -198,7 +238,7 @@ fn show_native(
 
 /// FLTK's fallback chooser, built by us so its widgets can be styled; the
 /// show/wait/read sequence mirrors `Fl_Native_File_Chooser_FLTK_Driver::show`.
-fn show_themed(
+pub(crate) fn show_themed(
     title: &str,
     chooser_type: FileChooserType,
     directory: Option<&str>,
@@ -295,7 +335,8 @@ pub fn native_open_multi_dialog(directory: Option<&str>, theme_bg: (u8, u8, u8))
 
 /// Save As, with `suggested_name` typed into the name field (T0202). On
 /// every system but Windows the returned path is exactly what the person
-/// accepted: no filter, nothing appended.
+/// accepted: no filter, nothing appended. The caller asks before a file at
+/// that path is replaced, unless [`save_dialog_confirms`] (T0251).
 #[cfg(not(target_os = "windows"))]
 pub fn native_save_dialog(
     directory: Option<&str>,
@@ -329,9 +370,9 @@ const WINDOWS_SAVE_FILTERS: &str = "Text Documents\t*.txt";
 pub fn native_save_dialog(
     directory: Option<&str>,
     suggested_name: &str,
-    theme_bg: (u8, u8, u8),
+    _theme_bg: (u8, u8, u8),
 ) -> Option<String> {
-    windows_save_dialog(directory, suggested_name, theme_bg)
+    windows_save_dialog(directory, suggested_name)
 }
 
 /// The index of "Text Documents" in `WINDOWS_SAVE_FILTERS`.
@@ -340,16 +381,9 @@ const TEXT_FILTER: i32 = 0;
 
 /// Save As on Windows: the OS dialog with the name preset and Notepad's
 /// filters, Text selected. With Text, a name without an extension gets
-/// `.txt`; with All Files, the path is kept exactly as returned. The OS
-/// asked about overwriting only the name it returned, so when `.txt` was
-/// added and that file exists, FerrisPad asks before replacing it (None:
-/// the person cancelled).
+/// `.txt`; with All Files, the path is kept exactly as returned.
 #[cfg(target_os = "windows")]
-fn windows_save_dialog(
-    directory: Option<&str>,
-    suggested_name: &str,
-    theme_bg: (u8, u8, u8),
-) -> Option<String> {
+fn windows_save_dialog(directory: Option<&str>, suggested_name: &str) -> Option<String> {
     let mut chooser = NativeFileChooser::new(NativeFileChooserType::BrowseSaveFile);
     chooser.set_title("Save As");
     if let Some(dir) = directory.filter(|dir| !dir.is_empty()) {
@@ -365,24 +399,10 @@ fn windows_save_dialog(
         .find(|p| !p.as_os_str().is_empty())?
         .to_string_lossy()
         .to_string();
-    let saved = with_text_filter_extension(&path, chooser.filter_value() == TEXT_FILTER);
-    if saved != path && std::path::Path::new(&saved).exists() {
-        let name = saved.rsplit(['\\', '/']).next().unwrap_or(&saved);
-        let replace = crate::ui::dialogs::show_themed_choice(
-            theme_bg,
-            "Confirm Save As",
-            &format!("{name} already exists.\nDo you want to replace it?"),
-            // Replace on the right (b0), Cancel the Enter default (b1), as in
-            // FerrisPad's other destructive questions and Windows' own.
-            "Replace",
-            "Cancel",
-            "",
-        );
-        if replace != Some(0) {
-            return None;
-        }
-    }
-    Some(saved)
+    Some(with_text_filter_extension(
+        &path,
+        chooser.filter_value() == TEXT_FILTER,
+    ))
 }
 
 /// `path` with `.txt` added when the Text filter was chosen and the file
@@ -448,12 +468,39 @@ mod tests {
         let mut probed = false;
         let backend = pick_backend(true, || {
             probed = true;
-            true
+            Some("4.2.2".to_string())
         });
         assert_eq!(backend, Backend::Native);
         assert!(!probed, "zenity must not be probed when GTK loads");
-        assert_eq!(pick_backend(false, || true), Backend::Zenity);
-        assert_eq!(pick_backend(false, || false), Backend::Themed);
+        assert_eq!(pick_backend(false, || None), Backend::Themed);
+        // zenity 4 asks before it replaces a file, an older one does not
+        // (T0251).
+        for (version, confirms) in [
+            ("4.2.2\n", true),
+            ("10.0", true),
+            ("3.44.5\n", false),
+            ("what", false),
+        ] {
+            assert_eq!(
+                pick_backend(false, || Some(version.to_string())),
+                Backend::Zenity { confirms },
+                "zenity {version}"
+            );
+        }
+    }
+
+    /// T0251: only a zenity that asks by itself switches FerrisPad's own
+    /// question off.
+    #[test]
+    fn only_zenity_4_asks_before_it_replaces() {
+        for (backend, confirms) in [
+            (Backend::Native, false),
+            (Backend::Themed, false),
+            (Backend::Zenity { confirms: false }, false),
+            (Backend::Zenity { confirms: true }, true),
+        ] {
+            assert_eq!(backend.confirms(), confirms, "{backend:?}");
+        }
     }
 
     /// Windows' Text filter, like Notepad: a name without an extension gets

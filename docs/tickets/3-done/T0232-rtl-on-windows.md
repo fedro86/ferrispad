@@ -1,7 +1,7 @@
 ---
 id: T0232
 title: Make right-to-left text right on Windows
-status: review
+status: done
 created: 2026-12-27
 severity: ~
 area: ui
@@ -74,8 +74,8 @@ As planned at first:
 - [x] Cursor, clicks and selection match the letters.
 - [x] Ctrl + Right Shift and Ctrl + Left Shift work.
 - [x] Left-to-right text is pixel-identical to before on Windows.
-- [ ] The user has seen the shots of the changed default look.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The user has seen the shots of the changed default look.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -236,8 +236,9 @@ not measured by that rule. Consolas is clean before and after.
 These landed on `master` first, with fork tags of their own. The fork's branch
 `T0232-join` puts them together with the fix above: tag `1.5.24-ferrispad.41`. The
 second review's corrections are on the branch `T0232-limits`, tag
-`1.5.24-ferrispad.45`, which FerrisPad pins now. T0234's rows and its `text_ink()` are for Linux only. The other
-changes, read and tried on Windows, needed three cures, which are in those tags:
+`1.5.24-ferrispad.45`. FerrisPad pins `1.5.24-ferrispad.44`, which joins that tag with
+T0249's. T0234's rows and its `text_ink()` are for Linux only. The other changes, read
+and tried on Windows, needed three cures, which are in those tags:
 
 - *The signs in very long lines.* FLTK's own code draws a line over 16 KB, and a
   control's sign is text there, `«LRI»`, between two isolates (T0228). Windows draws
@@ -295,3 +296,7 @@ far clicks and 107 random lines were right, and then one line was not: Windows
 measures 100 slashes as 1000 pixels alone and as 500 when a Tamil letter comes after
 them. So a click there can miss, by up to that difference. It is the rare case that
 T0237's comment in the fork describes, a text whose font depends on what follows.
+
+## Approved (2026-12-30)
+
+The user approved the PR, with the look on Windows, and its merge.

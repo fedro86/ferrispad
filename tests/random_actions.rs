@@ -59,6 +59,7 @@ use ferris_pad::{app, ui};
 use app::domain::document::{DocumentId, TextVersion};
 use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
+use app::infrastructure::buffer::Change;
 use app::infrastructure::buffer::{buffer_text_no_leak, text_range_bytes_no_leak};
 use app::services::bidi::level_runs;
 use app::services::shortcut_registry::ShortcutRegistry;
@@ -71,6 +72,7 @@ use support::composed::stops;
 use support::random::Random;
 use support::ui_layout::display_available;
 use support::x11;
+use ui::dialogs::find::{SearchOptions, replace_all};
 use ui::main_window::{LayoutWidgets, build_main_window};
 use ui::status_bar::StatusInfo;
 use unicode_bidi::{BidiClass, bidi_class};
@@ -126,6 +128,8 @@ enum Action {
     MenuCopy,
     MenuPaste,
     MenuSelectAll,
+    /// Replace All of the first text by the second one.
+    ReplaceAll(&'static str, &'static str),
     WordWrap,
 }
 
@@ -246,7 +250,14 @@ fn random_action(random: &mut Random) -> Action {
             _ => Action::MenuSelectAll,
         },
         92..=93 => key("Ctrl+Tab"),
-        94..=96 => key(one_of(random, &["Ctrl+equal", "Ctrl+minus", "Ctrl+0"])),
+        94..=95 => key(one_of(random, &["Ctrl+equal", "Ctrl+minus", "Ctrl+0"])),
+        // It joins no lines: the colours change how wide a long line of many
+        // scripts is measured, after the cursor was brought into view. A paste
+        // of such a line does the same: known.
+        96..=97 => Action::ReplaceAll(
+            one_of(random, &["a", "e", " ", "ا"]),
+            one_of(random, &["", "b", "ee", "ال", "日 ", "\n"]),
+        ),
         _ => Action::WordWrap,
     }
 }
@@ -373,8 +384,6 @@ struct Rig {
     runs: usize,
     /// What there was after the last action.
     last: Shown,
-    /// The tabs where Redo is stale ([`Rig::redo_is_stale`]).
-    stale_redo: Vec<DocumentId>,
     /// What the clipboard holds.
     clip: String,
     /// What the sequence is doing, for a failure's message.
@@ -461,7 +470,6 @@ impl Rig {
             dir: dir.to_path_buf(),
             runs: 0,
             last: Shown::default(),
-            stale_redo: Vec::new(),
             clip: String::new(),
             step: String::new(),
             actions: 0,
@@ -493,7 +501,7 @@ impl Rig {
             | Message::EditCut
             | Message::EditCopy
             | Message::EditPaste
-            | Message::SelectAll => dispatch::handle_edit(msg, state),
+            | Message::SelectAll => dispatch::handle_edit(msg, state, &lw.split_panel),
             Message::ToggleWordWrap | Message::Zoom(_) => dispatch::handle_view(msg, state, lw),
             Message::RunShortcut(_) => dispatch::handle_settings(msg, state, lw),
             Message::DirtyChanged(_) => dispatch::refresh_dirty_markers(state),
@@ -582,13 +590,6 @@ impl Rig {
 
     fn text(&self) -> String {
         buffer_text_no_leak(&self.state.active_buffer())
-    }
-
-    /// Whether an edit left something to redo from before it: Redo is left out
-    /// then, until T0248.
-    fn redo_is_stale(&self) -> bool {
-        let id = self.state.tab_manager.active_id();
-        self.stale_redo.iter().any(|&stale| Some(stale) == id)
     }
 
     fn cursor(&self) -> usize {
@@ -691,8 +692,6 @@ impl Rig {
             Action::MenuSelectAll => {
                 self.edit(Edit::SelectAll, |rig| rig.send(Message::SelectAll))?;
             }
-            Action::Key(name) if name == REDO && self.redo_is_stale() => return Ok(()),
-            Action::MenuRedo if self.redo_is_stale() => return Ok(()),
             Action::Key(name) => match (arrow_of(name), edit_of(name)) {
                 (Some(arrow), _) => self.press_arrow(name, arrow)?,
                 (_, Some(edit)) => self.edit(edit, |rig| rig.press(name))?,
@@ -723,6 +722,26 @@ impl Rig {
                     Action::MenuUndo => Message::EditUndo,
                     _ => Message::EditRedo,
                 });
+            }
+            Action::ReplaceAll(old, new) => {
+                let expected = self.text().replace(old, new);
+                let opts = SearchOptions {
+                    case_sensitive: true,
+                    use_regex: false,
+                };
+                let mut buffer = self.state.active_buffer();
+                let (_, change) = replace_all(
+                    &mut buffer,
+                    &mut self.state.editor,
+                    old,
+                    new,
+                    opts,
+                    Default::default(),
+                )
+                .expect("no regular expression");
+                assert_ne!(change, Change::Refused);
+                self.settle();
+                same_text("EDIT", &self.text(), &expected)?;
             }
             Action::WordWrap => self.send(Message::ToggleWordWrap),
         }
@@ -828,15 +847,6 @@ impl Rig {
             sideways: self.state.editor.scroll_col() > 0,
             row_in_view: self.place(pos).is_some(),
         };
-        let from_undo = matches!(action, Some(Action::MenuUndo | Action::MenuRedo))
-            || matches!(action, Some(Action::Key(name)) if [UNDO, REDO].contains(&name.as_str()));
-        if let (Some((id, edits)), Some((last_id, last_edits))) = (now.version, self.last.version) {
-            if !self.state.active_buffer().can_redo() {
-                self.stale_redo.retain(|&stale| stale != id);
-            } else if id == last_id && edits != last_edits && !from_undo {
-                self.stale_redo.push(id);
-            }
-        }
         let last = &self.last;
         // Neither is a move or an edit: a cursor that was out of view stays so.
         let relaid = last.row_in_view

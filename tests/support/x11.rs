@@ -5,6 +5,9 @@
 use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use fltk::prelude::*;
+use fltk::text::{TextBuffer, TextEditor};
+
 /// `XButtonEvent` and `XKeyEvent` share this layout; `detail` is the
 /// button or the keycode.
 #[repr(C)]
@@ -70,6 +73,16 @@ unsafe extern "C" {
         dest_y: c_int,
     ) -> c_int;
     fn XDefaultRootWindow(display: *mut c_void) -> c_ulong;
+    fn XTranslateCoordinates(
+        display: *mut c_void,
+        src: c_ulong,
+        dest: c_ulong,
+        src_x: c_int,
+        src_y: c_int,
+        dest_x: *mut c_int,
+        dest_y: *mut c_int,
+        child: *mut c_ulong,
+    ) -> c_int;
     fn XKeysymToKeycode(display: *mut c_void, keysym: c_ulong) -> u8;
     fn XFree(data: *mut c_void) -> c_int;
     fn XDisplayKeycodes(display: *mut c_void, min: *mut c_int, max: *mut c_int) -> c_int;
@@ -117,6 +130,19 @@ fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
     // SAFETY: `display` is FLTK's open X connection and `window` its X
     // window; the event is a plain value Xlib copies.
     unsafe {
+        let root = XDefaultRootWindow(display);
+        // Where it is on the screen: an open menu reads that (T0250).
+        let (mut x_root, mut y_root, mut child) = (x, y, 0);
+        XTranslateCoordinates(
+            display,
+            window as c_ulong,
+            root,
+            x,
+            y,
+            &mut x_root,
+            &mut y_root,
+            &mut child,
+        );
         let mut ev = XEvent { pad: [0; 24] };
         ev.input = XInputEvent {
             type_,
@@ -124,13 +150,13 @@ fn send(window: u64, type_: c_int, x: i32, y: i32, state: u32, detail: u32) {
             send_event: 1,
             display,
             window: window as c_ulong,
-            root: XDefaultRootWindow(display),
+            root,
             subwindow: 0,
             time: CLOCK.load(Ordering::Relaxed),
             x,
             y,
-            x_root: x,
-            y_root: y,
+            x_root,
+            y_root,
             state,
             detail,
             same_screen: 1,
@@ -251,6 +277,18 @@ pub fn drag_and_drop(window: u64, from: (i32, i32), to: (i32, i32)) {
 pub fn sync() {
     // SAFETY: as in `send`; 0 keeps the queued events.
     unsafe { XSync(fltk::app::display(), 0) };
+}
+
+/// The text a paste would bring.
+pub fn clipboard() -> String {
+    let mut scratch = TextEditor::default();
+    scratch.set_buffer(TextBuffer::default());
+    fltk::app::paste_text(&scratch);
+    sync();
+    fltk::app::check();
+    let text = scratch.buffer().unwrap().text();
+    fltk::app::delete_widget(scratch);
+    text
 }
 
 /// The X key symbol that types `c`.

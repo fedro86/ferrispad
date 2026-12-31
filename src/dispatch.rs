@@ -12,6 +12,7 @@ use crate::app::controllers::plugin::PluginController;
 use crate::app::controllers::update::BannerWidgets;
 use crate::app::domain::messages::Message;
 use crate::app::domain::settings::TreePanelPosition;
+use crate::app::infrastructure::buffer::selection_text_no_leak;
 use crate::app::infrastructure::defer::defer_send;
 use crate::app::mcp;
 use crate::app::plugins::widgets::SplitDisplayMode;
@@ -27,6 +28,7 @@ use crate::ui::dialogs::session_picker::{
 use crate::ui::dialogs::update::check_for_updates_ui;
 use crate::ui::divider::{DockEdge, dragged_size};
 use crate::ui::main_window::LayoutWidgets;
+use crate::ui::split_panel::SplitPanel;
 use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
 
@@ -260,27 +262,34 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
 // Edit
 // ---------------------------------------------------------------------------
 
-pub fn handle_edit(msg: Message, state: &mut AppState) {
+/// The menu's six commands on text, for the text that has the focus (T0250):
+/// a pane of the split view or, from anywhere else, the document's editor.
+/// By now the menu is closed: it does not take the focus.
+pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
+    let document = || {
+        let buffer = state.tab_manager.active_buffer()?;
+        Some((buffer, Some(state.editor.clone())))
+    };
+    let Some((mut buffer, editor)) = split.focused_text().or_else(document) else {
+        return;
+    };
+    match (msg, editor) {
+        (Message::SelectAll, _) => buffer.select(0, buffer.length()),
+        (Message::EditUndo, Some(editor)) => editor.undo(),
+        (Message::EditRedo, Some(editor)) => editor.redo(),
+        (Message::EditCut, Some(editor)) => editor.cut(),
+        (Message::EditCopy, Some(editor)) => editor.copy(),
+        (Message::EditPaste, Some(editor)) => editor.paste(),
+        (Message::EditCopy, None) if buffer.selected() => {
+            fltk::app::copy(&selection_text_no_leak(&buffer));
+        }
+        _ => {} // read-only text
+    }
+}
+
+/// The dialogs that search and move in the active document.
+pub fn handle_find(msg: Message, state: &mut AppState) {
     match msg {
-        Message::EditUndo => {
-            state.editor.undo();
-        }
-        Message::EditRedo => {
-            state.editor.redo();
-        }
-        Message::EditCut => {
-            state.editor.cut();
-        }
-        Message::EditCopy => {
-            state.editor.copy();
-        }
-        Message::EditPaste => {
-            state.editor.paste();
-        }
-        Message::SelectAll => {
-            let mut buf = state.active_buffer();
-            buf.select(0, buf.length());
-        }
         Message::ShowFind => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_find_dialog(&state.active_buffer(), &mut state.editor, theme_bg);
@@ -453,9 +462,10 @@ pub fn handle_highlight(msg: Message, state: &mut AppState) {
             pos,
             inserted,
             deleted,
+            after,
         } => {
             state.on_buffer_modified(id);
-            state.schedule_rehighlight(id, pos);
+            state.schedule_rehighlight(id, pos, after);
             state.schedule_text_change_hook(id, pos, inserted, deleted);
             state.session.mark_dirty();
         }
@@ -1367,7 +1377,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                 // Force-save current state under the new name
                 state.session.set_session_name(sanitized);
                 state.session.force_save(
-                    &state.tab_manager,
+                    &mut state.tab_manager,
+                    &state.editor,
                     &state.settings,
                     state.file.last_open_directory.as_deref(),
                 );

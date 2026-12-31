@@ -481,20 +481,9 @@ impl AppState {
         update_macos_title_label(&self.window);
     }
 
-    /// Keep the editor's cursor in the document the editor shows. That is
-    /// not always the active one: a tab just opened, or the neighbour of one
-    /// just closed, is active before the editor shows it (T0239).
-    fn store_cursor(&mut self) {
-        if let Some(shown) = self.editor.buffer()
-            && let Some(doc) = self.tab_manager.doc_by_buffer_mut(&shown)
-        {
-            doc.cursor_position = self.editor.insert_position();
-        }
-    }
-
     /// Switch the editor to display a different document
     pub fn switch_to_document(&mut self, id: DocumentId) {
-        self.store_cursor();
+        self.tab_manager.store_cursor(&self.editor);
 
         // Set new active and expand collapsed group if needed
         self.tab_manager.set_active(id);
@@ -564,7 +553,7 @@ impl AppState {
             sender: self.sender,
             approved_commands: approved,
         };
-        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx);
+        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
 
         // If the plugin didn't produce a new tree view, hide the panel.
         if self.widget.widget_manager.any_tree_view_session().is_none() {
@@ -1009,13 +998,14 @@ impl AppState {
                 sender: self.sender,
                 approved_commands: approved,
             };
-            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx);
+            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
         }
 
         // Re-save immediately so on-disk state matches restored state.
         let session_mode = self.settings.borrow().session_restore;
         let _ = self.session.save_now(
-            &self.tab_manager,
+            &mut self.tab_manager,
+            &self.editor,
             session_mode,
             self.file.last_open_directory.as_deref(),
         );
@@ -1024,20 +1014,18 @@ impl AppState {
     /// Switch to a different named session.
     /// Saves current session, closes all tabs, loads the target session.
     pub fn switch_session(&mut self, name: &str) {
-        // 1. Save current cursor position
-        self.store_cursor();
-
-        // 2. Force-save current session
+        // 1. Force-save current session
         self.session.force_save(
-            &self.tab_manager,
+            &mut self.tab_manager,
+            &self.editor,
             &self.settings,
             self.file.last_open_directory.as_deref(),
         );
 
-        // 3. Close all documents (content is saved in temp files, no prompts needed)
+        // 2. Close all documents (content is saved in temp files, no prompts needed)
         self.tab_manager.clear();
 
-        // 4. Unbind editor buffer (no active doc)
+        // 3. Unbind editor buffer (no active doc)
         let empty_buf = fltk::text::TextBuffer::default();
         let empty_style = fltk::text::TextBuffer::default();
         self.editor.set_buffer(empty_buf.clone());
@@ -1050,14 +1038,14 @@ impl AppState {
             }],
         );
 
-        // 5. Switch session name and add initial untitled doc
+        // 4. Switch session name and add initial untitled doc
         self.session.set_session_name(name.to_string());
         self.tab_manager.add_untitled();
 
-        // 6. Restore new session (will remove the untitled doc if session has content)
+        // 5. Restore new session (will remove the untitled doc if session has content)
         self.restore_session();
 
-        // 7. Rebuild UI
+        // 6. Rebuild UI
         self.bind_active_buffer();
         if let Some(doc) = self.tab_manager.active_doc() {
             let cursor = doc.cursor_position;
@@ -1071,8 +1059,6 @@ impl AppState {
     /// Handle quit request. Returns `true` if the app should exit.
     pub fn file_quit(&mut self) -> bool {
         let session_mode = self.settings.borrow().session_restore;
-
-        self.store_cursor();
 
         let should_quit = if self.tabs_enabled {
             let dirty_docs: Vec<DocumentId> = self
@@ -1149,7 +1135,8 @@ impl AppState {
             let _ = self
                 .session
                 .save_now(
-                    &self.tab_manager,
+                    &mut self.tab_manager,
+                    &self.editor,
                     session_mode,
                     self.file.last_open_directory.as_deref(),
                 )
@@ -1789,10 +1776,11 @@ impl AppState {
 
     // --- Syntax highlighting (delegates to HighlightController) ---
 
-    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32) {
+    pub fn schedule_rehighlight(&mut self, id: DocumentId, pos: i32, after: i32) {
         self.highlight.schedule_rehighlight(
             id,
             pos,
+            after,
             &mut self.tab_manager,
             &self.sender,
             &mut HighlightWidgets {
@@ -1864,7 +1852,7 @@ impl AppState {
             approved_commands: approved,
         };
         let plugin_name = path.as_deref().unwrap_or("");
-        hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx);
+        hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx, Default::default());
     }
 
     pub fn do_pending_rehighlight(&mut self) {
