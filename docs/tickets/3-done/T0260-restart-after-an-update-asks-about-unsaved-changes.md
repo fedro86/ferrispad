@@ -1,7 +1,7 @@
 ---
 id: T0260
 title: The restart after an update asks about unsaved changes
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: update
@@ -52,7 +52,7 @@ expect the question before FerrisPad closes.
 - [x] Cancel leaves the documents as they are.
 - [x] The restart starts the new file, on the session that was open.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -201,3 +201,7 @@ the program. Driven with `shoot.sh`:
   disk, and at its first look the old process was gone.
 
 Not checked: a real update from the server, and Windows and macOS by hand.
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge, with the choices the page marks.
