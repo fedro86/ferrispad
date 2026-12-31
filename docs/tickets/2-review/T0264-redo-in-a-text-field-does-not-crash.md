@@ -81,7 +81,9 @@ The first change after that clears the redo list and begins a step of its own. I
 block before the code that joins changes, which stays as it was.
 
 The one visible effect besides the fix, as in the editor since T0248: what is typed after
-an Undo or a Redo is undone alone, not with what was typed before it.
+an Undo or a Redo is undone alone, not with what was typed before it. A Redo that finds
+nothing to redo changes nothing and closes no step: what is typed next can still join the
+step before it.
 
 All the fields share this class: one line, several lines, hidden text, numbers.
 
@@ -112,11 +114,13 @@ seed 1: found "hello é world", not "hello é wd"
   once: it emptied the field and damaged memory. The random test with 1000 sequences did
   end it: `double free or corruption (out)`, signal 6.
 - The ticket's example in the Find field of the real app, on the private display: master's
-  build ends with `double free or corruption (!prev)`; with the fix the field keeps `h`.
+  build can end: here with `double free or corruption (!prev)`, in the review's run it went
+  on with damaged text. With the fix the field keeps `h`.
 - After the fix all pass; also 20,000 other sequences for each kind of field, once, by hand.
 - The test fails with each of three errors put into the fix on purpose: Undo does not close
   the step (the example fails), Redo does not (22 of 300 sequences fail), the redo list is
   only cleared and the change still joins the older step (39 of 300).
 - `docs/pr/scenarios/redo-in-a-field.sh`, light and dark, before and after.
+- Every step of the page's recipe, key by key in the real app on the private display.
 - `scripts/gates.sh`: 1586 tests passed, 0 failed, zero warnings.
 - Draft PR #540.
