@@ -1050,7 +1050,17 @@ impl FileController {
                 path: path.clone(),
                 content: text.clone(),
             });
-            let text_to_save = hook_result.modified_content.unwrap_or(text);
+            // A changed part cannot be told from the whole file, which would
+            // damage the file in the part's place: not used (T0267).
+            let mut left_out = false;
+            let text_to_save = match hook_result.modified_content {
+                Some(changed) if matches!(partial_info, PartialFileInfo::Full) => changed,
+                Some(changed) => {
+                    left_out = changed != text;
+                    text
+                }
+                None => text,
+            };
 
             let save_result = match &partial_info {
                 // In the file's encoding (T0221): a character it cannot
@@ -1108,7 +1118,7 @@ impl FileController {
                         content: saved.clone(),
                     });
 
-                    vec![
+                    let mut actions = vec![
                         FileAction::UpdateWindowTitle,
                         FileAction::RebuildTabBar,
                         FileAction::UpdatePreviewFile {
@@ -1117,7 +1127,15 @@ impl FileController {
                             text: saved,
                         },
                         FileAction::ProcessLintResult(Box::new(lint_result)),
-                    ]
+                    ];
+                    // After the lint plugin's message: the last one stays.
+                    // Short, so that the narrowest window shows it whole.
+                    if left_out {
+                        actions.push(FileAction::Notice(
+                            "Saved without a plugin's change: only a part is open".to_string(),
+                        ));
+                    }
+                    actions
                 }
                 Err((left, message)) => write_failed(tab_manager, left, message),
             }

@@ -77,8 +77,11 @@ pub enum PluginHook {
         content: Option<String>,
     },
 
-    /// Called before a document is saved.
-    /// Plugin can return modified content.
+    /// Called before a document is saved: `M.on_document_save(api, path,
+    /// content)`. Plugin can return modified content, as a string. When the
+    /// tab holds only a part of the file, `content` is that part, and a
+    /// changed text is not written: the user is told that it was left out
+    /// (T0267).
     OnDocumentSave { path: String, content: String },
 
     /// Called when a document is closed
@@ -178,7 +181,8 @@ pub struct StatusMessage {
 /// Result from calling plugin hooks
 #[derive(Debug, Default)]
 pub struct HookResult {
-    /// Modified content (for OnDocumentSave hook)
+    /// Modified content (for OnDocumentSave hook, which a part of a file
+    /// does not use: T0267)
     pub modified_content: Option<String>,
     /// Diagnostics from lint hooks
     pub diagnostics: Vec<Diagnostic>,
