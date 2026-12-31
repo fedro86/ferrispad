@@ -17,7 +17,7 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::mcp;
 use crate::app::plugins::widgets::SplitDisplayMode;
 use crate::app::services::session;
-use crate::app::services::updater::current_timestamp;
+use crate::app::services::updater::{current_timestamp, open_session_window};
 use crate::app::state::AppState;
 use crate::ui::dialogs::about::show_about_dialog;
 use crate::ui::dialogs::find::{show_find_dialog, show_replace_dialog};
@@ -25,7 +25,7 @@ use crate::ui::dialogs::goto_line::show_goto_line_dialog;
 use crate::ui::dialogs::session_picker::{
     SessionPickerResult, show_new_session_dialog, show_session_picker,
 };
-use crate::ui::dialogs::update::check_for_updates_ui;
+use crate::ui::dialogs::update::{check_for_updates_ui, show_update_installed};
 use crate::ui::divider::{DockEdge, dragged_size};
 use crate::ui::main_window::LayoutWidgets;
 use crate::ui::split_panel::SplitPanel;
@@ -36,6 +36,8 @@ use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
 pub enum DispatchResult {
     Continue,
     Quit,
+    /// Quit, then start the installed update (T0260).
+    Restart,
 }
 
 // ---------------------------------------------------------------------------
@@ -105,19 +107,28 @@ pub fn handle_file(msg: Message, state: &mut AppState) -> DispatchResult {
             state.session.mark_dirty();
         }
         Message::ClearRecentFiles => state.clear_recent(),
-        Message::FileQuit | Message::WindowClose => {
+        Message::RestartAfterUpdate | Message::FileQuit | Message::WindowClose => {
+            let restart = matches!(msg, Message::RestartAfterUpdate);
             // Snapshot the window before the prompt; saved only on a confirmed
             // quit. A title-bar close arrives here as WindowClose with the
             // window still shown (T0082), or minimized from the taskbar.
             crate::ui::main_window::capture_close_geometry(&state.window, &state.window_geometry);
             if state.file_quit() {
                 state.save_window_geometry();
-                return DispatchResult::Quit;
+                return if restart {
+                    DispatchResult::Restart
+                } else {
+                    DispatchResult::Quit
+                };
             }
             // User cancelled — reset the flag
             fltk::app::program_should_quit(false);
             if let Ok(mut geometry) = state.window_geometry.try_borrow_mut() {
                 geometry.discard_close();
+            }
+            if restart {
+                state.update.installed = true;
+                show_update_installed(state.highlight.highlighter().theme_background());
             }
         }
         _ => {}
@@ -434,7 +445,11 @@ pub fn handle_settings(msg: Message, state: &mut AppState, lw: &mut LayoutWidget
         }
         Message::CheckForUpdates => {
             let theme_bg = state.highlight.highlighter().theme_background();
-            check_for_updates_ui(&state.window, &state.settings, theme_bg);
+            if state.update.installed {
+                show_update_installed(theme_bg);
+            } else {
+                check_for_updates_ui(&state.window, &state.settings, theme_bg, state.sender);
+            }
         }
         Message::OpenStarPage => {
             // On the click only: nothing is fetched before (T0160).
@@ -526,6 +541,7 @@ pub fn handle_update(msg: Message, state: &mut AppState) {
                     window: &mut state.window,
                 },
                 theme_bg,
+                state.sender,
             );
         }
         Message::DismissBanner => {
@@ -1351,12 +1367,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                     lw.wind.redraw();
                 }
                 SessionPickerResult::NewWindow(name) => {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe)
-                            .arg("--session")
-                            .arg(&name)
-                            .spawn();
-                    }
+                    open_session_window(&name);
                 }
                 SessionPickerResult::Delete(name) => {
                     if let Err(e) = session::delete_session(&name) {
@@ -1371,12 +1382,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
             lw.wind.redraw();
         }
         Message::SessionOpenInNewWindow(name) => {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
-            }
+            open_session_window(&name);
         }
         Message::SessionSaveAs(name) => {
             if let Some(sanitized) = session::sanitize_session_name(&name) {
@@ -1398,13 +1404,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
         }
         Message::SessionNewWindow => {
             let theme_bg = state.highlight.highlighter().theme_background();
-            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg)
-                && let Ok(exe) = std::env::current_exe()
-            {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
+            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg) {
+                open_session_window(&name);
             }
         }
         _ => {}

@@ -20,7 +20,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::security::find_project_root;
+use crate::app::domain::document::OpenText;
 use crate::app::services::disk_state::DiskState;
+use crate::app::services::file_moves::FileMove;
 
 /// Editor state passed to plugin hooks.
 /// This is a snapshot of the current document state.
@@ -28,6 +30,9 @@ use crate::app::services::disk_state::DiskState;
 pub struct EditorApi {
     /// Current document content (for hooks that need it)
     pub text: Option<String>,
+
+    /// What the tab holds of its file (menu actions only), for `part_of`
+    pub open: Option<OpenText>,
 
     /// Current file path (None for untitled documents)
     pub file_path: Option<String>,
@@ -71,6 +76,9 @@ pub struct EditorApi {
     /// removed, as it left them: `write_file` refuses to replace one that
     /// changed since (T0236).
     seen: std::cell::RefCell<HashMap<PathBuf, DiskState>>,
+
+    /// Where `rename` tells what it moved: the runtime's list (T0258).
+    pub(super) moves: std::rc::Rc<std::cell::RefCell<Vec<FileMove>>>,
 }
 
 impl EditorApi {
@@ -152,6 +160,7 @@ impl UserData for EditorApi {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // ── Editor query methods ─────────────────────────────────────
         methods.add_method("get_text", editor::get_text);
+        methods.add_method("part_of", editor::part_of);
         methods.add_method("get_file_path", editor::get_file_path);
         methods.add_method("get_language", editor::get_language);
         methods.add_method("is_dirty", editor::is_dirty);

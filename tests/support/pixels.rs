@@ -5,6 +5,7 @@ use fltk::prelude::*;
 use fltk::window::DoubleWindow;
 
 /// The main window's pixels.
+#[derive(PartialEq)]
 pub struct Pixels {
     data: Vec<u8>,
     width: i32,

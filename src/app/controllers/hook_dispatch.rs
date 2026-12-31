@@ -30,12 +30,23 @@ pub fn dispatch_hook_result(
     limits: ChangeLimits,
 ) {
     // Handle modified content (for format actions)
-    let mut change = Change::CanUndo;
+    let mut refused = false;
+    let mut warning = None;
     if let Some(modified_content) = result.modified_content
         && let Some(doc) = ctx.tab_manager.active_doc()
     {
-        let mut buf = doc.buffer.clone();
-        change = ctx.view.change_text(&mut buf, &modified_content, limits);
+        match doc.text_from_plugin(modified_content) {
+            Ok(text) => {
+                let mut buf = doc.buffer.clone();
+                let change = ctx.view.change_text(&mut buf, &text, limits);
+                refused = change == Change::Refused;
+                warning = change.warning();
+            }
+            Err(why) => {
+                refused = true;
+                warning = Some(why);
+            }
+        }
     }
 
     // Update diagnostics — send even when empty if a lint plugin ran,
@@ -55,7 +66,7 @@ pub fn dispatch_hook_result(
     let source = toast_source(plugin_name, result.source_plugin.as_deref()).to_string();
     // Not of a text that was refused: it would tell of what was not done.
     if let Some(status) = result.status_message
-        && change != Change::Refused
+        && !refused
     {
         ctx.sender.send(Message::ToastShow(
             status.level,
@@ -63,7 +74,7 @@ pub fn dispatch_hook_result(
         ));
     }
     // After the plugin's message: there is one toast, and the last one stays.
-    if let Some(warning) = change.warning() {
+    if let Some(warning) = warning {
         ctx.sender
             .send(Message::ToastShow(ToastLevel::Warning, warning));
     }

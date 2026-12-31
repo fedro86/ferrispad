@@ -177,7 +177,8 @@ fn call_plugin_hook(
     let mut result = HookResult::default();
 
     // Create the API object for this hook with plugin context for permissions
-    let api = create_api_for_hook(hook, plugin);
+    let mut api = create_api_for_hook(hook, plugin);
+    api.moves = runtime.moves.clone();
 
     // Call the hook with appropriate arguments
     let value = match hook {
@@ -269,6 +270,7 @@ fn call_plugin_hook(
             action,
             path,
             content,
+            open: _,
         } => {
             let value = runtime.call_hook(
                 &plugin.table,
@@ -402,8 +404,15 @@ fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
             EditorApi::with_path_and_content(path.clone(), content.clone())
         }
 
-        PluginHook::OnMenuAction { path, content, .. } => {
-            EditorApi::with_path_and_content(path.clone(), content.clone())
+        PluginHook::OnMenuAction {
+            path,
+            content,
+            open,
+            ..
+        } => {
+            let mut api = EditorApi::with_path_and_content(path.clone(), content.clone());
+            api.open = open.clone();
+            api
         }
 
         PluginHook::OnWidgetAction { path, data, .. } => {

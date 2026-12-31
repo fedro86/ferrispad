@@ -158,6 +158,7 @@ Coordinates are relative to the main window.
 | `cursor-in-view-settings.sh` | The same file, a click far down: File → Settings, Save with nothing changed, then with word wrap off: the cursor and the lines stay (T0246) | `generated-cursor.txt`, built in the scenario; `_dialog-helpers.sh` |
 | `split-read-only.sh` | "typed" in the read-only right pane of a diff tab, then a selection with Shift+Right (T0238) | a click, typed text and a keyboard selection in a pane; the fixture plugin `plugins/diff-demo` |
 | `undo-from-the-menu.sh` | a word typed at the end of a 200-line file, then Edit → Undo and Edit → Redo, each from the start of the file: the view goes to the change (T0242) | the Edit menu walked with the keyboard; a generated fixture |
+| `undo-with-text-selected.sh` | a new document: a word typed, the word after it selected, then Edit → Undo and a letter: nothing is selected and the letter replaces nothing (T0256; before T0242 it replaced the selected word) | the Edit menu walked with the keyboard |
 | `split-selection.sh` | lines 1 to 4 of a diff tab with removed, added and modified lines selected with the mouse, in the left pane, then in the right one too (T0247) | a drag over text in a pane; the fixture plugin `plugins/diff-lines-demo` |
 | `split-theme.sh` | View → Toggle Dark Mode, twice, with a diff tab of Rust code open, then once with the view docked: the code and the buttons follow the theme (T0255) | "switched" of one theme's run is "opened" of the other's, pixel by pixel; the fixture plugin `plugins/diff-theme-demo` |
 | `edit-menu-in-a-pane.sh` | Edit → Select All, Cut and Undo with the keyboard in the editable pane of a split view, the document in view above it (T0250) | a docked split view; the fixture plugin `plugins/edit-pane-demo` |
@@ -200,7 +201,9 @@ Coordinates are relative to the main window.
 | `reading-order-restored.sh` | a saved session with one right-to-left document and one without the field (T0231) | - |
 | `press-beside-a-line.sh` | `fixtures/rtl-mixed.txt`, and `fixtures/press-beside-a-line.txt` right to left: a first word selected, a press beside its line and a drag to the next line (T0243) | a drag with the mouse (`drag`) |
 | `plugin-rename-taken.sh` | a file renamed in a plugin's tree to a name that is taken: before T0252 one file is left, after it a message and both files (T0252) | the tree's context menu by keys, the Rename dialog filled in, the files listed in the log |
+| `plugin-rename-open-tab.sh` | a file with an unsaved letter renamed in the tree of `plugin-rename-taken.sh`, then File → Save: before T0258 the old name comes back, after it one file; then `hello.rs` renamed to `hello.py` (T0258) | a scenario that sources another for its plugin; the files listed in the log |
 | `redo-after-undo.sh` | a new document: text deleted and brought back with Undo, new typing at the place of the step before, then Redo with the key and from the Edit menu; before T0248 `ald`, after it the text as typed | a menu item chosen with the arrow keys |
+| `redo-in-a-field.sh` | the Find field: text typed, undone, a Backspace, then Redo; before T0264 `helXl`, after it `hell` as typed | keys in a dialog's field, the dialog shot by its title |
 | `replace-all-too-large.sh` | a Replace All whose text would be 2 GB is refused, on a generated 20 MB fixture; only for `shoot.sh`: before T0249 it crashes | a regular expression typed in a dialog, then a message box found by its title |
 | `replace-all-undo.sh` | a new document: Edit → Replace with Replace All, its message, then Undo twice and Redo twice; before T0249 Undo changes nothing | two fields and a button clicked in a dialog, then its message box |
 | `rtl-signs.sh` | `fixtures/rtl-signs.txt`, Arabic and Hebrew lines with signs, digits and brackets between the words: selections and the cursor next to a sign (T0226) | `_rtl-vazirmatn-font.sh`: Vazirmatn as the Arabic font of the run (the machine must have it) |
@@ -237,6 +240,9 @@ Coordinates are relative to the main window.
 | `arabic-nastaliq.sh` | `arabic-dots.txt` in Noto Nastaliq Urdu, a very tall font (T0234) | another font put in `_rtl-arabic-font.sh`'s place |
 | `fallback-fonts.sh` | `fixtures/fallback-fonts.txt`, Chinese, Japanese, Korean, Hindi, Thai, emoji and Hebrew: alone, which must be pixel-identical to the build before, then in a second tab under Arabic lines, then the first tab again (T0234) | two tabs, one of which must not change |
 | `arabic-diff.sh` | a diff tab with Arabic letters on its right side only: the rows of the two sides stay level (T0234) | a small plugin that opens a diff, `plugins/arabic-diff-demo` |
+| `git-diff-revert-tail.sh` | the published Git Diff plugin in a real git repository, with the last ten lines of `notes.log` open and one changed: Show Git Diff, Revert to HEAD, File → Save. Before T0262 the tab gets the whole file and the save writes its first lines twice; after it the tab is as at HEAD (T0262) | a repository made in `$work/files`, an official plugin from `tests/fixtures/` or `GIT_DIFF_PLUGIN`, the file's line count and `git diff` in the log |
+| `git-diff-revert-tail-refused.sh` | the same, with the file's first line changed too: nothing changes, and a message (T0262) | as `git-diff-revert-tail.sh` |
+| `git-diff-revert-tail-narrow.sh` | the refusal in the smallest window, 316x400: the message shows whole (T0262) | as `git-diff-revert-tail.sh` |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at
