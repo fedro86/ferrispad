@@ -171,7 +171,7 @@ With the new hooks and `--mcp-hook`, but one connection at a time: the same fail
 | FerrisPad removed | 7, 8, 10 |
 
 - With FerrisPad running, a hook took 22 to 97 ms in the test.
-- `scripts/gates.sh`: green at every commit, zero warnings.
+- `scripts/gates.sh`: 1591 tests passed, 0 failed, 12 ignored, zero warnings.
 
 **Not checked:** a real Claude Code session, macOS and Windows by hand, a Flatpak.
 
