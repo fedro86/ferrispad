@@ -957,21 +957,13 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             lw.wind.redraw();
         }
         Message::SplitViewReject(session_id) => {
-            if let Some((path, fifo)) = state.pending_diff_reviews.remove(&session_id) {
-                if let Some(ref fifo_path) = fifo {
-                    // preview_edit: signal rejection via FIFO and decline in terminal
-                    let _ = std::fs::write(fifo_path, "reject\n");
-                    lw.terminal_panel.send_input(b"3\n");
-                } else {
-                    // show_diff: update disk_mtime to suppress re-prompt
-                    if let Some(doc_id) = state.tab_manager.find_by_path(&path)
-                        && let Some(doc) = state.tab_manager.doc_by_id_mut(doc_id)
-                    {
-                        doc.disk_mtime = std::fs::metadata(&path)
-                            .ok()
-                            .and_then(|m| m.modified().ok());
-                    }
-                }
+            // A review without a FIFO only closes. A tab that show_diff
+            // loaded knows its file already; one that it did not load, or
+            // that is behind the file by now, must still notice (T0261).
+            if let Some((_, Some(fifo_path))) = state.pending_diff_reviews.remove(&session_id) {
+                // preview_edit: signal rejection via FIFO and decline in terminal
+                let _ = std::fs::write(fifo_path, "reject\n");
+                lw.terminal_panel.send_input(b"3\n");
             }
             state
                 .widget

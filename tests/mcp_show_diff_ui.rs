@@ -1,6 +1,7 @@
 //! T0254: MCP's `show_diff` with only a part of the file open (a tail, or
 //! some lines) compares that part with the same part of the file now, or
-//! says why it shows nothing. A whole file is compared as before.
+//! says why it shows nothing. A whole file is compared as before. Tabs with
+//! unsaved edits: `tests/mcp_unsaved_edits_ui.rs`.
 //!
 //! Builds the real main window and `AppState`, as `tests/tab_cursor.rs`
 //! does, and calls the tool as an MCP client does. Needs a display: skipped
@@ -223,8 +224,10 @@ fn run(root: &Path) {
     );
     assert_eq!(
         shown.answer,
-        Ok(json!({"shown": true, "path": app.file, "part":
-            {"kind": "tail", "lines": 10, "start_byte": 810, "end_byte": 909}}))
+        Ok(
+            json!({"shown": true, "path": app.file, "reloaded": true, "part":
+            {"kind": "tail", "lines": 10, "start_byte": 810, "end_byte": 909}})
+        )
     );
     assert_eq!(shown.labels, ["Before (tail)", "After (tail)"]);
     // The tab holds the same part, as it is now, and saves it in its place.
@@ -258,9 +261,11 @@ fn run(root: &Path) {
     assert_eq!(shown.rows, ["+added"]);
     assert_eq!(
         shown.answer,
-        Ok(json!({"shown": true, "path": app.file, "part":
+        Ok(
+            json!({"shown": true, "path": app.file, "reloaded": true, "part":
             {"kind": "lines", "first_line": 41, "last_line": 51,
-             "start_byte": 360, "end_byte": 456}}))
+             "start_byte": 360, "end_byte": 456}})
+        )
     );
     assert_eq!(
         shown.labels,
@@ -319,14 +324,11 @@ fn run(root: &Path) {
             .ends_with("Use reload_file to load the part again")
     );
     assert_eq!(app.tab(), tab);
-    // With unsaved edits, the answer says what reload_file does to them.
+    // With unsaved edits, the answer says that reload_file keeps them.
     app.state.active_buffer().append("typed");
     let reason = app.show_diff().reason();
     assert!(reason.contains("unsaved edits"), "{reason}");
-    assert!(
-        reason.contains("reload_file would replace them"),
-        "{reason}"
-    );
+    assert!(reason.contains("reload_file does not replace"), "{reason}");
     assert_eq!(app.tab().1, tab.1 + "typed");
 
     // Lines that are not UTF-8, a folder in its place, a file that is gone:
@@ -367,7 +369,10 @@ fn run(root: &Path) {
     std::fs::write(&app.file, "line 000\n".to_string() + &hundred).unwrap();
     let shown = app.show_diff();
     assert_eq!(shown.rows, ["+line 000"]);
-    assert_eq!(shown.answer, Ok(json!({"shown": true, "path": app.file})));
+    assert_eq!(
+        shown.answer,
+        Ok(json!({"shown": true, "path": app.file, "reloaded": true}))
+    );
     assert_eq!(shown.labels, ["Before", "After"]);
     let whole = "line 000\n".to_string() + &hundred;
     assert_eq!(app.tab(), ("app.log".to_string(), whole, None));
