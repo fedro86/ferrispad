@@ -48,8 +48,8 @@ A document open on a file, with an unsaved edit; the plugin API renames the file
 
 ## Acceptance criteria
 
-- [ ] No Save after a rename or a move in FerrisPad brings the old name back.
-- [ ] The regression test failed before the fix, for the bug's reason.
+- [x] No Save after a rename or a move in FerrisPad brings the old name back.
+- [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
@@ -107,3 +107,39 @@ can be done from FerrisPad while it is open, so there is nothing to follow.
 
 **The preview in the browser** is as after Save As: the page of the old name is not
 updated any more, "Preview in Browser" opens one for the new name.
+
+## Checks
+
+The regression test, `tests/renamed_file_ui.rs`, on the code before the fix. Nine of its
+ten checks failed; the tenth is the refused rename, which was right already:
+
+```
+a file:
+  left: [("a.txt", "xone\n"), ("b.txt", "one\n")]
+ right: [("b.txt", "xone\n")]
+the folder above: a popup
+  left: Some("Error")
+ right: None
+a move to another folder:
+  left: [("a.txt", "xone\n"), ("lib/a.txt", "one\n")]
+ right: [("lib/a.txt", "xone\n")]
+failed: ["a file", "the folder above", "a move to another folder", "a part",
+ "a path through a link", "the language", "a rename and an error",
+ "a rename in the save hook", "the lists"]
+```
+
+- With the fix the ten checks pass, and the four `file_moves` tests: a file and a
+  folder, several renames in order, a change of case, links. CI runs those on Linux,
+  Windows and macOS. A popup during a Save fails the test, so it also shows that a Save
+  after a rename asks nothing.
+- `scripts/gates.sh` green on `2aac538e`, zero warnings.
+- `docs/pr/scenarios/plugin-rename-open-tab.sh`, light and dark, before and after. The
+  files after the Save: before, `notes.txt` with the edit and `plan.txt` without; after,
+  only `plan.txt`, with the edit.
+- Draft PR #539.
+
+## Not checked
+
+- The tab in the app on Windows and macOS: CI runs only the tests of the paths there.
+- The published File Explorer plugin itself: the tests and the shots use a small plugin
+  that calls `rename` in the same way.

@@ -25,7 +25,7 @@ rename_row() {
 
 scenario() {
   wait_idle 20
-  type x
+  click 700 400; key ctrl+Home; type x
   shot typed
   rename_row 140 plan.txt
   shot renamed
