@@ -18,12 +18,12 @@
 //! such lines; and in left-to-right texts, where they do what FLTK does.
 //!
 //! The lines are the same on every run. Needs a display, as
-//! `tests/rtl_layout_ui.rs`; X11 only.
+//! `tests/rtl_layout_ui.rs`; X11, and Windows (T0232).
 //!
 //! One test function on purpose: fltk-rs pins its "UI thread" to the first
 //! thread that creates a window.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -76,7 +76,12 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
     for _ in 0..20 {
         fltk::app::wait_for(0.01).unwrap(); // until the window is drawn
     }
-    editor.set_text_font(Font::Courier); // FerrisPad's own default
+    // FerrisPad's own default font, or the one FERRISPAD_RANDOM_FONT names
+    // (the space says "neither bold nor italic").
+    if let Ok(name) = std::env::var("FERRISPAD_RANDOM_FONT") {
+        Font::set_font(Font::Courier, &format!(" {name}"));
+    }
+    editor.set_text_font(Font::Courier);
     editor.set_text_size(16);
     let lines = std::env::var("FERRISPAD_RANDOM_LINES")
         .map_or(LINES, |n| n.parse().expect("a number of lines"));
@@ -121,18 +126,65 @@ fn cursor_clicks_and_widths_agree_on_random_lines() {
     for _ in 0..lines / 5 {
         left_to_right(&mut editor, &mut random, &mut seen);
     }
+    over_the_limits(&mut editor, &mut seen);
     let problems = std::mem::take(&mut seen.problems);
     eprintln!("RANDOM {seen:?}, problems {}", problems.len());
-    assert!(
-        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
-        "{seen:?}"
-    );
     assert!(
         problems.is_empty(),
         "{} problems, the first ones:\n{}",
         problems.len(),
         problems[..problems.len().min(25)].join("\n")
     );
+    assert!(
+        seen.rows > lines / 2 && seen.clicked > 10 * lines && seen.scrolled > lines / 8,
+        "{seen:?}"
+    );
+}
+
+/// Lines over the layout's limit, which FLTK draws on its own path: a bidi control
+/// is as wide as its name in guillemets, with no box around it, and the width of a
+/// text of any length is known (T0232, both were wrong on Windows).
+fn over_the_limits(editor: &mut TextEditor, seen: &mut Seen) {
+    let x = |editor: &TextEditor, at: usize| editor.position_to_xy(at as i32).0;
+    editor.wrap_mode(WrapMode::None, 0);
+    editor.resize(0, 0, 1500, 200);
+    for (control, name) in [
+        ("\u{200e}", "\u{203a}"),
+        ("\u{200f}", "\u{2039}"),
+        ("\u{202a}", "«LRE»"),
+        ("\u{2066}", "«LRI»"),
+        ("\u{2067}", "«RLI»"),
+        ("\u{2068}", "«FSI»"),
+        ("\u{2069}", "«PDI»"),
+    ] {
+        let line = format!("ab{control}{}", "x".repeat(17_000));
+        editor.buffer().unwrap().set_text(&line);
+        let width = x(editor, 2 + control.len()) - x(editor, 2);
+        fltk::draw::set_font(Font::Courier, 16);
+        let expected = fltk::draw::width(name);
+        if (f64::from(width) - expected).abs() > 1.0 {
+            let problem = format!("SIGN {name}: {width} wide, not {expected}");
+            seen.problems.push(problem);
+        }
+    }
+    // Digits over 2 million pixels wide, then a letter: a click near the start.
+    let line = "1".repeat(300_000) + "abc";
+    editor.buffer().unwrap().set_text(&line);
+    let (left, y) = editor.position_to_xy(0);
+    let found = editor.xy_to_position(left + 400, y + 3, PositionType::Cursor);
+    if !(30..=50).contains(&found) {
+        let problem = format!("FAR 300000 digits: a click at 400 pixels finds {found}");
+        seen.problems.push(problem);
+    }
+    let width = |letters: usize| {
+        editor.buffer().unwrap().set_text(&"ب".repeat(letters));
+        x(editor, 2 * letters) - x(editor, 0)
+    };
+    let (short, long) = (width(10_000), width(70_000));
+    if (long - 7 * short).abs() > short / 100 {
+        let problem = format!("LONG 10000 letters: {short} wide, 70000: {long}");
+        seen.problems.push(problem);
+    }
 }
 
 /// `line` in a text area it does not fit in, scrolled to a random place, to its
@@ -562,6 +614,11 @@ fn no_ink_in_spaces(window: &mut Window, editor: &mut TextEditor, line: &str, se
         for (i, _) in line[run.start..run.end].match_indices(' ') {
             let at = run.start + i;
             if at + 1 >= run.end {
+                continue;
+            }
+            // Windows draws the parts of this emoji over each other, and the
+            // last one over the text next to it.
+            if cfg!(windows) && line[..at].ends_with("\u{200d}👧") {
                 continue;
             }
             let (a, b) = (
