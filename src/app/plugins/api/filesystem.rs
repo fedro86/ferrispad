@@ -2,6 +2,7 @@
 //!
 //! All paths are sandboxed to project_root via validate_path().
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -208,6 +209,11 @@ pub fn create_dir(_: &mlua::Lua, this: &EditorApi, path: String) -> mlua::Result
 }
 
 /// Rename (move) a file or directory. Both paths must be inside project root.
+/// Never replaces: when a file, a directory or a link already has the new
+/// name, nothing changes and the message is "'<name>' already exists" (T0252).
+/// Another case of the same name is not a taken name: the system decides
+/// (macOS and Windows store the new case, Linux keeps the old one on a
+/// file system that ignores case).
 /// Returns (true, "") on success, (false, error_msg) on failure.
 pub fn rename(
     _: &mlua::Lua,
@@ -235,13 +241,139 @@ pub fn rename(
         Ok(p) => p,
         Err(e) => return Ok((false, format!("Destination: {}", e))),
     };
-    match std::fs::rename(&old_resolved, &new_resolved) {
+    // An existing destination resolves to what it is or points to. When that
+    // is the source, the name asked for is another case of it, or a link.
+    let target = if new_resolved == old_resolved && new != old {
+        as_spelled(&project_root.join(&new)).unwrap_or(new_resolved)
+    } else {
+        new_resolved
+    };
+    match rename_keeping_target(&old_resolved, &target) {
         Ok(_) => {
-            moved(this, &old_resolved, &new_resolved);
+            moved(this, &old_resolved, &target);
             Ok((true, String::new()))
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let name = Path::new(&new).file_name().unwrap_or(target.as_os_str());
+            Ok((false, format!("'{}' already exists", name.display())))
         }
         Err(e) => Ok((false, e.to_string())),
     }
+}
+
+/// `path` with its directory resolved and its last name as written.
+fn as_spelled(path: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(dir.join(path.file_name()?))
+}
+
+/// Rename `old` to `new`, or fail with `AlreadyExists` when `new` is taken by
+/// anything but `old` itself.
+fn rename_keeping_target(old: &Path, new: &Path) -> io::Result<()> {
+    if old == new {
+        return std::fs::rename(old, new);
+    }
+    match rename_exclusive(old, new) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_other_case(old, new) => {
+            std::fs::rename(old, new)
+        }
+        // The file system (some network and FUSE ones) or the kernel does not
+        // know the flag: look first, then rename.
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            rename_checked(old, new)
+        }
+        result => result,
+    }
+}
+
+/// Whether `new`, which exists, is the entry `old` under another case: no
+/// entry is stored under exactly that name.
+fn is_other_case(old: &Path, new: &Path) -> bool {
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let Some(dir) = new.parent() else {
+        return false;
+    };
+    old.parent() == Some(dir)
+        && lower(old) == lower(new)
+        && std::fs::read_dir(dir).is_ok_and(|mut entries| {
+            entries.all(|e| e.is_ok_and(|e| Some(e.file_name().as_os_str()) != new.file_name()))
+        })
+}
+
+/// [`rename_exclusive`] in two steps, for a system without one.
+fn rename_checked(old: &Path, new: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(new) {
+        Ok(_) if !is_other_case(old, new) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::rename(old, new),
+    }
+}
+
+/// Rename in one step that fails when `new` exists, so a file that appears
+/// at the last moment is not lost.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
+    use nix::fcntl::{RenameFlags, renameat2};
+    Ok(renameat2(
+        None,
+        old,
+        None,
+        new,
+        RenameFlags::RENAME_NOREPLACE,
+    )?)
+}
+
+/// See the Linux version.
+#[cfg(target_os = "macos")]
+fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let old = CString::new(old.as_os_str().as_bytes())?;
+    let new = CString::new(new.as_os_str().as_bytes())?;
+    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+    let err = match unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) } {
+        0 => return Ok(()),
+        _ => io::Error::last_os_error(),
+    };
+    // By its number: which `ErrorKind` it has depends on the Rust version.
+    match err.raw_os_error() {
+        Some(libc::ENOTSUP) => Err(io::ErrorKind::Unsupported.into()),
+        _ => Err(err),
+    }
+}
+
+/// See the Linux version. No flag: neither replace nor copy to another disk.
+#[cfg(windows)]
+fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
+    use windows::Win32::Foundation::WIN32_ERROR;
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::HSTRING;
+    let (old, new) = (
+        HSTRING::from(old.as_os_str()),
+        HSTRING::from(new.as_os_str()),
+    );
+    // SAFETY: both arguments are NUL-terminated strings that outlive the call.
+    unsafe { MoveFileExW(&old, &new, MOVE_FILE_FLAGS(0)) }.map_err(|e| {
+        WIN32_ERROR::from_error(&e).map_or_else(
+            || io::Error::other(e.to_string()),
+            |code| io::Error::from_raw_os_error(code.0 as i32),
+        )
+    })
+}
+
+/// No such call here: see [`rename_checked`].
+#[cfg(not(any(
+    all(target_os = "linux", target_env = "gnu"),
+    target_os = "macos",
+    windows
+)))]
+fn rename_exclusive(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Remove a file or directory (recursive for directories).
@@ -529,4 +661,26 @@ pub fn diff_text(
     table.set("right_highlights", right_hl_table)?;
 
     Ok(mlua::Value::Table(table))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two-step rename of a file system that has no exclusive one.
+    #[test]
+    fn plugin_rename_checked_keeps_what_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c, upper] = ["a", "b", "c", "C"].map(|n| dir.path().join(n));
+        std::fs::write(&a, "text of a").unwrap();
+        std::fs::write(&b, "text of b").unwrap();
+        let err = rename_checked(&a, &b).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "text of b");
+        rename_checked(&a, &c).unwrap();
+        rename_checked(&c, &upper).unwrap();
+        assert_eq!(std::fs::read_to_string(&upper).unwrap(), "text of a");
+        let stored = std::fs::read_dir(dir.path()).unwrap();
+        assert!(stored.flatten().any(|e| e.file_name() == "C"));
+    }
 }
