@@ -78,6 +78,9 @@ impl ToastLevel {
 /// Height of the toast notification bar
 pub const TOAST_HEIGHT: i32 = 28;
 
+/// Size of the toast's text
+pub(crate) const TEXT_SIZE: i32 = 12;
+
 /// Toast notification widget
 pub struct Toast {
     /// The frame widget
@@ -96,7 +99,7 @@ impl Toast {
         let mut frame = Frame::default().with_size(0, TOAST_HEIGHT);
         frame.set_frame(FrameType::FlatBox);
         frame.set_label_font(Font::Helvetica);
-        frame.set_label_size(12);
+        frame.set_label_size(TEXT_SIZE);
         frame.set_align(Align::Left | Align::Inside);
         frame.hide();
 
@@ -159,8 +162,13 @@ impl Themeable for Toast {
 /// and invisible characters become spaces) and every character as written
 /// ('@' doubled). A toast often carries a plugin's text (T0173).
 fn toast_label(message: &str) -> String {
-    let one_line = crate::ui::dialogs::one_line(message);
-    format!("  {}", crate::ui::dialogs::escape_symbols(&one_line))
+    crate::ui::dialogs::escape_symbols(&line(message))
+}
+
+/// `message` as the toast draws it, before '@' is doubled for the label: what
+/// to measure to know whether it fits.
+pub(crate) fn line(message: &str) -> String {
+    format!("  {}", crate::ui::dialogs::one_line(message))
 }
 
 #[cfg(test)]
