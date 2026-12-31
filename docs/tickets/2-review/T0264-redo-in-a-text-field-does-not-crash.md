@@ -119,3 +119,4 @@ seed 1: found "hello é world", not "hello é wd"
   only cleared and the change still joins the older step (39 of 300).
 - `docs/pr/scenarios/redo-in-a-field.sh`, light and dark, before and after.
 - `scripts/gates.sh`: 1586 tests passed, 0 failed, zero warnings.
+- Draft PR #540.
