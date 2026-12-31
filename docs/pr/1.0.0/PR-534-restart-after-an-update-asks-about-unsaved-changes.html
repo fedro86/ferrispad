@@ -90,10 +90,12 @@
     <li>The restart goes the way of File → Quit: the same question, the same saving of the session and of the window's place.</li>
     <li>After Cancel, a message says that the new version runs at the next start.</li>
     <li>The program is started again only after the old one has saved and cleaned up.</li>
+    <li>What starts is the new version. On Linux the restart ran the old one again.</li>
+    <li>A window on a named session comes back on that session.</li>
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0260</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +459 / −14</span>
+    <span class="chip"><strong>11</strong> files · +588 / −15</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/534">PR #534 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/531">issue #531</a></span>
@@ -106,11 +108,10 @@
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">439bd2d5</code></td><td>The fix, the regression test and the ticket.</td></tr>
-    <tr><td><code class="sha">7f80ef32</code></td><td>Merge of master, no conflict. </td></tr>
-    <tr><td><code class="sha">6e8dcc43</code></td><td>Merge of master, no conflict. </td></tr>
+    <tr><td><code class="sha">db74ba4d</code></td><td>The restart starts the new version, on the same session, with its test.</td></tr>
   </table>
   </div>
-  <p>The merges bring #513, #518, #520 and #530, then #522, #524 and #528. The commits that only add or update this page are not listed.</p>
+  <p>Not listed: the merges of master (one conflict, in <code>ci.yml</code>: both sides added a step, both are kept; the last one brings #514, #517 and #527) and the commits that only add or update this page and the ticket.</p>
 </section>
 
 <section class="card">
@@ -156,8 +157,16 @@ tabs true, Quit Without Saving: the session is saved before the start; the dialo
 tabs true, Save All: the file on disk; the dialogs: []</code></pre></div>
   <div class="why"><strong>Why the main loop does it.</strong> The question, the session and the window's place already have one home, the code behind File → Quit. The restart is one more way into it, not a copy.</div>
   <div class="followup"><strong class="tag">For the user to judge.</strong> After Cancel, Help → Check for Updates and the update banner show the "installed" message until FerrisPad closes. The open program still has the old version number and would offer the same update again. The ticket did not ask for this; the executor chose it. The wording of the new message is also the executor's.</div>
+  <div class="bad"><strong class="tag">The restart ran the old version on Linux.</strong> It asked the system for the running program's path after the install. On Linux the answer follows the running file, which the install has moved aside. The test, before the fix:
+<pre><code>expected: started app []
+got: after the install current_exe() is app.old
+started app.old []</code></pre>
+  FerrisPad now remembers its path when it starts, before anything can be installed. After the same install, macOS answered <code>app</code> and Windows <code>app.exe</code>. In the test a copy of the test program updates itself with the real install function; CI runs it on all three systems.</div>
+  <div class="why"><strong>The named session.</strong> The restart passes <code>--session</code> with the name of the open session, an option FerrisPad already has. For the default session it passes nothing, as before.</div>
   <h3>How to test T0260</h3>
   <ol class="steps">
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test restart_program' scripts/gates.sh</code>
+      <span class="expect">"started app []" and "started app ["--session", "work"]". Before the fix: "started app.old []" twice.</span></li>
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test update_restart' scripts/gates.sh</code>
       <span class="expect">ok: tabs on and off, each with Cancel, Quit Without Saving and Save. Before the fix: the failure above.</span></li>
     <li>By hand: the end-to-end verification below.</li>
@@ -167,8 +176,8 @@ tabs true, Save All: the file on disk; the dialogs: []</code></pre></div>
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG</strong> (1.0.0, Fixed): "After an update is installed, FerrisPad asks about unsaved changes before it restarts, as it does when you close it. Cancel keeps it open; the new version then runs at the next start."</li>
-    <li>The restart that installs 1.0.0 is still done by the older version, without the question. The fix works from the first update after 1.0.0.</li>
+    <li><strong>CHANGELOG</strong> (1.0.0, Fixed): "After an update is installed, FerrisPad asks about unsaved changes before it restarts, as it does when you close it. Cancel keeps it open; the new version then runs at the next start. On Linux the restart now starts the new version, and a window on a named session comes back on it."</li>
+    <li>The restart that installs 1.0.0 is still done by the older version, without the question. The fixes work from the first update after 1.0.0.</li>
     <li>Settings, sessions, plugins and themes: nothing changes.</li>
   </ul>
 </section>
@@ -204,6 +213,8 @@ tabs true, Save All: the file on disk; the dialogs: []</code></pre></div>
       <span class="expect">the same message; no second download.</span></li>
     <li>File → Quit, Save All, then <code>cat $D/note.txt; $D/FerrisPad --version</code>
       <span class="expect">the file has your letter, and the version is the released one.</span></li>
+    <li>The restart itself: do steps 1 to 3 of the starting state again, but open <code>$D/FerrisPad --session work $D/note.txt</code>. Install the update with nothing unsaved, and close the message
+      <span class="expect">FerrisPad closes and opens again. Help → About shows the released version, and the window title ends in <code>[work]</code>.</span></li>
     <li><code>git checkout Cargo.toml Cargo.lock</code>
       <span class="expect">the worktree is clean again.</span></li>
   </ol>

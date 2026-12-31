@@ -22,6 +22,8 @@ changes, as closing the window does, so the edits of the open documents are lost
 - Cancel in that question keeps FerrisPad open. The update is installed, and the new
   version runs at the next start; a message says so.
 - The new version starts only when the old one is really closing.
+- What starts is the new version, on every platform (added 2026-12-31).
+- A window on a named session comes back on that session (added 2026-12-31).
 
 ## Out of scope
 
@@ -46,6 +48,7 @@ expect the question before FerrisPad closes.
 
 - [x] No unsaved edit is lost by an update without a question.
 - [x] Cancel leaves the documents as they are.
+- [x] The restart starts the new file, on the session that was open.
 - [x] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
@@ -87,8 +90,28 @@ started first, while the old one was still open.
 If another dialog is open when the update finishes, the question comes when
 that dialog closes.
 
-How the update is downloaded, checked and installed is unchanged, and so is
-the choice of the program to start.
+How the update is downloaded, checked and installed is unchanged.
+
+**What starts is the new version.** The restart asked the system for the
+running program's path after the install. On Linux the answer follows the
+running file, which the install has moved aside: the restart ran the old
+version. `main` now asks first thing, before anything can be installed
+(`program_path`), and `restart_command` starts that path. After an install in
+the test, `std::env::current_exe()` named:
+
+| System | File | Where Rust reads it |
+|---|---|---|
+| Linux | `app.old`, the old one | the link `/proc/self/exe` |
+| macOS | `app` | `_NSGetExecutablePath` |
+| Windows | `app.exe` | `GetModuleFileNameW` |
+
+The documentation of the three does not say what happens after a rename; Rust's
+says only that platforms "may return the path at the time it was loaded". With
+the path remembered at the start, the answer does not matter.
+
+**The named session.** `restart_command` passes `--session <name>` for the
+session open at the quit, the option FerrisPad already has. For the default
+session it passes nothing, as before.
 
 ### The regression test
 
@@ -113,6 +136,27 @@ tabs true, Save All: the file on disk; the dialogs: []
 ```
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test update_restart' scripts/gates.sh`
+
+### The test of what starts
+
+`tests/restart_program.rs`. A copy of the test program stands in for FerrisPad.
+It installs a second copy over itself with the real `install_update`, then
+restarts with `restart_command`; what starts prints its file and arguments. It
+also checks that `main` asks for the path first. It opens no window, and CI
+runs it on Linux, macOS and Windows (a new step there). Before the fix, on
+Linux:
+
+```
+expected: started app []
+got: after the install current_exe() is app.old
+started app.old []
+
+expected: started app ["--session", "work"]
+got: after the install current_exe() is app.old
+started app.old []
+```
+
+To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test restart_program' scripts/gates.sh`
 
 ### Seen in the real program
 
