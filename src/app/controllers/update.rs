@@ -1,11 +1,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fltk::{frame::Frame, group::Flex, prelude::*, window::Window};
+use fltk::{app::Sender, frame::Frame, group::Flex, prelude::*, window::Window};
 
+use crate::app::domain::messages::Message;
 use crate::app::domain::settings::AppSettings;
 use crate::app::services::updater::ReleaseInfo;
-use crate::ui::dialogs::update::show_update_available_dialog;
+use crate::ui::dialogs::update::{show_update_available_dialog, show_update_installed};
 
 pub struct BannerWidgets<'a> {
     pub banner_frame: &'a mut Frame,
@@ -16,6 +17,10 @@ pub struct BannerWidgets<'a> {
 #[derive(Default)]
 pub struct UpdateController {
     pub pending_update: Option<ReleaseInfo>,
+    /// An update is installed, but the user kept this version open (T0260).
+    /// It still knows itself as the old one: without this it would offer the
+    /// same update again.
+    pub installed: bool,
 }
 
 impl UpdateController {
@@ -46,9 +51,14 @@ impl UpdateController {
         settings: &Rc<RefCell<AppSettings>>,
         widgets: &mut BannerWidgets,
         theme_bg: (u8, u8, u8),
+        sender: Sender<Message>,
     ) {
         if let Some(release) = self.pending_update.take() {
-            show_update_available_dialog(widgets.window, release, settings, theme_bg);
+            if self.installed {
+                show_update_installed(theme_bg);
+            } else {
+                show_update_available_dialog(widgets.window, release, settings, theme_bg, sender);
+            }
             self.hide_banner(widgets);
         }
     }

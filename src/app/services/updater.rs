@@ -1,10 +1,14 @@
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app::infrastructure::error::AppError;
 use crate::app::services::http;
+use crate::app::services::session::DEFAULT_SESSION_NAME;
 
 /// Largest release binary the updater will download.
 const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
@@ -504,6 +508,30 @@ pub fn install_update(new_binary_path: &std::path::Path) -> Result<(), AppError>
     }
 
     Ok(())
+}
+
+/// The file FerrisPad was started from, as it was at the first call (T0260).
+/// `main` calls it first thing: on Linux `current_exe` follows the running
+/// file, so after an install it names the old version, moved aside.
+pub fn program_path() -> Option<&'static Path> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| std::env::current_exe().ok()).as_deref()
+}
+
+/// Open the session `name` in another window, as a program of its own.
+pub fn open_session_window(name: &str) {
+    if let Some(mut command) = session_command(name) {
+        let _ = command.spawn();
+    }
+}
+
+/// The command that starts FerrisPad on `session` (T0260).
+pub fn session_command(session: &str) -> Option<Command> {
+    let mut command = Command::new(program_path()?);
+    if session != DEFAULT_SESSION_NAME {
+        command.args(["--session", session]);
+    }
+    Some(command)
 }
 
 /// Get current Unix timestamp

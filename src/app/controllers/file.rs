@@ -1595,11 +1595,12 @@ impl FileController {
                 Some(p) => p,
                 None => continue,
             };
-            let stored_mtime = match doc.disk_mtime {
-                Some(m) => m,
-                None => continue,
-            };
             let current = fs::metadata(path).and_then(|m| m.modified());
+            // No time: no file yet, or a deletion the user was told of. The
+            // file that is back is looked at like a changed one (T0261).
+            if doc.disk_mtime.is_none() && (doc.disk == DiskState::NoFile || current.is_err()) {
+                continue;
+            }
             // Still out of reach: told already, until it is back (T0213).
             let out_of_reach =
                 matches!(&current, Err(e) if e.kind() != std::io::ErrorKind::NotFound);
@@ -1609,7 +1610,7 @@ impl FileController {
                 continue;
             }
             match current {
-                Ok(current_mtime) if current_mtime != stored_mtime => {
+                Ok(current_mtime) if Some(current_mtime) != doc.disk_mtime => {
                     let file = std::path::Path::new(path);
                     if doc.is_dirty()
                         && match &doc.partial_info {

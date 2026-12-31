@@ -17,7 +17,7 @@ use crate::app::infrastructure::defer::defer_send;
 use crate::app::mcp;
 use crate::app::plugins::widgets::SplitDisplayMode;
 use crate::app::services::session;
-use crate::app::services::updater::current_timestamp;
+use crate::app::services::updater::{current_timestamp, open_session_window};
 use crate::app::state::AppState;
 use crate::ui::dialogs::about::show_about_dialog;
 use crate::ui::dialogs::find::{show_find_dialog, show_replace_dialog};
@@ -25,7 +25,7 @@ use crate::ui::dialogs::goto_line::show_goto_line_dialog;
 use crate::ui::dialogs::session_picker::{
     SessionPickerResult, show_new_session_dialog, show_session_picker,
 };
-use crate::ui::dialogs::update::check_for_updates_ui;
+use crate::ui::dialogs::update::{check_for_updates_ui, show_update_installed};
 use crate::ui::divider::{DockEdge, dragged_size};
 use crate::ui::main_window::LayoutWidgets;
 use crate::ui::split_panel::SplitPanel;
@@ -36,6 +36,8 @@ use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
 pub enum DispatchResult {
     Continue,
     Quit,
+    /// Quit, then start the installed update (T0260).
+    Restart,
 }
 
 // ---------------------------------------------------------------------------
@@ -105,19 +107,28 @@ pub fn handle_file(msg: Message, state: &mut AppState) -> DispatchResult {
             state.session.mark_dirty();
         }
         Message::ClearRecentFiles => state.clear_recent(),
-        Message::FileQuit | Message::WindowClose => {
+        Message::RestartAfterUpdate | Message::FileQuit | Message::WindowClose => {
+            let restart = matches!(msg, Message::RestartAfterUpdate);
             // Snapshot the window before the prompt; saved only on a confirmed
             // quit. A title-bar close arrives here as WindowClose with the
             // window still shown (T0082), or minimized from the taskbar.
             crate::ui::main_window::capture_close_geometry(&state.window, &state.window_geometry);
             if state.file_quit() {
                 state.save_window_geometry();
-                return DispatchResult::Quit;
+                return if restart {
+                    DispatchResult::Restart
+                } else {
+                    DispatchResult::Quit
+                };
             }
             // User cancelled — reset the flag
             fltk::app::program_should_quit(false);
             if let Ok(mut geometry) = state.window_geometry.try_borrow_mut() {
                 geometry.discard_close();
+            }
+            if restart {
+                state.update.installed = true;
+                show_update_installed(state.highlight.highlighter().theme_background());
             }
         }
         _ => {}
@@ -264,9 +275,13 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
 
 /// The menu's six commands on text, for the text that has the focus (T0250):
 /// a pane of the split view or, from anywhere else, the document's editor.
-/// By now the menu is closed: it does not take the focus.
+/// By now the menu is closed: it does not take the focus. A document behind a
+/// split tab is not that text, whatever has the focus (T0259).
 pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
     let document = || {
+        if split.covers_editor() {
+            return None;
+        }
         let buffer = state.tab_manager.active_buffer()?;
         Some((buffer, Some(state.editor.clone())))
     };
@@ -430,7 +445,11 @@ pub fn handle_settings(msg: Message, state: &mut AppState, lw: &mut LayoutWidget
         }
         Message::CheckForUpdates => {
             let theme_bg = state.highlight.highlighter().theme_background();
-            check_for_updates_ui(&state.window, &state.settings, theme_bg);
+            if state.update.installed {
+                show_update_installed(theme_bg);
+            } else {
+                check_for_updates_ui(&state.window, &state.settings, theme_bg, state.sender);
+            }
         }
         Message::OpenStarPage => {
             // On the click only: nothing is fetched before (T0160).
@@ -522,6 +541,7 @@ pub fn handle_update(msg: Message, state: &mut AppState) {
                     window: &mut state.window,
                 },
                 theme_bg,
+                state.sender,
             );
         }
         Message::DismissBanner => {
@@ -953,21 +973,13 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             lw.wind.redraw();
         }
         Message::SplitViewReject(session_id) => {
-            if let Some((path, fifo)) = state.pending_diff_reviews.remove(&session_id) {
-                if let Some(ref fifo_path) = fifo {
-                    // preview_edit: signal rejection via FIFO and decline in terminal
-                    let _ = std::fs::write(fifo_path, "reject\n");
-                    lw.terminal_panel.send_input(b"3\n");
-                } else {
-                    // show_diff: update disk_mtime to suppress re-prompt
-                    if let Some(doc_id) = state.tab_manager.find_by_path(&path)
-                        && let Some(doc) = state.tab_manager.doc_by_id_mut(doc_id)
-                    {
-                        doc.disk_mtime = std::fs::metadata(&path)
-                            .ok()
-                            .and_then(|m| m.modified().ok());
-                    }
-                }
+            // A review without a FIFO only closes. A tab that show_diff
+            // loaded knows its file already; one that it did not load, or
+            // that is behind the file by now, must still notice (T0261).
+            if let Some((_, Some(fifo_path))) = state.pending_diff_reviews.remove(&session_id) {
+                // preview_edit: signal rejection via FIFO and decline in terminal
+                let _ = std::fs::write(fifo_path, "reject\n");
+                lw.terminal_panel.send_input(b"3\n");
             }
             state
                 .widget
@@ -1351,12 +1363,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
                     lw.wind.redraw();
                 }
                 SessionPickerResult::NewWindow(name) => {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe)
-                            .arg("--session")
-                            .arg(&name)
-                            .spawn();
-                    }
+                    open_session_window(&name);
                 }
                 SessionPickerResult::Delete(name) => {
                     if let Err(e) = session::delete_session(&name) {
@@ -1371,12 +1378,7 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
             lw.wind.redraw();
         }
         Message::SessionOpenInNewWindow(name) => {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
-            }
+            open_session_window(&name);
         }
         Message::SessionSaveAs(name) => {
             if let Some(sanitized) = session::sanitize_session_name(&name) {
@@ -1398,13 +1400,8 @@ pub fn handle_session(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets
         }
         Message::SessionNewWindow => {
             let theme_bg = state.highlight.highlighter().theme_background();
-            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg)
-                && let Ok(exe) = std::env::current_exe()
-            {
-                let _ = std::process::Command::new(exe)
-                    .arg("--session")
-                    .arg(&name)
-                    .spawn();
+            if let Some(name) = show_new_session_dialog(&lw.wind, theme_bg) {
+                open_session_window(&name);
             }
         }
         _ => {}
@@ -1446,6 +1443,88 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
         lw.menu_width.width(),
     );
     crate::ui::main_window::apply_min_size(&mut lw.wind, &mut lw.editor_min_size, min);
+}
+
+/// What fills the editor's place in the main window.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    StartPage,
+    Editor,
+    /// A split or diff tab: the editor is behind it.
+    Split,
+}
+
+impl Shown {
+    fn now(state: &AppState, lw: &LayoutWidgets) -> Self {
+        if lw.split_panel.covers_editor() {
+            Self::Split
+        } else if state.editor.visible() {
+            Self::Editor
+        } else {
+            Self::StartPage
+        }
+    }
+}
+
+/// Who gets the keyboard when a message changes what is shown (T0259):
+/// decided here for every message, not where each view opens.
+pub struct Keyboard {
+    shown: Shown,
+    /// It was in the document or in a pane of the split view.
+    in_text: bool,
+    /// The user picks a tab.
+    chosen: bool,
+    /// The user opens a document: New, or a recent file that still exists.
+    opened: bool,
+}
+
+impl Keyboard {
+    /// Where it is before `msg` is handled.
+    pub fn before(msg: &Message, state: &AppState, lw: &LayoutWidgets) -> Self {
+        Self {
+            shown: Shown::now(state, lw),
+            in_text: lw.split_panel.has_focus() || state.editor.has_focus(),
+            chosen: matches!(msg, Message::TabSwitch(_) | Message::DiffTabActivate(_)),
+            opened: match msg {
+                Message::FileNew => true,
+                // As `AppState::open_recent`: one that is gone opens nothing.
+                Message::OpenRecentFile(path) => std::path::Path::new(path).is_file(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Gives it to the text that is shown now: when the user picked a tab,
+    /// when the user opened a document and the editor is in view, and when it
+    /// was in a text and another view took its place. Otherwise it stays, in a
+    /// terminal, a tree or a dialog, and in a pane that is still in view.
+    pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
+        let shown = Shown::now(state, lw);
+        // The editor behind a split tab refuses it, whoever offers it: FLTK
+        // when the window becomes active, a click on a tree node.
+        state.editor.visible_focus(shown != Shown::Split);
+        // No focus: another program has the keyboard.
+        if fltk::app::focus().is_none() {
+            return;
+        }
+        let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
+        let opened = self.opened && shown == Shown::Editor;
+        if self.chosen || opened || replaced {
+            focus_shown_text(state, lw);
+        }
+    }
+}
+
+/// Gives the keyboard to the text in the editor's place: the editor, or a pane
+/// of the split tab over it. A pane that has it keeps it, with its selection.
+pub fn focus_shown_text(state: &mut AppState, lw: &mut LayoutWidgets) {
+    match Shown::now(state, lw) {
+        Shown::Split if !lw.split_panel.has_focus() => lw.split_panel.take_focus(),
+        Shown::Editor => {
+            let _ = state.editor.take_focus();
+        }
+        Shown::Split | Shown::StartPage => {}
+    }
 }
 
 /// Show or hide the start page based on whether any tabs are open.

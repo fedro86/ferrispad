@@ -21,7 +21,8 @@ use crate::app::services::shortcut_registry::ShortcutRegistry;
 #[cfg(any(unix, windows))]
 use crate::app::services::single_instance;
 use crate::app::services::updater::{
-    UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, should_check_now,
+    UpdateCheckResult, UpdateSource, check_for_updates, current_update_source, program_path,
+    session_command, should_check_now,
 };
 use crate::app::services::window_geometry::{
     MaximizeOnMap, StartupMaximize, TITLE_BAR_ESTIMATE, WindowGeometryTracker, clamp_onto_screens,
@@ -228,6 +229,21 @@ fn forwarded_request_handler(
 }
 
 fn main() {
+    // Remembered while it is right: an update moves the running file aside.
+    let _ = program_path();
+
+    // The new version of an update starts once this one has saved, cleaned up
+    // and dropped everything: it then reads a finished session (T0260).
+    if let Some(mut new_version) = run()
+        && let Err(e) = new_version.spawn()
+    {
+        eprintln!("The new version did not start: {}", e);
+    }
+}
+
+/// Run the editor until it quits; the command that starts the installed
+/// update, when there is one.
+fn run() -> Option<std::process::Command> {
     // Parse CLI arguments before anything else (--help/--version exit immediately)
     let cli_args = parse_cli_args();
 
@@ -706,6 +722,7 @@ fn main() {
 
     // Track whether file_quit() completed successfully
     let mut quit_clean = false;
+    let mut restart = false;
 
     // Main event loop with message dispatch
     while app.wait() {
@@ -713,6 +730,7 @@ fn main() {
             // Pending flags are cleared on dequeue, even if the handler is
             // skipped below (T0096, T0093): one hook for all of them.
             state.note_dequeued(&msg);
+            let keyboard = dispatch::Keyboard::before(&msg, &state, &lw);
             let result = match msg {
                 // File
                 Message::FileNew
@@ -726,7 +744,8 @@ fn main() {
                 | Message::OpenRecentFile(_)
                 | Message::ClearRecentFiles
                 | Message::FileQuit
-                | Message::WindowClose => dispatch::handle_file(msg, &mut state),
+                | Message::WindowClose
+                | Message::RestartAfterUpdate => dispatch::handle_file(msg, &mut state),
 
                 // Tabs
                 Message::TabSwitch(_)
@@ -939,10 +958,10 @@ fn main() {
 
                 Message::ShowMainWindow => {
                     let raised = ui::main_window::bring_to_front(&mut lw.wind);
-                    // An activated window gives the editor the keyboard, as
+                    // An activated window gives its text the keyboard, as
                     // a click in it would (T0136).
-                    if raised == ui::main_window::Raised::Activated && state.editor.visible() {
-                        let _ = state.editor.take_focus();
+                    if raised == ui::main_window::Raised::Activated {
+                        dispatch::focus_shown_text(&mut state, &mut lw);
                     }
                     dispatch::DispatchResult::Continue
                 }
@@ -954,8 +973,9 @@ fn main() {
                 }
             };
             state.follow_moves();
-            if matches!(result, dispatch::DispatchResult::Quit) {
+            if !matches!(result, dispatch::DispatchResult::Continue) {
                 quit_clean = true;
+                restart = matches!(result, dispatch::DispatchResult::Restart);
                 fltk_app::quit();
             }
 
@@ -963,6 +983,7 @@ fn main() {
             if tabs_enabled {
                 dispatch::sync_start_page(&mut state, &mut lw);
             }
+            keyboard.after(&mut state, &mut lw);
             // The editor's minimum window size, when it shows (T0143).
             dispatch::sync_min_window_size(&mut state, &mut lw);
         }
@@ -1036,4 +1057,9 @@ fn main() {
             )
             .inspect_err(|e| eprintln!("Post-loop session save failed: {}", e));
     }
+
+    if !restart {
+        return None;
+    }
+    session_command(state.session.current_session_name())
 }

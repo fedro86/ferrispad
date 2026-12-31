@@ -1,7 +1,7 @@
 ---
 id: T0258
 title: An open tab follows its file when it is renamed or moved in FerrisPad
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: editor
@@ -50,7 +50,7 @@ A document open on a file, with an unsaved edit; the plugin API renames the file
 
 - [x] No Save after a rename or a move in FerrisPad brings the old name back.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -200,3 +200,7 @@ and `file_moves_follow_a_path_typed_in_another_case` too:
 - The tab in the app on Windows and macOS: CI runs only the tests of the paths there.
 - The published File Explorer plugin itself: the tests and the shots use a small plugin
   that calls `rename` in the same way.
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge, with the choices the page marks.
