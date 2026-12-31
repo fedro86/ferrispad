@@ -804,6 +804,7 @@ mod tests {
 
     /// T0263: git ignores the plugin's files, each named once, also next to
     /// an `.mcp.json` of the user, which the user may keep in git.
+    #[cfg(unix)]
     #[test]
     fn plugin_mcp_setup_keeps_its_files_out_of_git() {
         let settings = ".claude/settings.local.json";
