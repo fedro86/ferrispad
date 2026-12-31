@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::security::find_project_root;
+use crate::app::domain::document::OpenText;
 use crate::app::services::disk_state::DiskState;
 
 /// Editor state passed to plugin hooks.
@@ -28,6 +29,9 @@ use crate::app::services::disk_state::DiskState;
 pub struct EditorApi {
     /// Current document content (for hooks that need it)
     pub text: Option<String>,
+
+    /// What the tab holds of its file (menu actions only), for `part_of`
+    pub open: Option<OpenText>,
 
     /// Current file path (None for untitled documents)
     pub file_path: Option<String>,
@@ -152,6 +156,7 @@ impl UserData for EditorApi {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // ── Editor query methods ─────────────────────────────────────
         methods.add_method("get_text", editor::get_text);
+        methods.add_method("part_of", editor::part_of);
         methods.add_method("get_file_path", editor::get_file_path);
         methods.add_method("get_language", editor::get_language);
         methods.add_method("is_dirty", editor::is_dirty);

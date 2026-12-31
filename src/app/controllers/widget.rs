@@ -2,7 +2,7 @@
 //!
 //! Extracted from AppState to isolate widget management from core coordination.
 
-use fltk::{app::Sender, prelude::*, text::TextEditor};
+use fltk::{app::Sender, text::TextEditor};
 
 use super::highlight::HighlightController;
 use super::hook_dispatch::{self, HookContext, process_widget_requests};
@@ -140,11 +140,17 @@ impl WidgetController {
 
         if let Some(result) = result
             && let Some(content) = result.modified_content
-            && let Some(mut buf) = editor.buffer()
+            && let Some(doc) = tab_manager.active_doc()
         {
-            let old = buffer_text_no_leak(&buf);
-            let change = change_text(&mut buf, editor, old, &content, None, Default::default());
-            if let Some(warning) = change.warning() {
+            let mut buf = doc.buffer.clone();
+            let warning = match doc.text_from_plugin(content) {
+                Ok(text) => {
+                    let old = buffer_text_no_leak(&buf);
+                    change_text(&mut buf, editor, old, &text, None, Default::default()).warning()
+                }
+                Err(why) => Some(why),
+            };
+            if let Some(warning) = warning {
                 self.sender
                     .send(Message::ToastShow(ToastLevel::Warning, warning));
             }
@@ -426,6 +432,7 @@ impl WidgetController {
             action: action.to_string(),
             path,
             content,
+            open: tab_manager.active_doc().map(|d| d.open_text()),
         };
 
         let result = plugins.call_hook_on_plugin(plugin_name, hook);
