@@ -302,6 +302,7 @@ const PAGE: usize = 1 << 20;
 
 /// Mod4, FLTK's Meta.
 const META_MASK: u32 = 1 << 6;
+const XK_RETURN: u64 = 0xff0d;
 const XK_HOME: u64 = 0xff50;
 const XK_PAGE_UP: u64 = 0xff55;
 const XK_PAGE_DOWN: u64 = 0xff56;
@@ -331,6 +332,15 @@ impl Viewer {
         let (_, y) = d.position_to_xy(position);
         draw::set_font(d.text_font(), d.text_size());
         (y > 0, y > 0 && y + draw::height() <= d.y() + d.h())
+    }
+
+    /// The first row of `line` is in view, wherever it is.
+    fn check_row(&mut self, what: &str, line: usize) {
+        self.check_drawn(what, &format!("line {line}"), |viewer| {
+            let buffer = viewer.display.buffer().expect("the buffer");
+            let at = buffer.search_forward(0, &format!("{line}│ "), true);
+            at.is_some_and(|at| viewer.row_in_view(at) == (true, true))
+        });
     }
 
     fn page_input(&self) -> Input {
@@ -603,12 +613,7 @@ fn page_up_before_a_range(failures: &mut Vec<String>) {
                     viewer.key(XK_PAGE_UP, 0);
                     let what = format!("Page Up before {first}, from {from}");
                     viewer.check_page(&what, page);
-                    viewer.check_drawn(&what, &format!("line {}", first - 1), |viewer| {
-                        let buffer = viewer.display.buffer().expect("the buffer");
-                        let number = format!("{}│ ", first - 1);
-                        let at = buffer.search_forward(0, &number, true);
-                        at.is_some_and(|at| viewer.row_in_view(at) == (true, true))
-                    });
+                    viewer.check_row(&what, first - 1);
                     let top = viewer.starts_in_view().into_iter().flatten().next();
                     viewer.key(XK_PAGE_UP, 0);
                     let last = viewer.starts_in_view().last().copied().flatten();
@@ -620,6 +625,84 @@ fn page_up_before_a_range(failures: &mut Vec<String>) {
             }
         }));
     }
+}
+
+/// The page buttons after a range go on at the lines next to it, as the keys
+/// do, and stay at the file's edges (T0245).
+fn page_buttons_from_a_range(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(2 * PAGE / 16 + 100);
+    failures.extend(drive(&bytes, |viewer| {
+        for (first, last, page) in [
+            (20_000, 20_040, "Page 1/3"),
+            // Over the page's edge, and up to it.
+            (65_530, 65_550, "Page 2/3"),
+            (65_530, 65_536, "Page 2/3"),
+        ] {
+            viewer.go_to(&format!("{first}-{last}"));
+            viewer.click("Next Page  @>");
+            let what = format!("Next Page after {first}-{last}");
+            viewer.check_page(&what, page);
+            viewer.check(&what, last + 1);
+        }
+        for (first, page) in [
+            (20_000, "Page 1/3"),
+            (65_537, "Page 1/3"),
+            (65_540, "Page 2/3"),
+        ] {
+            viewer.go_to(&format!("{first}-{}", first + 20));
+            viewer.click("@<  Prev Page");
+            let what = format!("Prev Page before {first}");
+            viewer.check_page(&what, page);
+            viewer.check_row(&what, first - 1);
+        }
+        for (button, range) in [("@<  Prev Page", "1-5"), ("Next Page  @>", "131160-131172")] {
+            viewer.go_to(range);
+            viewer.click(button);
+            viewer.check_page(button, &format!("Lines {range}"));
+        }
+    }));
+}
+
+/// Enter in a field does what its button does, and gives the focus to the
+/// text (T0245).
+fn enter_in_the_fields(failures: &mut Vec<String>) {
+    failures.extend(drive(&log_lines(300, 5 * PAGE / 2), |viewer| {
+        let window = viewer.window.raw_handle() as u64;
+        let enter = |viewer: &mut Viewer, what: &str| {
+            viewer.key(XK_RETURN, 0);
+            if !viewer.display.has_focus() {
+                viewer
+                    .failures
+                    .push(format!("{what}: no focus on the text"));
+            }
+        };
+        // The same number twice: the field is not changed in between.
+        for what in ["2, Enter", "2, Enter, again"] {
+            x11::key(window, x11::keysym_of('2'), 0);
+            x11::sync();
+            settle();
+            enter(viewer, what);
+            viewer.check_page(what, "Page 2/3");
+            viewer.key(XK_PAGE_DOWN, 0);
+            if viewer.display.scroll_row() < 2 {
+                viewer
+                    .failures
+                    .push(format!("{what}: Page Down did not scroll"));
+            }
+            viewer.key(XK_HOME, x11::CONTROL_MASK);
+            viewer.check_page("Ctrl+Home", "Page 1/3");
+        }
+        let mut field = viewer.goto_input.clone();
+        field.set_value("5000");
+        field.take_focus().expect("the focus");
+        enter(viewer, "Go to Line, Enter");
+        viewer.check("Go to Line, Enter", 5000);
+        let mut field = viewer.search_input.clone();
+        field.set_value("{\"id\":700,");
+        field.take_focus().expect("the focus");
+        enter(viewer, "Find, Enter");
+        viewer.check_row("Find, Enter", 700);
+    }));
 }
 
 /// A key that is held down does its work once: the page is loaded once, and
@@ -1097,6 +1180,8 @@ fn the_line_asked_for_is_in_view() {
     page_keys(&mut failures);
     page_keys_from_a_range(&mut failures);
     page_up_before_a_range(&mut failures);
+    page_buttons_from_a_range(&mut failures);
+    enter_in_the_fields(&mut failures);
     held_keys(&mut failures);
     keys_inside_a_page(&mut failures);
     a_digit_in_the_text(&mut failures);

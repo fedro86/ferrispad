@@ -6,7 +6,7 @@
 
 use fltk::{
     app, draw,
-    enums::{Align, Damage, Event, Font, FrameType, Key, Shortcut},
+    enums::{Align, CallbackTrigger, Damage, Event, Font, FrameType, Key, Shortcut},
     frame::Frame,
     group::Flex,
     prelude::*,
@@ -129,20 +129,27 @@ impl ViewerState {
     }
 
     /// Show the page before at its end, so that reading backwards goes on
-    /// just above. A page with a `LONG_LINE` opens at its start.
+    /// just above. A page with a `LONG_LINE` opens at its start. From a range,
+    /// as Page Up: the lines before it.
     fn prev_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
-        if self.current_page > 0 {
-            self.current_page -= 1;
+        let start = self.current_span.0;
+        if !start.is_multiple_of(PAGE_SIZE) {
+            self.read_back(display, pos_label);
+        } else if start > 0 {
+            self.current_page = start / PAGE_SIZE - 1;
             self.load_current_page(View::QuickEnd, display, pos_label);
         }
     }
 
+    /// The next page, or from a range the lines after it, as Page Down.
     fn next_page(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
-        self.go_to_page(self.current_page + 1, display, pos_label);
+        if self.current_span.1 < self.file_size {
+            self.read_on(display, pos_label);
+        }
     }
 
-    /// Page Down with the end of the bytes shown in view: go on from there,
-    /// at the next page or at the line after a range.
+    /// Go on from the end of the bytes shown, at the next page or at the line
+    /// after a range.
     fn read_on(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         let end = self.current_span.1;
         if end.is_multiple_of(PAGE_SIZE) {
@@ -152,8 +159,8 @@ impl ViewerState {
         }
     }
 
-    /// Page Up with the start of the bytes shown in view: go on just above, at
-    /// the end of the page before, or at the line before a range.
+    /// Go on just above the start of the bytes shown, at the end of the page
+    /// before, or at the line before a range.
     fn read_back(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         let start = self.current_span.0;
         self.current_page = (start - 1) / PAGE_SIZE;
@@ -1054,6 +1061,21 @@ pub fn show_readonly_viewer(
         *open_req.borrow_mut() = Some(state_open.borrow().open_request());
         win_open.hide();
     });
+
+    // Enter in a field clicks its button (T0245). The text then has the focus,
+    // for the page keys.
+    for (mut field, mut button) in [
+        (page_input.clone(), page_btn),
+        (goto_input, goto_btn),
+        (search_input, search_btn),
+    ] {
+        let mut display = display.clone();
+        field.set_trigger(CallbackTrigger::EnterKeyAlways);
+        field.set_callback(move |_| {
+            button.do_callback();
+            let _ = display.take_focus();
+        });
+    }
 
     // The page keys (T0245). The text gets them first when it has the focus,
     // as it does from the start; the window, when a button has it. A field

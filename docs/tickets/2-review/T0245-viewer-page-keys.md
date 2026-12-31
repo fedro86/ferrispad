@@ -27,6 +27,10 @@ so they only move inside the page that is shown.
 - The tooltips say what the keys do.
 - A digit typed in the text goes to the Go to Page field, with the focus
   (added after the first review: the text now has the focus at first).
+- Enter in the three fields does what the field's button does, and gives the
+  focus to the text (added after the second round).
+- Next Page and Prev Page after a Go to Line range go on at the lines next to
+  it, as Page Down and Page Up do (added after the second round).
 
 ## Out of scope
 
@@ -43,7 +47,8 @@ Ctrl+End, Ctrl+Home, and Page Down until the page changes.
 - Before: the page number never changes. After: it does.
 
 The test is in `tests/viewer_go_to_line.rs`, which runs the real window
-(`page_keys`, `page_keys_from_a_range`, `page_up_before_a_range`, `held_keys`,
+(`page_keys`, `page_keys_from_a_range`, `page_up_before_a_range`,
+`page_buttons_from_a_range`, `enter_in_the_fields`, `held_keys`,
 `keys_inside_a_page`, `a_digit_in_the_text`, `page_keys_in_the_fields`):
 
 ```bash
@@ -58,8 +63,10 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
    (Go to Line with a line near the page's end saves the many presses: a page
    is 1 MiB.)
 3. Right after opening, type `2`: it is in the Go to Page field, which has the
-   focus. Click Go to Page: page 2.
-4. Click in the search field, type a few letters, press Ctrl+Home and Page
+   focus. Press Enter: page 2, and Page Down scrolls it.
+4. Go to Line `100-200`, then Next Page: line 201 is at the top. The same
+   range, then Prev Page: line 99 is on the last row.
+5. Click in the search field, type a few letters, press Ctrl+Home and Page
    Down: expect only the field's cursor to move.
 
 ## Acceptance criteria
@@ -112,6 +119,25 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   there, so a page number can still be typed right after opening. It replaces
   what the field held. With Ctrl, Alt or Meta it does nothing. Decided
   after the first review.
+- **Enter in a field** did not do what the button does. It now clicks it: Go to
+  Page, Go to Line, or Find from the start of the file. The focus then goes to
+  the text, so the page keys work at once.
+- **The buttons after a range.** Next Page went to the page after the one where
+  the range starts, over the lines between, and Prev Page to the page before it,
+  or nowhere from page 1. They now take the way of Page Down and Page Up. From a
+  whole page they do what they did.
+  The red run of the tests for these two, on the code before:
+
+  ```
+  Next Page after 20000-20040: Page 2/3, not Page 1/3
+  Next Page after 65530-65550: line 65551 asked for, Some(65537) to Some(65564) in view, the end not
+  Prev Page before 20000: Lines 20000-20020, not Page 1/3
+  Prev Page before 65540: Page 1/3, not Page 2/3
+  2, Enter: Page 1/3, not Page 2/3
+  Go to Line, Enter: line 5000 asked for, Some(1) to Some(7) in view, the end not
+  Find, Enter: line 700 asked for, Some(1) to Some(7) in view, the end not
+  ```
+
 - **Page Up reaches the end of a page of very long lines too.** The Prev Page
   button opens a page with a line over 16 KB at its start, because its end was
   slow to find (T0240). A key that did so would skip the page, so it goes to the
