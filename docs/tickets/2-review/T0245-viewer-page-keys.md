@@ -25,6 +25,8 @@ so they only move inside the page that is shown.
 - Ctrl+Home goes to the start of the file, Ctrl+End to its end.
 - In the search field and the Go to Line field the keys stay the field's own.
 - The tooltips say what the keys do.
+- A digit typed in the text goes to the Go to Page field, with the focus
+  (added after the first review: the text now has the focus at first).
 
 ## Out of scope
 
@@ -41,7 +43,8 @@ Ctrl+End, Ctrl+Home, and Page Down until the page changes.
 - Before: the page number never changes. After: it does.
 
 The test is in `tests/viewer_go_to_line.rs`, which runs the real window
-(`page_keys`, `page_keys_from_a_range`, `page_keys_in_the_fields`):
+(`page_keys`, `page_keys_from_a_range`, `page_up_before_a_range`, `held_keys`,
+`keys_inside_a_page`, `a_digit_in_the_text`, `page_keys_in_the_fields`):
 
 ```bash
 FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts/gates.sh
@@ -54,7 +57,9 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
    page. Ctrl+End: the last line of the file. Ctrl+Home: the first.
    (Go to Line with a line near the page's end saves the many presses: a page
    is 1 MiB.)
-3. Click in the search field, type a few letters, press Ctrl+Home and Page
+3. Right after opening, type `2`: it is in the Go to Page field, which has the
+   focus. Click Go to Page: page 2.
+4. Click in the search field, type a few letters, press Ctrl+Home and Page
    Down: expect only the field's cursor to move.
 
 ## Acceptance criteria
@@ -84,15 +89,29 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   - Ctrl+Home shows the first page's start and Ctrl+End the last page's end.
     Ctrl+End in the old code went to the last page's start.
 - **After Go to Line with a range**, which shows only those lines, Page Down
-  at their end goes on at the line after them, and Page Up at their start at the
-  lines before them. The next page would have skipped lines.
-- **Keys that come faster than the window is drawn** (a key held down): the place is
-  checked again after the scroll that waits, and a new page is laid out
-  before the next key. Without this a key could skip a page's rows.
+  at their end goes on at the line after them, and Page Up at their start shows
+  the line before them on the last row, with those above it. The next page would
+  have skipped lines.
+- **One press, one turn.** A key that the text had and did not use went up to
+  the window, which gave it to the text again. The window now takes the keys
+  only when the text does not have the focus.
+- **A held key does its work once.** FLTK handles all the presses that have
+  arrived before it draws. Ctrl+Home, Ctrl+End, Page Up at the file's start and
+  Page Down at its end first look whether there is anything left to do, and
+  then load and lay out nothing.
+- **A key right after a new page, or after a scroll not drawn yet**: FLTK's rows
+  and scrollbar are still the old ones, and the key could skip rows or a whole
+  page, after a click on a button too. The first key after a page is loaded
+  lays it out, unless it was drawn meanwhile. A page turns only when its edge
+  is in view after the scroll that waits.
 - **The focus.** The viewer now opens with the focus on the text. It was in the
   field of Go to Page, where Page Down did nothing. With the focus on a button,
   which a click on it gives, the window hands the four keys to the text. In the
   three fields they are the field's own, as before.
+- **A digit typed in the text** goes to the Go to Page field and moves the focus
+  there, so a page number can still be typed right after opening. It replaces
+  what the field held. With Ctrl, Alt or Meta it does nothing. Decided
+  after the first review.
 - **Page Up reaches the end of a page of very long lines too.** The Prev Page
   button opens a page with a line over 16 KB at its start, because its end was
   slow to find (T0240). A key that did so would skip the page, so it goes to the
@@ -121,23 +140,51 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
   before the window was drawn for the first time. When the
   steps begin at once it fails the same way on the code before this ticket
   too. `drive` now waits for that draw.
+- **The red run of the review's fixes**, on the code before them:
+
+  ```
+  Page Up in a short page, the text: Page 2/3, not Page 3/3
+  Page Up in a short page: line 131073 asked for, Some(131045) to Some(131072) in view, the end too
+  Ctrl+End (changes, layouts): (1, 3) for a press, (20, 22) for 20, (20, 21) for 20 already there
+  Page Down at the file's end: (0, 21) for 20
+  Ctrl+Home (changes, layouts): (1, 2) for a press, (20, 21) for 20, (20, 21) for 20 already there
+  Page Up at the file's start: (0, 21) for 20
+  2: "" in the field, its focus false
+  ```
+
+  In the review's own count, 60 presses of Ctrl+End in lines of 100 KB took
+  47.6 s (debug build).
+- **What the tests catch.** 18 faults were put in the code one at a time. The
+  test fails for 15 of them: Home or End taken without Ctrl, a cut last row taken for
+  one in view, no layout after a page is loaded, the first line before or after
+  a range off by one, no check at the file's start or end, and others. A panic in
+  a callback, which fltk-rs catches, now fails the test too. The other three
+  change nothing a user can see:
+  - the window also gives plain Home and End to the text. FLTK already offers a
+    key that no widget used to the text's scrollbar;
+  - the window gives the text a key it had already seen. This was the defect
+    above. Now `page_key` never changes the page and leaves the key unused, so
+    a second call does nothing. The check stays: one press, one call;
+  - the text is laid out at each page's edge, also when no scroll waits. It is
+    one layout more, with the same result.
 - **Cost** of a page turn, from the key or the click to the window drawn: the
-  median of 3, in ms, with about 30 ms of the test's own waiting in each.
-  Release build without LTO, on a busy machine (load 12 to 17), so rough. The
-  buttons are this branch's; their code did not change:
+  median of 3 (one run for the 3 MB line), in ms, with about 30 ms of the test's
+  own waiting in each. Release build without LTO, on a busy machine (load about
+  10), so rough. The buttons' own code did not change:
 
-  | Lines | Next Page button | Page Down | Prev Page button | Page Up |
-  |---|---|---|---|---|
-  | 90 bytes | 61 | 85 | 96 | 103 |
-  | 300 bytes | 60 | 77 | 87 | 100 |
-  | 1000 bytes | 65 | 77 | 98 | 103 |
-  | 10 KB | 104 | 78 | 137 | 154 |
-  | 100 KB | 431 | 627 | 450 (start) | 1040 |
-  | one line of 3 MB | 1382 | 3677 | 1410 (start) | 6569 |
+  | Lines | Next Page button | Page Down | Prev Page button | Page Up | 60 × Ctrl+End | 60 × Ctrl+Home |
+  |---|---|---|---|---|---|---|
+  | 90 bytes | 46 | 45 | 65 | 66 | 57 | 56 |
+  | 300 bytes | 40 | 32 | 64 | 57 | 47 | 43 |
+  | 1000 bytes | 44 | 36 | 60 | 64 | 57 | 52 |
+  | 10 KB | 93 | 52 | 122 | 135 | 138 | 106 |
+  | 100 KB | 398 | 332 | 417 (start) | 873 | 956 | 630 |
+  | one line of 3 MB | 876 | 858 | 915 (start) | 5885 | 2701 | 972 |
 
-  "Start" is a page that the button opens at its start. In a file of one line of
-  several MB a page turn by key takes seconds, because FLTK wraps the line
-  again for each layout.
+  "Start" is a page that the button opens at its start. The last two columns are
+  60 presses at once, from another page: one page load, and nothing for the
+  presses after it. In a file of one line of several MB, Page Up still takes
+  seconds, because FLTK wraps the line again for each layout.
 
 ## Notes
 

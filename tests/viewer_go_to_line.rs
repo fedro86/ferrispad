@@ -18,7 +18,7 @@
 
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -284,6 +284,8 @@ fn log_lines(len: usize, total: usize) -> Vec<u8> {
 
 const PAGE: usize = 1 << 20;
 
+/// Mod4, FLTK's Meta.
+const META_MASK: u32 = 1 << 6;
 const XK_HOME: u64 = 0xff50;
 const XK_PAGE_UP: u64 = 0xff55;
 const XK_PAGE_DOWN: u64 = 0xff56;
@@ -305,6 +307,49 @@ impl Viewer {
             .find(|label| label.starts_with("Page ") || label.starts_with("Lines "))
             .and_then(|label| label.split(" | ").next().map(str::to_string))
             .unwrap_or_default()
+    }
+
+    /// Whether the row of `position` is in view, and whether the whole of it is.
+    fn row_in_view(&self, position: i32) -> (bool, bool) {
+        let d = &self.display;
+        let (_, y) = d.position_to_xy(position);
+        draw::set_font(d.text_font(), d.text_size());
+        (y > 0, y > 0 && y + draw::height() <= d.y() + d.h())
+    }
+
+    fn page_input(&self) -> Input {
+        descendants(&self.window)
+            .iter()
+            .find(|w| w.tooltip().is_some_and(|t| t.starts_with("Page number")))
+            .and_then(Input::from_dyn_widget)
+            .expect("the field of Go to Page")
+    }
+
+    fn focus_button(&self) {
+        descendants(&self.window)
+            .iter()
+            .filter_map(Button::from_dyn_widget)
+            .find(|b| b.label() == "Close")
+            .and_then(|mut b| b.take_focus().ok())
+            .expect("the focus on a button");
+    }
+
+    /// `presses` of a key that is held, all before the window is drawn: how
+    /// often the text was changed, and how often it was laid out or drawn.
+    fn hold(&mut self, keysym: u64, state: u32, presses: usize) -> (usize, usize) {
+        let (changes, draws) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (changed, drawn) = (changes.clone(), draws.clone());
+        let mut buffer = self.display.buffer().expect("the buffer");
+        buffer.add_modify_callback(move |_, _, _, _, _| changed.set(changed.get() + 1));
+        self.display.draw(move |_| drawn.set(drawn.get() + 1));
+        let window = self.window.raw_handle() as u64;
+        for _ in 0..presses {
+            x11::key_event(window, keysym, state, true);
+        }
+        x11::key_event(window, keysym, state, false);
+        x11::sync();
+        settle();
+        (changes.get(), draws.get())
     }
 
     fn check_page(&mut self, what: &str, page: &str) {
@@ -429,22 +474,12 @@ fn page_keys_from_a_range(failures: &mut Vec<String>) {
         viewer.check_page("Ctrl+End, nothing clicked", "Page 3/3");
         viewer.go_to("20000-20040");
         for _ in 0..5 {
-            viewer.key(XK_PAGE_DOWN, 0);
+            if viewer.page().starts_with("Lines") {
+                viewer.key(XK_PAGE_DOWN, 0);
+            }
         }
         viewer.check_page("Page Down from a range", "Page 1/3");
-        let seen = viewer.starts_in_view();
-        if !(Some(20_041)..Some(20_300)).contains(&seen[0]) {
-            let wrong = format!("Page Down from a range: {seen:?} in view");
-            viewer.failures.push(wrong);
-        }
-        viewer.go_to("20000-20040");
-        viewer.key(XK_PAGE_UP, 0);
-        viewer.check_page("Page Up from a range", "Page 1/3");
-        let seen = viewer.starts_in_view();
-        if seen[0] >= Some(19_990) || seen.last() < Some(&Some(19_999)) {
-            let wrong = format!("Page Up from a range: {seen:?} in view");
-            viewer.failures.push(wrong);
-        }
+        viewer.check("Page Down from a range", 20_041);
         // Page Up, then Page Down before the window is drawn.
         viewer.go_to("65536");
         viewer.key(XK_PAGE_DOWN, 0);
@@ -466,12 +501,37 @@ fn page_keys_from_a_range(failures: &mut Vec<String>) {
             let wrong = format!("Page Down twice at once: at row {row} of the page");
             viewer.failures.push(wrong);
         }
-        // From a button.
-        let button = descendants(&viewer.window)
-            .iter()
-            .filter_map(Button::from_dyn_widget)
-            .find(|b| b.label() == "Close");
-        button.expect("Close").take_focus().expect("the focus");
+        // A click, and a key before the window is drawn.
+        for (page, button, key, state) in [
+            ("1", "Next Page  @>", XK_PAGE_DOWN, 0),
+            ("3", "Go to Page", XK_END, x11::CONTROL_MASK),
+        ] {
+            viewer.go_to("65536");
+            let mut field = viewer.page_input();
+            field.set_value(page);
+            viewer.press(button);
+            x11::key(window, key, state);
+            x11::sync();
+            app::wait_for(0.0).unwrap();
+            settle();
+            let row = viewer.display.scroll_row();
+            let right = if page == "3" {
+                viewer.page() == "Page 3/3" && viewer.end_in_view()
+            } else {
+                viewer.page() == "Page 2/3" && (2..100).contains(&row)
+            };
+            if !right {
+                let wrong = format!("{button} and a key at once: {}, row {row}", viewer.page());
+                viewer.failures.push(wrong);
+            }
+        }
+        viewer.go_to("70000");
+        // From a button. Home and End alone stay in the page.
+        viewer.focus_button();
+        viewer.key(XK_END, 0);
+        viewer.check_page("End from a button", "Page 2/3");
+        viewer.key(XK_HOME, 0);
+        viewer.check_page("Home from a button", "Page 2/3");
         viewer.key(XK_HOME, x11::CONTROL_MASK);
         viewer.check_page("Ctrl+Home from a button", "Page 1/3");
         viewer.key(XK_PAGE_DOWN, 0);
@@ -481,6 +541,190 @@ fn page_keys_from_a_range(failures: &mut Vec<String>) {
                 .failures
                 .push("Page Down from a button: no scroll".to_string());
         }
+    }));
+}
+
+/// Page Up before a range shows the line before it, with those above, wherever
+/// the range is in its page; and once more goes on from there (T0245).
+fn page_up_before_a_range(failures: &mut Vec<String>) {
+    let short = b"0123456789abcde\n".repeat(2 * PAGE / 16 + 10);
+    let log = log_lines(300, 5 * PAGE / 2);
+    // The first line that begins in page 2, after the end of one that the
+    // page's edge cuts.
+    let whole = line_at(&log, PAGE) + 1;
+    let files = [
+        (
+            short,
+            vec![
+                (20_000, "Page 1/3"),
+                // Less than a windowful after it in its page.
+                (65_530, "Page 1/3"),
+                // Less than one before it.
+                (65_540, "Page 2/3"),
+                // A last page that fits the window.
+                (131_077, "Page 3/3"),
+            ],
+        ),
+        (
+            log,
+            vec![
+                (whole, "Page 2/3"),
+                (whole - 3, "Page 1/3"),
+                (500, "Page 1/3"),
+            ],
+        ),
+    ];
+    for (bytes, ranges) in files {
+        failures.extend(drive(&bytes, move |viewer| {
+            for (first, page) in ranges {
+                for from in ["the text", "a button"] {
+                    viewer.go_to(&format!("{first}-{}", first + 2));
+                    if from == "the text" {
+                        viewer.display.take_focus().expect("the focus");
+                    } else {
+                        viewer.focus_button();
+                    }
+                    viewer.key(XK_PAGE_UP, 0);
+                    let what = format!("Page Up before {first}, from {from}");
+                    viewer.check_page(&what, page);
+                    viewer.check_drawn(&what, &format!("line {}", first - 1), |viewer| {
+                        let buffer = viewer.display.buffer().expect("the buffer");
+                        let number = format!("{}│ ", first - 1);
+                        let at = buffer.search_forward(0, &number, true);
+                        at.is_some_and(|at| viewer.row_in_view(at) == (true, true))
+                    });
+                    let top = viewer.starts_in_view().into_iter().flatten().next();
+                    viewer.key(XK_PAGE_UP, 0);
+                    let last = viewer.starts_in_view().last().copied().flatten();
+                    if last.map(|line| line + 1) < top {
+                        let wrong = format!("{what}: from {top:?} up to {last:?}");
+                        viewer.failures.push(wrong);
+                    }
+                }
+            }
+        }));
+    }
+}
+
+/// A key that is held down does its work once: the page is loaded once, and
+/// not at all, nor laid out, when it is already there (T0245).
+fn held_keys(failures: &mut Vec<String>) {
+    let ctrl = x11::CONTROL_MASK;
+    let short = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    for bytes in [short, log_lines(300, 5 * PAGE / 2)] {
+        failures.extend(drive(&bytes, move |viewer| {
+            for (what, key, away) in [("Ctrl+End", XK_END, XK_HOME), ("Ctrl+Home", XK_HOME, XK_END)]
+            {
+                viewer.key(away, ctrl);
+                let once = viewer.hold(key, ctrl, 1);
+                viewer.key(away, ctrl);
+                let held = viewer.hold(key, ctrl, 20);
+                let there = viewer.hold(key, ctrl, 20);
+                if held.0 != once.0 || held.1 > once.1 + 1 || there.0 > 0 || there.1 > 1 {
+                    viewer.failures.push(format!(
+                        "{what} (changes, layouts): {once:?} for a press, {held:?} for 20, {there:?} for 20 already there"
+                    ));
+                }
+                if key == XK_END {
+                    // A scroll not drawn yet is not taken for the end.
+                    let window = viewer.window.raw_handle() as u64;
+                    x11::key(window, XK_PAGE_UP, 0);
+                    x11::key(window, XK_END, ctrl);
+                    x11::sync();
+                    settle();
+                    if !viewer.end_in_view() {
+                        viewer.failures.push("Page Up and Ctrl+End at once".to_string());
+                    }
+                    let there = viewer.hold(XK_PAGE_DOWN, 0, 20);
+                    if there.0 > 0 || there.1 > 1 {
+                        let wrong = format!("Page Down at the file's end: {there:?} for 20");
+                        viewer.failures.push(wrong);
+                    }
+                }
+            }
+            viewer.key(XK_HOME, ctrl);
+            let there = viewer.hold(XK_PAGE_UP, 0, 20);
+            if there.0 > 0 || there.1 > 1 {
+                let wrong = format!("Page Up at the file's start: {there:?} for 20");
+                viewer.failures.push(wrong);
+            }
+        }));
+    }
+}
+
+/// Home and End alone stay in the page, and Page Down turns it only when the
+/// whole of its last row was in view (T0245).
+fn keys_inside_a_page(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    let cut_rows = Rc::new(Cell::new(0));
+    // Whether a row is cut by the window's edge depends on the font's height.
+    for size in [14, 15, 17] {
+        let cut_rows = cut_rows.clone();
+        failures.extend(drive_at(size, &bytes, move |viewer| {
+            viewer.go_to("100000");
+            viewer.key(XK_END, 0);
+            viewer.check_page("End", "Page 2/3");
+            viewer.check_drawn("End", "the page's end", Viewer::end_in_view);
+            let last_row = |viewer: &Viewer| {
+                viewer.row_in_view(viewer.display.buffer().expect("the buffer").length())
+            };
+            while last_row(viewer) == (true, true) {
+                viewer.scroll(viewer.display.scroll_row() - 1);
+            }
+            if last_row(viewer) == (true, false) {
+                cut_rows.set(cut_rows.get() + 1);
+                viewer.key(XK_PAGE_DOWN, 0);
+                viewer.check_page("Page Down with the last row cut", "Page 2/3");
+                if last_row(viewer) != (true, true) {
+                    let wrong = "Page Down with the last row cut: still cut".to_string();
+                    viewer.failures.push(wrong);
+                }
+            }
+            viewer.key(XK_HOME, 0);
+            viewer.check_page("Home", "Page 2/3");
+            viewer.check("Home", 65_537);
+        }));
+    }
+    if cut_rows.get() == 0 {
+        failures.push("no size had a cut row to test".to_string());
+    }
+}
+
+/// A digit typed in the text, which has the focus at first, goes to the field
+/// of Go to Page, and the next ones too. No other key does (T0245).
+fn a_digit_in_the_text(failures: &mut Vec<String>) {
+    let bytes = b"0123456789abcde\n".repeat(5 * PAGE / 2 / 16);
+    failures.extend(drive(&bytes, |viewer| {
+        let field = viewer.page_input();
+        let mut check = |what: &str, value: &str, focus: bool| {
+            if field.value() != value || field.has_focus() != focus {
+                let (now, has) = (field.value(), field.has_focus());
+                let wrong = format!("{what}: {now:?} in the field, its focus {has}");
+                viewer.failures.push(wrong);
+            }
+        };
+        let window = viewer.window.raw_handle() as u64;
+        let key = |c: char, state: u32| {
+            x11::key(window, x11::keysym_of(c), state);
+            x11::sync();
+            settle();
+        };
+        for state in [x11::CONTROL_MASK, x11::ALT_MASK, META_MASK] {
+            key('2', state);
+            check(&format!("2 with {state:#x}"), "", false);
+        }
+        key('x', 0);
+        check("x", "", false);
+        key('2', 0);
+        check("2", "2", true);
+        key('5', 0);
+        check("2 and 5", "25", true);
+        // Back in the text, a digit begins a new number.
+        viewer.display.take_focus().expect("the focus");
+        key('3', 0);
+        check("3, later", "3", true);
+        viewer.click("Go to Page");
+        viewer.check_page("Go to Page 3", "Page 3/3");
     }));
 }
 
@@ -820,14 +1064,26 @@ fn zoomed_out(failures: &mut Vec<String>) {
     }
 }
 
+static PANICS: AtomicUsize = AtomicUsize::new(0);
+
 #[test]
 fn the_line_asked_for_is_in_view() {
     if !display_available() {
         return;
     }
+    // fltk-rs catches a panic in a callback, and goes on.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        PANICS.fetch_add(1, Ordering::Relaxed);
+        hook(panic);
+    }));
     let mut failures = Vec::new();
     page_keys(&mut failures);
     page_keys_from_a_range(&mut failures);
+    page_up_before_a_range(&mut failures);
+    held_keys(&mut failures);
+    keys_inside_a_page(&mut failures);
+    a_digit_in_the_text(&mut failures);
     page_keys_in_the_fields(&mut failures);
     short_lines(&mut failures);
     long_lines(&mut failures);
@@ -840,5 +1096,9 @@ fn the_line_asked_for_is_in_view() {
     find_on_the_cut_row(&mut failures);
     find_from_match_to_match(&mut failures);
     zoomed_out(&mut failures);
+    let panics = PANICS.load(Ordering::Relaxed);
+    if panics > 0 {
+        failures.push(format!("{panics} panics in the viewer"));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

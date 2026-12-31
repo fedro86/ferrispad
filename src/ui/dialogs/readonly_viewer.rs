@@ -23,7 +23,7 @@ use std::rc::Rc;
 use super::{DialogTheme, SCROLLBAR_SIZE, show_themed_message};
 use crate::app::services::file_size::format_size;
 use crate::app::services::viewer_lines::{last_line, line_at, line_offset, whole_lines};
-use crate::ui::scrollbar::style_scrollbars;
+use crate::ui::scrollbar::{style_scrollbars, text_display_vscroll_value};
 
 /// Size of each page in bytes (1MB chunks for smooth scrolling)
 const PAGE_SIZE: usize = 1024 * 1024;
@@ -53,6 +53,9 @@ struct ViewerState {
     current_span: (usize, usize),
     /// Width of the line-number prefix (digits + separator) for current page
     current_prefix_width: usize,
+    /// A text was loaded and may not be laid out yet: until it is, FLTK's rows
+    /// and scrollbar can still be the old text's (T0245).
+    just_loaded: bool,
 }
 
 impl ViewerState {
@@ -68,6 +71,7 @@ impl ViewerState {
             current_end_line: 1,
             current_span: (0, 0),
             current_prefix_width: 0,
+            just_loaded: false,
         }
     }
 
@@ -87,6 +91,7 @@ impl ViewerState {
         // Prepend real line numbers to each line
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         show_text(display, &prefixed, view);
+        self.just_loaded = true;
 
         pos_label.set_label(&format!(
             "Page {}/{} | Lines {}-{}{}",
@@ -137,58 +142,78 @@ impl ViewerState {
     }
 
     /// Page Down with the end of the bytes shown in view: go on from there,
-    /// at the next page or at the line after a range. False at the file's end.
-    fn read_on(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+    /// at the next page or at the line after a range.
+    fn read_on(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         let end = self.current_span.1;
-        if end >= self.file_size {
-            return false;
-        }
         if end.is_multiple_of(PAGE_SIZE) {
             self.go_to_page(end / PAGE_SIZE, display, pos_label);
         } else {
             self.go_to_line(self.current_end_line + 1, display, pos_label);
         }
-        lay_out(display);
-        true
     }
 
-    /// Page Up with the start of the bytes shown in view: go on at the end of
-    /// the page before. False at the file's start, and before a range: its
-    /// page is then shown from the line before it, and FLTK scrolls up.
-    fn read_back(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+    /// Page Up with the start of the bytes shown in view: go on just above, at
+    /// the end of the page before, or at the line before a range.
+    fn read_back(&mut self, display: &mut TextDisplay, pos_label: &mut Frame) {
         let start = self.current_span.0;
-        if start == 0 {
-            return false;
-        }
-        if start.is_multiple_of(PAGE_SIZE) {
-            self.current_page = start / PAGE_SIZE - 1;
-            self.load_current_page(View::End, display, pos_label);
-            true
+        self.current_page = (start - 1) / PAGE_SIZE;
+        let page_start = self.current_page * PAGE_SIZE;
+        let view = if start.is_multiple_of(PAGE_SIZE) {
+            View::End
         } else {
-            self.go_to_line(self.current_start_line - 1, display, pos_label);
-            false
-        }
+            // The newline before the range.
+            self.select_current_page();
+            let page = &self.mmap[page_start..start];
+            let at = shown_position(page, page.len() - 1, self.current_prefix_width);
+            View::UpTo(at as i32)
+        };
+        self.load_current_page(view, display, pos_label);
     }
 
     /// The keys that turn the page (T0245). True when `key` did; the others,
     /// and Page Up and Page Down inside the page, are FLTK's, which scrolls.
+    /// FLTK handles all the presses of a held key before it draws, so one with
+    /// nothing left to do must not load or lay out a page.
     fn page_key(&mut self, key: Key, display: &mut TextDisplay, pos_label: &mut Frame) -> bool {
+        // Unless a draw did it since.
+        if std::mem::take(&mut self.just_loaded) && display.damage() {
+            lay_out(display);
+        }
         let ctrl = app::event_state().contains(Shortcut::Ctrl);
         match key {
-            Key::PageDown if at_end(display) => self.read_on(display, pos_label),
-            Key::PageUp if at_start(display) => self.read_back(display, pos_label),
+            Key::PageDown if self.current_span.1 < self.file_size && at_end(display) => {
+                self.read_on(display, pos_label);
+                true
+            }
+            Key::PageUp if self.current_span.0 > 0 && at_start(display) => {
+                self.read_back(display, pos_label);
+                true
+            }
             Key::Home if ctrl => {
-                self.go_to_page(0, display, pos_label);
-                lay_out(display);
+                if !self.shows(0, 0, display) {
+                    self.go_to_page(0, display, pos_label);
+                }
                 true
             }
             Key::End if ctrl => {
-                self.current_page = self.total_pages - 1;
-                self.load_current_page(View::End, display, pos_label);
+                let last = self.total_pages - 1;
+                if !self.shows(last, text_end(display), display) {
+                    self.current_page = last;
+                    self.load_current_page(View::End, display, pos_label);
+                }
                 true
             }
             _ => false,
         }
+    }
+
+    /// Whether the whole of `page` is loaded, with `position` in view and no
+    /// scroll waiting.
+    fn shows(&self, page: usize, position: i32, display: &TextDisplay) -> bool {
+        let start = page * PAGE_SIZE;
+        self.current_span == (start, (start + PAGE_SIZE).min(self.file_size))
+            && no_scroll_waits(display)
+            && in_view(display, position)
     }
 
     fn go_to_line(&mut self, target_line: usize, display: &mut TextDisplay, pos_label: &mut Frame) {
@@ -234,6 +259,7 @@ impl ViewerState {
         // Prepend real line numbers
         let prefixed = Self::prepend_line_numbers(&text, start_line, end_line);
         show_text(display, &prefixed, View::Start);
+        self.just_loaded = true;
 
         pos_label.set_label(&self.range_label(start_line, end_line));
     }
@@ -423,6 +449,9 @@ enum View {
     Start,
     /// Its last windowful, with the cursor at its end.
     End,
+    /// The windowful whose last row holds this position, with the cursor at
+    /// it, or the first one when it is in that.
+    UpTo(i32),
     /// Its last windowful, or its first row when it holds a `LONG_LINE`.
     QuickEnd,
     /// This line of the text (1-based) on the first row, or the last
@@ -465,10 +494,12 @@ fn show_text(display: &mut TextDisplay, text: &str, view: View) {
     match view {
         View::Start => display.scroll(1, 0),
         View::QuickEnd => show_end(display),
-        View::End => {
-            // By the cursor: quicker than `show_end` in a very long line.
+        View::End | View::UpTo(_) => {
+            // By the cursor: quicker than `show_end` in a very long line. FLTK
+            // stops with it on the last row when it comes from above.
             lay_out(display);
-            show_cursor_at(display, text.len() as i32);
+            let end = text.len() as i32;
+            show_cursor_at(display, if let View::UpTo(at) = view { at } else { end });
         }
         View::Line(_) => {
             hold_first_row(display);
@@ -494,24 +525,35 @@ fn show_end(display: &mut TextDisplay) {
     display.scroll(i32::MAX, 0);
 }
 
+/// The position of the text's end.
+fn text_end(display: &TextDisplay) -> i32 {
+    display.buffer().map_or(0, |buffer| buffer.length())
+}
+
 /// Whether the text's end is in view, on a row not cut by the window's edge.
 fn at_end(display: &mut TextDisplay) -> bool {
-    let end = display.buffer().map_or(0, |buffer| buffer.length());
-    in_view_laid_out(display, |display| in_view(display, end))
+    in_view_laid_out(display, text_end(display))
 }
 
 /// Whether the text's first row is in view.
 fn at_start(display: &mut TextDisplay) -> bool {
-    in_view_laid_out(display, |display| display.position_to_xy(0).1 > 0)
+    in_view_laid_out(display, 0)
 }
 
-/// Whether `seen` holds, also after a scroll not drawn yet: keys that are
-/// held down can come faster than the window is drawn (T0245).
-fn in_view_laid_out(display: &mut TextDisplay, seen: impl Fn(&TextDisplay) -> bool) -> bool {
-    seen(display) && {
-        lay_out(display);
-        seen(display)
-    }
+/// Whether `position` is in view, also after a scroll not drawn yet: keys that
+/// are held down come faster than the window is drawn (T0245).
+fn in_view_laid_out(display: &mut TextDisplay, position: i32) -> bool {
+    in_view(display, position)
+        && (no_scroll_waits(display) || {
+            lay_out(display);
+            in_view(display, position)
+        })
+}
+
+/// Whether the rows in view are the ones the scrollbar is at: FLTK moves the
+/// scrollbar at once, and the rows at the next draw.
+fn no_scroll_waits(display: &TextDisplay) -> bool {
+    text_display_vscroll_value(display) as i32 == display.scroll_row()
 }
 
 /// Whether `position` is on a row in view, not cut by the window's edge.
@@ -1015,33 +1057,55 @@ pub fn show_readonly_viewer(
 
     // The page keys (T0245). The text gets them first when it has the focus,
     // as it does from the start; the window, when a button has it. A field
-    // keeps them.
+    // keeps them. A digit typed in the text is a page number: it goes to the
+    // field of Go to Page, with the focus.
     let state_key = Rc::clone(&state);
     let mut pos_label_key = position_label.clone();
     let mut display_key = display.clone();
+    let mut page_input_key = page_input.clone();
     // Before FLTK's own handler: a key that turns the page does not scroll too.
     display_key.super_handle_first(false);
     display_key.handle(move |display, ev| {
-        ev == Event::KeyDown
-            && state_key
-                .borrow_mut()
-                .page_key(app::event_key(), display, &mut pos_label_key)
+        if ev != Event::KeyDown {
+            return false;
+        }
+        if let Some(digit) = typed_digit() {
+            let _ = page_input_key.take_focus();
+            page_input_key.set_value(&digit);
+            return true;
+        }
+        state_key
+            .borrow_mut()
+            .page_key(app::event_key(), display, &mut pos_label_key)
     });
     let _ = display_key.take_focus();
     window.handle(move |_, ev| {
+        // A key the text had and did not use comes here too: not again.
+        if ev != Event::KeyDown || display_key.has_focus() {
+            return false;
+        }
         let ctrl = app::event_state().contains(Shortcut::Ctrl);
-        ev == Event::KeyDown
-            && match app::event_key() {
-                Key::PageUp | Key::PageDown => display_key.handle_event(ev),
-                Key::Home | Key::End if ctrl => display_key.handle_event(ev),
-                _ => false,
-            }
+        match app::event_key() {
+            Key::PageUp | Key::PageDown => display_key.handle_event(ev),
+            Key::Home | Key::End if ctrl => display_key.handle_event(ev),
+            _ => false,
+        }
     });
 
     // Run the dialog event loop (shared modal loop with quit handling, T0017)
     super::run_dialog(&window);
 
     open_request.borrow_mut().take()
+}
+
+/// The digit of the key pressed, if it is one, without Ctrl, Alt or Meta.
+fn typed_digit() -> Option<String> {
+    let state = app::event_state();
+    let modified = [Shortcut::Ctrl, Shortcut::Alt, Shortcut::Meta]
+        .into_iter()
+        .any(|modifier| state.contains(modifier));
+    let text = app::event_text();
+    (!modified && text.len() == 1 && text.as_bytes()[0].is_ascii_digit()).then_some(text)
 }
 
 /// " | Windows (CRLF)", the line ending of the page `[start, end)` of
