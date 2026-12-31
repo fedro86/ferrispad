@@ -189,3 +189,9 @@ jobs:
         env:
           FERRISPAD_REQUIRE_UI_TESTS: "1"
         run: cargo test --locked --test rtl_random_ui
+
+      # The restart after an update (T0260): copies of a test program, one
+      # installed over the other. No window.
+      - name: cargo test restart_program
+        timeout-minutes: 10
+        run: cargo test --locked --test restart_program

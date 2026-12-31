@@ -99,6 +99,12 @@ With the timers stopped but the late message not ignored, the last two lines
 still fail. After the fix the test passes, in 5.8 seconds. It fails only when
 something is hidden too early, so a slow machine does not make it red.
 
-**A small change of the bar.** View the bar, hide the panel and show it again
-within the 5 seconds: it now stays until the panel is hidden, as it already did
-when shown again later. Before, the old timer hid it.
+**A small change of the bar.** When the user hides the green bar with View >
+Diagnostics Panel and shows it again within the 5 seconds, it now stays until it
+is hidden again. It already did when shown again later. Before, the old timer
+hid it.
+
+**In the app** (`notice-time.sh`, X11, light and dark, font 16 and 18): 3 seconds
+after a second notice, which came 3 seconds after the first, both the notice and
+the bar are there; before the fix both were gone. When their time is over the
+window is, byte by byte, the same picture before and after the fix.

@@ -12,6 +12,7 @@
 
 use super::annotations::LineAnnotation;
 use super::widgets::{SplitViewRequest, TerminalViewRequest, TreeViewRequest};
+use crate::app::domain::document::OpenText;
 use crate::ui::toast::ToastLevel;
 
 /// Diagnostic severity level
@@ -111,6 +112,8 @@ pub enum PluginHook {
         action: String,
         path: Option<String>,
         content: String,
+        /// What the tab holds of its file, for `api:part_of`.
+        open: Option<OpenText>,
     },
 
     /// Called when user interacts with a plugin-created widget.
