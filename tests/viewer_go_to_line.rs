@@ -240,8 +240,16 @@ fn drive_at(size: i32, bytes: &[u8], steps: impl FnOnce(&mut Viewer) + 'static) 
     let seen = failures.clone();
     let mut steps = Some(steps);
     app::add_timeout3(0.2, move |_| {
-        settle();
         let mut viewer = Viewer::find();
+        // On a busy machine the first draw can take longer than the timeout,
+        // and nothing is laid out before it (T0245).
+        for _ in 0..1000 {
+            if viewer.display.position_to_xy(0).1 > 0 {
+                break;
+            }
+            app::wait_for(0.01).unwrap();
+        }
+        settle();
         steps.take().expect("one run")(&mut viewer);
         *seen.borrow_mut() = Some(std::mem::take(&mut viewer.failures));
         viewer.window.hide();

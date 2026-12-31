@@ -63,7 +63,7 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 - [x] No line is skipped when a key turns the page.
 - [x] Typing in the search field is unchanged.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -116,6 +116,11 @@ FERRISPAD_GATES_CMD='nix develop -c cargo test --test viewer_go_to_line' scripts
 - **No line skipped**: the test reads on with Page Down over the page's edge and
   back, and checks that each view begins where the one before ended or
   above, in lines of 16 bytes, 300 bytes and 10 KB.
+- **The test waits for the first draw.** One gates run on a very busy machine
+  (load near 30) failed in a Find step of T0244: the test's steps had begun
+  before the window was drawn for the first time. When the
+  steps begin at once it fails the same way on the code before this ticket
+  too. `drive` now waits for that draw.
 - **Cost** of a page turn, from the key or the click to the window drawn: the
   median of 3, in ms, with about 30 ms of the test's own waiting in each.
   Release build without LTO, on a busy machine (load 12 to 17), so rough. The
