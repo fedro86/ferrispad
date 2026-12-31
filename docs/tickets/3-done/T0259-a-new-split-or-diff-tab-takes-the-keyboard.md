@@ -1,7 +1,7 @@
 ---
 id: T0259
 title: A split or diff tab that opens takes the keyboard
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: ui
@@ -48,7 +48,7 @@ In a UI test: a document with text, a plugin's split view in a tab, a typed lett
 
 - [x] No key changes a document that is not visible.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -124,7 +124,7 @@ nothing changed there.
 ### The regression test
 
 `the_keyboard_follows_what_is_shown`, in `tests/keyboard_focus_ui.rs`: real X key events
-and the main loop's own code, for the rows above except File > Open and the session. Before the fix
+and the main loop's own code, for the rows above except File > Open, the session, and New or a recent file with documents open (checked in the review). Before the fix
 24 checks failed. Among them:
 
 ```
@@ -183,3 +183,7 @@ To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus
   FLTK sends it to the widget that has the keyboard, as any key.
 - Windows, macOS and native Wayland by hand.
 - File > Open and a session restored at the start, by a test of their own.
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge, with the choices the page marks.

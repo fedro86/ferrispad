@@ -87,7 +87,7 @@
   </div>
   <p>Found while working on T0250 (PR #520). In 1.0.0 by the user's decision of 2026-12-30.</p>
   <div class="meta">
-    <span class="chip"><strong>T0259</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0259</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>8</strong> files · +1149 / −10</span>
     <span class="chip warn">a tab click takes the keyboard</span>
     <span class="chip green">gates green at every commit</span>
@@ -105,7 +105,9 @@
       <td>The fix, its test, the ticket and the screenshot scenario.</td></tr>
     <tr><td><code class="sha">49cd8c5c</code></td><td>This page, one more step in the screenshot scenario, a note in the ticket.</td></tr>
     <tr><td><code class="sha">5ba4315a</code></td><td>Review fix: the Edit menu's commands leave a hidden document alone, New and a recent file take the keyboard, two conditions less. Nothing in the pictures changes.</td></tr>
-    <tr><td>the last commit</td><td>Review fix: New and a recent file take the keyboard only when the editor is in view, and a click on the diff tab already in front leaves it in its pane. Nothing in the pictures changes.</td></tr>
+    <tr><td><code class="sha">63331bf9</code></td><td>Review fix: New and a recent file take the keyboard only when the editor is in view, and a click on the diff tab already in front leaves it in its pane. Nothing in the pictures changes.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -179,7 +181,7 @@ in the terminal, Paste by menu: the document: "clip two | ", not "one two | one"
   <div class="bad"><strong class="tag">Found in the second look.</strong> With a diff tab in front, New or a recent file moved the keyboard into the diff, and so did a click on the diff's own tab, from the left pane to the right one. 8 new checks failed before this change and pass now.</div>
   <div class="why"><strong>The cursor in the pane.</strong> It starts at the first change, where the view is. At the top of the text, the first key would have scrolled the change out of view.</div>
   <div class="why"><strong>At the launch</strong> the diff can open before the window is active, as in the first pictures. FLTK then picks the pane itself, and the right one shows no cursor. The file is safe in that case too.</div>
-  <div class="followup"><strong class="tag">Two choices to confirm.</strong> When an MCP client opens a diff while you type in the document, the diff still comes to the front, as before, and the letters typed then are lost. And a click on a tab now takes the keyboard from the terminal or the file tree too, as do New and a recent file when the editor is in view; before, it stayed there.</div>
+  <div class="followup"><strong class="tag">Two choices, approved with the PR.</strong> When an MCP client opens a diff while you type in the document, the diff still comes to the front, as before, and the letters typed then are lost. And a click on a tab now takes the keyboard from the terminal or the file tree too, as do New and a recent file when the editor is in view; before, it stayed there.</div>
   <h3>How to test T0259</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh</code>
@@ -236,7 +238,7 @@ in the terminal, Paste by menu: the document: "clip two | ", not "one two | one"
 
 <footer>
   Presentation of PR #544 · branch <code>ticket/T0259</code> · commits <code>814ce364</code> → the last commit, the review fix ·
-  ticket <code>docs/tickets/2-review/T0259-a-new-split-or-diff-tab-takes-the-keyboard.md</code> · issue #543.
+  ticket <code>docs/tickets/3-done/T0259-a-new-split-or-diff-tab-takes-the-keyboard.md</code> · issue #543.
 </footer>
 </div>
 </body>
