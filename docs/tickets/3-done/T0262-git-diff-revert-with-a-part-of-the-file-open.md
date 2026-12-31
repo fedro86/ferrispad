@@ -1,7 +1,7 @@
 ---
 id: T0262
 title: Git Diff's Revert to HEAD does not put the whole file into a part's tab
-status: review
+status: done
 created: 2026-12-30
 severity: severe
 area: plugins
@@ -181,3 +181,7 @@ message.
   failed with the old message. The scenario `git-diff-revert-tail-narrow.sh` shows it.
 - The plugin's message is short for the same reason, and true when only the line ends differ.
 - A test for U+FEFF at the start of a part from the middle (the last row of the table above).
+
+## Approved (2026-12-31)
+
+The user approved the PR and its merge, with the choices the page marks.
