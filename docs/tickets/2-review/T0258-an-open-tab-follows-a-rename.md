@@ -148,8 +148,8 @@ failed: ["a file", "the folder above", "a move to another folder", "a part",
  "a rename in the save hook", "the lists"]
 ```
 
-After the first review, eight checks were added and one was replaced. On the code of the
-first version, four of the then 18 checks failed, 40 runs out of 40:
+After the first review, the check of the save hook became three, and six more were added:
+18. On the code of the first version, four of them failed, 40 runs out of 40:
 
 ```
 a backup in the save hook:
@@ -173,10 +173,11 @@ and `file_moves_follow_a_path_typed_in_another_case` too:
  right: Some(".../GUIDE.txt")
 ```
 
-- With the fix the 19 checks pass (the last one added is Save All), and the five `file_moves` tests: a file and a folder,
-  several renames in order, a change of case, a path typed in another case, links. CI
-  runs those on Linux, Windows and macOS. A popup during a Save fails the test, so it
-  also shows that a Save after a rename asks nothing.
+- With the fix the 19 checks pass (the last one added is Save All), and the five
+  `file_moves` tests: a file and a folder, several renames in order, a change of case, a
+  path typed in another case, links. CI runs those on Linux, Windows and macOS. A popup
+  during a Save fails the test, so it also shows that a Save after a rename asks
+  nothing.
 - The new checks also hold what the first version did without a test: the window title,
   the tab bar, the menus and the colours right after the rename, before any Save; the
   saved session; the question of a Save when another program changed the file after the
@@ -188,7 +189,7 @@ and `file_moves_follow_a_path_typed_in_another_case` too:
   and the relative path. One condition passes on Linux without its line: the moved folder
   still found by its old name, which only happens where case does not count. The test of a
   change of case holds it on Windows and macOS.
-- `scripts/gates.sh` green, zero warnings.
+- `scripts/gates.sh` green on `7f9b32b7`, zero warnings.
 - `docs/pr/scenarios/plugin-rename-open-tab.sh`, light and dark, before and after. The
   files after the Save: before, `notes.txt` with the edit and `plan.txt` without; after,
   only `plan.txt`, with the edit.
