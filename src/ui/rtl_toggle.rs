@@ -84,7 +84,8 @@ impl ShiftToggle {
     }
 
     /// A key came up: the order to set, when it is the waiting Shift.
-    /// `another_down`: a key that is neither Ctrl nor Shift is down.
+    /// `another_down`: a key that is neither Ctrl nor Shift is down, or has
+    /// only just come up.
     ///
     /// Windows gives no press of the keys it keeps for itself (Ctrl+Shift+Esc)
     /// or for a program that registered them, only their release (T0257). So
@@ -105,28 +106,45 @@ impl ShiftToggle {
     }
 }
 
-/// Whether a key that is neither Ctrl nor Shift is down now, also one whose
-/// press Windows kept from FerrisPad.
+/// Whether a key that is neither Ctrl nor Shift is down, also one whose press
+/// Windows kept from FerrisPad. When FerrisPad is late to read the release of
+/// Shift, that key can be up again: then its own release is the next message
+/// of the keyboard.
 #[cfg(windows)]
 fn another_key_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_OEM_CLEAR, VK_RCONTROL,
         VK_RSHIFT, VK_SHIFT,
     };
-    let ours = [
-        VK_SHIFT,
-        VK_LSHIFT,
-        VK_RSHIFT,
-        VK_CONTROL,
-        VK_LCONTROL,
-        VK_RCONTROL,
-    ];
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MSG, PM_NOREMOVE, PeekMessageW, WM_KEYFIRST, WM_KEYLAST, WM_KEYUP, WM_SYSKEYUP,
+    };
+    let other = |vk: u16| {
+        ![
+            VK_SHIFT,
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_CONTROL,
+            VK_LCONTROL,
+            VK_RCONTROL,
+        ]
+        .iter()
+        .any(|ours| ours.0 == vk)
+    };
     // The codes before Backspace are the mouse's buttons.
-    (VK_BACK.0..=VK_OEM_CLEAR.0)
-        .filter(|vk| ours.iter().all(|o| o.0 != *vk))
+    let down = (VK_BACK.0..=VK_OEM_CLEAR.0)
+        .filter(|vk| other(*vk))
         // SAFETY: takes a key code and only reads the state of the keyboard.
         // The highest bit, the sign, says that the key is down.
-        .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
+        .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
+    let mut next = MSG::default();
+    down || (
+        // SAFETY: `next` is a valid MSG to write to, and the message stays in
+        // this thread's queue.
+        unsafe { PeekMessageW(&mut next, None, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) }.as_bool()
+            && matches!(next.message, WM_KEYUP | WM_SYSKEYUP)
+            && u16::try_from(next.wParam.0).is_ok_and(other)
+    )
 }
 
 /// Elsewhere no key is known to be kept this way.
@@ -149,13 +167,15 @@ pub(super) fn order_after(event: c_int, in_text: bool) -> Option<ReadingOrder> {
     if event == Event::NoEvent.bits() {
         return None;
     }
+    // Asked before the toggle is read: Windows may send a message meanwhile.
+    let another_down = event == Event::KeyUp.bits() && another_key_down();
     let mut toggle = TOGGLE.get();
     let mut order = None;
     if event == Event::KeyDown.bits() {
         let shifts = [Key::ShiftL, Key::ShiftR].map(app::event_key_down);
         toggle.key_down(app::event_key(), shifts, app::event_state());
     } else if event == Event::KeyUp.bits() {
-        order = toggle.key_up(app::event_key(), another_key_down());
+        order = toggle.key_up(app::event_key(), another_down);
     } else if event == Event::Push.bits() || event == Event::MouseWheel.bits() {
         toggle.cancel();
     }
