@@ -1,7 +1,7 @@
 ---
 id: T0275
 title: The changelog, the README and the guides say what 1.0.0 brings
-status: review
+status: done
 created: 2027-01-01
 severity: ~
 area: process
@@ -46,7 +46,7 @@ candidate and of 1.0.0 come from that file, so it has to be complete and readabl
 - [x] No PR since 0.9.11 is missing from the list.
 - [x] No entry says more than the code does, and the known limits that a user meets are named.
 - [x] README and guides agree with the code and with the changelog.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -245,3 +245,7 @@ Each point was checked against the code before the text was changed.
 - The entries were checked against the code, the tickets and the pages. The app was not run again
   for this ticket.
 - The Windows and macOS steps of the README and the guides were read, not run.
+
+## Approved (2027-01-02)
+
+The user approved the PR and its merge.
