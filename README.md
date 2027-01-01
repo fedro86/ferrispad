@@ -47,7 +47,7 @@ The Flatpak installs the official release binary and updates with `flatpak updat
 - **Zoom** with Ctrl and the mouse wheel, Ctrl+= / Ctrl+- / Ctrl+0, or View → Zoom. The font size in the settings stays as it is.
 - **Status bar** with the zoom, the line ending and the encoding of the file.
 - **Line endings:** Format → Line Endings changes them, and Enter types the one the file has.
-- **Encodings:** File → Reopen with Encoding and File → Save with Encoding, for UTF-8, UTF-16, Windows-1252 and seven more.
+- **Encodings:** File → Reopen with Encoding and File → Save with Encoding, for UTF-8, UTF-16, Windows-1252 and six more.
 - **Safer saves:** FerrisPad asks before it replaces a file that another program changed. A file with NUL bytes or a byte order mark keeps them. Part of a large file is saved only over its own lines.
 
 The [changelog](CHANGELOG.md) has the whole list.

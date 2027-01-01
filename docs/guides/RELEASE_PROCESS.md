@@ -281,14 +281,14 @@ If CI signing fails or you need to sign manually:
 cd ~/code-folder/continuous_learning/ferrispad-plugins/tools/signer
 
 # Sign Linux binary
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-linux-amd64 0.9.1 linux-amd64
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-linux-amd64 0.9.1 linux-amd64
 
 # Sign macOS binary
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-macos-universal 0.9.1 macos-universal
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-macos-universal 0.9.1 macos-universal
 
 # Sign Windows binaries
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-x64.exe 0.9.1 windows-x64.exe
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-arm64.exe 0.9.1 windows-arm64.exe
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-windows-arm64.exe 0.9.1 windows-arm64.exe
 ```
 
 Then upload the `.sig` files to the GitHub release manually.

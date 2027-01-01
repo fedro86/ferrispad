@@ -68,7 +68,7 @@ Changed, 22 under Fixed. The 10 entries that were there are kept, joined or corr
 - "Session Restore of Large Files" became "Session Restore", with T0213, T0216 and T0253.
 
 The second opening paragraph is a warning. The restart that installs 1.0.0 is done by the version
-that the user has, without the question of T0260, and on Linux it starts the old version again.
+that the user has, when that is 0.9.11 or earlier, without the question of T0260, and on Linux it starts the old version again.
 T0260's page says the first; its ticket has the second.
 
 No entry claims that the right-to-left look was checked on a real Mac.
@@ -133,7 +133,7 @@ comm -23 <(git log 0.9.11..origin/master --format=%s | grep -oE '\(#[0-9]+\)$' |
 | #426 | T0207 | Fixed, Large Files with Accented Letters or Emoji |
 | #428 | T0208 | Fixed, Parts of Large Files |
 | #430 | T0209 | Fixed, Parts of Large Files |
-| #438 | T0210 | Fixed, Large Files Not in UTF-8; the viewer's Open is in Changed, Read-Only Viewer |
+| #438 | T0210 | Fixed, Files with Bytes That Cannot Be Read; the viewer's Open is in Changed, Read-Only Viewer |
 | #439 | T0212 | Fixed, Popups |
 | #441 | T0211 | Fixed, Session Restore |
 | #444 | T0217 | Changed, Dependency Updates |
@@ -169,7 +169,7 @@ comm -23 <(git log 0.9.11..origin/master --format=%s | grep -oE '\(#[0-9]+\)$' |
 | #510 | T0237 | Fixed, Very Long Lines |
 | #513 | T0244 | Changed, Read-Only Viewer |
 | #514 | T0232 | Added, Right-to-Left Text (the cursor, and the limit on Windows) |
-| #517 | T0252 | Fixed, Renaming in the File Explorer |
+| #517 | T0252 | Fixed, Renaming in the File Explorer; `rename` is in Changed, Plugins |
 | #518 | T0248 | Fixed, Undo and Redo |
 | #520 | T0250 | Changed, Commands With a Split View or Diff in Front |
 | #522 | T0251 | Changed, Save As |
@@ -184,7 +184,7 @@ comm -23 <(git log 0.9.11..origin/master --format=%s | grep -oE '\(#[0-9]+\)$' |
 | #540 | T0264 | Fixed, Undo and Redo |
 | #542 | T0261 | Fixed, AI Agents (MCP) |
 | #544 | T0259 | Changed, Commands With a Split View or Diff in Front |
-| #546 | T0262 | Fixed, Plugins and Parts of Files |
+| #546 | T0262 | Fixed, Plugins and Parts of Files; `api:part_of` is in Changed, Plugins |
 | #548 | T0263 | Fixed, AI Agents (MCP) |
 | #550 | T0257 | none: the keys are new in 1.0.0, so the defect was in no release |
 | #554 | T0268 | Fixed, Notices |
@@ -222,6 +222,23 @@ comm -23 <(git log 0.9.11..origin/master --format=%s | grep -oE '\(#[0-9]+\)$' |
 | Lua 5.4.9, the crates | `THIRD-PARTY-NOTICES.md`, `Cargo.lock` |
 
 `scripts/gates.sh` on the first commit: 1672 tests passed, 0 failed, zero warnings. Draft PR #570.
+
+### After the review of #570
+
+Each point was checked against the code before the text was changed.
+
+- **Not true, corrected:** the update warning is for 0.9.11 and earlier, not for a release
+  candidate, and says what to do after "Update Failed"; the README counts six more encodings
+  (`TextEncoding::ALL` has ten); Save keeps the encoding that the status bar shows, and the entry
+  about bytes that cannot be read is for files of any size; the Claude Code plugin often showed
+  nothing before 0.9.11 too (two of T0263's four causes are older).
+- **Added:** the edits before a change over 100 MB; Undo and a reload; Save As of a part; the
+  plugin functions `rename` and `part_of`.
+- **Easier to read:** the right-to-left entry has sub-points, and seven sentences are reworded.
+- **Guides:** the signing commands have the names of the release files, in `RELEASE_PROCESS.md` too.
+- **Worded in another way than proposed:** "Update Failed" is not tied to Linux, because the
+  download can fail, or the program's folder refuse the new file, on every system. And "in 0.9.11
+  never" could be read as "never showed nothing".
 
 ### Not checked
 

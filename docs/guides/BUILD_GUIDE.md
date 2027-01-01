@@ -511,11 +511,11 @@ cd ~/code-folder/continuous_learning/ferrispad-plugins/tools/signer
 cargo build --release
 
 # Sign each platform binary (replace 0.9.1 with the release version)
-./target/release/plugin-signer sign-release FerrisPad-linux-amd64 0.9.1 linux-amd64
-./target/release/plugin-signer sign-release FerrisPad-linux-arm64 0.9.1 linux-arm64
-./target/release/plugin-signer sign-release FerrisPad-macos-universal 0.9.1 macos-universal
-./target/release/plugin-signer sign-release FerrisPad-windows-x64.exe 0.9.1 windows-x64.exe
-./target/release/plugin-signer sign-release FerrisPad-windows-arm64.exe 0.9.1 windows-arm64.exe
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-linux-amd64 0.9.1 linux-amd64
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-linux-arm64 0.9.1 linux-arm64
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-macos-universal 0.9.1 macos-universal
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-windows-arm64.exe 0.9.1 windows-arm64.exe
 ```
 
 This creates `.sig` files alongside each binary. Upload both the binary and its `.sig` file to the release.
