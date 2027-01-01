@@ -1,7 +1,7 @@
 ---
 id: T0273
 title: The last document closes behind a split or diff tab and the window stays whole
-status: review
+status: done
 created: 2027-01-01
 severity: moderate
 area: ui
@@ -48,7 +48,7 @@ and a strip of the start page. Then the split view closes: the start page fills 
 - [x] No part of the start page shows while a split or diff tab is in front.
 - [x] The split or diff tab can be closed from the tab bar, and then the start page shows.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -170,3 +170,7 @@ To run them: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test active_tab_u
 ## Not checked
 
 - Windows, macOS and native Wayland by hand.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.

@@ -87,7 +87,7 @@
   </div>
   <p>Found while working on PR #558 (T0266).</p>
   <div class="meta">
-    <span class="chip"><strong>T0273</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0273</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>8</strong> files · +631 / −71</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/568">PR #568 on GitHub</a></span>
@@ -105,7 +105,10 @@
     <tr><td><code class="sha">9e400dc5</code></td><td>Docs only: the first version of this page.</td></tr>
     <tr><td><code class="sha">3b718e07</code></td><td>Merge of master: PR #564. No conflict.</td></tr>
     <tr><td><code class="sha">3bf0c075</code></td><td>After the review: the notice of Find, Replace and Go To Line, and two stronger checks.</td></tr>
-    <tr><td>the last commit</td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">328f04f9</code></td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">56087ae3</code></td><td>Merge of master: PR #567. Conflicts only in <code>tests/active_tab_ui.rs</code>: the cases of both are kept.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -166,7 +169,7 @@ a plugin's tab from the start page: no tab bar
 a review: no tab bar</code></pre>
   With the first cause cured only, the second one:
 <pre><code>a plugin's tab: the tabs are [], the split tab active: true</code></pre></div>
-  <div class="followup"><strong class="tag">To confirm: a split tab behind the document.</strong> The ticket says that the tab bar stays while a split tab is there, “with that tab as the active one”. The executor read this as: it comes to the front. The other way, the start page with a tab bar above it, would be a new look.</div>
+  <div class="followup"><strong class="tag">Confirmed by the user: a split tab behind the document.</strong> The ticket says that the tab bar stays while a split tab is there, “with that tab as the active one”. The executor read this as: it comes to the front. The other way, the start page with a tab bar above it, would be a new look.</div>
   <div class="why"><strong>Find, Replace and Go To Line with the split tab alone</strong> show the notice of T0266, “Find: not with a split view in front”, as with a document behind it. The coordinator settled this after the review. On the start page they do nothing, as before.</div>
   <div class="bad"><strong class="tag">The red test of the notice.</strong> Before that change:
 <pre><code>a split tab alone, Find: the notices are []
@@ -232,7 +235,7 @@ nix develop -c cargo run -- /tmp/t0273/diff-theme.rs</code></pre>
 
 <footer>
   Presentation of PR #568 · branch <code>ticket/T0273</code> · commits <code>d8f2825a</code> → the last commit, this page ·
-  ticket <code>docs/tickets/2-review/T0273-last-document-closed-behind-a-split-tab.md</code> · issue #565.
+  ticket <code>docs/tickets/3-done/T0273-last-document-closed-behind-a-split-tab.md</code> · issue #565.
 </footer>
 </div>
 </body>
