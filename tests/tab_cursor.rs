@@ -1,7 +1,8 @@
 //! T0239: a tab keeps its cursor when another one is opened, or when the
 //! tab beside it is closed, as it does on a switch between two tabs. So it
 //! does when the session is switched and when FerrisPad quits. Every save of
-//! the session keeps it, too (T0253).
+//! the session keeps it, too (T0253). And `goto_line` puts it on the line asked
+//! for, the last one too (T0272).
 //!
 //! Builds the real main window and `AppState` (as `main.rs` does) and opens
 //! tabs through the functions the menu, the file tree, the command line,
@@ -246,6 +247,49 @@ fn run(root: &Path) {
             after_a_switch.1,
         );
     }
+
+    // Go to a line (T0272), as a diagnostic, a plugin's `goto_line` and MCP do.
+    new_file(&mut state);
+    let lines = active(&state);
+    const BIG: u64 = u32::MAX as u64;
+    for (text, number, want) in [
+        ("a\nb\nc", 0, 0),
+        ("a\nb\nc", 1, 0),
+        ("a\nb\nc", 2, 2),
+        ("a\nb\nc", 3, 4),
+        ("a\nb\nc", 4, 4),
+        ("a\nb\nc", BIG, 4),
+        ("a\nb\nc", BIG + 2, 4),
+        ("a\nb\nc\n", 0, 0),
+        ("a\nb\nc\n", 1, 0),
+        ("a\nb\nc\n", 2, 2),
+        ("a\nb\nc\n", 3, 4),
+        // The empty line after the last newline, which has a number too.
+        ("a\nb\nc\n", 4, 6),
+        ("a\nb\nc\n", 5, 6),
+        ("", 1, 0),
+        ("", 2, 0),
+        ("città", 1, 0),
+        ("città", 2, 0),
+    ] {
+        state.active_buffer().set_text(text);
+        let mut go = |way: &str, goto: &dyn Fn(&mut AppState)| {
+            state.editor.set_insert_position(1);
+            goto(&mut state);
+            let got = state.editor.insert_position();
+            check(&format!("{way}, line {number} of {text:?}"), got, want);
+        };
+        if let Ok(number) = u32::try_from(number) {
+            go("goto_line", &|state| state.goto_line(number));
+        }
+        go("MCP goto_line", &|state| {
+            let params = json!({"name": "goto_line", "arguments": {"line": number}});
+            tools::handle_call(&json!(1), &params, state);
+        });
+    }
+    state.tab_manager.doc_by_id_mut(lines).unwrap().mark_clean();
+    state.switch_to_document(first);
+    state.close_tab(lines);
 
     // Closing the active tab shows its neighbour, at the neighbour's place.
     new_file(&mut state);
