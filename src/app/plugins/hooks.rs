@@ -78,7 +78,8 @@ pub enum PluginHook {
     },
 
     /// Called before a document is saved: `M.on_document_save(api, path,
-    /// content)`. Plugin can return modified content, as a string. When the
+    /// content)`. Plugin can return modified content, as a string: the next
+    /// plugin gets it, and the last one's is saved (T0271). When the
     /// tab holds only a part of the file, `content` is that part, and a
     /// changed text is not written: the user is told that it was left out
     /// (T0267).

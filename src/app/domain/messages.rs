@@ -1,9 +1,7 @@
 use super::document::DocumentId;
 use super::settings::ThemeRef;
 use crate::app::controllers::tabs::{GroupColor, GroupId};
-use crate::app::plugins::{
-    Diagnostic, LineAnnotation, SplitViewRequest, TerminalViewRequest, TreeViewRequest,
-};
+use crate::app::plugins::{LineAnnotation, SplitViewRequest, TerminalViewRequest, TreeViewRequest};
 use crate::app::services::plugin_update_checker::PluginUpdateInfo;
 use crate::app::services::updater::ReleaseInfo;
 use crate::ui::toast::ToastLevel;
@@ -160,7 +158,7 @@ pub enum Message {
     PluginUpdatesChecked(Vec<PluginUpdateInfo>),
 
     // Diagnostics
-    DiagnosticsUpdate(Vec<Diagnostic>),
+    DiagnosticsUpdate, // Show what the active document has now (T0271)
     DiagnosticsClear,
     DiagnosticGoto(u32),     // Go to line number (single click)
     DiagnosticOpenDocs(u32), // Open documentation URL (double click)

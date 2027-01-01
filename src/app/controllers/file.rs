@@ -8,6 +8,7 @@ use crate::app::domain::document::PartialFileInfo;
 use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
+use crate::app::plugins::hooks::StatusMessage;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::disk_state::{DiskState, write_whole};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
@@ -52,6 +53,11 @@ pub enum FileAction {
     },
     /// Process lint result from save hooks.
     ProcessLintResult(Box<HookResult>),
+    /// What the active document has for the panel changed, without a change
+    /// of tab: show it, or hide the panel when it has nothing (T0271).
+    RefreshDiagnostics,
+    /// Show a plugin's own status message, as a toast.
+    ShowPluginStatus(StatusMessage),
     /// Update markdown preview file if applicable.
     UpdatePreviewFile {
         doc_id: u64,
@@ -936,6 +942,7 @@ impl FileController {
             vec![
                 FileAction::UpdateWindowTitle,
                 FileAction::UpdateMenusForFileType,
+                FileAction::RefreshDiagnostics,
             ]
         }
     }
@@ -1094,7 +1101,9 @@ impl FileController {
 
             match save_result {
                 Ok((saved_part, disk)) => {
+                    let mut failures_changed = false;
                     if let Some(doc) = tab_manager.active_doc_mut() {
+                        failures_changed = doc.set_save_failures(hook_result.diagnostics);
                         doc.mark_clean();
                         // What the tab holds is on disk now, in its encoding:
                         // the whole file, or a part's own lines (a part is
@@ -1127,10 +1136,17 @@ impl FileController {
                             path: path.clone(),
                             text: saved,
                         },
-                        FileAction::ProcessLintResult(Box::new(lint_result)),
                     ];
+                    if failures_changed {
+                        actions.push(FileAction::RefreshDiagnostics);
+                    }
+                    actions.push(FileAction::ProcessLintResult(Box::new(lint_result)));
                     // After the lint plugin's message: the last one stays.
-                    // Short, so that the narrowest window shows it whole.
+                    if let Some(failed) = hook_result.status_message {
+                        actions.push(FileAction::ShowPluginStatus(failed));
+                    }
+                    // Last: the panel shows a failed hook too. Short, so
+                    // that the narrowest window shows it whole.
                     if left_out {
                         actions.push(FileAction::Notice(
                             "Saved without a plugin's change: only a part is open".to_string(),
@@ -1270,8 +1286,11 @@ impl FileController {
                     // The preview and the lint hook see line 1 as the editor
                     // holds it: no byte order mark (T0206).
                     let saved = format.without_bom(text);
+                    let mut failures_changed = false;
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
+                            // Save As calls no save hook.
+                            failures_changed = doc.set_save_failures(Vec::new());
                             // The new file is this text, whole: a part's
                             // range was in the file it came from (T0209).
                             doc.partial_info = PartialFileInfo::Full;
@@ -1299,6 +1318,9 @@ impl FileController {
                     actions.push(FileAction::UpdateWindowTitle);
                     actions.push(FileAction::RebuildTabBar);
                     actions.push(FileAction::UpdateMenusForFileType);
+                    if failures_changed {
+                        actions.push(FileAction::RefreshDiagnostics);
+                    }
 
                     // Call lint hook after successful save
                     let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
@@ -1567,6 +1589,9 @@ impl FileController {
             FileAction::RebuildTabBar,
             FileAction::UpdateWindowTitle,
         ];
+        if tab_manager.active_id() == Some(doc_id) {
+            actions.push(FileAction::RefreshDiagnostics);
+        }
         actions.extend(format_notice(text.format, &path));
 
         let content = text.text;
@@ -1750,6 +1775,7 @@ impl FileController {
             }
             actions.push(FileAction::UpdateWindowTitle);
             actions.push(FileAction::UpdateMenusForFileType);
+            actions.push(FileAction::RefreshDiagnostics);
             actions.extend(format_notice(text.format, &path));
 
             let content = text.text;
@@ -1805,7 +1831,10 @@ impl FileController {
                 doc.set_disk(disk);
                 doc.set_path(path);
             }
-            let mut actions = vec![FileAction::UpdateWindowTitle];
+            let mut actions = vec![
+                FileAction::UpdateWindowTitle,
+                FileAction::RefreshDiagnostics,
+            ];
             actions.extend(notice);
             actions
         }
@@ -1888,7 +1917,10 @@ impl FileController {
                 doc.set_part(part);
                 doc.set_disk(disk);
             }
-            vec![FileAction::UpdateWindowTitle]
+            vec![
+                FileAction::UpdateWindowTitle,
+                FileAction::RefreshDiagnostics,
+            ]
         };
         actions.extend(format_notice(text.format, &path));
         actions.push(FileAction::DeferOpenHooks {
@@ -2829,7 +2861,18 @@ pub mod main_thread_checks {
         let target = dir.join("saved-as.txt");
         let target_str = target.to_string_lossy().into_owned();
         type_x(&tabs);
-        files.save_as_with(
+        let failure = crate::app::plugins::Diagnostic {
+            line: 1,
+            column: None,
+            message: "no luck".to_string(),
+            level: crate::app::plugins::DiagnosticLevel::Error,
+            source: "demo".to_string(),
+            fix_message: None,
+            url: None,
+        };
+        let doc = tabs.active_doc_mut().expect("the document");
+        doc.set_save_failures(vec![failure]);
+        let actions = files.save_as_with(
             &mut tabs,
             &PluginManager::new(false),
             (0, 0, 0),
@@ -2843,6 +2886,10 @@ pub mod main_thread_checks {
             &with_bom(&with_x(BOM_REST)),
             "Save As did not keep the BOM at the start",
         );
+        // Nor does why a plugin failed at the save before it stay (T0271).
+        let doc = tabs.active_doc().expect("the document");
+        let refreshed = |a: &FileAction| matches!(a, FileAction::RefreshDiagnostics);
+        assert!(doc.save_failures.is_empty() && actions.iter().any(refreshed));
     }
 
     /// A plugin manager with one plugin whose lint hook reports how the

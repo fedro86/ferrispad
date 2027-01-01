@@ -8,7 +8,7 @@ use crate::app::controllers::tabs::TabManager;
 use crate::app::controllers::view::ViewController;
 use crate::app::domain::messages::Message;
 use crate::app::infrastructure::buffer::{Change, ChangeLimits};
-use crate::app::plugins::{HookResult, TerminalViewRequest, WidgetManager};
+use crate::app::plugins::{Diagnostic, HookResult, TerminalViewRequest, WidgetManager};
 use crate::ui::toast::ToastLevel;
 
 /// Bundles the mutable references needed by hook/lint result processing.
@@ -19,6 +19,17 @@ pub struct HookContext<'a> {
     pub sender: Sender<Message>,
     /// Approved commands for the source plugin (used by terminal_view security check).
     pub approved_commands: Vec<String>,
+}
+
+impl HookContext<'_> {
+    /// Kept by the document they are about at once: when the message is
+    /// handled, its tab can be closed and another one active (T0271).
+    fn show_diagnostics(&mut self, diagnostics: Vec<Diagnostic>) {
+        if let Some(doc) = self.tab_manager.active_doc_mut() {
+            doc.set_diagnostics(diagnostics);
+        }
+        self.sender.send(Message::DiagnosticsUpdate);
+    }
 }
 
 /// Process the result from a plugin hook (diagnostics, annotations, status message, open_file, clipboard, goto_line).
@@ -55,8 +66,7 @@ pub fn dispatch_hook_result(
     // Update diagnostics — send even when empty if a lint plugin ran,
     // so the diagnostic panel shows "All checks passed"
     if !result.diagnostics.is_empty() || result.had_lint_results {
-        ctx.sender
-            .send(Message::DiagnosticsUpdate(result.diagnostics));
+        ctx.show_diagnostics(result.diagnostics);
     }
 
     // Update line annotations
@@ -173,8 +183,7 @@ pub fn dispatch_lint_result(result: HookResult, ctx: &mut HookContext<'_>) {
 
     // Only send diagnostics if at least one plugin actually linted this file.
     if result.had_lint_results {
-        ctx.sender
-            .send(Message::DiagnosticsUpdate(result.diagnostics));
+        ctx.show_diagnostics(result.diagnostics);
 
         // Update or clear annotations
         if !result.line_annotations.is_empty() {
