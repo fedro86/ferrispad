@@ -51,9 +51,10 @@ whole file as a string; Save.
 ## Acceptance criteria
 
 - [x] No save of a part writes a text that is not the tab's own.
-- [x] The user is told when a plugin's change was left out.
+- [x] The user is told when a plugin's change was left out. (Of the text that counts, the
+  last string that a plugin returned: see *Known limits*.)
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -97,6 +98,10 @@ assertion `left == right` failed: the file has 190 lines after a save of "whole\
 ## Known limits
 
 - A plugin that trims or formats at a save does nothing for a part.
+- With several plugins, the text that counts is the last string that one of them returned, for
+  a whole file too. The notice is about that text: when the last plugin gives the part back as
+  it was, an earlier plugin's change is left out without a notice.
+- A tail that holds every line of the file is a part all the same.
 - After Save All at the exit the window closes, so the notice is not seen. The file is right.
 
 ## Measured

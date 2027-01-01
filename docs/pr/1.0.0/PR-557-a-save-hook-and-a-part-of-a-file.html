@@ -162,10 +162,10 @@
 end</code></pre>
   <ul>
     <li><strong>With a dot, not a colon.</strong> The hook is called with three arguments: <code>api</code>, <code>path</code>, <code>content</code>. With a colon, <code>self</code> is the <code>api</code> and every other name is one off.</li>
-    <li><strong>Return a string</strong> to change what is saved. Anything else, a table too, changes nothing.</li>
-    <li><strong><code>content</code> is what the tab holds.</strong> When only a part of the file is open it is that part, and a changed text is not used: the user sees the notice.</li>
+    <li><strong>Return a string</strong> to change what is saved. Anything else, a table too, changes nothing. A string that is not UTF-8 is an error, and nothing is changed.</li>
+    <li><strong><code>content</code> is the tab's text as it goes to the file.</strong> When the file has a byte order mark, it comes first: a plugin that looks at the start of line 1 has to expect it, and one that returns a text without it removes it from the file. When only a part of the file is open it is that part, and a changed text is not used: the user sees the notice.</li>
     <li><strong>Only the file changes,</strong> not the text in the tab.</li>
-    <li><strong>Several plugins:</strong> each gets the tab's text, not what the plugin before it returned, and the last string returned is the one saved.</li>
+    <li><strong>Several plugins:</strong> each gets that same text, not what the plugin before it returned, and the last string returned is the one saved.</li>
     <li><strong>Save As</strong> does not call this hook.</li>
   </ul>
 </section>
