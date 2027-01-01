@@ -15,6 +15,7 @@ mod support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use ferris_pad::app::domain::document::Document;
 use ferris_pad::app::domain::messages::Message;
 use ferris_pad::app::domain::settings::{AppSettings, TreePanelPosition};
 use ferris_pad::app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
@@ -159,10 +160,12 @@ fn run() {
             display_mode: SplitDisplayMode::Panel,
             ..SplitViewRequest::default()
         };
+        let active = state.tab_manager.active_doc();
+        let document = active.map(Document::viewed);
         let session = state
             .widget
             .widget_manager
-            .create_split_view_session("accept-demo");
+            .create_split_view_session("accept-demo", document);
         let settings = state.settings.borrow().clone();
         state.widget.show_split_view(
             session,
@@ -329,13 +332,7 @@ fn run() {
     x11::key(xid, 0x71, 0);
     x11::key(xid, 0x71, ALT_MASK);
     pump();
-    state.widget.handle_split_view_accept(
-        session,
-        &mut w.split_panel,
-        &mut state.plugins,
-        &state.tab_manager,
-        &mut state.editor,
-    );
+    state.accept_split_view(session, &mut w.split_panel);
     let accepted = state.editor.buffer().unwrap().text();
     assert_eq!(accepted, proposed, "what accepting wrote");
     assert!(!w.split_panel.is_visible());
@@ -360,13 +357,7 @@ fn run() {
     pump();
     // "ro" was copied from the read-only pane.
     assert_eq!(buffer.text(), format!("qro{proposed}"), "pasted");
-    state.widget.handle_split_view_accept(
-        session,
-        &mut w.split_panel,
-        &mut state.plugins,
-        &state.tab_manager,
-        &mut state.editor,
-    );
+    state.accept_split_view(session, &mut w.split_panel);
     let accepted = state.editor.buffer().unwrap().text();
     assert_eq!(accepted, format!("qro{proposed}"), "the reader's own text");
     let mut document = state.editor.buffer().unwrap();

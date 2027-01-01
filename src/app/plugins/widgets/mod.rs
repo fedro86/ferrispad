@@ -21,6 +21,7 @@ pub use split_view::{
 pub use terminal_view::TerminalViewRequest;
 pub use tree_view::{ContextMenuItem, ContextMenuTarget, TreeClickMode, TreeNode, TreeViewRequest};
 
+use crate::app::domain::document::ViewedDocument;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -43,6 +44,8 @@ pub struct WidgetSession {
     pub widget_type: WidgetType,
     /// If true, this session persists across tab switches (e.g., file explorer)
     pub persistent: bool,
+    /// The document that a split view was opened for (T0274)
+    pub document: Option<ViewedDocument>,
 }
 
 /// Type of widget being managed
@@ -68,8 +71,12 @@ impl WidgetManager {
         }
     }
 
-    /// Create a new split view session
-    pub fn create_split_view_session(&mut self, plugin_name: &str) -> u32 {
+    /// Create a new split view session, about `document`
+    pub fn create_split_view_session(
+        &mut self,
+        plugin_name: &str,
+        document: Option<ViewedDocument>,
+    ) -> u32 {
         let id = next_session_id();
         self.sessions.insert(
             id,
@@ -78,6 +85,7 @@ impl WidgetManager {
                 plugin_name: plugin_name.to_string(),
                 widget_type: WidgetType::SplitView,
                 persistent: false,
+                document,
             },
         );
         id
@@ -93,6 +101,7 @@ impl WidgetManager {
                 plugin_name: plugin_name.to_string(),
                 widget_type: WidgetType::TreeView,
                 persistent,
+                document: None,
             },
         );
         id
@@ -108,6 +117,7 @@ impl WidgetManager {
                 plugin_name: plugin_name.to_string(),
                 widget_type: WidgetType::TerminalView,
                 persistent,
+                document: None,
             },
         );
         id
@@ -191,7 +201,7 @@ mod tests {
     fn test_widget_manager() {
         let mut manager = WidgetManager::new();
 
-        let split_id = manager.create_split_view_session("test-plugin");
+        let split_id = manager.create_split_view_session("test-plugin", None);
         let tree_id = manager.create_tree_view_session("test-plugin", false);
 
         assert!(manager.has_session(split_id));
@@ -213,9 +223,9 @@ mod tests {
     fn test_clear_plugin_sessions() {
         let mut manager = WidgetManager::new();
 
-        manager.create_split_view_session("plugin-a");
+        manager.create_split_view_session("plugin-a", None);
         manager.create_tree_view_session("plugin-a", false);
-        manager.create_split_view_session("plugin-b");
+        manager.create_split_view_session("plugin-b", None);
 
         manager.clear_plugin_sessions("plugin-a");
 

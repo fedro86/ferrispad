@@ -2,14 +2,15 @@
 //!
 //! Extracted from AppState to isolate widget management from core coordination.
 
-use fltk::{app::Sender, text::TextEditor};
+use fltk::app::Sender;
 
 use super::highlight::HighlightController;
 use super::hook_dispatch::{self, HookContext, process_widget_requests};
 use super::tabs::TabManager;
 use super::view::ViewController;
+use crate::app::domain::document::{Document, DocumentId, ViewedDocument};
 use crate::app::domain::messages::Message;
-use crate::app::infrastructure::buffer::{buffer_text_no_leak, change_text};
+use crate::app::infrastructure::buffer::buffer_text_no_leak;
 use crate::app::infrastructure::defer::defer_send;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager, WidgetActionData, WidgetManager};
 use crate::ui::split_panel::SplitPanel;
@@ -105,63 +106,81 @@ impl WidgetController {
         self.widget_manager.remove_session(session_id);
     }
 
-    /// Handle split view accept action.
+    /// Accept in a plugin's split view: the plugin is told, and the view
+    /// closes. The text to put in the document that the view was opened for,
+    /// if the plugin returns one (T0274).
     pub fn handle_split_view_accept(
         &mut self,
         session_id: u32,
         split_panel: &mut SplitPanel,
-        plugins: &mut PluginManager,
+        plugins: &PluginManager,
         tab_manager: &TabManager,
-        editor: &mut TextEditor,
-    ) {
-        let session = match self.widget_manager.get_session(session_id) {
-            Some(s) => s.clone(),
-            None => return,
-        };
+    ) -> Option<(DocumentId, String)> {
+        let about = self.widget_manager.get_session(session_id)?.document;
+        let doc = about.and_then(|about| tab_manager.viewed_doc(about));
+        let closed = about.is_some() && doc.is_none();
+        // Nothing is asked of the plugin for a document that is closed.
+        let content = (!closed)
+            .then(|| self.tell_split_view(session_id, "accept", split_panel, plugins, tab_manager))
+            .flatten()
+            .and_then(|result| result.modified_content);
+        self.hide_split_view(session_id, split_panel);
 
-        let right_content = Some(split_panel.right_content());
-
-        let result = plugins.call_hook_on_plugin(
-            &session.plugin_name,
-            PluginHook::OnWidgetAction {
-                widget_type: "split_view".to_string(),
-                action: "accept".to_string(),
-                session_id,
-                data: WidgetActionData {
-                    right_content,
-                    node_path: None,
-                    input_text: None,
-                    content: None,
-                    target_path: None,
-                },
-                path: tab_manager.active_doc().and_then(|d| d.file_path.clone()),
-            },
-        );
-
-        if let Some(result) = result
-            && let Some(content) = result.modified_content
-            && let Some(doc) = tab_manager.active_doc()
-        {
-            let mut buf = doc.buffer.clone();
-            let warning = match doc.text_from_plugin(content) {
-                Ok(text) => {
-                    let old = buffer_text_no_leak(&buf);
-                    change_text(&mut buf, editor, old, &text, None, Default::default()).warning()
-                }
-                Err(why) => Some(why),
-            };
-            if let Some(warning) = warning {
-                self.sender
-                    .send(Message::ToastShow(ToastLevel::Warning, warning));
+        let text = match (doc, content) {
+            (Some(doc), Some(content)) => doc.text_from_plugin(content).map(|text| (doc.id, text)),
+            // Short, so that the narrowest window shows it whole.
+            (None, content) if closed || content.is_some() => {
+                Err("Not changed: its document is not open".to_string())
             }
-        }
+            _ => return None,
+        };
+        text.map_err(|why| {
+            self.sender
+                .send(Message::ToastShow(ToastLevel::Warning, why));
+        })
+        .ok()
+    }
 
+    /// Reject in a plugin's split view: the plugin is told, and the view
+    /// closes. No text that it returns is used: the user refused the change.
+    pub fn handle_split_view_reject(
+        &mut self,
+        session_id: u32,
+        split_panel: &mut SplitPanel,
+        plugins: &PluginManager,
+        tab_manager: &TabManager,
+    ) {
+        self.tell_split_view(session_id, "reject", split_panel, plugins, tab_manager);
         self.hide_split_view(session_id, split_panel);
     }
 
-    /// Handle split view reject action.
-    pub fn handle_split_view_reject(&mut self, session_id: u32, split_panel: &mut SplitPanel) {
-        self.hide_split_view(session_id, split_panel);
+    /// Tells the plugin what the user did in its split view, with the path
+    /// that the view's document has now.
+    fn tell_split_view(
+        &self,
+        session_id: u32,
+        action: &str,
+        split_panel: &SplitPanel,
+        plugins: &PluginManager,
+        tab_manager: &TabManager,
+    ) -> Option<HookResult> {
+        let session = self.widget_manager.get_session(session_id)?;
+        let doc = session
+            .document
+            .and_then(|about| tab_manager.viewed_doc(about));
+        plugins.call_hook_on_plugin(
+            &session.plugin_name,
+            PluginHook::OnWidgetAction {
+                widget_type: "split_view".to_string(),
+                action: action.to_string(),
+                session_id,
+                data: WidgetActionData {
+                    right_content: Some(split_panel.right_content()),
+                    ..WidgetActionData::default()
+                },
+                path: doc.and_then(|d| d.file_path.clone()),
+            },
+        )
     }
 
     /// Show a tree view panel from a plugin request.
@@ -269,6 +288,7 @@ impl WidgetController {
                 &result,
                 &plugin_name,
                 &approved,
+                tab_manager.active_doc().map(Document::viewed),
                 &mut self.widget_manager,
                 self.sender,
             );
@@ -327,6 +347,7 @@ impl WidgetController {
                 &result,
                 &plugin_name,
                 &approved,
+                tab_manager.active_doc().map(Document::viewed),
                 &mut self.widget_manager,
                 self.sender,
             );
@@ -385,6 +406,7 @@ impl WidgetController {
                 &result,
                 &plugin_name,
                 &approved,
+                tab_manager.active_doc().map(Document::viewed),
                 &mut self.widget_manager,
                 self.sender,
             );
@@ -451,6 +473,7 @@ impl WidgetController {
                 &result,
                 plugin_name,
                 &approved,
+                tab_manager.active_doc().map(Document::viewed),
                 &mut self.widget_manager,
                 self.sender,
             );
@@ -562,11 +585,13 @@ impl WidgetController {
         result: &HookResult,
         plugin_name: &str,
         approved_commands: &[String],
+        document: Option<ViewedDocument>,
     ) {
         process_widget_requests(
             result,
             plugin_name,
             approved_commands,
+            document,
             &mut self.widget_manager,
             self.sender,
         );

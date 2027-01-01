@@ -528,14 +528,28 @@ pub fn run_dialog(dialog: &Window) {
 /// A modal dialog blocks the main loop, so a `Message` it sends waits in the
 /// channel until it closes: this hook is how a dialog applies live work (e.g.
 /// a theme preview) to the caller's state while it is still open.
+///
+/// FLTK leaves the keyboard nowhere when the window that has it hides, until
+/// the window manager activates another one: until then that looks as if another
+/// program had it. So the window below gets it at once, and gives it back to the
+/// widget that had it before (T0274). A dialog that lost it to another program
+/// takes nothing.
 pub fn run_dialog_with(dialog: &Window, mut after_event: impl FnMut()) {
+    let mut had_keyboard = false;
     while dialog.shown() {
+        had_keyboard = app::focus().is_some();
         app::wait();
         if app::should_program_quit() {
             let mut d = dialog.clone();
             d.hide();
         }
         after_event();
+    }
+    if had_keyboard
+        && app::focus().is_none()
+        && let Some(mut below) = app::first_window()
+    {
+        let _ = below.take_focus();
     }
 }
 

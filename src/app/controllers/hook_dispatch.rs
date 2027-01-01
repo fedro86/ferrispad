@@ -6,6 +6,7 @@ use fltk::app::Sender;
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::controllers::view::ViewController;
+use crate::app::domain::document::{Document, ViewedDocument};
 use crate::app::domain::messages::Message;
 use crate::app::infrastructure::buffer::{Change, ChangeLimits};
 use crate::app::plugins::{HookResult, TerminalViewRequest, WidgetManager};
@@ -167,6 +168,7 @@ pub fn dispatch_lint_result(result: HookResult, ctx: &mut HookContext<'_>) {
         &result,
         "",
         &ctx.approved_commands,
+        ctx.tab_manager.active_doc().map(Document::viewed),
         ctx.widget_manager,
         ctx.sender,
     );
@@ -223,10 +225,12 @@ pub(crate) fn plugin_toast_text(plugin_name: &str, text: &str) -> String {
 ///
 /// `approved_commands` is the plugin's list of user-approved commands.
 /// Terminal view requests are only allowed if the command is in this list.
+/// `document` is the one that the hook was called for.
 pub fn process_widget_requests(
     result: &HookResult,
     plugin_name: &str,
     approved_commands: &[String],
+    document: Option<ViewedDocument>,
     widget_manager: &mut WidgetManager,
     sender: Sender<Message>,
 ) {
@@ -241,7 +245,7 @@ pub fn process_widget_requests(
     if let Some(ref split_request) = result.split_view
         && split_request.is_valid()
     {
-        let session_id = widget_manager.create_split_view_session(effective_name);
+        let session_id = widget_manager.create_split_view_session(effective_name, document);
         sender.send(Message::SplitViewShow {
             session_id,
             plugin_name: effective_name.to_string(),
