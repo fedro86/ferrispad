@@ -1,7 +1,7 @@
 ---
 id: T0268
 title: A new notice is not hidden by the timer of the one before
-status: review
+status: done
 created: 2026-12-31
 severity: moderate
 area: ui
@@ -47,7 +47,7 @@ A notice, then a second one shortly before the first would hide.
 - [x] A notice is never hidden before its own time.
 - [x] No timer runs when no notice is shown.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -123,3 +123,7 @@ hid it.
 after a second notice, which came 3 seconds after the first, both the notice and
 the bar are there; before the fix both were gone. When their time is over the
 window is, byte by byte, the same picture before and after the fix.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge.
