@@ -62,7 +62,8 @@ In a UI test: a document "one two one", a plugin's split view in a tab over it.
 - `src/dispatch.rs` (`show_chosen_document`, `handle_tab`, `handle_find`), `src/main.rs`,
   `src/app/state.rs`, `src/app/controllers/tabs.rs` (`bring_to_front`),
   `src/app/controllers/file.rs`, `src/app/controllers/hook_dispatch.rs`
-- `tests/keyboard_focus_ui.rs`, `docs/pr/scenarios/diff-tab-commands.sh`
+- `tests/keyboard_focus_ui.rs`, `docs/pr/scenarios/diff-tab-commands.sh`,
+  `docs/pr/scenarios/diff-tab-find.sh`
 
 ## Notes
 
