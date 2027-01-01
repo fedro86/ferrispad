@@ -79,6 +79,14 @@ pub struct LuaRuntime {
     hook_deadline: Duration,
 }
 
+/// What an error in the script at `path` starts with: its folder and file,
+/// `@` telling Lua that it is a file's name.
+fn chunk_name(path: &Path) -> String {
+    let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
+    let file = path.file_name().unwrap_or_default();
+    format!("@{}/{}", folder.display(), file.display())
+}
+
 impl LuaRuntime {
     /// Create a new sandboxed Lua runtime with default limits.
     pub fn new() -> LuaResult<Self> {
@@ -391,7 +399,8 @@ impl LuaRuntime {
         // its top-level chunk cannot freeze startup (T0011).
         let env = self.build_plugin_env()?;
         self.arm_deadline();
-        let load_result = self.lua.load(&content).set_environment(env).eval::<Value>();
+        let chunk = self.lua.load(&content).set_name(chunk_name(path));
+        let load_result = chunk.set_environment(env).eval::<Value>();
         self.disarm_deadline();
         let result = load_result?;
 

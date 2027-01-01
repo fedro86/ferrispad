@@ -670,9 +670,12 @@ pub fn handle_plugin(msg: Message, state: &mut AppState) {
 
 pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
     match msg {
-        Message::DiagnosticsUpdate(diagnostics) => {
-            state.store_diagnostics(diagnostics.clone());
-            lw.diagnostic_panel.update_diagnostics(diagnostics);
+        Message::DiagnosticsUpdate => {
+            match state.get_active_diagnostics() {
+                Some(diagnostics) => lw.diagnostic_panel.update_diagnostics(diagnostics),
+                // Never linted, or no tab: no panel
+                None => lw.diagnostic_panel.clear(),
+            }
             let height = lw.diagnostic_panel.current_height();
             lw.flex.fixed(lw.diagnostic_panel.widget(), height);
             lw.flex.recalc();
@@ -1614,6 +1617,7 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
         // not paint stale text.
         state.editor.set_buffer(fltk::text::TextBuffer::default());
         state.editor.hide();
+        state.sender.send(Message::DiagnosticsUpdate);
         state.rebuild_tab_bar();
         state.update_window_title();
         // A split tab that was behind it is the only tab left.

@@ -268,6 +268,7 @@ impl Rig {
                     dispatch::handle_tab(msg, state, lw);
                 }
                 Message::SessionSwitchTo(_) => dispatch::handle_session(msg, state, lw),
+                Message::DiagnosticsUpdate => dispatch::handle_diagnostic(msg, state, lw),
                 Message::McpRequest { .. } => dispatch::handle_mcp(msg, state),
                 Message::SplitViewShow { session_id, .. } => {
                     self.session = session_id;
@@ -337,8 +338,13 @@ impl Rig {
         self.lw.split_panel.take_focus();
         let min = self.lw.editor_min_size;
         let closed = self.state.tab_manager.active_id().unwrap();
+        self.lw.diagnostic_panel.update_diagnostics(Vec::new());
         self.close_documents();
         self.alone("a plugin's tab");
+        if self.lw.diagnostic_panel.current_height() > 0 {
+            let wrong = "a plugin's tab: the closed document's diagnostics are there";
+            self.wrong.push(wrong.to_string());
+        }
         // A click that waited while the document closed.
         self.send(Message::TabSwitch(closed));
         self.alone("a plugin's tab, a click on the closed tab");

@@ -104,6 +104,8 @@ the start page took the whole window, and nothing led back to the split view.
   otherwise;
 - New, a file and another session come to the front, and the split tab stays in the bar. A
   file that an MCP client opens stays behind it, as before;
+- the diagnostics of the closed document go, as on the start page (T0271, merged from master);
+- a click on the closed document's tab that was still waiting changes nothing;
 - a saved session has no document, as one saved on the start page;
 - a review can be answered: the client gets "accept" or "reject", then the start page shows.
   Accept of `show_diff` only closes it, as the file has changed already.
@@ -137,6 +139,9 @@ With the fix of `sync_start_page` only, the second cause:
 ```
 a plugin's tab: the tabs are [], the split tab active: true
 ```
+
+The cases of the diagnostics and of the waiting click were added later: with their two lines
+taken out, both fail.
 
 The cases of a docked view were green before too. `min_window_tab_bar_shows_a_diff_tab_alone`
 (`src/ui/tab_bar.rs`) checks the bar at each width from 0 to 800 px: the split tab and the +

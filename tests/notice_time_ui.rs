@@ -87,12 +87,18 @@ fn a_notice_stays_its_whole_time() {
         menu_width: Default::default(),
     };
     let notice = || Message::ToastShow(ToastLevel::Info, "Not reloaded".to_string());
-    let passed = || Message::DiagnosticsUpdate(Vec::new());
-    let mut handle = |message, lw: &mut LayoutWidgets| match message {
+    let doc = state.tab_manager.add_untitled();
+    state.switch_to_document(doc);
+    let lint = |state: &mut AppState, found, lw: &mut LayoutWidgets| {
+        let doc = state.tab_manager.doc_by_id_mut(doc).unwrap();
+        doc.set_diagnostics(found);
+        dispatch::handle_diagnostic(Message::DiagnosticsUpdate, state, lw);
+    };
+    let handle = |message, state: &mut AppState, lw: &mut LayoutWidgets| match message {
         Message::ToastShow(..) | Message::ToastHide => dispatch::handle_toast(message, lw),
-        Message::DiagnosticsUpdate(_)
+        Message::DiagnosticsUpdate
         | Message::DiagnosticsClear
-        | Message::DiagnosticsAutoDismiss => dispatch::handle_diagnostic(message, &mut state, lw),
+        | Message::DiagnosticsAutoDismiss => dispatch::handle_diagnostic(message, state, lw),
         _ => {}
     };
 
@@ -105,7 +111,7 @@ fn a_notice_stays_its_whole_time() {
         wrong.push("a timer runs after the notice is hidden".to_string());
     }
     // As a tab with a passed check, and then one with a problem.
-    handle(passed(), &mut lw);
+    lint(&mut state, Vec::new(), &mut lw);
     let problem = Diagnostic {
         line: 1,
         column: None,
@@ -115,13 +121,13 @@ fn a_notice_stays_its_whole_time() {
         fix_message: None,
         url: None,
     };
-    handle(Message::DiagnosticsUpdate(vec![problem]), &mut lw);
+    lint(&mut state, vec![problem], &mut lw);
     if lw.diagnostic_panel.hide_timer.running() {
         wrong.push("a timer runs after a list took the bar's place".to_string());
     }
     // And then one without a check.
-    handle(passed(), &mut lw);
-    handle(Message::DiagnosticsClear, &mut lw);
+    lint(&mut state, Vec::new(), &mut lw);
+    handle(Message::DiagnosticsClear, &mut state, &mut lw);
     if lw.diagnostic_panel.hide_timer.running() {
         wrong.push("a timer runs after the bar is hidden".to_string());
     }
@@ -131,8 +137,8 @@ fn a_notice_stays_its_whole_time() {
     for _ in 0..2 {
         std::thread::sleep(Duration::from_millis(400));
         shown = Instant::now();
-        handle(notice(), &mut lw);
-        handle(passed(), &mut lw);
+        handle(notice(), &mut state, &mut lw);
+        lint(&mut state, Vec::new(), &mut lw);
     }
 
     // The last ones, until each is hidden, and the timers that went off.
@@ -144,7 +150,7 @@ fn a_notice_stays_its_whole_time() {
         while let Some(message) = receiver.recv() {
             notice_timers += usize::from(matches!(message, Message::ToastHide));
             bar_timers += usize::from(matches!(message, Message::DiagnosticsAutoDismiss));
-            handle(message, &mut lw);
+            handle(message, &mut state, &mut lw);
         }
         let now = shown.elapsed().as_secs_f64();
         if lw.toast.current_height() == 0 {
@@ -171,13 +177,13 @@ fn a_notice_stays_its_whole_time() {
 
     // On a busy machine an earlier timer can go off just before something new
     // is shown, and its message is handled after that.
-    handle(notice(), &mut lw);
-    handle(Message::ToastHide, &mut lw);
+    handle(notice(), &mut state, &mut lw);
+    handle(Message::ToastHide, &mut state, &mut lw);
     if lw.toast.current_height() == 0 {
         wrong.push("a late message of an earlier notice hid the new one".to_string());
     }
-    handle(passed(), &mut lw);
-    handle(Message::DiagnosticsAutoDismiss, &mut lw);
+    lint(&mut state, Vec::new(), &mut lw);
+    handle(Message::DiagnosticsAutoDismiss, &mut state, &mut lw);
     if lw.diagnostic_panel.current_height() == 0 {
         wrong.push("a late message of an earlier green bar hid the new one".to_string());
     }

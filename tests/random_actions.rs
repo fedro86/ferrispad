@@ -514,7 +514,7 @@ impl Rig {
             Message::DoRehighlight | Message::ContinueHighlight | Message::DoTextChangeHook => {
                 dispatch::handle_highlight(msg, state)
             }
-            Message::DiagnosticsUpdate(_) | Message::DiagnosticsClear => {
+            Message::DiagnosticsUpdate | Message::DiagnosticsClear => {
                 dispatch::handle_diagnostic(msg, state, lw);
             }
             Message::DeferredPluginHooks { .. } | Message::DeferredOpenCliFile(_) => {
