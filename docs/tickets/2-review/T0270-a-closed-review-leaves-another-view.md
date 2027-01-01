@@ -28,6 +28,12 @@ Nothing is lost, but FerrisPad looks stuck.
 
 - The end of a review (accepted, rejected or ended by `reload_file`) changes the split
   panel, its divider and its tab only when the panel shows that review.
+- Accept in a plugin's view closes it whole, as Reject does, also when the plugin was
+  turned off or the plugins were loaded again in the meantime.
+- Accept of a view that is not the one shown never gives the plugin the other view's text.
+
+The last two were added on 2027-01-01: they belong to the goal, the end of a view concerns
+that view only.
 
 ## Out of scope
 
@@ -54,12 +60,15 @@ plugins.
 
 - [ ] The end of a review that is not shown changes nothing on the screen.
 - [ ] The end of the review that is shown is as before.
+- [ ] Accept closes the view of a plugin that was turned off: panel, divider and tab.
+- [ ] Accept of a view that is not shown changes neither the document nor the screen.
 - [ ] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
 - `src/dispatch.rs` (`handle_split_view`: `SplitViewAccept`, `SplitViewReject`)
+- `src/app/controllers/widget.rs` (`handle_split_view_accept`)
 - `tests/active_tab_ui.rs`
 - `docs/pr/scenarios/review-ends-late.sh` and its line in the README
 
@@ -79,9 +88,22 @@ tab away at every Accept and every Reject.
 **The fix.** Both messages ask once, before the session ends: is it the one the panel
 shows? Only then the editor gets the place back, in `close_split_place`, which replaces
 the two copies of that code. The cure of the notes, which looks for a session left in the
-panel afterwards, was not used: an Accept can leave the panel's session set.
+panel afterwards, was not used.
 
-**What else can end a session, or take a view's place.** None of these needed a change:
+**Accept in a plugin's view** uses the same answer. The plugin is called only when it is still there and the panel shows its view. Otherwise the
+view only ends, as with Reject:
+
+- *the plugin was turned off, or loaded again:* Accept returned early, and the panel stayed
+  on the screen without its divider or its tab. Now it closes;
+- *another view is shown:* the plugin was given the text of the panel, which is the other
+  view's, and could put it in the document. It can happen, but rarely: the main loop
+  handles one message at a time, so the message that shows the second view can still wait
+  when Accept is clicked in the first. It is then handled first, as soon as
+  the confirmation is answered. Now the plugin is given nothing: its own text is not kept once
+  another view has replaced it, and the user no longer sees what would be accepted.
+
+**What else can end a session, or take a view's place.** Apart from Accept,
+above, none of these needed a change:
 
 - a second review that replaces the first: the first is forgotten, and only the message
   that shows the second is sent;
@@ -89,7 +111,7 @@ panel afterwards, was not used: an Accept can leave the panel's session set.
   only shown;
 - the document is closed: the view stays until it is closed;
 - a plugin is turned off, or the plugins are loaded again: no message is sent, its view
-  stays until its own buttons close it. A plugin has no call that takes its view back;
+  stays until its own buttons close it, Accept too now. A plugin has no call that takes its view back;
 - the × of a split tab, a click on the tab, Panel Mode and Tab Mode: they name the session
   shown, and the last three already checked it.
 
@@ -114,5 +136,17 @@ a review behind a plugin's view (Panel), reload_file: panel, divider and tabs ar
 a review behind a plugin's view (Panel), Reject: panel, divider and tabs are (325, 0, [false, true]), not (328, 2, [false, true])
 a review behind a plugin's view (Panel), Accept: panel, divider and tabs are (325, 0, [false, true]), not (328, 2, [false, true])
 ```
+
+Three more cases, with a plugin whose Accept puts the view's right-hand text in the
+document. Before the fix:
+
+```
+a plugin's view behind a review, Accept: the document is "one\n2", not "mine\n"
+no plugin (Panel), Accept: panel, divider and tabs are (325, 0, [false, true]), not (0, 0, [false, true])
+no plugin (Tab), Accept: panel, divider and tabs are (612, 0, [false, true]), not (0, 0, [false, true])
+```
+
+A fourth, green before and after, checks that the plugin is given the text of the view that
+is shown.
 
 After it all pass, with the cases of T0269 for the end of a view that is shown.

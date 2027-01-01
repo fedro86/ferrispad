@@ -41,6 +41,14 @@ const TEXT: &str = "one\ntwo\n";
 /// of a.txt and no split view.
 type Layout = (i32, i32, Vec<bool>);
 const CLOSED: fn() -> Layout = || (0, 0, vec![OFF, ON]);
+/// Accept puts the view's right-hand text in the document.
+const PLUGIN: &str = r#"
+local M = { name = "test", version = "1.0.0", description = "accepts" }
+function M.on_widget_action(api, widget_type, action, session_id, data)
+  return { modified_content = data.right_content }
+end
+return M
+"#;
 /// A tab drawn as active, and one that is not.
 const ON: bool = true;
 const OFF: bool = false;
@@ -58,6 +66,9 @@ fn the_document_in_front_has_the_active_tab() {
     if !display_available() {
         return;
     }
+    let plugin = root.path().join("config/ferrispad/plugins/test");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("init.lua"), PLUGIN).unwrap();
     let mut rig = Rig::new();
     let dir = root.path();
     rig.open_file(dir, "a.txt");
@@ -133,6 +144,32 @@ fn the_document_in_front_has_the_active_tab() {
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("its document closed, then the review", &[OFF, ON]);
 
+    // T0270: an Accept that comes after another view took the place: the
+    // plugin is not given that view's text, and the view stays.
+    let mut text = rig.state.active_buffer();
+    text.set_text("mine\n");
+    rig.plugin_view(SplitDisplayMode::Tab);
+    let first = rig.session;
+    rig.review(dir);
+    let before = rig.layout();
+    rig.send(Message::SplitViewAccept(first));
+    rig.check_layout("a plugin's view behind a review, Accept", &before);
+    rig.check_text("a plugin's view behind a review, Accept", "mine\n");
+    rig.send(Message::SplitViewReject(rig.session));
+    // The view that is shown: the plugin gets its text.
+    rig.plugin_view(SplitDisplayMode::Tab);
+    rig.send(Message::SplitViewAccept(rig.session));
+    rig.check_text("a plugin's view, Accept", TEXT);
+
+    // T0270: Accept closes the view of a plugin that was turned off.
+    for mode in [SplitDisplayMode::Panel, SplitDisplayMode::Tab] {
+        rig.plugin_view(mode);
+        let sessions = &mut rig.state.widget.widget_manager;
+        sessions.clear_plugin_sessions("test");
+        rig.send(Message::SplitViewAccept(rig.session));
+        rig.check_layout(&format!("no plugin ({mode:?}), Accept"), &CLOSED());
+    }
+
     assert!(rig.wrong.is_empty(), "\n{}", rig.wrong.join("\n"));
 }
 
@@ -149,6 +186,7 @@ impl Rig {
     fn new() -> Self {
         let settings = AppSettings {
             tabs_enabled: true,
+            plugins_enabled: true,
             ..AppSettings::default()
         };
         fltk::app::set_visible_focus(false);
@@ -328,6 +366,14 @@ impl Rig {
             self.wrong.push(format!(
                 "{what}: panel, divider and tabs are {now:?}, not {expected:?}"
             ));
+        }
+    }
+
+    fn check_text(&mut self, what: &str, expected: &str) {
+        let text = self.state.active_buffer().text();
+        if text != expected {
+            let wrong = format!("{what}: the document is {text:?}, not {expected:?}");
+            self.wrong.push(wrong);
         }
     }
 

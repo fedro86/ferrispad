@@ -951,7 +951,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 state
                     .widget
                     .handle_split_view_reject(session_id, &mut lw.split_panel);
-            } else {
+            } else if shown {
                 // Plugin-based split view: existing flow
                 state.widget.handle_split_view_accept(
                     session_id,
@@ -960,6 +960,11 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                     &state.tab_manager,
                     &mut state.editor,
                 );
+            } else {
+                // The panel has another view's text: nothing to accept (T0270).
+                state
+                    .widget
+                    .handle_split_view_reject(session_id, &mut lw.split_panel);
             }
             if shown {
                 close_split_place(state, lw);
