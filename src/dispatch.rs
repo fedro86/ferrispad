@@ -11,6 +11,7 @@ use crate::app::controllers::highlight::ClearAnnotations;
 use crate::app::controllers::plugin::PluginController;
 use crate::app::controllers::tabs::ToFront;
 use crate::app::controllers::update::BannerWidgets;
+use crate::app::domain::document::Document;
 use crate::app::domain::messages::Message;
 use crate::app::domain::settings::TreePanelPosition;
 use crate::app::infrastructure::buffer::selection_text_no_leak;
@@ -834,13 +835,28 @@ pub fn handle_deferred(
         Message::DeferredOpenFile(path) => {
             let theme_bg = state.highlight.highlighter().theme_background();
             let actions = state.file.open_file(
-                path,
+                path.clone(),
                 &mut state.tab_manager,
                 &state.settings,
                 theme_bg,
                 state.tabs_enabled,
             );
             state.dispatch_file_actions(actions);
+            // The view of the same answer is about the file, if it opened (T0274).
+            let tabs = &state.tab_manager;
+            let opened = tabs.active_doc().filter(|doc| {
+                doc.file_path.as_ref() == Some(&path) || tabs.find_file(&path, None) == Some(doc.id)
+            });
+            if let Some(document) = opened.map(Document::viewed) {
+                let sessions = &mut state.widget.widget_manager;
+                sessions.file_opened(&path, document);
+                let shown = lw.split_panel.session_id();
+                let shown = shown.and_then(|id| sessions.get_session(id)?.document);
+                if shown == Some(document) {
+                    let order = state.reading_order_of(Some(document.id));
+                    lw.split_panel.set_document(Some(document.id), order);
+                }
+            }
         }
         Message::DeferredOpenCliFile(path) => {
             let theme_bg = state.highlight.highlighter().theme_background();
@@ -908,10 +924,15 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             let is_tab_mode = request.display_mode == SplitDisplayMode::Tab;
             let settings = state.settings.borrow().clone();
             // Whose text it shows (T0231): a review names its file, a
-            // plugin's split view is about the active document.
+            // plugin's split view has the document it was opened for, which
+            // may not be the active one any more (T0274).
             let document = match state.pending_diff_reviews.get(&session_id) {
                 Some((path, _)) => state.tab_manager.find_by_path(path),
-                None => state.tab_manager.active_id(),
+                None => {
+                    let sessions = &state.widget.widget_manager;
+                    let viewed = sessions.get_session(session_id).and_then(|s| s.document);
+                    viewed.map(|document| document.id)
+                }
             };
             lw.split_panel
                 .set_document(document, state.reading_order_of(document));
@@ -973,23 +994,16 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 }
                 state
                     .widget
-                    .handle_split_view_reject(session_id, &mut lw.split_panel);
+                    .hide_split_view(session_id, &mut lw.split_panel);
             } else if shown && state.widget.widget_manager.has_session(session_id) {
-                // Plugin-based split view: existing flow
-                state.widget.handle_split_view_accept(
-                    session_id,
-                    &mut lw.split_panel,
-                    &mut state.plugins,
-                    &state.tab_manager,
-                    &mut state.editor,
-                );
+                state.accept_split_view(session_id, &mut lw.split_panel);
             } else {
                 // Nothing to accept: it only closes, and says so to the user,
                 // who confirmed a change of the document (T0270). One line that
                 // does not wrap: short, for the narrowest window.
                 state
                     .widget
-                    .handle_split_view_reject(session_id, &mut lw.split_panel);
+                    .hide_split_view(session_id, &mut lw.split_panel);
                 let why = if shown {
                     "Not changed: plugin turned off or reloaded"
                 } else {
@@ -1012,11 +1026,18 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 let _ = std::fs::write(fifo_path, "reject\n");
                 lw.terminal_panel.send_input(b"3\n");
             }
-            state
-                .widget
-                .handle_split_view_reject(session_id, &mut lw.split_panel);
             if shown {
+                state.widget.handle_split_view_reject(
+                    session_id,
+                    &mut lw.split_panel,
+                    &state.plugins,
+                    &state.tab_manager,
+                );
                 close_split_place(state, lw);
+            } else {
+                state
+                    .widget
+                    .hide_split_view(session_id, &mut lw.split_panel);
             }
         }
         Message::SplitViewResize(mouse_y) => {
@@ -1547,7 +1568,8 @@ impl Keyboard {
         // The editor behind a split tab refuses it, whoever offers it: FLTK
         // when the window becomes active, a click on a tree node.
         state.editor.visible_focus(shown != Shown::Split);
-        // No focus: another program has the keyboard.
+        // No focus: another program has the keyboard. After a dialog it is
+        // back in this window (`run_dialog_with`, T0274).
         if fltk::app::focus().is_none() {
             return;
         }

@@ -122,6 +122,10 @@ pub enum PluginHook {
 
     /// Called when user interacts with a plugin-created widget.
     /// Sent when user clicks Accept/Reject in split view, or clicks a tree node.
+    /// A split view sends "reject" for every way of closing it, so a plugin has
+    /// to look at the action. Nothing that it returns then is used, and it gets
+    /// no text. At "accept" `api:get_text` is the text of the view's document in
+    /// the editor, with unsaved edits: for a part of a file, that part (T0274).
     OnWidgetAction {
         /// Type of widget: "split_view" or "tree_view"
         widget_type: String,
@@ -131,7 +135,8 @@ pub enum PluginHook {
         session_id: u32,
         /// Additional data (e.g., node path for tree view, content for split view)
         data: WidgetActionData,
-        /// Current document path (for project root detection)
+        /// Current document path (for project root detection); for a split
+        /// view its document's, `None` when that is closed
         path: Option<String>,
     },
 }
@@ -193,6 +198,9 @@ pub struct HookResult {
     pub status_message: Option<StatusMessage>,
     /// Request to show a split view widget
     pub split_view: Option<SplitViewRequest>,
+    /// The file that the plugin of `split_view` asked to open in the same
+    /// answer: the view is about it. `open_file` can be another plugin's (T0274)
+    pub view_file: Option<String>,
     /// Request to show a tree view widget
     pub tree_view: Option<TreeViewRequest>,
     /// Request to show a terminal view widget

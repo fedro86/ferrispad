@@ -479,6 +479,8 @@ pub struct Document {
     /// How the editor lays out its lines (T0231). A choice about the view:
     /// setting it changes neither the text nor the file.
     pub reading_order: ReadingOrder,
+    /// How many times another file took this one's place, with tabs off.
+    pub replaced: u32,
     /// Diagnostics from the last lint run (persisted across tab switches)
     pub diagnostics: Vec<Diagnostic>,
     /// Whether this document has been linted at least once
@@ -529,7 +531,24 @@ pub struct Document {
     modify_cb_data: *mut c_void,
 }
 
+/// The document that a plugin's view was opened for (T0274). With tabs off a
+/// file that is opened takes the place of the one before in the same document,
+/// so the id alone does not tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewedDocument {
+    pub id: DocumentId,
+    replaced: u32,
+}
+
 impl Document {
+    /// This document, for a view to remember.
+    pub fn viewed(&self) -> ViewedDocument {
+        ViewedDocument {
+            id: self.id,
+            replaced: self.replaced,
+        }
+    }
+
     /// Rewrite the whole style buffer. Every whole-buffer style write goes
     /// through here so the current-line twin is re-applied afterwards (T0081).
     pub fn set_style_text(&mut self, styles: &str) {
@@ -616,6 +635,7 @@ impl Document {
             syntax_name: None,
             group_id: None,
             reading_order: ReadingOrder::default(),
+            replaced: 0,
             diagnostics: Vec::new(),
             has_been_linted: false,
             save_failures: Vec::new(),
@@ -905,6 +925,7 @@ impl Document {
             syntax_name: None,
             group_id: None,
             reading_order: ReadingOrder::default(),
+            replaced: 0,
             diagnostics: Vec::new(),
             has_been_linted: false,
             save_failures: Vec::new(),

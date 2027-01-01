@@ -96,6 +96,7 @@ pub(super) fn call_hook(
                 // Propagate widget requests (last plugin wins)
                 if hook_output.split_view.is_some() {
                     result.split_view = hook_output.split_view;
+                    result.view_file = hook_output.view_file;
                     result.source_plugin = Some(plugin.name.clone());
                 }
                 if hook_output.tree_view.is_some() {
@@ -425,10 +426,19 @@ fn create_api_for_hook(hook: &PluginHook, plugin: &LoadedPlugin) -> EditorApi {
             api
         }
 
-        PluginHook::OnWidgetAction { path, data, .. } => {
+        PluginHook::OnWidgetAction {
+            widget_type,
+            path,
+            data,
+            ..
+        } => {
             // Prefer buffer content (avoids stale reads for unsaved files),
-            // fall back to reading from disk
-            let content = data.content.clone().or_else(|| disk_text(path.as_deref()));
+            // fall back to reading from disk. Not for a split view: it has the
+            // text at Accept, and needs none when it closes (T0274).
+            let content = data.content.clone().or_else(|| {
+                let on_disk = path.as_deref().filter(|_| widget_type != "split_view");
+                disk_text(on_disk)
+            });
             match content {
                 Some(text) => EditorApi::with_path_and_content(path.clone(), text),
                 None => EditorApi::with_path(path.clone()),

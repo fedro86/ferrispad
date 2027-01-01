@@ -6,6 +6,7 @@ use fltk::app::Sender;
 
 use crate::app::controllers::tabs::TabManager;
 use crate::app::controllers::view::ViewController;
+use crate::app::domain::document::{Document, ViewedDocument};
 use crate::app::domain::messages::Message;
 use crate::app::infrastructure::buffer::{Change, ChangeLimits};
 use crate::app::plugins::{Diagnostic, HookResult, TerminalViewRequest, WidgetManager};
@@ -33,13 +34,14 @@ impl HookContext<'_> {
 }
 
 /// Process the result from a plugin hook (diagnostics, annotations, status message, open_file, clipboard, goto_line).
-/// `limits` are those of its modified content.
+/// `limits` are those of its modified content. Returns the path of the file
+/// that was asked to open, if it may.
 pub fn dispatch_hook_result(
     result: HookResult,
     plugin_name: &str,
     ctx: &mut HookContext<'_>,
     limits: ChangeLimits,
-) {
+) -> Option<String> {
     // Handle modified content (for format actions)
     let mut refused = false;
     let mut warning = None;
@@ -93,6 +95,7 @@ pub fn dispatch_hook_result(
     }
 
     // Handle open_file request with security validation
+    let mut opens = None;
     if let Some(ref file_path) = result.open_file {
         use crate::app::plugins::security::find_project_root;
 
@@ -106,7 +109,8 @@ pub fn dispatch_hook_result(
         match approve_open_file(file_path, project_root.as_deref()) {
             Some(path) => {
                 eprintln!("[plugin:{}] open_file approved: {}", plugin_name, path);
-                ctx.sender.send(Message::DeferredOpenFile(path));
+                ctx.sender.send(Message::DeferredOpenFile(path.clone()));
+                opens = Some(path);
             }
             None => {
                 eprintln!(
@@ -130,6 +134,7 @@ pub fn dispatch_hook_result(
         ctx.view.goto_line(&buf, line);
         ctx.tab_manager.bring_line_to_front();
     }
+    opens
 }
 
 /// What a plugin's `open_file` request may open (T0090): a path to an
@@ -177,6 +182,7 @@ pub fn dispatch_lint_result(result: HookResult, ctx: &mut HookContext<'_>) {
         &result,
         "",
         &ctx.approved_commands,
+        ctx.tab_manager.active_doc().map(Document::viewed),
         ctx.widget_manager,
         ctx.sender,
     );
@@ -232,13 +238,16 @@ pub(crate) fn plugin_toast_text(plugin_name: &str, text: &str) -> String {
 ///
 /// `approved_commands` is the plugin's list of user-approved commands.
 /// Terminal view requests are only allowed if the command is in this list.
+/// `document` is the one that the hook was called for: a split view is about it.
+/// Returns the split view's session.
 pub fn process_widget_requests(
     result: &HookResult,
     plugin_name: &str,
     approved_commands: &[String],
+    document: Option<ViewedDocument>,
     widget_manager: &mut WidgetManager,
     sender: Sender<Message>,
-) {
+) -> Option<u32> {
     // Use source_plugin from broadcast hooks when caller passes ""
     let effective_name = if plugin_name.is_empty() {
         result.source_plugin.as_deref().unwrap_or("")
@@ -247,10 +256,12 @@ pub fn process_widget_requests(
     };
 
     // Check for split view request
+    let mut split_view = None;
     if let Some(ref split_request) = result.split_view
         && split_request.is_valid()
     {
-        let session_id = widget_manager.create_split_view_session(effective_name);
+        let session_id = widget_manager.create_split_view_session(effective_name, document);
+        split_view = Some(session_id);
         sender.send(Message::SplitViewShow {
             session_id,
             plugin_name: effective_name.to_string(),
@@ -287,7 +298,7 @@ pub fn process_widget_requests(
                 ToastLevel::Error,
                 format!("Plugin '{}': terminal blocked ({})", effective_name, reason),
             ));
-            return;
+            return split_view;
         }
 
         // Reuse existing terminal view session if one exists
@@ -302,6 +313,7 @@ pub fn process_widget_requests(
             request: terminal_request.clone(),
         });
     }
+    split_view
 }
 
 /// Fail-closed security gate for a plugin-issued `terminal_view` request.

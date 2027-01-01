@@ -5,7 +5,9 @@ use fltk::app::Sender;
 use fltk::prelude::*;
 use fltk::text::{TextBuffer, TextEditor};
 
-use crate::app::domain::document::{Document, DocumentId, FileText, PartialFileInfo};
+use crate::app::domain::document::{
+    Document, DocumentId, FileText, PartialFileInfo, ViewedDocument,
+};
 use crate::app::domain::messages::Message;
 use crate::app::services::file_moves::{self, FileMove};
 use crate::app::services::file_size::FilePart;
@@ -442,6 +444,12 @@ impl TabManager {
 
     pub fn doc_by_id(&self, id: DocumentId) -> Option<&Document> {
         self.documents.iter().find(|d| d.id == id)
+    }
+
+    /// The document that a plugin's view was opened for, if it is still open
+    /// (T0274).
+    pub fn viewed_doc(&self, viewed: ViewedDocument) -> Option<&Document> {
+        self.doc_by_id(viewed.id).filter(|d| d.viewed() == viewed)
     }
 
     pub fn doc_by_id_mut(&mut self, id: DocumentId) -> Option<&mut Document> {

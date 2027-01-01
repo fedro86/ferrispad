@@ -7,6 +7,9 @@
 //! document behind it, and a document that a command opens or chooses comes to
 //! the front.
 //!
+//! T0274: when a dialog closes, the widget that had the keyboard before has it
+//! again, unless another program has it.
+//!
 //! Real X key events and the code of `main.rs`'s loop (`src/dispatch.rs`).
 
 #![cfg(target_os = "linux")]
@@ -32,7 +35,8 @@ use app::infrastructure::buffer::ChangeLimits;
 use app::mcp::tools;
 use app::plugins::widgets::split_view::{HighlightColor, LineHighlight};
 use app::plugins::widgets::{
-    SplitDisplayMode, SplitPane, SplitViewRequest, TerminalViewRequest, TreeNode, TreeViewRequest,
+    SplitDisplayMode, SplitPane, SplitViewAction, SplitViewRequest, TerminalViewRequest, TreeNode,
+    TreeViewRequest,
 };
 use app::plugins::{Diagnostic, DiagnosticLevel, HookResult};
 use app::services::line_endings::LineEnding;
@@ -40,6 +44,8 @@ use app::services::shortcut_registry::ShortcutRegistry;
 use app::services::window_geometry::ScreenRect;
 use app::state::AppState;
 use fltk::browser::HoldBrowser;
+use fltk::button::Button;
+use fltk::group::Group;
 use fltk::input::Input;
 use fltk::prelude::*;
 use fltk::window::Window;
@@ -172,6 +178,7 @@ impl Rig {
             | Message::EditPaste
             | Message::SelectAll => dispatch::handle_edit(msg, state, &lw.split_panel),
             Message::SplitViewShow { .. }
+            | Message::SplitViewAccept(_)
             | Message::SplitViewReject(_)
             | Message::SplitViewToggleMode(_)
             | Message::DiffTabActivate(_) => dispatch::handle_split_view(msg, state, lw),
@@ -429,6 +436,7 @@ fn the_keyboard_follows_what_is_shown() {
 
     split_tab(&mut rig, id);
     read_only_and_docked(&mut rig, id);
+    accept_and_its_question(&mut rig, id);
     tree_and_split_tab(&mut rig, id);
     panels_and_dialogs(&mut rig, &root.path().join("notes.txt"));
     split_tab_in_front(&mut rig, root.path());
@@ -524,6 +532,53 @@ fn read_only_and_docked(rig: &mut Rig, id: DocumentId) {
     rig.check("a panel opens, r: the document", rig.doc(id), "oneqr two");
     rig.check("a panel opens, r: the pane", rig.right(), "a pane\n");
     rig.send(Message::SplitViewReject(SPLIT));
+}
+
+/// T0274: the button of a plugin's view asks first. Whatever the answer, the
+/// keyboard is where it was, and in the document once the view is closed.
+fn accept_and_its_question(rig: &mut Rig, id: DocumentId) {
+    // At once, and after the window manager has made the window active again.
+    for (mode, active) in [
+        (SplitDisplayMode::Tab, false),
+        (SplitDisplayMode::Tab, true),
+        (SplitDisplayMode::Panel, false),
+        (SplitDisplayMode::Panel, true),
+    ] {
+        for answer in ["Accept", "Cancel"] {
+            let what = format!("{mode:?}, {answer}, active again {active}");
+            rig.set_doc(id, "one two", 3);
+            let _ = rig.state.editor.take_focus();
+            rig.split_with_accept(mode);
+            let before = fltk::app::focus().map(|w| w.as_widget_ptr());
+            assert!(before.is_some(), "{what}: the keyboard is in a text");
+            rig.answer(answer, false);
+            if active {
+                x11::focus(rig.window(), true);
+                rig.settle();
+            }
+            if answer == "Cancel" {
+                let after = fltk::app::focus().map(|w| w.as_widget_ptr());
+                let same = (after == before).to_string();
+                rig.check(&format!("{what}: where it was"), same, "true");
+                rig.send(Message::SplitViewReject(SPLIT));
+            }
+            rig.type_letter('q');
+            rig.check(&format!("{what}, q"), rig.doc(id), "oneq two");
+        }
+    }
+
+    // Another program took the keyboard while the question was open: it stays
+    // there. Back, the document has it.
+    rig.set_doc(id, "one two", 3);
+    rig.split_with_accept(SplitDisplayMode::Tab);
+    rig.answer("Accept", true);
+    let taken = fltk::app::focus().is_some().to_string();
+    rig.check("the question: taken from another program", taken, "false");
+    x11::focus(rig.window(), true);
+    rig.settle();
+    rig.type_letter('q');
+    rig.check("the question, then the window, q", rig.doc(id), "oneq two");
+    rig.send(Message::ToastHide);
 }
 
 /// With the tree open, FLTK has another widget to give the keyboard to.
@@ -1270,11 +1325,60 @@ impl Rig {
         })
     }
 
+    /// A split view whose one button asks before it accepts.
+    fn split_with_accept(&mut self, display_mode: SplitDisplayMode) {
+        self.send(Message::SplitViewShow {
+            session_id: SPLIT,
+            plugin_name: "test".into(),
+            request: SplitViewRequest {
+                actions: vec![SplitViewAction {
+                    label: "Accept".into(),
+                    action: "accept".into(),
+                }],
+                display_mode,
+                ..SplitViewRequest::default()
+            },
+        });
+    }
+
+    /// The button, then `answer` in the question. `elsewhere`: another program
+    /// gets the keyboard before the answer.
+    fn answer(&mut self, answer: &'static str, elsewhere: bool) {
+        let opened = self.in_a_dialog_of(
+            "Accept",
+            |rig| {
+                let mut button = button(rig.lw.split_panel.widget(), "Accept").unwrap();
+                button.do_callback();
+                rig.settle();
+            },
+            move |dialog| {
+                assert!(fltk::app::focus().is_some(), "the question has it");
+                if elsewhere {
+                    x11::focus(dialog.raw_handle() as u64, false);
+                }
+                // From the dialog's own event loop, a few rounds later.
+                let mut button = button(dialog, answer).unwrap();
+                fltk::app::add_timeout3(0.1, move |_| button.do_callback());
+            },
+        );
+        assert!(opened, "it asks");
+    }
+
     /// Sends `message` and runs `act` in the dialog `title`, if it opens.
     fn in_a_dialog(
         &mut self,
         title: &'static str,
         message: Message,
+        act: impl FnMut(&mut Window) + 'static,
+    ) -> bool {
+        self.in_a_dialog_of(title, |rig| rig.send(message), act)
+    }
+
+    /// The same for the dialog that `open` opens.
+    fn in_a_dialog_of(
+        &mut self,
+        title: &'static str,
+        open: impl FnOnce(&mut Self),
         mut act: impl FnMut(&mut Window) + 'static,
     ) -> bool {
         let done = Rc::new(Cell::new(false));
@@ -1293,8 +1397,19 @@ impl Rig {
                 None => fltk::app::repeat_timeout3(0.05, timeout),
             }
         });
-        self.send(message);
+        open(self);
         done.set(true);
         opened.get()
     }
+}
+
+/// The button `label` in `group`.
+fn button(group: &impl GroupExt, label: &str) -> Option<Button> {
+    (0..group.children())
+        .filter_map(|i| group.child(i))
+        .find_map(|child| match Group::from_dyn_widget(&child) {
+            Some(group) => button(&group, label),
+            None if child.label() == label => Button::from_dyn_widget(&child),
+            None => None,
+        })
 }
