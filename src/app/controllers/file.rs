@@ -121,7 +121,8 @@ pub fn replace_needs_consent(tab_manager: &TabManager, tabs_enabled: bool) -> bo
 }
 
 /// The active document, for a tabs-off New or open to overwrite. The
-/// reading order was the replaced document's (T0231): it does not stay.
+/// reading order was the replaced document's (T0231): it does not stay. A
+/// plugin's view of it is not about the new one (T0274).
 fn replace_active<'a>(
     tab_manager: &'a mut TabManager,
     _cleared: &Cleared,
@@ -129,6 +130,7 @@ fn replace_active<'a>(
     tab_manager.bring_to_front();
     let doc = tab_manager.active_doc_mut()?;
     doc.reading_order = Default::default();
+    doc.replaced += 1;
     Some(doc)
 }
 

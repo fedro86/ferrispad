@@ -228,13 +228,7 @@ impl App {
             panic!("no diff: {toasts:?}");
         };
         assert_eq!(request.actions[0].label, "Revert to HEAD");
-        self.state.widget.handle_split_view_accept(
-            *session,
-            &mut self.panel,
-            &mut self.state.plugins,
-            &self.state.tab_manager,
-            &mut self.state.editor,
-        );
+        self.state.accept_split_view(*session, &mut self.panel);
         self.sent().0
     }
 

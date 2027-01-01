@@ -1,6 +1,7 @@
 //! T0269: when a split or diff tab closes, by whatever way, the tab of the
 //! document in front is drawn as the active one. T0270: a review that ends
-//! after another view took its place leaves that view alone.
+//! after another view took its place leaves that view alone. T0274: a plugin's
+//! view is about the document that it was opened for, whichever is active.
 //!
 //! The real main window, the app's own Messages, handled by the code of
 //! `main.rs`'s loop (`src/dispatch.rs`), and the real MCP tools. What is
@@ -16,17 +17,21 @@
 mod dispatch;
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
 // `dispatch.rs` finds them at the root of its crate, as in `main.rs`.
 use ferris_pad::{app, ui};
 
+use app::domain::document::{Document, DocumentId};
 use app::domain::messages::Message;
+use app::domain::reading_order::ReadingOrder;
 use app::domain::settings::{AppSettings, TreePanelPosition};
 use app::mcp::tools;
 use app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
+use app::services::file_size::{FilePart, PartKind};
+use app::services::session::SessionRestore;
 use app::services::shortcut_registry::ShortcutRegistry;
 use app::services::window_geometry::ScreenRect;
 use app::state::AppState;
@@ -40,14 +45,57 @@ use ui::toast::{Toast, ToastLevel};
 const TEXT: &str = "one\ntwo\n";
 /// The heights of the editor, the split panel and the divider, and the tabs.
 type Layout = (i32, i32, i32, Vec<bool>);
-/// Accept puts the view's right-hand text in the document.
+/// Accept puts the view's right-hand text in the document. With the file
+/// both.txt or two.txt it opens another one, and the plugin below a view.
 const PLUGIN: &str = r#"
 local M = { name = "test", version = "1.0.0", description = "accepts" }
+function M.on_document_open(api, path)
+  if path and (path:match("both%.txt$") or path:match("two%.txt$")) then return { open_file = "beside.txt" } end
+end
 function M.on_widget_action(api, widget_type, action, session_id, data)
   return { modified_content = data.right_content }
 end
 return M
 "#;
+/// Its view opens from its menu item, alone or with a file, with the file
+/// hook.txt, with a file for own.txt and two.txt, and at a save of lint.txt, which opens no
+/// file. Accept puts in the document what the
+/// plugin reads of it with its name, or the same text, or nothing. What it was told
+/// last is in a notice.
+const ABOUT: &str = r#"
+local M = { name = "about", version = "1.0.0", description = "a view of a document" }
+local told, returns = "nothing", "changed"
+local split = { title = "about", display_mode = "tab",
+  left = { content = "old\n" }, right = { content = "new\n" } }
+function M.on_document_open(api, path)
+  if path and (path:match("hook%.txt$") or path:match("both%.txt$")) then return { split_view = split } end
+  if path and path:match("two%.txt$") then return { split_view = split, open_file = "opened.txt" } end
+  if path and path:match("own%.txt$") then return { split_view = split, open_file = "beside.txt" } end
+end
+function M.on_document_lint(api, path)
+  if path:match("lint%.txt$") then return { split_view = split, open_file = "opened.txt" } end
+end
+function M.on_menu_action(api, action)
+  local file = action:match("^open (.+)$")
+  if file or action == "view" then return { split_view = split, open_file = file } end
+  local what = action:match("^return (.+)$")
+  if what then returns = what return end
+  return { status_message = { level = "info", text = told } }
+end
+function M.on_widget_action(api, widget_type, action, session_id, data)
+  local path = api:get_file_path()
+  local name = path and path:match("[^/]+$") or "no path"
+  local text = api:get_text()
+  told = action .. " " .. name .. ", "
+    .. (text or action == "reject" and data.right_content or "no text"):gsub("\n", "|")
+  if returns == "nothing" then return end
+  if returns == "same" then return { modified_content = text } end
+  return { modified_content = name .. "\n" .. (text or "no text") }
+end
+return M
+"#;
+/// Why an Accept changed nothing: there is no document for it.
+const NO_DOCUMENT: &str = "Not changed: no document for this view";
 /// A tab drawn as active, and one that is not.
 const ON: bool = true;
 const OFF: bool = false;
@@ -68,6 +116,9 @@ fn the_document_in_front_has_the_active_tab() {
     let plugin = root.path().join("config/ferrispad/plugins/test");
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("init.lua"), PLUGIN).unwrap();
+    let about = root.path().join("config/ferrispad/plugins/about");
+    std::fs::create_dir_all(&about).unwrap();
+    std::fs::write(about.join("init.lua"), ABOUT).unwrap();
     let mut rig = Rig::new();
     let dir = root.path();
     rig.open_file(dir, "a.txt");
@@ -137,11 +188,19 @@ fn the_document_in_front_has_the_active_tab() {
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("its document closed, then the review", &[OFF, ON]);
 
-    // T0270, with tabs off.
+    rig.views_of_documents(dir);
+
     rig.lw.wind.hide();
+    let mut start = Rig::new();
+    start.views_at_the_start(dir);
+    rig.wrong.append(&mut start.wrong);
+    start.lw.wind.hide();
+
+    // T0270, with tabs off.
     let mut no_tabs = Rig::with_tabs(false);
     no_tabs.open_file(dir, "b.txt");
     no_tabs.views_end(dir);
+    no_tabs.view_of_a_replaced_document(dir);
     let wrong = no_tabs
         .wrong
         .iter()
@@ -157,6 +216,7 @@ struct Rig {
     receiver: fltk::app::Receiver<Message>,
     /// The split view shown last.
     session: u32,
+    notices: Vec<String>,
     wrong: Vec<String>,
 }
 
@@ -229,6 +289,7 @@ impl Rig {
             lw,
             receiver,
             session: 0,
+            notices: Vec::new(),
             wrong: Vec::new(),
         };
         // The empty document of the launch. With tabs off the file replaces it.
@@ -252,7 +313,12 @@ impl Rig {
             let (state, lw) = (&mut self.state, &mut self.lw);
             let keyboard = dispatch::Keyboard::before(&msg, state, lw);
             match msg {
-                Message::DeferredOpenCliFile(_) => dispatch::handle_deferred(msg, state, lw, true),
+                Message::DeferredOpenCliFile(_)
+                | Message::DeferredOpenFile(_)
+                | Message::DeferredSessionRestore
+                | Message::DeferredPluginHooks { .. } => {
+                    dispatch::handle_deferred(msg, state, lw, true);
+                }
                 Message::TabSwitch(_) | Message::TabClose(_) | Message::TabCloseActive => {
                     dispatch::handle_tab(msg, state, lw);
                 }
@@ -262,7 +328,9 @@ impl Rig {
                 }
                 Message::SplitViewAccept(_)
                 | Message::SplitViewReject(_)
-                | Message::SplitViewToggleMode(_) => dispatch::handle_split_view(msg, state, lw),
+                | Message::SplitViewToggleMode(_)
+                | Message::DiffTabActivate(_) => dispatch::handle_split_view(msg, state, lw),
+                Message::ToastShow(_, text) => self.notices.push(text),
                 _ => {}
             }
             dispatch::sync_start_page(&mut self.state, &mut self.lw);
@@ -271,14 +339,19 @@ impl Rig {
         }
     }
 
+    /// Handles the messages that are waiting.
+    fn receive(&mut self) {
+        while let Some(msg) = self.receiver.recv() {
+            self.send(msg);
+        }
+    }
+
     /// Calls an MCP tool, as a client does.
     fn call(&mut self, tool: &str, arguments: serde_json::Value) {
         let params = json!({"name": tool, "arguments": arguments});
         let reply = tools::handle_call(&json!(1), &params, &mut self.state);
         assert!(!reply.contains("\"error\""), "{tool}: {reply}");
-        while let Some(msg) = self.receiver.recv() {
-            self.send(msg);
-        }
+        self.receive();
     }
 
     /// An MCP client proposes an edit of b.txt.
@@ -295,8 +368,10 @@ impl Rig {
             read_only: true,
             highlights: Vec::new(),
         };
+        let active = self.state.tab_manager.active_doc();
+        let document = active.map(Document::viewed);
         let sessions = &mut self.state.widget.widget_manager;
-        let session_id = sessions.create_split_view_session("test");
+        let session_id = sessions.create_split_view_session("test", document);
         self.send(Message::SplitViewShow {
             session_id,
             plugin_name: "test".to_string(),
@@ -308,6 +383,336 @@ impl Rig {
                 display_mode,
             },
         });
+    }
+
+    /// T0274: each view is about hook.txt, mine.txt or another one, and a
+    /// document that it is not about is active, or nothing is left of its own.
+    fn views_of_documents(&mut self, dir: &Path) {
+        self.open_file(dir, "other.txt");
+        let other = self.state.tab_manager.active_id().unwrap();
+        self.state.active_buffer().set_text("unsaved\n");
+        self.open_file(dir, "mine.txt");
+        let mine = self.state.tab_manager.active_id().unwrap();
+        self.open_file(dir, "hook.txt");
+        let hook = self.state.tab_manager.active_id().unwrap();
+        self.send(Message::SplitViewReject(self.session));
+
+        // The ticket's case.
+        self.view_of(mine);
+        self.accept_over(other);
+        self.check_doc("Accept", mine, "mine.txt\none\ntwo\n");
+        self.check_doc("Accept, the active one", other, "unsaved\n");
+        self.check_active("Accept", mine);
+        let tabs = self.tabs();
+        let front = tabs.iter().position(|&on| on) == Some(tabs.len() - 2);
+        if !front || tabs[tabs.len() - 1] {
+            self.wrong.push(format!("Accept: the tabs are {tabs:?}"));
+        }
+        // It has unsaved changes, and one Undo takes them back.
+        let doc = self.state.tab_manager.doc_by_id(mine).unwrap();
+        let (dirty, mut buffer) = (doc.is_dirty(), doc.buffer.clone());
+        if !dirty {
+            self.wrong.push("Accept: no unsaved changes".to_string());
+        }
+        let _ = buffer.undo();
+        self.check_doc("Accept, Undo", mine, TEXT);
+
+        // A text that it has already changes nothing, the front included.
+        buffer.set_text("mine.txt\none\ntwo\n");
+        self.view_of(mine);
+        self.menu("return same");
+        self.accept_over(other);
+        self.menu("return changed");
+        self.check_active("Accept of the same text", other);
+
+        // A hook of a document behind the active one opens the view.
+        self.send(Message::TabSwitch(other));
+        self.send(Message::DeferredPluginHooks {
+            path: dir.join("hook.txt").display().to_string(),
+            content: TEXT.to_string(),
+        });
+        self.accept_over(other);
+        self.check_doc("a hook's view, Accept", hook, "hook.txt\none\ntwo\n");
+        self.check_doc("a hook's view, Accept, the active one", other, "unsaved\n");
+
+        // Reject tells the plugin the document but no text, and changes none.
+        self.view_of(mine);
+        self.send(Message::TabSwitch(other));
+        self.send(Message::SplitViewReject(self.session));
+        self.check_doc("Reject", mine, "mine.txt\none\ntwo\n");
+        self.check_doc("Reject, the active one", other, "unsaved\n");
+        self.check_active("Reject", other);
+        self.notices.clear();
+        self.menu("told");
+        self.check_notices(
+            "Reject: the plugin knows",
+            &["About: reject mine.txt, no text"],
+        );
+
+        // The plugin reads the text in the editor, not the file, which another
+        // program wrote.
+        std::fs::write(dir.join("mine.txt"), "disk\n").unwrap();
+        self.state
+            .tab_manager
+            .doc_by_id(mine)
+            .unwrap()
+            .buffer
+            .clone()
+            .set_text("edited\n");
+        self.view_of(mine);
+        self.accept_over(other);
+        self.check_doc("an unsaved edit, Accept", mine, "mine.txt\nedited\n");
+
+        // Save As gives it another path, where no file is yet.
+        self.view_of(mine);
+        let doc = self.state.tab_manager.doc_by_id_mut(mine).unwrap();
+        doc.set_path(dir.join("new name.txt").display().to_string());
+        self.accept_over(other);
+        self.check_doc("Save As, Accept", mine, "new name.txt\nmine.txt\nedited\n");
+
+        // It is closed.
+        self.view_of(mine);
+        let doc = self.state.tab_manager.doc_by_id(mine).unwrap();
+        doc.mark_clean();
+        self.send(Message::TabClose(mine));
+        self.notices.clear();
+        self.accept_over(other);
+        self.check_doc("its document closed, Accept", other, "unsaved\n");
+        self.check_notices("its document closed, Accept", &[NO_DOCUMENT]);
+        self.check_fits(NO_DOCUMENT);
+        if self.lw.split_panel.is_visible() {
+            self.wrong
+                .push("its document closed: the view stays".into());
+        }
+        // Also when the plugin has nothing to say, as Git Diff.
+        self.open_file(dir, "mine.txt");
+        let mine = self.state.tab_manager.active_id().unwrap();
+        self.view_of(mine);
+        self.send(Message::TabClose(mine));
+        self.menu("return nothing");
+        self.notices.clear();
+        self.accept_over(other);
+        self.check_notices("closed, the plugin returns nothing, Accept", &[NO_DOCUMENT]);
+        self.menu("return changed");
+
+        self.views_with_a_file(dir, other);
+
+        // A part of a file: the plugin reads what the tab has.
+        self.open_file(dir, "part.txt");
+        let part = FilePart::new(4, b"two\n", PartKind::Tail { lines: 1 });
+        let doc = self.state.tab_manager.active_doc_mut().unwrap();
+        doc.set_part(part);
+        doc.buffer.set_text("two\n");
+        doc.mark_clean();
+        self.menu("view");
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("a part, Accept", "two\n");
+        self.notices.clear();
+        self.menu("told");
+        self.check_notices("a part", &["About: accept part.txt, two|"]);
+
+        // A check at a save, which is about the document that is saved.
+        self.open_file(dir, "lint.txt");
+        self.state.file_save();
+        self.receive();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("a check's view, Accept", "lint.txt\none\ntwo\n");
+
+        // The panes have the order of the view's document, not of the active one.
+        let doc = self.state.tab_manager.doc_by_id_mut(hook).unwrap();
+        doc.reading_order = ReadingOrder::RightToLeft;
+        self.send(Message::DeferredPluginHooks {
+            path: dir.join("hook.txt").display().to_string(),
+            content: TEXT.to_string(),
+        });
+        self.check_panes("a hook's view");
+        self.send(Message::SplitViewReject(self.session));
+    }
+
+    /// One answer with a view and a file to open: the view is about that file.
+    fn views_with_a_file(&mut self, dir: &Path, other: DocumentId) {
+        std::fs::write(dir.join("opened.txt"), TEXT).unwrap();
+        self.send(Message::TabSwitch(other));
+        self.menu("open opened.txt");
+        let opened = self.state.tab_manager.active_id().unwrap();
+        self.accept_over(other);
+        self.check_doc("with a file, Accept", opened, "opened.txt\none\ntwo\n");
+        self.check_doc("with a file, Accept, the active one", other, "unsaved\n");
+
+        // It is open already, and the panes get its order when it comes.
+        let doc = self.state.tab_manager.doc_by_id_mut(opened).unwrap();
+        doc.buffer.set_text("open\n");
+        doc.reading_order = ReadingOrder::RightToLeft;
+        self.send(Message::TabSwitch(other));
+        self.menu("open opened.txt");
+        self.send(Message::DiffTabActivate(self.session));
+        self.check_panes("with a file");
+        self.accept_over(other);
+        self.check_doc("with an open file, Accept", opened, "opened.txt\nopen\n");
+
+        // Another plugin opens the file, when both are told of an open: the view
+        // is about the document that they were told of.
+        std::fs::write(dir.join("beside.txt"), TEXT).unwrap();
+        self.open_file(dir, "both.txt");
+        let beside = self.state.tab_manager.active_id().unwrap();
+        let path = dir.join("both.txt").display().to_string();
+        let both = self.state.tab_manager.find_by_path(&path).unwrap();
+        self.accept_over(beside);
+        self.check_doc(
+            "another plugin's file, Accept",
+            both,
+            "both.txt\none\ntwo\n",
+        );
+        self.check_doc("another plugin's file, Accept, that one", beside, TEXT);
+
+        // One plugin asks for both at an open.
+        self.open_file(dir, "own.txt");
+        let path = dir.join("own.txt").display().to_string();
+        let own = self.state.tab_manager.find_by_path(&path).unwrap();
+        self.accept_over(own);
+        self.check_doc("its own file, Accept", beside, "beside.txt\none\ntwo\n");
+        self.check_doc("its own file, Accept, the one before", own, TEXT);
+
+        // And another plugin's file opens in the place of its own.
+        self.open_file(dir, "two.txt");
+        self.notices.clear();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_doc("two files, Accept", beside, "beside.txt\none\ntwo\n");
+        self.check_notices("two files, Accept", &[NO_DOCUMENT]);
+
+        // It does not open.
+        self.send(Message::TabSwitch(other));
+        self.menu("open missing.txt");
+        self.notices.clear();
+        self.accept_over(other);
+        self.check_doc("with a missing file, Accept", other, "unsaved\n");
+        self.check_notices("with a missing file, Accept", &[NO_DOCUMENT]);
+        self.menu("open missing.txt");
+        self.menu("return nothing");
+        self.notices.clear();
+        self.accept_over(other);
+        self.check_notices("a missing file, the plugin returns nothing", &[NO_DOCUMENT]);
+        self.menu("return changed");
+    }
+
+    /// The panes are laid out from the right already.
+    fn check_panes(&mut self, what: &str) {
+        let before = Pixels::of_window(&mut self.lw.wind);
+        let panel = &mut self.lw.split_panel;
+        panel.set_reading_order(ReadingOrder::RightToLeft);
+        if Pixels::of_window(&mut self.lw.wind) != before {
+            self.wrong
+                .push(format!("{what}: the panes read from the left"));
+        }
+    }
+
+    /// A view that is opened for no document, and one that the restore of a
+    /// session opens.
+    fn views_at_the_start(&mut self, dir: &Path) {
+        self.menu("view");
+        self.notices.clear();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_notices("no document, Accept", &[NO_DOCUMENT]);
+
+        self.open_file(dir, "hook.txt");
+        self.send(Message::SplitViewReject(self.session));
+        let state = &mut self.state;
+        state.settings.borrow_mut().session_restore = SessionRestore::SavedFiles;
+        let (tabs, settings) = (&mut state.tab_manager, &state.settings);
+        state
+            .session
+            .force_save(tabs, &state.editor, settings, None);
+        state.tab_manager.clear();
+        self.send(Message::DeferredSessionRestore);
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("a restored file's view, Accept", "hook.txt\none\ntwo\n");
+        self.state.settings.borrow_mut().session_restore = SessionRestore::Off;
+    }
+
+    /// With tabs off an open puts the file in the one document: the view is
+    /// not about that file.
+    fn view_of_a_replaced_document(&mut self, dir: &Path) {
+        self.menu("view");
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("Accept", "b.txt\none\ntwo\n");
+
+        self.menu("view");
+        self.state.tab_manager.active_doc().unwrap().mark_clean();
+        self.open_file(dir, "next.txt");
+        self.notices.clear();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("another file opened, Accept", TEXT);
+        self.check_notices("another file opened, Accept", &[NO_DOCUMENT]);
+
+        // The view's file waits for an answer about the unsaved changes, which
+        // is Cancel.
+        std::fs::write(dir.join("opened.txt"), TEXT).unwrap();
+        self.state.active_buffer().set_text("unsaved\n");
+        let asked = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&asked);
+        fltk::app::add_timeout3(0.1, move |_| {
+            if let Some(mut question) = fltk::app::modal() {
+                seen.set(true);
+                question.hide();
+            }
+        });
+        self.menu("open opened.txt");
+        assert!(asked.get(), "no question about the unsaved changes");
+        self.notices.clear();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("the open was cancelled, Accept", "unsaved\n");
+        self.check_notices("the open was cancelled, Accept", &[NO_DOCUMENT]);
+    }
+
+    /// An item of the "about" plugin's menu.
+    fn menu(&mut self, action: &str) {
+        let state = &mut self.state;
+        state.widget.handle_plugin_menu_action(
+            "about",
+            action,
+            &mut state.plugins,
+            &mut state.tab_manager,
+            &mut state.view,
+        );
+        self.receive();
+    }
+
+    /// The plugin's view, opened with document `id` active.
+    fn view_of(&mut self, id: DocumentId) {
+        self.send(Message::TabSwitch(id));
+        self.menu("view");
+    }
+
+    /// Document `id` is chosen, then the view's tab, then Accept.
+    fn accept_over(&mut self, id: DocumentId) {
+        self.send(Message::TabSwitch(id));
+        self.send(Message::DiffTabActivate(self.session));
+        self.send(Message::SplitViewAccept(self.session));
+    }
+
+    fn check_doc(&mut self, what: &str, id: DocumentId, expected: &str) {
+        let doc = self.state.tab_manager.doc_by_id(id).unwrap();
+        let (name, text) = (doc.display_name.clone(), doc.buffer.text());
+        if text != expected {
+            let wrong = format!("{what}: {name} is {text:?}, not {expected:?}");
+            self.wrong.push(wrong);
+        }
+    }
+
+    fn check_active(&mut self, what: &str, id: DocumentId) {
+        let doc = self.state.tab_manager.active_doc().unwrap();
+        if doc.id != id || self.lw.split_panel.covers_editor() {
+            let wrong = format!("{what}: {} is the active document", doc.display_name);
+            self.wrong.push(wrong);
+        }
+    }
+
+    fn check_notices(&mut self, what: &str, expected: &[&str]) {
+        let notices = std::mem::take(&mut self.notices);
+        if notices != expected {
+            let wrong = format!("{what}: the notices are {notices:?}, not {expected:?}");
+            self.wrong.push(wrong);
+        }
     }
 
     /// T0270: the end of a view concerns that view only. b.txt is in front.
@@ -359,7 +764,7 @@ impl Rig {
     }
 
     /// An Accept that leaves the document as it is, and says why in a notice
-    /// that fits the narrowest window, which is as wide as the menu bar.
+    /// that fits the narrowest window.
     fn accepts_nothing(&mut self, what: &str, session: u32, expected: &Layout, why: &str) {
         let accept = Message::SplitViewAccept(session);
         dispatch::handle_split_view(accept, &mut self.state, &mut self.lw);
@@ -375,7 +780,12 @@ impl Rig {
         }
         self.check_text(what, "mine\n");
         self.check_layout(what, expected);
+        self.check_fits(why);
+    }
 
+    /// The notice `why` fits the narrowest window, which is as wide as the
+    /// menu bar.
+    fn check_fits(&self, why: &str) {
         let mut toast = Toast::new(self.state.sender);
         toast.show(ToastLevel::Warning, why);
         let frame = toast.widget();

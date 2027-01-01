@@ -23,7 +23,7 @@ use super::controllers::theme_manager::{ThemeManagerAction, ThemeManagerModel};
 use super::controllers::update::UpdateController;
 use super::controllers::view::ViewController;
 use super::controllers::widget::WidgetController;
-use super::domain::document::DocumentId;
+use super::domain::document::{Document, DocumentId};
 use super::domain::messages::Message;
 use super::domain::reading_order::ReadingOrder;
 use super::domain::settings::{self, AppSettings, ThemeRef, default_syntax_theme};
@@ -585,25 +585,69 @@ impl AppState {
             .refresh_tree_view_for_active_doc(&self.tab_manager);
     }
 
+    /// Accept in a plugin's split view (T0274): the text that the plugin
+    /// returns goes into the view's document, which comes to the front when
+    /// that changes its text.
+    pub fn accept_split_view(
+        &mut self,
+        session_id: u32,
+        split_panel: &mut crate::ui::split_panel::SplitPanel,
+    ) {
+        let accepted = self.widget.handle_split_view_accept(
+            session_id,
+            split_panel,
+            &self.plugins,
+            &self.tab_manager,
+        );
+        let Some((id, text)) = accepted else {
+            return;
+        };
+        let Some(mut buffer) = self.tab_manager.doc_by_id(id).map(|d| d.buffer.clone()) else {
+            return;
+        };
+        if self.tab_manager.active_id() != Some(id) {
+            if buffer_text_no_leak(&buffer) == text {
+                return;
+            }
+            // First: the change moves the cursor of the editor.
+            self.switch_to_document(id);
+            self.rebuild_tab_bar();
+        }
+        let change = self
+            .view
+            .change_text(&mut buffer, &text, Default::default());
+        if let Some(warning) = change.warning() {
+            self.sender.send(Message::ToastShow(
+                crate::ui::toast::ToastLevel::Warning,
+                warning,
+            ));
+        }
+    }
+
     /// Execute the tree view refresh (called directly or from deferred message).
     /// If the plugin does not return a tree view (e.g., non-YAML file), hides
     /// the tree panel so it doesn't stay open with stale/loading content.
     pub fn run_tree_refresh(&mut self, path: Option<String>, content: String) {
+        // The hook may run later than the open: another document can be active.
+        let tabs = &self.tab_manager;
+        let document = tabs
+            .active_doc()
+            .filter(|doc| doc.file_path == path)
+            .or_else(|| tabs.doc_by_id(tabs.find_by_path(path.as_deref()?)?))
+            .map(Document::viewed);
         let open_result = self.plugins.call_hook(PluginHook::OnDocumentOpen {
             path,
             content: Some(content),
         });
         let approved = self.approved_commands_for_source(&open_result);
-        self.widget
-            .process_widget_requests(&open_result, "", &approved);
-        let mut ctx = HookContext {
-            tab_manager: &mut self.tab_manager,
-            view: &mut self.view,
-            widget_manager: &mut self.widget.widget_manager,
-            sender: self.sender,
-            approved_commands: approved,
-        };
-        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
+        self.widget.process_answer(
+            open_result,
+            "",
+            approved,
+            document,
+            &mut self.tab_manager,
+            &mut self.view,
+        );
 
         // If the plugin didn't produce a new tree view, hide the panel.
         if self.widget.widget_manager.any_tree_view_session().is_none() {
@@ -1051,21 +1095,20 @@ impl AppState {
             && let Some(ref path) = doc.file_path
         {
             let path = path.clone();
+            let document = Some(doc.viewed());
             let open_result = self.plugins.call_hook(PluginHook::OnDocumentOpen {
                 path: Some(path),
                 content: None,
             });
             let approved = self.approved_commands_for_source(&open_result);
-            self.widget
-                .process_widget_requests(&open_result, "", &approved);
-            let mut ctx = HookContext {
-                tab_manager: &mut self.tab_manager,
-                view: &mut self.view,
-                widget_manager: &mut self.widget.widget_manager,
-                sender: self.sender,
-                approved_commands: approved,
-            };
-            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
+            self.widget.process_answer(
+                open_result,
+                "",
+                approved,
+                document,
+                &mut self.tab_manager,
+                &mut self.view,
+            );
         }
 
         // Re-save immediately so on-disk state matches restored state.
