@@ -1,7 +1,7 @@
 ---
 id: T0274
 title: Accept in a plugin's view acts on the document the view is about
-status: review
+status: done
 created: 2027-01-01
 severity: moderate
 area: plugins
@@ -55,7 +55,7 @@ same with A closed: nothing changes, and there is a notice.
 - [x] After Accept and its question, typing goes into the text that is shown.
 - [x] The regression test failed before the fix, for the bug's reason.
 - [x] `scripts/gates.sh` green, zero warnings.
-- [ ] CI green on every platform.
+- [x] CI green on every platform.
 
 ## Affected files
 
@@ -192,3 +192,7 @@ the real app on Xvfb, which has no window manager, they were lost until a click.
 
 One more case, green before and after, gives the keyboard to another program while the
 question is open: FerrisPad does not take it back.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.
