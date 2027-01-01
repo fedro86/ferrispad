@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use super::DialogTheme;
 use crate::app::AppSettings;
+use crate::app::domain::messages::Message;
 use crate::app::services::updater;
 
 /// Check for updates and show UI dialog (manual check)
@@ -20,6 +21,7 @@ pub fn check_for_updates_ui(
     parent: &Window,
     settings: &Rc<RefCell<AppSettings>>,
     theme_bg: (u8, u8, u8),
+    sender: app::Sender<Message>,
 ) {
     use crate::app::services::updater::{
         UpdateCheckResult, check_for_updates, current_timestamp, current_update_source,
@@ -41,7 +43,7 @@ pub fn check_for_updates_ui(
 
     match result {
         UpdateCheckResult::UpdateAvailable(release) => {
-            show_update_available_dialog(parent, release, settings, theme_bg);
+            show_update_available_dialog(parent, release, settings, theme_bg, sender);
         }
         UpdateCheckResult::NoUpdate => {
             super::show_themed_message(
@@ -68,6 +70,15 @@ pub fn check_for_updates_ui(
     let mut settings_mut = settings.borrow_mut();
     settings_mut.last_update_check = current_timestamp();
     let _ = settings_mut.save_automatic();
+}
+
+/// The update is installed, but this version stays open (T0260).
+pub fn show_update_installed(theme_bg: (u8, u8, u8)) {
+    super::show_themed_message(
+        theme_bg,
+        "Update Installed",
+        "The update is installed.\n\nThe new version runs the next time you start FerrisPad.",
+    );
 }
 
 /// Smallest size of the Update Available dialog; it widens when the
@@ -247,6 +258,7 @@ pub fn show_update_available_dialog(
     release: updater::ReleaseInfo,
     settings: &Rc<RefCell<AppSettings>>,
     theme_bg: (u8, u8, u8),
+    sender: app::Sender<Message>,
 ) {
     let theme = DialogTheme::from_theme_bg(theme_bg);
     let direct_asset = updater::get_platform_asset_name()
@@ -272,6 +284,7 @@ pub fn show_update_available_dialog(
         let mut status = status_frame.clone();
         let mut btn_row = button_row.clone();
         let release_for_install = release.clone();
+        let dialog_installed = dialog.clone();
         install_btn.set_callback(move |_| {
             progress_bar.show();
             status.show();
@@ -284,6 +297,7 @@ pub fn show_update_available_dialog(
             let s_frame_install = status.clone();
             let btn_row_download_err = btn_row.clone();
             let btn_row_install_err = btn_row.clone();
+            let mut dialog_done = dialog_installed.clone();
 
             std::thread::spawn(move || {
                 let temp_dir = std::env::temp_dir();
@@ -316,10 +330,10 @@ pub fn show_update_available_dialog(
                             Ok(_) => {
                                 app::awake_callback(move || {
                                     super::show_themed_message(theme_bg, "Update Installed", "Update installed successfully!\n\nFerrisPad will now restart.");
-                                    if let Ok(current_exe) = std::env::current_exe() {
-                                        let _ = std::process::Command::new(current_exe).spawn();
-                                    }
-                                    app::quit();
+                                    // The main loop quits: it takes messages
+                                    // once this dialog is closed.
+                                    dialog_done.hide();
+                                    sender.send(Message::RestartAfterUpdate);
                                 });
                             }
                             Err(e) => {

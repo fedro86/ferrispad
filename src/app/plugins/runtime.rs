@@ -8,10 +8,14 @@
 //! - Limits memory usage to prevent memory exhaustion (DoS protection)
 
 use mlua::{Function, HookTriggers, Lua, Result as LuaResult, Table, Value, VmState};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use crate::app::services::file_moves::FileMove;
 
 /// Default maximum instructions per hook call (1 million).
 /// This prevents infinite loops while allowing complex operations.
@@ -50,6 +54,9 @@ fn instruction_limit_aborted() -> mlua::Error {
 /// Memory usage is limited via Lua's built-in allocator tracking.
 pub struct LuaRuntime {
     lua: Lua,
+    /// What the plugins renamed or moved and the tabs do not follow yet
+    /// (T0258): each hook call's API adds to it, whatever the hook returns.
+    pub(super) moves: Rc<RefCell<Vec<FileMove>>>,
     /// Maximum instructions allowed per hook call
     max_instructions: u64,
     /// Current instruction counter (reset before each hook call)
@@ -118,6 +125,7 @@ impl LuaRuntime {
 
         let runtime = Self {
             lua,
+            moves: Rc::default(),
             max_instructions,
             instruction_count,
             poisoned,

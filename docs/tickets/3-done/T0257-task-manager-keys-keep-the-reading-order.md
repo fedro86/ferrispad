@@ -1,7 +1,7 @@
 ---
 id: T0257
 title: Ctrl + Shift + Esc does not change the reading order
-status: review
+status: done
 created: 2026-12-30
 severity: moderate
 area: editor
@@ -197,3 +197,7 @@ review, half of the runs with all four processors of the VM busy.
   those of T0232's ticket, also with held keys and a moving mouse.
 - `windows/task-manager-keys.sh`: the eight shots, of `master` and of CI's build of
   `b4a70690`, are on the PR page. Run by itself with `winvm.sh scenario`, as above.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge.

@@ -1,4 +1,4 @@
-//! T0242, T0250: Undo, Redo, Cut, Copy, Paste and Select All of the Edit menu.
+//! T0242, T0250, T0256: Undo, Redo, Cut, Copy, Paste and Select All of the Edit menu.
 //! Real X events, on a private display.
 
 #![cfg(target_os = "linux")]
@@ -87,6 +87,7 @@ fn edit_menu_commands() {
     }
     let mut rig = rig();
     menu_undo_and_redo_go_to_the_change(&mut rig);
+    menu_undo_and_redo_drop_the_selection(&mut rig);
     menu_acts_on_the_text_with_the_focus(&mut rig);
 }
 
@@ -112,6 +113,68 @@ fn menu_undo_and_redo_go_to_the_change(rig: &mut Rig) {
 
 const XK_DOWN: u64 = 0xff54;
 const XK_RETURN: u64 = 0xff0d;
+
+/// The middle of the title "Edit" in the menu bar: 16 px around each label.
+fn edit_title(rig: &Rig) -> i32 {
+    let labels = menu_bar_label_widths(&rig.state.menu);
+    labels[0] + 16 + (labels[1] + 16) / 2
+}
+
+/// T0256: Undo and Redo with text selected before, after or across the change
+/// leave no selection, from the menu as with the keys, so the next letter
+/// typed replaces nothing.
+fn menu_undo_and_redo_drop_the_selection(rig: &mut Rig) {
+    const SHORT: &str = "one three";
+    const LONG: &str = "one two three";
+    let title = edit_title(rig);
+    let mut failures = Vec::new();
+    // The change is "two ", from 4 to 8. The selections are of the text before
+    // the command.
+    for (n, state, before, after, selections) in [
+        (0, CONTROL_MASK, LONG, SHORT, [(0, 3), (8, 13), (2, 10)]),
+        (
+            1,
+            CONTROL_MASK | SHIFT_MASK,
+            SHORT,
+            LONG,
+            [(0, 3), (4, 9), (2, 6)],
+        ),
+    ] {
+        for (from, to) in selections {
+            let results = [true, false].map(|from_menu| {
+                rig.load("selected.txt", SHORT);
+                let _ = rig.state.editor.take_focus();
+                let mut buffer = rig.state.active_buffer();
+                buffer.insert(4, "two ");
+                if before == SHORT {
+                    buffer.undo().unwrap();
+                }
+                assert_eq!(buffer.text(), before);
+                buffer.select(from, to);
+                let command = COMMANDS[n].0;
+                if from_menu {
+                    choose(rig, title, n, command);
+                } else {
+                    key(rig, 'z', state);
+                }
+                let left = (buffer.text(), buffer.selection_position());
+                key(rig, 'q', 0);
+                let what = format!("{command}, {from}..{to} selected, menu: {from_menu}");
+                if left != (after.into(), None) {
+                    failures.push(format!("{what}: {left:?}"));
+                }
+                if buffer.text().replacen('q', "", 1) != after {
+                    failures.push(format!("{what}, then q: {:?}", buffer.text()));
+                }
+                (left, buffer.text())
+            });
+            if results[0] != results[1] {
+                failures.push(format!("the menu is not as the key: {results:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
 
 /// Edit's first six items, in the menu's order, and what each leaves of
 /// [`prepare`]'s text where it may change it: the text, the selection.
@@ -218,9 +281,7 @@ fn open_split(rig: &mut Rig, read_only: bool) -> (TextDisplay, TextEditor) {
 /// split view keeps its text, its undo list and its modified mark.
 fn menu_acts_on_the_text_with_the_focus(rig: &mut Rig) {
     let xid = rig.state.window.raw_handle() as u64;
-    // The middle of the title "Edit": 16 px around each label.
-    let labels = menu_bar_label_widths(&rig.state.menu);
-    let edit_title = labels[0] + 16 + (labels[1] + 16) / 2;
+    let edit_title = edit_title(rig);
     let mut failures = Vec::new();
     for place in ["editor", "left pane", "read-only pane", "editable pane"] {
         let mut document = rig.state.active_buffer();

@@ -1046,11 +1046,11 @@ impl FileController {
                 return vec![];
             }
             // Call plugin hook - plugins can modify content before save
-            let hook_result = plugins.call_hook(PluginHook::OnDocumentSave {
-                path: path.clone(),
-                content: text.clone(),
-            });
+            let hook_result = plugins.call_save_hook(path.clone(), text.clone());
             let text_to_save = hook_result.modified_content.unwrap_or(text);
+            // A plugin may just have renamed a folder above it (T0258).
+            let moved = plugins.moved_path(path);
+            let path = moved.as_ref().unwrap_or(path);
 
             let save_result = match &partial_info {
                 // In the file's encoding (T0221): a character it cannot
@@ -1253,11 +1253,10 @@ impl FileController {
                     let saved = format.without_bom(text);
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
-                            doc.file_path = Some(path.clone());
                             // The new file is this text, whole: a part's
                             // range was in the file it came from (T0209).
                             doc.partial_info = PartialFileInfo::Full;
-                            doc.update_display_name();
+                            doc.set_path(path.clone());
                             doc.mark_clean();
                             // The new file holds what the text says (T0210).
                             doc.written_whole();
@@ -1596,11 +1595,12 @@ impl FileController {
                 Some(p) => p,
                 None => continue,
             };
-            let stored_mtime = match doc.disk_mtime {
-                Some(m) => m,
-                None => continue,
-            };
             let current = fs::metadata(path).and_then(|m| m.modified());
+            // No time: no file yet, or a deletion the user was told of. The
+            // file that is back is looked at like a changed one (T0261).
+            if doc.disk_mtime.is_none() && (doc.disk == DiskState::NoFile || current.is_err()) {
+                continue;
+            }
             // Still out of reach: told already, until it is back (T0213).
             let out_of_reach =
                 matches!(&current, Err(e) if e.kind() != std::io::ErrorKind::NotFound);
@@ -1610,7 +1610,7 @@ impl FileController {
                 continue;
             }
             match current {
-                Ok(current_mtime) if current_mtime != stored_mtime => {
+                Ok(current_mtime) if Some(current_mtime) != doc.disk_mtime => {
                     let file = std::path::Path::new(path);
                     if doc.is_dirty()
                         && match &doc.partial_info {
@@ -1722,8 +1722,7 @@ impl FileController {
         } else {
             if let Some(doc) = replace_active(tab_manager, cleared) {
                 doc.load_text(&text);
-                doc.file_path = Some(path.clone());
-                doc.update_display_name();
+                doc.set_path(path.clone());
                 doc.set_disk(disk);
             }
             let mut actions = Vec::new();
@@ -1785,8 +1784,7 @@ impl FileController {
                     format,
                 });
                 doc.set_disk(disk);
-                doc.file_path = Some(path);
-                doc.update_display_name();
+                doc.set_path(path);
             }
             let mut actions = vec![FileAction::UpdateWindowTitle];
             actions.extend(notice);

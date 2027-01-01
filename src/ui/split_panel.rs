@@ -729,6 +729,19 @@ impl SplitPanel {
         app::focus().is_some_and(|w| self.pane_ptrs().contains(&(w.as_widget_ptr() as usize)))
     }
 
+    /// Whether it is shown over the whole editor, in a tab of its own. Its own
+    /// visibility, not [`Self::is_visible`]: behind a document's tab only the
+    /// container is hidden.
+    pub fn covers_editor(&self) -> bool {
+        self.is_tab_mode() && self.container.visible()
+    }
+
+    /// Give the keyboard to the right pane: the new text, the one that can be
+    /// editable (T0259).
+    pub fn take_focus(&mut self) {
+        let _ = self.right.display.take_focus();
+    }
+
     /// The text of the pane the keyboard is in, and the widget that edits it:
     /// `None` in a read-only pane (T0250).
     pub fn focused_text(&self) -> Option<(TextBuffer, Option<TextEditor>)> {
@@ -960,17 +973,22 @@ impl SplitPanel {
         self.update_tab_mode_colors();
 
         // Scroll to the first changed line (or top if no highlights)
-        let first_change_line = request
+        let first_change = request
             .left
             .highlights
             .iter()
             .chain(request.right.highlights.iter())
             .map(|h| h.line)
             .min()
-            .unwrap_or(1)
-            .saturating_sub(3) as i32; // 3 lines of context above
-        self.left.display.scroll(first_change_line, 0);
-        self.right.display.scroll(first_change_line, 0);
+            .unwrap_or(1);
+        let top = first_change.saturating_sub(3) as i32; // 3 lines of context above
+        self.left.display.scroll(top, 0);
+        self.right.display.scroll(top, 0);
+        // The cursor there too: the first key does not scroll away (T0259).
+        let above = first_change.saturating_sub(1) as usize;
+        let lines = request.right.content.split_inclusive('\n');
+        let at: usize = lines.take(above).map(str::len).sum();
+        self.right.display.set_insert_position(at as i32);
 
         // Update scrollbar marker data
         let total_lines = request.left.content.lines().count().max(1) as u32;
