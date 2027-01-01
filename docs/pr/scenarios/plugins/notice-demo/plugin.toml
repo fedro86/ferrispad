@@ -1,0 +1,10 @@
+name = "notice-demo"
+version = "0.1.0"
+description = "Screenshot fixture: a notice and a passed check at every call (T0268)"
+
+[permissions]
+
+[[menu_items]]
+label = "Check"
+action = "check"
+shortcut = "Ctrl+Shift+J"

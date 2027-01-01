@@ -13,6 +13,7 @@ use fltk::{
 
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
+use crate::app::infrastructure::defer::HideTimer;
 
 /// Toast notification levels with associated colors
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,8 @@ pub struct Toast {
     is_dark: bool,
     /// Message sender for auto-hide timer
     sender: Sender<Message>,
+    /// Hides the notice when its time is over
+    pub hide_timer: HideTimer,
 }
 
 impl Toast {
@@ -108,6 +111,7 @@ impl Toast {
             visible: false,
             is_dark: true,
             sender,
+            hide_timer: HideTimer::default(),
         }
     }
 
@@ -134,14 +138,12 @@ impl Toast {
         self.visible = true;
 
         // Schedule auto-hide after 4 seconds
-        let sender = self.sender;
-        fltk::app::add_timeout3(4.0, move |_| {
-            sender.send(Message::ToastHide);
-        });
+        self.hide_timer.start(self.sender, 4.0, Message::ToastHide);
     }
 
     /// Hide the toast
     pub fn hide(&mut self) {
+        self.hide_timer.stop();
         self.frame.hide();
         self.visible = false;
     }
