@@ -1,7 +1,7 @@
 ---
 id: T0271
 title: Several plugins that change the text at a save all count
-status: review
+status: done
 created: 2027-01-01
 severity: moderate
 area: plugins
@@ -62,7 +62,7 @@ both lines are there.
 - [x] A hook that fails at a save is shown to the user, and the file is saved.
 - [x] With one plugin, or none, a save is as before.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -179,3 +179,7 @@ with tabs off after "New", "a file", "a large file" and "a part of a file", each
 
 - `docs/pr/scenarios/save-hooks.sh`, three plugins of which the second fails, File > Save.
   Before: one added line in the file, no message. After: two, and the failure is shown.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.

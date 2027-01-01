@@ -87,7 +87,7 @@
   </div>
   <p>Found while working on T0267 (PR #557).</p>
   <div class="meta">
-    <span class="chip"><strong>T0271</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0271</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>22</strong> files · +934 / −60</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/562">PR #562 on GitHub</a></span>
@@ -108,8 +108,12 @@
       <td>After the review: the panel of each tab, a good save, the plugin's file name, more tests.</td></tr>
     <tr><td><code class="sha">1d2a280b</code></td>
       <td>The page again, with new shots.</td></tr>
-    <tr><td>this page's last</td>
+    <tr><td><code class="sha">8bf39802</code></td>
       <td>After the second review: another text in the same tab, two more checks, the page.</td></tr>
+    <tr><td><code class="sha">a1f1295e</code></td>
+      <td>Merge of master (T0266, T0270): one line in <code>tests/keyboard_focus_ui.rs</code>, where both added a message.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>Master gets one squash commit.</p>
@@ -167,7 +171,7 @@ saves of ["fail", "good"]:
   right: []</pre></div>
   <div class="why"><strong>Why the message has no document's id.</strong> The review proposed that the message to the panel names its document. Here the document keeps the list as soon as the hook has run, and the message only says "show the active tab's". It is less code, and a list cannot arrive after its tab is gone.</div>
   <div class="why"><strong>Why not where the text is put in the editor?</strong> The second review proposed to tell the panel there, for a change of session. A change of theme, font or zoom goes through the same place, and would bring back a green "All checks passed" bar whose time was over. So the change of session tells the panel itself.</div>
-  <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> (1) With a part of a file open, when one plugin changes the text and the next changes it back, no notice shows: nothing was left out. (2) The reason of a failure is shown in the panel, as when a file is opened, and goes away at the next good save. (3) When a part is open and a plugin also failed, the notice about the part is the one that stays; the failure is in the panel. (4) After Save All at the exit the window closes, so the message is not seen; the files are right.</div>
+  <div class="followup"><strong class="tag">Choices of the executor, approved by the user with the PR.</strong> (1) With a part of a file open, when one plugin changes the text and the next changes it back, no notice shows: nothing was left out. (2) The reason of a failure is shown in the panel, as when a file is opened, and goes away at the next good save. (3) When a part is open and a plugin also failed, the notice about the part is the one that stays; the failure is in the panel. (4) After Save All at the exit the window closes, so the message is not seen; the files are right.</div>
   <div class="followup"><strong class="tag">Known limits.</strong> A file over about 16 MB is over the memory that Lua may use, so each save of it says that the plugin failed; the file is saved right. With two failures at one save the notice names the last plugin, and the panel has both.</div>
   <h3>How to test T0271</h3>
   <ol class="steps">
@@ -251,7 +255,7 @@ saves of ["fail", "good"]:
 
 <footer>
   Presentation of PR #562 · branch <code>ticket/T0271</code> · commit <code>51d34f65</code>, <code>a09ac44e</code> and the page's ·
-  ticket <code>docs/tickets/2-review/T0271-every-save-hook-counts.md</code> · issue #561.
+  ticket <code>docs/tickets/3-done/T0271-every-save-hook-counts.md</code> · issue #561.
 </footer>
 </div>
 </body>
