@@ -1,7 +1,7 @@
 ---
 id: T0272
 title: A plugin, a diagnostic and an MCP client can go to the last line
-status: review
+status: done
 created: 2027-01-01
 severity: minor
 area: editor
@@ -53,7 +53,7 @@ Linux, in bash, from the branch's worktree:
 
 - [x] Every line of a file can be reached, with and without a newline at its end.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -127,3 +127,7 @@ After it all pass.
 To the last line of 32 MB in 1,000,001 lines, debug build, three runs: 1.32 to 1.48 s
 before, 1.39 to 1.44 s after. The walk is nearly all of it, so leaving out the count does
 not show.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.

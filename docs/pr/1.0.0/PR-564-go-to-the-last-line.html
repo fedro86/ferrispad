@@ -87,7 +87,7 @@
   </div>
   <p>Found while working on T0266 (PR #558).</p>
   <div class="meta">
-    <span class="chip"><strong>T0272</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0272</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>7</strong> files · +208 / −15</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/564">PR #564 on GitHub</a></span>
@@ -104,9 +104,14 @@
       <td>The fix, its test, the screenshot scenario and the ticket.</td></tr>
     <tr><td><code class="sha">a950a379</code></td>
       <td>Merge of master (PR #558, T0266), no conflict.</td></tr>
+    <tr><td><code class="sha">57dbddc2</code></td>
+      <td>This page.</td></tr>
+    <tr><td><code class="sha">9c58da0c</code></td>
+      <td>Merge of master (T0270, T0271): both added a line to the list of scenarios.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
-  <p>This page is in commits of its own.</p>
 </section>
 
 <section class="card ticket">
@@ -136,7 +141,7 @@
 goto_line, line 4294967295 of "a\nb\nc": 0, not 4
 MCP goto_line, line 4294967297 of "a\nb\nc": 0, not 4
 goto_line, line 4 of "a\nb\nc\n": 4, not 6</pre></div>
-  <div class="followup"><strong class="tag">A choice of the executor, for the user.</strong> In a file with a newline at its end, a number past the end now goes to the empty line after it, not to the last line of text. That is the last line the editor numbers, and the last one the Go To Line dialog accepts.</div>
+  <div class="followup"><strong class="tag">A choice of the executor, approved by the user with the PR.</strong> In a file with a newline at its end, a number past the end now goes to the empty line after it, not to the last line of text. That is the last line the editor numbers, and the last one the Go To Line dialog accepts.</div>
   <h3>How to test T0272</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test tab_cursor' scripts/gates.sh</code>
@@ -190,7 +195,7 @@ goto_line, line 4 of "a\nb\nc\n": 4, not 6</pre></div>
 
 <footer>
   Presentation of PR #564 · branch <code>ticket/T0272</code> ·
-  ticket <code>docs/tickets/2-review/T0272-go-to-the-last-line.md</code> · issue #563.
+  ticket <code>docs/tickets/3-done/T0272-go-to-the-last-line.md</code> · issue #563.
 </footer>
 </div>
 </body>
