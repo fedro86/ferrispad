@@ -1,7 +1,7 @@
 ---
 id: T0263
 title: The Claude Code plugin shows edits again
-status: review
+status: done
 created: 2026-12-30
 severity: moderate
 area: plugins
@@ -59,7 +59,7 @@ display.
       (Linux: checked. macOS: only the tests that CI runs there.)
 - [x] A second setup leaves one hook of each kind.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -251,3 +251,9 @@ plugin_mcp_setup_without_a_server_still_ignores_the_settings: assertion `left ==
 - A `Write` has no preview; the file is loaded again after it.
 - An `.mcp.json` left by a crash stays until FerrisPad opens that project again, and then is
   put right only by a FerrisPad with the same file name.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge. The check by hand with a real Claude
+Code session was not reported, so the first criterion stays open: it is to be
+done before the release.
