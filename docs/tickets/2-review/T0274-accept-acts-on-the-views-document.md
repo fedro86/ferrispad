@@ -54,7 +54,8 @@ same with A closed: nothing changes, and there is a notice.
 - [x] Accept never changes a document that the view is not about.
 - [x] After Accept and its question, typing goes into the text that is shown.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings.
+- [ ] CI green on every platform.
 
 ## Affected files
 
