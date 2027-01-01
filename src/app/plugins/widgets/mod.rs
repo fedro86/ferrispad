@@ -46,6 +46,9 @@ pub struct WidgetSession {
     pub persistent: bool,
     /// The document that a split view was opened for (T0274)
     pub document: Option<ViewedDocument>,
+    /// The file that a split view is about, until it is open: the answer that
+    /// has the view asked to open it too
+    pub opens: Option<String>,
 }
 
 /// Type of widget being managed
@@ -86,9 +89,29 @@ impl WidgetManager {
                 widget_type: WidgetType::SplitView,
                 persistent: false,
                 document,
+                opens: None,
             },
         );
         id
+    }
+
+    /// A split view is about the file at `path`, and about no document as
+    /// long as that is not open.
+    pub fn wait_for_file(&mut self, id: u32, path: &str) {
+        if let Some(session) = self.sessions.get_mut(&id) {
+            session.document = None;
+            session.opens = Some(path.to_string());
+        }
+    }
+
+    /// The file at `path` is open as `document`, for the views that wait for it.
+    pub fn file_opened(&mut self, path: &str, document: ViewedDocument) {
+        for session in self.sessions.values_mut() {
+            if session.opens.as_deref() == Some(path) {
+                session.opens = None;
+                session.document = Some(document);
+            }
+        }
     }
 
     /// Create a new tree view session
@@ -102,6 +125,7 @@ impl WidgetManager {
                 widget_type: WidgetType::TreeView,
                 persistent,
                 document: None,
+                opens: None,
             },
         );
         id
@@ -118,6 +142,7 @@ impl WidgetManager {
                 widget_type: WidgetType::TerminalView,
                 persistent,
                 document: None,
+                opens: None,
             },
         );
         id

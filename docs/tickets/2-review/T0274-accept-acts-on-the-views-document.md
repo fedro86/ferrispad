@@ -61,7 +61,9 @@ same with A closed: nothing changes, and there is a notice.
 
 - `src/app/plugins/widgets/mod.rs` (a split view's session has its document)
 - `src/app/controllers/hook_dispatch.rs`, `src/app/state.rs` (who sets it; `accept_split_view`)
-- `src/app/controllers/widget.rs` (`handle_split_view_accept`, `handle_split_view_reject`)
+- `src/app/controllers/widget.rs` (`handle_split_view_accept`, `handle_split_view_reject`,
+  `process_answer`)
+- `src/app/plugins/hook_dispatch.rs`, `src/app/plugins/hooks.rs` (what the hook gets)
 - `src/app/domain/document.rs`, `src/app/controllers/tabs.rs`, `src/app/controllers/file.rs`
   (`ViewedDocument`: a document whose file was replaced, with tabs off)
 - `src/dispatch.rs` (`handle_split_view`), `src/ui/dialogs/mod.rs` (`run_dialog_with`)
@@ -83,25 +85,46 @@ for. It is set when the plugin's answer is read, not when the view is shown: a m
 save or a check is about the active document, an open is about the file that the hook was
 called for, which may be behind another one by then. The panel's `document()` comes from it.
 
+**One answer with a view and a file to open** (`split_view` and `open_file`): the view is about
+that file. Until it is open the view is about no document, and when it does not open (it is
+refused, it is missing, the question about unsaved changes is cancelled) it stays so: Accept then
+changes nothing and gives the notice. When all plugins are told of an open, one can ask for a
+view and another one for a file: that view is about the document they were told of
+(`HookResult::view_file`). One place reads the two together, `process_widget_requests`,
+and the one that opens the file (`DeferredOpenFile` in `src/dispatch.rs`) tells the view. The
+callers that had the same few lines for an answer now share `WidgetController::process_answer`.
+
 **Accept** gives the plugin the path that this document has now, so also the new one after a
-Save As. What the plugin reads (`get_file_path`, `get_text`, the project's folder) follows
-that one path. The text it returns still goes through `text_from_plugin` and `change_text`,
-with a part of a file, Undo and the mark of unsaved changes as before. When the document is
+Save As. The project's folder follows that path. The text it returns still goes through
+`text_from_plugin` and `change_text`, with a part of a file, Undo and the mark of unsaved changes as before. When the document is
 not the active one it becomes so first, because `change_text` moves the editor's cursor;
 when the text is the one it has already, nothing changes, the tab in front included.
 
+**What `get_text` gives** to `on_widget_action` for a split view. The disk is never read:
+
+| When | `api:get_text()` |
+|------|------------------|
+| Accept, a whole file | its text in the editor, with unsaved edits |
+| Accept, a part of a file | the part, as the tab has it, like the save hook's text (T0267) |
+| Accept, a view that was opened for no document | nil |
+| Accept, its document was closed or did not open | the plugin is not called |
+| Reject, the x, Close | nil, and no `data.right_content` |
+
+Before, it was the file on disk, read whole each time. A tree view's hook is as it was.
+
 **The document was closed.** The plugin is not called, the view closes, and a notice says
-"Not changed: its document is not open". The same notice is for a view that was opened for
-no document and whose plugin returns a text: it used to go into the active document.
+"Not changed: its document was closed" (219 px of the 316 of the narrowest window). The same
+notice is for a file that did not open, and for a view that was opened for no document and
+whose plugin returns a text: it used to go into the active document.
 
 **With tabs off** an open and New put the new text in the one document, which keeps its id.
 The view of the file before would have been about the new one. `replace_active`, which all
 of them go through, now counts, and the session remembers the count (`ViewedDocument`).
 
 **Reject** did not tell the plugin anything. Now it does, as the ticket asks: Git Diff has
-code for it, which forgets the text at HEAD. A text that a plugin returns at Reject is not
-used: the ticket can be read either way, and nobody confirmed that change. Only the view
-that is shown is told.
+code for it, which forgets the text at HEAD. Nothing that a plugin returns at Reject is
+used: nobody confirmed that change. Only the view that is shown is told. `hooks.rs` says that
+a plugin has to look at the action.
 
 **The keyboard.** FLTK leaves it nowhere when the window that has it hides, until the window
 manager activates another one. `Keyboard::after` read that as "another program has it".
@@ -133,6 +156,20 @@ With the document's id alone, before `ViewedDocument`:
 
 ```
 tabs off: another file opened, Accept: the document is "next.txt\none\ntwo\n", not "one\ntwo\n"
+```
+
+After the first review of the PR, before its changes:
+
+```
+Reject: the plugin knows: the notices are ["About: reject mine.txt, one|two|"], not ["About: reject mine.txt, no text"]
+an unsaved edit, Accept: mine.txt is "mine.txt\ndisk\n", not "mine.txt\nedited\n"
+with a file, Accept: opened.txt is "one\ntwo\n", not "opened.txt\none\ntwo\n"
+with a file, Accept, the active one: other.txt is "other.txt\none\ntwo\n", not "unsaved\n"
+with a file: the panes read from the left
+with a missing file, Accept: other.txt is "other.txt\none\ntwo\n", not "unsaved\n"
+another plugin's file, Accept: both.txt is "one\ntwo\n", not "both.txt\none\ntwo\n"
+a part: the notices are ["About: accept part.txt, one|two|"], not ["About: accept part.txt, two|"]
+tabs off: the open was cancelled, Accept: the document is "next.txt\none\ntwo\n", not "unsaved\n"
 ```
 
 `the_keyboard_follows_what_is_shown` (`tests/keyboard_focus_ui.rs`), with the real button

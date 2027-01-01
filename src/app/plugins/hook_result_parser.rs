@@ -69,6 +69,9 @@ pub(super) fn parse_lint_result(table: &Table, plugin_name: &str, result: &mut H
         {
             result.open_file = Some(path.to_string());
         }
+        if result.split_view.is_some() {
+            result.view_file = result.open_file.clone();
+        }
         // Parse optional clipboard_text request
         if let Ok(mlua::Value::String(s)) = table.get::<mlua::Value>("clipboard_text")
             && let Ok(text) = s.to_str()

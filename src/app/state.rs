@@ -640,16 +640,14 @@ impl AppState {
             content: Some(content),
         });
         let approved = self.approved_commands_for_source(&open_result);
-        self.widget
-            .process_widget_requests(&open_result, "", &approved, document);
-        let mut ctx = HookContext {
-            tab_manager: &mut self.tab_manager,
-            view: &mut self.view,
-            widget_manager: &mut self.widget.widget_manager,
-            sender: self.sender,
-            approved_commands: approved,
-        };
-        hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
+        self.widget.process_answer(
+            open_result,
+            "",
+            approved,
+            document,
+            &mut self.tab_manager,
+            &mut self.view,
+        );
 
         // If the plugin didn't produce a new tree view, hide the panel.
         if self.widget.widget_manager.any_tree_view_session().is_none() {
@@ -1103,16 +1101,14 @@ impl AppState {
                 content: None,
             });
             let approved = self.approved_commands_for_source(&open_result);
-            self.widget
-                .process_widget_requests(&open_result, "", &approved, document);
-            let mut ctx = HookContext {
-                tab_manager: &mut self.tab_manager,
-                view: &mut self.view,
-                widget_manager: &mut self.widget.widget_manager,
-                sender: self.sender,
-                approved_commands: approved,
-            };
-            hook_dispatch::dispatch_hook_result(open_result, "", &mut ctx, Default::default());
+            self.widget.process_answer(
+                open_result,
+                "",
+                approved,
+                document,
+                &mut self.tab_manager,
+                &mut self.view,
+            );
         }
 
         // Re-save immediately so on-disk state matches restored state.

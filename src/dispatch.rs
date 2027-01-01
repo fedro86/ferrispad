@@ -11,6 +11,7 @@ use crate::app::controllers::highlight::ClearAnnotations;
 use crate::app::controllers::plugin::PluginController;
 use crate::app::controllers::tabs::ToFront;
 use crate::app::controllers::update::BannerWidgets;
+use crate::app::domain::document::Document;
 use crate::app::domain::messages::Message;
 use crate::app::domain::settings::TreePanelPosition;
 use crate::app::infrastructure::buffer::selection_text_no_leak;
@@ -831,13 +832,28 @@ pub fn handle_deferred(
         Message::DeferredOpenFile(path) => {
             let theme_bg = state.highlight.highlighter().theme_background();
             let actions = state.file.open_file(
-                path,
+                path.clone(),
                 &mut state.tab_manager,
                 &state.settings,
                 theme_bg,
                 state.tabs_enabled,
             );
             state.dispatch_file_actions(actions);
+            // The view of the same answer is about the file, if it opened (T0274).
+            let tabs = &state.tab_manager;
+            let opened = tabs.active_doc().filter(|doc| {
+                doc.file_path.as_ref() == Some(&path) || tabs.find_file(&path, None) == Some(doc.id)
+            });
+            if let Some(document) = opened.map(Document::viewed) {
+                let sessions = &mut state.widget.widget_manager;
+                sessions.file_opened(&path, document);
+                let shown = lw.split_panel.session_id();
+                let shown = shown.and_then(|id| sessions.get_session(id)?.document);
+                if shown == Some(document) {
+                    let order = state.reading_order_of(Some(document.id));
+                    lw.split_panel.set_document(Some(document.id), order);
+                }
+            }
         }
         Message::DeferredOpenCliFile(path) => {
             let theme_bg = state.highlight.highlighter().theme_background();
