@@ -1,7 +1,7 @@
 ---
 id: T0270
 title: A review that ends late leaves the view shown in its place alone
-status: review
+status: done
 created: 2027-01-01
 severity: moderate
 area: ui
@@ -59,13 +59,13 @@ plugins.
 
 ## Acceptance criteria
 
-- [ ] The end of a review that is not shown changes nothing on the screen.
-- [ ] The end of the review that is shown is as before.
-- [ ] Accept closes the view of a plugin that was turned off: panel, divider and tab.
-- [ ] Accept of a view that is not shown changes neither the document nor the screen.
-- [ ] In both cases a notice says that nothing changed, whole in the narrowest window.
-- [ ] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The end of a review that is not shown changes nothing on the screen.
+- [x] The end of the review that is shown is as before.
+- [x] Accept closes the view of a plugin that was turned off: panel, divider and tab.
+- [x] Accept of a view that is not shown changes neither the document nor the screen.
+- [x] In both cases a notice says that nothing changed, whole in the narrowest window.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -173,3 +173,7 @@ notice before, 15 checks fail: the editor keeps 282 or 0 px of 612, and with tab
 38 of 650.
 
 After it all pass, with the cases of T0269 for the end of a view that is shown.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.
