@@ -72,7 +72,8 @@ split tab has anything to give back.
 
 **A second case, found by the test.** A plugin's docked view that opened while a split
 tab was in front took its place, but the split tab stayed in the bar, drawn as active,
-and a click on it did nothing. Now it goes, as it does with the Panel Mode button.
+and a click on the tab itself did nothing, but its × still closed the review and
+disturbed the docked view. Now it goes, as it does with the Panel Mode button.
 
 ### The regression test
 

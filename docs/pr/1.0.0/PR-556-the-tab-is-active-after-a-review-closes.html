@@ -115,7 +115,7 @@
   </div>
   <ul>
     <li><strong>Every way of closing:</strong> <code>reload_file</code>, the tab's close button, Reject, Accept and Panel Mode. None of them has anything to give back now.</li>
-    <li><strong>A second case, found by the test:</strong> a plugin's docked view that opened while a review was in front took its place, but the review's tab stayed in the bar, drawn as active, and a click on it did nothing. Now that tab goes, as it does with the Panel Mode button.</li>
+    <li><strong>A second case, found by the test:</strong> a plugin's docked view that opened while a review was in front took its place, but the review's tab stayed in the bar, drawn as active. A click on the tab itself did nothing, but its × still closed the review and disturbed the docked view. Now that tab goes, as it does with the Panel Mode button.</li>
     <li>The tabs look as before: same colours, same sizes.</li>
   </ul>
   <figure>
@@ -148,7 +148,7 @@ a review, its close button or Reject: the tabs are [- -], not [- active]
 a review, Accept: the tabs are [- -], not [- active]
 a docked view in the tab's place: the tabs are [- - -], not [- active]</code></pre></div>
   <div class="why"><strong>Why a rule and not one more call.</strong> A call that builds the bar again at each way of closing would have to be remembered at the next one too. The mark on each tab is gone instead.</div>
-  <div class="followup"><strong class="tag">A choice to confirm.</strong> When a docked view takes the place of a review, the review's tab goes without an answer. A split tab that takes the place of another already did the same.</div>
+  <div class="followup"><strong class="tag">A choice to confirm.</strong> When a docked view takes the place of a review, the review's tab goes, and its × goes with it. A split tab that takes the place of another already did the same.</div>
   <h3>How to test T0269</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test active_tab_ui' scripts/gates.sh</code>
@@ -182,7 +182,7 @@ a docked view in the tab's place: the tabs are [- - -], not [- active]</code></p
     <li>Linux: <code>export XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d); mkdir -p $XDG_CONFIG_HOME/ferrispad/plugins; cp -r docs/pr/scenarios/plugins/diff-theme-demo $XDG_CONFIG_HOME/ferrispad/plugins/; cp docs/pr/scenarios/fixtures/diff-theme.rs /tmp/</code>
       <span class="expect">no output.</span></li>
     <li><code>nix develop -c cargo run -- /tmp/diff-theme.rs</code>
-      <span class="expect">the diff tab “Review: tab sizes”, drawn as active. If it is missing, turn plugins on in File → Settings and open the file again.</span></li>
+      <span class="expect">the diff tab “Review: tab sizes”, drawn as active. If it is missing, check that Plugins → General → Enable Plugins is on (it is by default) and open the file again.</span></li>
   </ol>
   <h3>The scenario</h3>
   <ol class="steps">
