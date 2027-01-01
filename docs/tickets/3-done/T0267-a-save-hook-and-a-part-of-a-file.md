@@ -1,7 +1,7 @@
 ---
 id: T0267
 title: A plugin that changes the text at a save does not damage a file open in part
-status: review
+status: done
 created: 2026-12-31
 severity: severe
 area: plugins
@@ -110,3 +110,7 @@ assertion `left == right` failed: the file has 190 lines after a save of "whole\
 - The scenario `docs/pr/scenarios/save-hook-tail.sh`, a file of 40 lines with its last 10 open
   and one edited, after File > Save. Before: 70 lines, "line 001" twice, and the edit nowhere
   in the file. After: 40 lines, "line 001" once, the edit once.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge.

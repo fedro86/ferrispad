@@ -87,7 +87,7 @@
   </div>
   <p>Found in the review of T0262 (PR #546), which did the same for the texts that plugins put in a tab. No published plugin defines this hook. In 1.0.0 by the user's decision of 2026-12-31.</p>
   <div class="meta">
-    <span class="chip"><strong>T0267</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0267</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>8</strong> files · +262 / −10</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/557">PR #557 on GitHub</a></span>
@@ -108,8 +108,10 @@
       <td>Docs only, after the review: the ticket's limits, and what the hook gets in the card for the wiki.</td></tr>
     <tr><td><code class="sha">b64cd2d6</code></td>
       <td>Merge of master (PR #556, T0269), no conflict.</td></tr>
-    <tr><td>the last commit</td>
+    <tr><td><code class="sha">b89b691e</code></td>
       <td>Merge of master (PR #550, #548 and #554), no conflict.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
   <p>This page is in commits of its own.</p>
@@ -150,7 +152,7 @@
   left: 2    (times "line 001" is in the file)
  right: 1</pre></div>
   <div class="why"><strong>Why not the rule of T0262?</strong> There, a plugin's text is read as the whole file's, and the part is cut out of it. At a save the hook is given the part, so a correct plugin returns the part, changed. That cannot be told from a whole file in every case.</div>
-  <div class="followup"><strong class="tag">Choices of the executor.</strong> (1) The words of the notice. They do not name the plugin: a long name would not fit the narrowest window. (2) After Save All at the exit the window closes, so the notice is not seen; the file is right, and no question was added to the exit. (3) When a lint plugin has a message of its own at the same save, the notice comes after it and stays: there is one notice at a time.</div>
+  <div class="followup"><strong class="tag">Choices of the executor, approved with the PR.</strong> (1) The words of the notice. They do not name the plugin: a long name would not fit the narrowest window. (2) After Save All at the exit the window closes, so the notice is not seen; the file is right, and no question was added to the exit. (3) When a lint plugin has a message of its own at the same save, the notice comes after it and stays: there is one notice at a time.</div>
   <h3>How to test T0267</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test plugin_text_in_part_ui' scripts/gates.sh</code>
@@ -233,7 +235,7 @@ end</code></pre>
 
 <footer>
   Presentation of PR #557 · branch <code>ticket/T0267</code> · commit <code>8fa30d2e</code>, <code>4a65460b</code> and the page's ·
-  ticket <code>docs/tickets/2-review/T0267-a-save-hook-and-a-part-of-a-file.md</code> · issue #553.
+  ticket <code>docs/tickets/3-done/T0267-a-save-hook-and-a-part-of-a-file.md</code> · issue #553.
 </footer>
 </div>
 </body>
