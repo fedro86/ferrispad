@@ -1,6 +1,7 @@
 //! T0269: when a split or diff tab closes, by whatever way, the tab of the
 //! document in front is drawn as the active one. T0270: a review that ends
-//! after another view took its place leaves that view alone.
+//! after another view took its place leaves that view alone. T0273: the last
+//! document closes, and a split tab stays alone in the window.
 //!
 //! The real main window, the app's own Messages, handled by the code of
 //! `main.rs`'s loop (`src/dispatch.rs`), and the real MCP tools. What is
@@ -27,9 +28,10 @@ use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
 use app::mcp::tools;
 use app::plugins::widgets::{SplitDisplayMode, SplitPane, SplitViewRequest};
+use app::services::session::{SessionRestore, load_session};
 use app::services::shortcut_registry::ShortcutRegistry;
 use app::services::window_geometry::ScreenRect;
-use app::state::AppState;
+use app::state::{AppState, window_title};
 use fltk::prelude::*;
 use serde_json::json;
 use support::pixels::Pixels;
@@ -136,6 +138,8 @@ fn the_document_in_front_has_the_active_tab() {
     rig.check("its document closed", &[OFF, OFF, OFF]);
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("its document closed, then the review", &[OFF, ON]);
+
+    rig.last_document_closes(dir);
 
     // T0270, with tabs off.
     rig.lw.wind.hide();
@@ -253,20 +257,31 @@ impl Rig {
             let keyboard = dispatch::Keyboard::before(&msg, state, lw);
             match msg {
                 Message::DeferredOpenCliFile(_) => dispatch::handle_deferred(msg, state, lw, true),
-                Message::TabSwitch(_) | Message::TabClose(_) | Message::TabCloseActive => {
+                Message::FileNew => {
+                    dispatch::handle_file(msg, state);
+                }
+                Message::TabSwitch(_)
+                | Message::TabClose(_)
+                | Message::TabCloseActive
+                | Message::TabGroupCreate(_)
+                | Message::TabGroupClose(_) => {
                     dispatch::handle_tab(msg, state, lw);
                 }
+                Message::SessionSwitchTo(_) => dispatch::handle_session(msg, state, lw),
+                Message::McpRequest { .. } => dispatch::handle_mcp(msg, state),
                 Message::SplitViewShow { session_id, .. } => {
                     self.session = session_id;
                     dispatch::handle_split_view(msg, state, lw);
                 }
                 Message::SplitViewAccept(_)
                 | Message::SplitViewReject(_)
+                | Message::DiffTabActivate(_)
                 | Message::SplitViewToggleMode(_) => dispatch::handle_split_view(msg, state, lw),
                 _ => {}
             }
             dispatch::sync_start_page(&mut self.state, &mut self.lw);
             keyboard.after(&mut self.state, &mut self.lw);
+            dispatch::sync_min_window_size(&mut self.state, &mut self.lw);
             next = self.receiver.recv();
         }
     }
@@ -308,6 +323,256 @@ impl Rig {
                 display_mode,
             },
         });
+    }
+
+    /// T0273: the last document closes, with a split tab in front of it or
+    /// behind it, or a docked view beside it.
+    fn last_document_closes(&mut self, dir: &Path) {
+        self.close_documents();
+        self.start_page("no split view");
+
+        // In front of the document: a plugin's view, by each way to close both.
+        self.open_file(dir, "b.txt");
+        self.plugin_view(SplitDisplayMode::Tab);
+        self.lw.split_panel.take_focus();
+        let min = self.lw.editor_min_size;
+        let closed = self.state.tab_manager.active_id().unwrap();
+        self.close_documents();
+        self.alone("a plugin's tab");
+        // A click that waited while the document closed.
+        self.send(Message::TabSwitch(closed));
+        self.alone("a plugin's tab, a click on the closed tab");
+        self.lw.wind.resize(0, 0, 900, 600);
+        self.send(Message::MallocTrim); // any: the next turn of the loop
+        self.alone("a plugin's tab, another window size");
+        if self.lw.editor_min_size != min {
+            let now = self.lw.editor_min_size;
+            let wrong = format!("a plugin's tab: the smallest window is {now:?}, not {min:?}");
+            self.wrong.push(wrong);
+        }
+        self.lw.wind.resize(0, 0, 1000, 700);
+        self.send(Message::SplitViewReject(self.session));
+        self.start_page("a plugin's tab, its close button");
+
+        self.open_file(dir, "b.txt");
+        self.plugin_view(SplitDisplayMode::Tab);
+        let id = self.state.tab_manager.active_id().unwrap();
+        self.send(Message::TabGroupCreate(id));
+        let group = self.state.tab_manager.groups().last().unwrap().id;
+        self.send(Message::TabGroupClose(group));
+        self.alone("Close Group");
+        self.send(Message::TabCloseActive);
+        self.start_page("Close Group, Close Tab");
+
+        // Behind the document: its tab is the one that is left.
+        self.open_file(dir, "b.txt");
+        self.plugin_view(SplitDisplayMode::Tab);
+        let id = self.state.tab_manager.active_id().unwrap();
+        self.send(Message::TabSwitch(id));
+        let _ = self.state.editor.take_focus();
+        self.close_documents();
+        self.alone("a plugin's tab behind the document");
+
+        // Docked, the start page is beside it, and back.
+        self.send(Message::SplitViewToggleMode(self.session));
+        self.docked("Panel Mode");
+        self.send(Message::SplitViewToggleMode(self.session));
+        self.alone("Panel Mode, Tab Mode");
+        self.send(Message::SplitViewReject(self.session));
+        self.start_page("Panel Mode, Tab Mode, closed");
+
+        // Shown from the start page.
+        self.plugin_view(SplitDisplayMode::Tab);
+        self.alone("a plugin's tab from the start page");
+        self.send(Message::SplitViewReject(self.session));
+        self.start_page("a plugin's tab from the start page, closed");
+
+        // A docked view.
+        self.open_file(dir, "b.txt");
+        self.plugin_view(SplitDisplayMode::Panel);
+        self.close_documents();
+        self.docked("a docked view");
+        self.send(Message::SplitViewReject(self.session));
+        self.start_page("a docked view, closed");
+
+        // A review: the client gets its answer.
+        for (answer, reply) in [
+            (Message::SplitViewAccept as fn(u32) -> Message, "accept\n"),
+            (Message::SplitViewReject, "reject\n"),
+        ] {
+            self.open_file(dir, "b.txt");
+            let fifo = dir.join("reply");
+            let edit = json!({"path": dir.join("b.txt"), "old_string": "two",
+                "new_string": "2", "decision_fifo": fifo});
+            self.call("preview_edit", edit);
+            self.close_documents();
+            self.alone("a review");
+            self.send(answer(self.session));
+            let got = std::fs::read_to_string(&fifo).unwrap_or_default();
+            if got != reply {
+                let wrong = format!("a review: the reply is {got:?}, not {reply:?}");
+                self.wrong.push(wrong);
+            }
+            self.start_page(&format!("a review, {reply:?}"));
+        }
+
+        // A document opens over the split tab, which stays in the bar.
+        for (what, message) in [
+            ("New", Message::FileNew),
+            (
+                "a file",
+                Message::DeferredOpenCliFile(dir.join("b.txt").display().to_string()),
+            ),
+            ("another session", Message::SessionSwitchTo("other".into())),
+        ] {
+            self.plugin_view(SplitDisplayMode::Tab);
+            self.alone(what);
+            self.send(message);
+            self.check(&format!("{what} over a split tab alone"), &[ON, OFF]);
+            if self.lw.start_page.visible() || !self.state.editor.has_focus() {
+                let wrong = format!("{what} over a split tab alone: not in the editor");
+                self.wrong.push(wrong);
+            }
+            self.send(Message::DiffTabActivate(self.session));
+            self.check(&format!("{what}, back to the split tab"), &[OFF, OFF]);
+            self.send(Message::SplitViewReject(self.session));
+            self.check(&format!("{what}, the split tab closed"), &[ON]);
+            self.close_documents();
+            self.start_page(&format!("{what}, all closed"));
+        }
+
+        // What an MCP client opens stays behind it.
+        self.plugin_view(SplitDisplayMode::Tab);
+        self.send(Message::McpRequest {
+            request_id: 1,
+            json_rpc_id: json!(1),
+            method: "tools/call".into(),
+            params: json!({"name": "open_file", "arguments": {"path": dir.join("b.txt")}}),
+        });
+        self.check("a client's file behind a split tab alone", &[OFF, OFF]);
+        let editor = self.state.editor.h();
+        if editor > 0 || !self.lw.split_panel.covers_editor() {
+            let wrong = format!("a client's file behind a split tab alone: {editor} px of it");
+            self.wrong.push(wrong);
+        }
+        self.send(Message::SplitViewReject(self.session));
+        self.check("a client's file, the split tab closed", &[ON]);
+        self.close_documents();
+
+        // A session saved with the split tab alone has no document.
+        self.open_file(dir, "b.txt");
+        self.plugin_view(SplitDisplayMode::Tab);
+        for closed in [false, true] {
+            if closed {
+                self.close_documents();
+            }
+            let mode = SessionRestore::Full;
+            self.state.settings.borrow_mut().session_restore = mode;
+            let state = &mut self.state;
+            state
+                .session
+                .force_save(&mut state.tab_manager, &state.editor, &state.settings, None);
+            let name = state.session.current_session_name();
+            let saved = load_session(mode, name).map_or(0, |s| s.documents.len());
+            self.state.settings.borrow_mut().session_restore = SessionRestore::Off;
+            if saved != usize::from(!closed) {
+                let wrong = format!("a session, closed {closed}: {saved} documents saved");
+                self.wrong.push(wrong);
+            }
+        }
+        self.send(Message::SplitViewReject(self.session));
+        self.start_page("a session saved");
+        self.open_file(dir, "b.txt");
+    }
+
+    fn close_documents(&mut self) {
+        while let Some(doc) = self.state.tab_manager.active_doc_mut() {
+            doc.mark_clean(); // or closing it asks
+            let id = doc.id;
+            self.send(Message::TabClose(id));
+        }
+    }
+
+    /// The split tab fills the window under the tab bar, which has its tab
+    /// only. Nothing of the start page is seen.
+    fn alone(&mut self, what: &str) {
+        let column = self.lw.right_col.as_ref().unwrap().clone();
+        let bar = self.state.tab_bar.as_ref().unwrap();
+        let (bar, active) = (bar.widget.clone(), bar.is_diff_tab_active());
+        let panel = self.lw.split_panel.widget().clone();
+        let mut wrong = Vec::new();
+        if self.lw.start_page.visible() {
+            let h = self.lw.start_page.widget().h();
+            wrong.push(format!("the start page is shown, {h} px"));
+        }
+        if !bar.visible() {
+            wrong.push("no tab bar".to_string());
+        } else {
+            let tabs = self.tabs();
+            if tabs != [OFF] || !active {
+                wrong.push(format!(
+                    "the tabs are {tabs:?}, the split tab active: {active}"
+                ));
+            }
+        }
+        if !self.lw.split_panel.covers_editor()
+            || panel.y() != column.y() + bar.h()
+            || panel.y() + panel.h() != column.y() + column.h()
+        {
+            wrong.push(format!("the view is at {}, {} px", panel.y(), panel.h()));
+        }
+        self.no_document(what, wrong);
+        if what.contains("a plugin's tab") && !what.contains("start page") {
+            self.keyboard_in_the_view(what);
+        }
+    }
+
+    fn keyboard_in_the_view(&mut self, what: &str) {
+        if !self.lw.split_panel.has_focus() {
+            let wrong = format!("{what}: the view does not have the keyboard");
+            self.wrong.push(wrong);
+        }
+    }
+
+    /// The start page fills the window, without a tab bar.
+    fn start_page(&mut self, what: &str) {
+        let column = self.lw.right_col.as_ref().unwrap().h();
+        self.start_page_height(what, column);
+        if self.lw.split_panel.widget().visible() {
+            self.wrong.push(format!("{what}: the split view is there"));
+        }
+    }
+
+    /// The start page is above a docked view, without a tab bar.
+    fn docked(&mut self, what: &str) {
+        let column = self.lw.right_col.as_ref().unwrap().h();
+        let divider = self.lw.split_panel.divider.as_ref().unwrap().h();
+        let panel = self.lw.split_panel.widget().h();
+        self.start_page_height(what, column - panel - divider);
+    }
+
+    fn start_page_height(&mut self, what: &str, expected: i32) {
+        let mut wrong = Vec::new();
+        let h = self.lw.start_page.widget().h();
+        if !self.lw.start_page.visible() || h != expected {
+            wrong.push(format!("the start page has {h} px, not {expected}"));
+        }
+        if self.state.tab_bar.as_ref().unwrap().widget.visible() {
+            wrong.push("a tab bar".to_string());
+        }
+        self.no_document(what, wrong);
+    }
+
+    fn no_document(&mut self, what: &str, mut wrong: Vec<String>) {
+        let title = window_title(None, self.state.session.current_session_name());
+        if self.lw.wind.label() != title {
+            wrong.push(format!("the title is {:?}", self.lw.wind.label()));
+        }
+        if self.state.editor.visible() {
+            wrong.push("an editor without a document".to_string());
+        }
+        let wrong = wrong.into_iter().map(|wrong| format!("{what}: {wrong}"));
+        self.wrong.extend(wrong);
     }
 
     /// T0270: the end of a view concerns that view only. b.txt is in front.

@@ -789,7 +789,7 @@ fn compute_layout(st: &mut TabBarState) {
     let widget_w = st.widget_w;
     let measure = st.measure;
 
-    if st.tabs.is_empty() {
+    if st.tabs.is_empty() && st.diff_tab.is_none() {
         // The + button only where it fits (T0143).
         if st.metrics.bar_pad_left + st.metrics.plus_size <= widget_w {
             st.layout.push(LayoutItem::PlusButton {
@@ -3000,6 +3000,38 @@ mod tests {
         }
         failures.truncate(12);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0273: the diff tab is where it was after the last document closes, and
+    /// it is there in the narrowest bar.
+    #[test]
+    fn min_window_tab_bar_shows_a_diff_tab_alone() {
+        let [mut one, mut none] = [1, 0].map(|n| {
+            let mut st = state_with_tabs(n);
+            st.diff_tab = Some(DiffTabInfo {
+                session_id: 1,
+                title: "Diff: main.rs".into(),
+                is_active: true,
+            });
+            st
+        });
+        let diff_w = natural_tab_width(&M11, "Diff: main.rs", none.measure);
+        let buttons = |st: &TabBarState| {
+            let mut spans = spans(st);
+            spans.retain(|(k, _, _)| k == "diff tab" || k == "+");
+            spans
+        };
+        for w in 0..=800 {
+            one.widget_w = w;
+            none.widget_w = w;
+            compute_layout(&mut one);
+            compute_layout(&mut none);
+            assert!(overlaps(&none, w).is_empty(), "{:?}", overlaps(&none, w));
+            if w >= bar_min_width(&M11, diff_w) {
+                assert_eq!(spans(&none), buttons(&one), "{w} px");
+                assert_eq!(spans(&none).len(), 2, "{w} px");
+            }
+        }
     }
 
     /// T0143: a diff tab's title can be any length (a plugin or an agent
