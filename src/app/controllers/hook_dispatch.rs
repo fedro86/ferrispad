@@ -52,6 +52,9 @@ pub fn dispatch_hook_result(
                 let change = ctx.view.change_text(&mut buf, &text, limits);
                 refused = change == Change::Refused;
                 warning = change.warning();
+                if !refused {
+                    ctx.tab_manager.bring_to_front();
+                }
             }
             Err(why) => {
                 refused = true;
@@ -125,6 +128,7 @@ pub fn dispatch_hook_result(
     {
         let buf = doc.buffer.clone();
         ctx.view.goto_line(&buf, line);
+        ctx.tab_manager.bring_line_to_front();
     }
 }
 

@@ -126,6 +126,7 @@ fn replace_active<'a>(
     tab_manager: &'a mut TabManager,
     _cleared: &Cleared,
 ) -> Option<&'a mut crate::app::domain::document::Document> {
+    tab_manager.bring_to_front();
     let doc = tab_manager.active_doc_mut()?;
     doc.reading_order = Default::default();
     Some(doc)

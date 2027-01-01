@@ -9,6 +9,7 @@ use ferris_pad::split_parent;
 
 use crate::app::controllers::highlight::ClearAnnotations;
 use crate::app::controllers::plugin::PluginController;
+use crate::app::controllers::tabs::ToFront;
 use crate::app::controllers::update::BannerWidgets;
 use crate::app::domain::messages::Message;
 use crate::app::domain::settings::TreePanelPosition;
@@ -31,6 +32,7 @@ use crate::ui::main_window::LayoutWidgets;
 use crate::ui::split_panel::SplitPanel;
 use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
+use crate::ui::toast::ToastLevel;
 
 /// Result from a dispatch handler that may request quit.
 pub enum DispatchResult {
@@ -143,24 +145,9 @@ pub fn handle_file(msg: Message, state: &mut AppState) -> DispatchResult {
 pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) -> DispatchResult {
     match msg {
         Message::TabSwitch(id) => {
-            // If diff tab is active in tab mode, collapse the split panel first
-            if let Some(ref mut tb) = state.tab_bar
-                && tb.is_diff_tab_active()
-                && lw.split_panel.is_tab_mode()
-            {
-                lw.split_panel.container.hide();
-                let parent = split_parent!(lw);
-                parent.fixed(lw.split_panel.widget(), 0);
-                if let Some(ref mut div) = lw.split_panel.divider {
-                    div.hide();
-                    parent.fixed(div, 0);
-                }
-                parent.recalc();
-                if let Some(sid) = tb.diff_tab_session_id() {
-                    tb.set_diff_tab(sid, lw.split_panel.diff_title(), false);
-                }
-            }
             state.switch_to_document(id);
+            state.tab_manager.bring_to_front();
+            show_chosen_document(state, lw);
             state.rebuild_tab_bar();
             if let Some(ref mut tab_bar) = state.tab_bar {
                 tab_bar.ensure_active_visible(Some(id));
@@ -173,7 +160,12 @@ pub fn handle_tab(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) ->
             state.session.mark_dirty();
         }
         Message::TabCloseActive => {
-            if let Some(id) = state.tab_manager.active_id() {
+            // The tab in front: a split tab closes as with its own button.
+            if lw.split_panel.covers_editor()
+                && let Some(session_id) = lw.split_panel.session_id()
+            {
+                handle_split_view(Message::SplitViewReject(session_id), state, lw);
+            } else if let Some(id) = state.tab_manager.active_id() {
                 state.close_tab(id);
                 state.session.mark_dirty();
             }
@@ -302,9 +294,27 @@ pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
     }
 }
 
-/// The dialogs that search and move in the active document.
-pub fn handle_find(msg: Message, state: &mut AppState) {
+/// The commands that search, move or change the text of the document in front:
+/// not available while a split tab covers it (T0266).
+pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
+    if split.covers_editor() {
+        let command = match msg {
+            Message::ShowFind => "Find",
+            Message::ShowReplace => "Replace",
+            Message::ShowGoToLine => "Go To Line",
+            _ => "Line Endings",
+        };
+        // FLTK checked the clicked line ending: the next sync puts it back.
+        state.line_ending_menu.invalidate();
+        state.sender.send(Message::ToastShow(
+            ToastLevel::Info,
+            // One line that does not wrap: short, for the narrowest window.
+            format!("{command}: not with a split view in front"),
+        ));
+        return;
+    }
     match msg {
+        Message::SetLineEnding(ending) => state.set_line_ending(ending),
         Message::ShowFind => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_find_dialog(&state.active_buffer(), &mut state.editor, theme_bg);
@@ -691,6 +701,7 @@ pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         Message::DiagnosticGoto(_idx) => {
             if let Some(line) = lw.diagnostic_panel.selected_line() {
                 state.goto_line(line);
+                state.tab_manager.bring_line_to_front();
             }
         }
         Message::DiagnosticOpenDocs(_idx) => {
@@ -760,6 +771,8 @@ pub fn handle_deferred(
     match msg {
         Message::DeferredPluginHooks { path, content } => {
             state.run_open_hooks(path, content);
+            // The open brought its document to the front, if it was the user's.
+            state.tab_manager.take_to_front();
         }
         Message::DeferredPluginMenuAction {
             plugin_name,
@@ -786,6 +799,7 @@ pub fn handle_deferred(
                 content
             };
             state.run_tree_refresh(path, content);
+            state.tab_manager.take_to_front(); // as DeferredPluginHooks
         }
         Message::DeferredSessionRestore => {
             lw.toast
@@ -836,6 +850,9 @@ pub fn handle_deferred(
             );
             state.dispatch_file_actions(actions);
         }
+        // The file it is for came to the front. With a split tab still there
+        // it did not open, and the document behind is another one.
+        Message::DeferredGotoLine(_) if lw.split_panel.covers_editor() => {}
         Message::DeferredGotoLine(line) => {
             if let Some(doc) = state.tab_manager.active_doc() {
                 let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
@@ -933,6 +950,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             lw.wind.redraw();
         }
         Message::SplitViewAccept(session_id) => {
+            let shown = lw.split_panel.session_id() == Some(session_id);
             if let Some((path, fifo)) = state.pending_diff_reviews.remove(&session_id) {
                 if let Some(ref fifo_path) = fifo {
                     // preview_edit: signal acceptance via FIFO and auto-approve in terminal
@@ -953,7 +971,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 state
                     .widget
                     .handle_split_view_reject(session_id, &mut lw.split_panel);
-            } else {
+            } else if shown && state.widget.widget_manager.has_session(session_id) {
                 // Plugin-based split view: existing flow
                 state.widget.handle_split_view_accept(
                     session_id,
@@ -962,20 +980,27 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                     &state.tab_manager,
                     &mut state.editor,
                 );
+            } else {
+                // Nothing to accept: it only closes, and says so to the user,
+                // who confirmed a change of the document (T0270). One line that
+                // does not wrap: short, for the narrowest window.
+                state
+                    .widget
+                    .handle_split_view_reject(session_id, &mut lw.split_panel);
+                let why = if shown {
+                    "Not changed: plugin turned off or reloaded"
+                } else {
+                    "Not changed: another view took its place"
+                };
+                let notice = Message::ToastShow(ToastLevel::Warning, why.to_string());
+                state.sender.send(notice);
             }
-            let parent = split_parent!(lw);
-            parent.fixed(lw.split_panel.widget(), 0);
-            if let Some(ref mut div) = lw.split_panel.divider {
-                div.hide();
-                parent.fixed(div, 0);
+            if shown {
+                close_split_place(state, lw);
             }
-            if let Some(ref mut tb) = state.tab_bar {
-                tb.clear_diff_tab();
-            }
-            parent.recalc();
-            lw.wind.redraw();
         }
         Message::SplitViewReject(session_id) => {
+            let shown = lw.split_panel.session_id() == Some(session_id);
             // A review without a FIFO only closes. A tab that show_diff
             // loaded knows its file already; one that it did not load, or
             // that is behind the file by now, must still notice (T0261).
@@ -987,17 +1012,9 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             state
                 .widget
                 .handle_split_view_reject(session_id, &mut lw.split_panel);
-            let parent = split_parent!(lw);
-            parent.fixed(lw.split_panel.widget(), 0);
-            if let Some(ref mut div) = lw.split_panel.divider {
-                div.hide();
-                parent.fixed(div, 0);
+            if shown {
+                close_split_place(state, lw);
             }
-            if let Some(ref mut tb) = state.tab_bar {
-                tb.clear_diff_tab();
-            }
-            parent.recalc();
-            lw.wind.redraw();
         }
         Message::SplitViewResize(mouse_y) => {
             if !lw.split_panel.is_tab_mode() {
@@ -1060,6 +1077,22 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         }
         _ => {}
     }
+}
+
+/// Gives the split view's place back to the editor, when the view shown there
+/// ends. One that ends after another took its place has none (T0270).
+fn close_split_place(state: &mut AppState, lw: &mut LayoutWidgets) {
+    let parent = split_parent!(lw);
+    parent.fixed(lw.split_panel.widget(), 0);
+    if let Some(ref mut div) = lw.split_panel.divider {
+        div.hide();
+        parent.fixed(div, 0);
+    }
+    if let Some(ref mut tb) = state.tab_bar {
+        tb.clear_diff_tab();
+    }
+    parent.recalc();
+    lw.wind.redraw();
 }
 
 // ---------------------------------------------------------------------------
@@ -1344,6 +1377,9 @@ pub fn handle_mcp(msg: Message, state: &mut AppState) {
             _ => mcp::protocol::json_rpc_error(&json_rpc_id, -32601, "Method not found"),
         };
 
+        // A client's request does not take the split tab from the user.
+        state.tab_manager.take_to_front();
+
         if let Some(tx) = state.mcp_responses.lock().unwrap().remove(&request_id) {
             let _ = tx.send(response);
         }
@@ -1498,10 +1534,12 @@ impl Keyboard {
     }
 
     /// Gives it to the text that is shown now: when the user picked a tab,
-    /// when the user opened a document and the editor is in view, and when it
-    /// was in a text and another view took its place. Otherwise it stays, in a
+    /// when the user opened a document and the editor is in view, when the cursor
+    /// went to a line behind a split tab, and when it was in a text and another
+    /// view took its place. Otherwise it stays, in a
     /// terminal, a tree or a dialog, and in a pane that is still in view.
     pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
+        let line = show_chosen_document(state, lw);
         let shown = Shown::now(state, lw);
         // The editor behind a split tab refuses it, whoever offers it: FLTK
         // when the window becomes active, a click on a tree node.
@@ -1512,10 +1550,39 @@ impl Keyboard {
         }
         let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
         let opened = self.opened && shown == Shown::Editor;
-        if self.chosen || opened || replaced {
+        if self.chosen || opened || replaced || line {
             focus_shown_text(state, lw);
         }
     }
+}
+
+/// Brings the active document in front of a split tab when the message opened
+/// or chose it (T0266). The split tab stays in the tab bar; with tabs off
+/// nothing would lead back to it, so it becomes a panel beside the document.
+/// Whether the keyboard goes with it: the editor behind the split tab refused
+/// it when the cursor went to a line.
+fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) -> bool {
+    let chosen = state.tab_manager.take_to_front();
+    let (Some(chosen), true) = (chosen, lw.split_panel.covers_editor()) else {
+        return false;
+    };
+    let Some(session_id) = lw.split_panel.session_id() else {
+        return false;
+    };
+    if let Some(ref mut tb) = state.tab_bar {
+        lw.split_panel.container.hide();
+        let parent = split_parent!(lw);
+        parent.fixed(lw.split_panel.widget(), 0);
+        if let Some(ref mut div) = lw.split_panel.divider {
+            div.hide();
+            parent.fixed(div, 0);
+        }
+        parent.recalc();
+        tb.set_diff_tab(session_id, lw.split_panel.diff_title(), false);
+    } else {
+        handle_split_view(Message::SplitViewToggleMode(session_id), state, lw);
+    }
+    chosen == ToFront::Line
 }
 
 /// Gives the keyboard to the text in the editor's place: the editor, or a pane

@@ -1,5 +1,6 @@
 //! T0269: when a split or diff tab closes, by whatever way, the tab of the
-//! document in front is drawn as the active one.
+//! document in front is drawn as the active one. T0270: a review that ends
+//! after another view took its place leaves that view alone.
 //!
 //! The real main window, the app's own Messages, handled by the code of
 //! `main.rs`'s loop (`src/dispatch.rs`), and the real MCP tools. What is
@@ -34,8 +35,19 @@ use serde_json::json;
 use support::pixels::Pixels;
 use support::ui_layout::display_available;
 use ui::main_window::{LayoutWidgets, build_main_window};
+use ui::toast::{Toast, ToastLevel};
 
 const TEXT: &str = "one\ntwo\n";
+/// The heights of the editor, the split panel and the divider, and the tabs.
+type Layout = (i32, i32, i32, Vec<bool>);
+/// Accept puts the view's right-hand text in the document.
+const PLUGIN: &str = r#"
+local M = { name = "test", version = "1.0.0", description = "accepts" }
+function M.on_widget_action(api, widget_type, action, session_id, data)
+  return { modified_content = data.right_content }
+end
+return M
+"#;
 /// A tab drawn as active, and one that is not.
 const ON: bool = true;
 const OFF: bool = false;
@@ -53,6 +65,9 @@ fn the_document_in_front_has_the_active_tab() {
     if !display_available() {
         return;
     }
+    let plugin = root.path().join("config/ferrispad/plugins/test");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("init.lua"), PLUGIN).unwrap();
     let mut rig = Rig::new();
     let dir = root.path();
     rig.open_file(dir, "a.txt");
@@ -94,6 +109,8 @@ fn the_document_in_front_has_the_active_tab() {
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("a docked view, closed", &[OFF, ON]);
 
+    rig.views_end(dir);
+
     // Behind the tab of another document when it closes.
     rig.review(dir);
     let first = rig.state.tab_manager.documents()[0].id;
@@ -105,15 +122,31 @@ fn the_document_in_front_has_the_active_tab() {
     // The document in front changes while the tab covers it.
     rig.review(dir);
     rig.open_file(dir, "c.txt");
-    rig.check("a document opened behind a review", &[OFF, OFF, OFF, OFF]);
+    rig.check("a document opened over a review", &[OFF, OFF, ON, OFF]);
     rig.send(Message::SplitViewReject(rig.session));
-    rig.check("a document opened behind a review, closed", &[OFF, OFF, ON]);
+    rig.check("a document opened over a review, closed", &[OFF, OFF, ON]);
 
     rig.review(dir);
     rig.send(Message::TabCloseActive);
+    rig.check("a review, Close Tab", &[OFF, OFF, ON]);
+
+    rig.review(dir);
+    let active = rig.state.tab_manager.active_id().unwrap();
+    rig.send(Message::TabClose(active));
     rig.check("its document closed", &[OFF, OFF, OFF]);
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("its document closed, then the review", &[OFF, ON]);
+
+    // T0270, with tabs off.
+    rig.lw.wind.hide();
+    let mut no_tabs = Rig::with_tabs(false);
+    no_tabs.open_file(dir, "b.txt");
+    no_tabs.views_end(dir);
+    let wrong = no_tabs
+        .wrong
+        .iter()
+        .map(|wrong| format!("tabs off: {wrong}"));
+    rig.wrong.extend(wrong);
 
     assert!(rig.wrong.is_empty(), "\n{}", rig.wrong.join("\n"));
 }
@@ -129,20 +162,32 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Self::with_tabs(true)
+    }
+
+    fn with_tabs(tabs_enabled: bool) -> Self {
         let settings = AppSettings {
-            tabs_enabled: true,
+            tabs_enabled,
+            plugins_enabled: true,
             ..AppSettings::default()
         };
         fltk::app::set_visible_focus(false);
         let (sender, receiver) = fltk::app::channel::<Message>();
         let mut w = build_main_window(
-            true,
+            tabs_enabled,
             &sender,
             TreePanelPosition::default(),
             ScreenRect::new(0, 0, 1000, 700),
         );
         let registry = ShortcutRegistry::from_settings(&settings.shortcut_overrides);
-        ui::menu::build_menu(&mut w.menu, &sender, &settings, false, true, &registry);
+        ui::menu::build_menu(
+            &mut w.menu,
+            &sender,
+            &settings,
+            false,
+            tabs_enabled,
+            &registry,
+        );
         let mut state = AppState::new(
             w.editor_container,
             w.wind.clone(),
@@ -154,7 +199,7 @@ impl Rig {
             false,
             settings.line_numbers_enabled,
             settings.word_wrap_enabled,
-            true,
+            tabs_enabled,
             w.tab_bar,
             "default".to_string(),
         );
@@ -186,8 +231,8 @@ impl Rig {
             session: 0,
             wrong: Vec::new(),
         };
-        // The empty document of the launch.
-        if let Some(id) = rig.state.tab_manager.lone_empty_untitled() {
+        // The empty document of the launch. With tabs off the file replaces it.
+        if tabs_enabled && let Some(id) = rig.state.tab_manager.lone_empty_untitled() {
             rig.state.tab_manager.remove(id);
         }
         dispatch::retheme_panels(&mut rig.state, &mut rig.lw);
@@ -205,9 +250,10 @@ impl Rig {
         let mut next = Some(msg);
         while let Some(msg) = next {
             let (state, lw) = (&mut self.state, &mut self.lw);
+            let keyboard = dispatch::Keyboard::before(&msg, state, lw);
             match msg {
                 Message::DeferredOpenCliFile(_) => dispatch::handle_deferred(msg, state, lw, true),
-                Message::TabSwitch(_) | Message::TabCloseActive => {
+                Message::TabSwitch(_) | Message::TabClose(_) | Message::TabCloseActive => {
                     dispatch::handle_tab(msg, state, lw);
                 }
                 Message::SplitViewShow { session_id, .. } => {
@@ -220,6 +266,7 @@ impl Rig {
                 _ => {}
             }
             dispatch::sync_start_page(&mut self.state, &mut self.lw);
+            keyboard.after(&mut self.state, &mut self.lw);
             next = self.receiver.recv();
         }
     }
@@ -263,11 +310,148 @@ impl Rig {
         });
     }
 
+    /// T0270: the end of a view concerns that view only. b.txt is in front.
+    fn views_end(&mut self, dir: &Path) {
+        let closed = self.layout();
+        // A review that ends after another view took its place.
+        for mode in [SplitDisplayMode::Tab, SplitDisplayMode::Panel] {
+            self.ends_late(dir, mode, "reload_file", &closed, |rig, _| {
+                rig.call("reload_file", json!({"path": dir.join("b.txt")}));
+            });
+            self.ends_late(dir, mode, "Reject", &closed, |rig, review| {
+                rig.send(Message::SplitViewReject(review));
+            });
+            self.ends_late(dir, mode, "Accept", &closed, |rig, review| {
+                rig.send(Message::SplitViewAccept(review));
+            });
+        }
+
+        // An Accept after another view took the place: the plugin is not given
+        // that view's text, and the view stays.
+        self.state.active_buffer().set_text("mine\n");
+        self.plugin_view(SplitDisplayMode::Tab);
+        let first = self.session;
+        self.review(dir);
+        let (what, view) = ("a plugin's view behind a review, Accept", self.layout());
+        self.accepts_nothing(
+            what,
+            first,
+            &view,
+            "Not changed: another view took its place",
+        );
+        self.send(Message::SplitViewReject(self.session));
+
+        // The plugin was turned off: its view closes.
+        for mode in [SplitDisplayMode::Panel, SplitDisplayMode::Tab] {
+            self.plugin_view(mode);
+            let sessions = &mut self.state.widget.widget_manager;
+            sessions.clear_plugin_sessions("test");
+            let what = format!("no plugin ({mode:?}), Accept");
+            let why = "Not changed: plugin turned off or reloaded";
+            self.accepts_nothing(&what, self.session, &closed, why);
+        }
+
+        // The view that is shown: the plugin gets its text.
+        self.plugin_view(SplitDisplayMode::Tab);
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_text("a plugin's view, Accept", TEXT);
+        self.check_layout("a plugin's view, Accept", &closed);
+    }
+
+    /// An Accept that leaves the document as it is, and says why in a notice
+    /// that fits the narrowest window, which is as wide as the menu bar.
+    fn accepts_nothing(&mut self, what: &str, session: u32, expected: &Layout, why: &str) {
+        let accept = Message::SplitViewAccept(session);
+        dispatch::handle_split_view(accept, &mut self.state, &mut self.lw);
+        let mut notices = Vec::new();
+        while let Some(msg) = self.receiver.recv() {
+            if let Message::ToastShow(_, text) = msg {
+                notices.push(text);
+            }
+        }
+        if notices != [why] {
+            let wrong = format!("{what}: the notices are {notices:?}, not {why:?}");
+            self.wrong.push(wrong);
+        }
+        self.check_text(what, "mine\n");
+        self.check_layout(what, expected);
+
+        let mut toast = Toast::new(self.state.sender);
+        toast.show(ToastLevel::Warning, why);
+        let frame = toast.widget();
+        fltk::draw::set_font(frame.label_font(), frame.label_size());
+        let width = fltk::draw::measure(&frame.label(), false).0;
+        let window = ui::menu::menu_bar_min_width(&self.state.menu);
+        println!("{why:?}: {width} px of {window}");
+        assert!(width <= window, "{why:?}: {width} px of {window}");
+    }
+
+    /// A review of b.txt, a plugin's view in its place, then the review's
+    /// `end`: the view stays as it was, and so does the way out of it.
+    fn ends_late(
+        &mut self,
+        dir: &Path,
+        mode: SplitDisplayMode,
+        how: &str,
+        closed: &Layout,
+        end: impl FnOnce(&mut Self, u32),
+    ) {
+        let what = format!("a review behind a plugin's view ({mode:?}), {how}");
+        self.review(dir);
+        let review = self.session;
+        self.plugin_view(mode);
+        let view = self.session;
+        let before = self.layout();
+        end(self, review);
+        self.check_layout(&what, &before);
+
+        if self.state.tab_bar.is_some() {
+            self.lw.split_panel.take_focus();
+            let document = self.state.tab_manager.active_id().unwrap();
+            self.send(Message::TabSwitch(document));
+            if !self.state.editor.has_focus() {
+                let wrong = "the editor does not take the keyboard after a click on its tab";
+                self.wrong.push(format!("{what}: {wrong}"));
+            }
+        }
+        self.send(Message::SplitViewReject(view));
+        self.check_layout(&format!("{what}, then the view"), closed);
+    }
+
+    fn layout(&mut self) -> Layout {
+        // A hidden widget keeps its old height.
+        let height = |shown: bool, h: i32| if shown { h } else { 0 };
+        let panel = self.lw.split_panel.widget();
+        let panel = height(panel.visible(), panel.h());
+        let divider = self.lw.split_panel.divider.as_ref().unwrap();
+        let divider = height(divider.visible(), divider.h());
+        (self.state.editor.h(), panel, divider, self.tabs())
+    }
+
+    fn check_layout(&mut self, what: &str, expected: &Layout) {
+        let now = self.layout();
+        if now != *expected {
+            self.wrong.push(format!(
+                "{what}: editor, panel, divider and tabs are {now:?}, not {expected:?}"
+            ));
+        }
+    }
+
+    fn check_text(&mut self, what: &str, expected: &str) {
+        let text = self.state.active_buffer().text();
+        if text != expected {
+            let wrong = format!("{what}: the document is {text:?}, not {expected:?}");
+            self.wrong.push(wrong);
+        }
+    }
+
     /// The tabs drawn in the bar, left to right, the split tab last: whether
     /// each has the active document's background, which is the editor's.
     fn tabs(&mut self) -> Vec<bool> {
+        let Some(bar) = self.state.tab_bar.as_ref().map(|bar| &bar.widget) else {
+            return Vec::new();
+        };
         let all = Pixels::of_window(&mut self.lw.wind);
-        let bar = &self.state.tab_bar.as_ref().unwrap().widget;
         let (r, g, b) = self.state.highlight.highlighter().theme_background();
         // The bar's last row: below the titles, where only the tabs reach.
         let row: Vec<_> = (bar.x()..bar.x() + bar.w())
