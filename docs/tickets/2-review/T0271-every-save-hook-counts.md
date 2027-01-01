@@ -95,7 +95,7 @@ assertion `left == right` failed
 ```
 
 The review's points, `tests/failed_save_panel_ui.rs` on the first version of this branch, some
-of its 20 wrong states:
+of its wrong states:
 
 ```
 another tab, in front: true:
