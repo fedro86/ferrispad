@@ -176,6 +176,7 @@ impl UserData for EditorApi {
         methods.add_method("get_config_bool", editor::get_config_bool);
         methods.add_method("get_mcp_port", editor::get_mcp_port);
         methods.add_method("setup_mcp_config", editor::setup_mcp_config);
+        methods.add_method("remove_mcp_config", editor::remove_mcp_config);
 
         // ── Command execution ────────────────────────────────────────
         methods.add_method("run_command", commands::run_command);
@@ -741,7 +742,7 @@ mod tests {
         let port_file = outside.join("mcp-port");
         std::fs::write(&port_file, format!("4242\n{token}\n")).unwrap();
         let api = api_with_root(&root);
-        let (ok, err) = editor::setup_mcp_config_with(
+        let (ok, err, program) = editor::setup_mcp_config_with(
             &api,
             root.to_string_lossy().into_owned(),
             Some(port_file),
@@ -750,6 +751,197 @@ mod tests {
         assert!(ok, "setup_mcp_config failed: {err}");
         let written = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
         assert!(!written.contains(&token), "the token reached .mcp.json");
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(program.as_deref(), own.to_str());
+    }
+
+    /// T0263: the path a plugin gets is this program's, whatever the
+    /// project's `.mcp.json` says, and only FerrisPad's own file is replaced
+    /// or removed.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_config_of_the_user_stays() {
+        let (_d, root, outside) = root_and_outside();
+        let port_file = outside.join("mcp-port");
+        std::fs::write(&port_file, "4242\nabcd\n").unwrap();
+        let file = root.join(".mcp.json");
+        let own = std::env::current_exe().unwrap();
+        let own = own.to_str().unwrap();
+        let name = own.rsplit('/').next().unwrap();
+        let ours = editor::mcp_config_text(own);
+        let setup = || {
+            let dir = root.to_string_lossy().into_owned();
+            let api = api_with_root(&root);
+            let answer = editor::setup_mcp_config_with(&api, dir, Some(port_file.clone()));
+            assert_eq!(answer.unwrap(), (true, String::new(), Some(own.into())));
+            std::fs::read_to_string(&file).unwrap()
+        };
+        let remove = || {
+            call1(
+                api_with_root(&root),
+                "remove_mcp_config",
+                root.to_str().unwrap(),
+            )
+            .0
+        };
+
+        assert_eq!(setup(), ours);
+        assert!(remove());
+        assert!(!file.exists());
+
+        // Left by this program at another path.
+        let old = editor::mcp_config_text(&format!("/old \"place\"/{name}"));
+        std::fs::write(&file, &old).unwrap();
+        assert!(!remove());
+        assert_eq!(setup(), ours);
+
+        for users in [
+            editor::mcp_config_text("/usr/bin/env"),
+            editor::mcp_config_text(name),
+            old.replace("--mcp-server", "--other"),
+            old.clone() + "\n",
+            ours.replace("  ", " "),
+            r#"{"mcpServers": {"other": {"command": "x"}}}"#.to_string(),
+            "not json".to_string(),
+        ] {
+            std::fs::write(&file, &users).unwrap();
+            assert_eq!(setup(), users);
+            assert!(!remove());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), users);
+        }
+    }
+
+    /// T0263: git ignores the plugin's files, each named once, also next to
+    /// an `.mcp.json` of the user, which the user may keep in git.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_setup_keeps_its_files_out_of_git() {
+        let settings = ".claude/settings.local.json";
+        let both = format!(".mcp.json\n{settings}\n");
+        for (users_mcp, before, after) in [
+            (false, None, both.clone()),
+            (false, Some("target"), format!("target\n{both}")),
+            (false, Some(both.as_str()), both.clone()),
+            (
+                false,
+                Some("/.mcp.json\r\n.claude/\r\n"),
+                "/.mcp.json\r\n.claude/\r\n".into(),
+            ),
+            (
+                false,
+                Some(".*\n!.claude/\n"),
+                format!(".*\n!.claude/\n{both}"),
+            ),
+            (
+                false,
+                Some("# not .mcp.json\n!.claude/settings.local.json\n"),
+                "# not .mcp.json\n!.claude/settings.local.json\n.mcp.json\n".into(),
+            ),
+            (true, Some("target\n"), format!("target\n{settings}\n")),
+        ] {
+            let (_d, root, _outside) = root_and_outside();
+            let file = root.join(".gitignore");
+            if users_mcp {
+                std::fs::write(root.join(".mcp.json"), "{}").unwrap();
+            }
+            if let Some(text) = before {
+                std::fs::write(&file, text).unwrap();
+            }
+            for _ in 0..2 {
+                let canonical = std::fs::canonicalize(&root).unwrap();
+                let policy = HomeWritePolicy::from_env();
+                editor::write_mcp_files(&canonical, &root, "/bin/ferrispad", &policy).unwrap();
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), after, "{before:?}");
+            }
+        }
+    }
+
+    /// T0263: without FerrisPad's server there is no `.mcp.json` to write, but
+    /// the plugin gets the path and writes its settings: git ignores them.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_setup_without_a_server_still_ignores_the_settings() {
+        let (_d, root, outside) = root_and_outside();
+        let own = std::env::current_exe().unwrap();
+        for port_file in [None, Some(outside.join("mcp-port"))] {
+            let dir = root.to_string_lossy().into_owned();
+            let api = api_with_root(&root);
+            let (ok, why, program) = editor::setup_mcp_config_with(&api, dir, port_file).unwrap();
+            assert_eq!((ok, why.as_str()), (false, "MCP port not available"));
+            assert_eq!(program.as_deref(), own.to_str());
+            assert!(!root.join(".mcp.json").exists());
+            assert_eq!(
+                std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default(),
+                ".claude/settings.local.json\n"
+            );
+        }
+    }
+
+    /// T0263: a `.gitignore` that is not UTF-8 stays byte for byte, and one
+    /// that cannot be read or written costs the plugin nothing but the lines:
+    /// it still gets FerrisPad's path, with the reason for the log.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_setup_leaves_a_gitignore_it_cannot_read() {
+        let (_d, root, outside) = root_and_outside();
+        let port_file = outside.join("mcp-port");
+        std::fs::write(&port_file, "4242\nabcd\n").unwrap();
+        let file = root.join(".gitignore");
+        let latin1: &[u8] = b"target\ncaff\xe8/\n";
+        let own = std::env::current_exe().unwrap();
+        let setup = || {
+            let dir = root.to_string_lossy().into_owned();
+            let api = api_with_root(&root);
+            let (ok, why, program) =
+                editor::setup_mcp_config_with(&api, dir, Some(port_file.clone())).unwrap();
+            assert!(!ok && why.contains(".gitignore"), "{ok} {why}");
+            assert_eq!(program.as_deref(), own.to_str());
+            assert!(root.join(".mcp.json").exists());
+        };
+
+        std::fs::write(&file, latin1).unwrap();
+        let canonical = std::fs::canonicalize(&root).unwrap();
+        let policy = HomeWritePolicy::from_env();
+        let _ = editor::write_mcp_files(&canonical, &root, "/bin/ferrispad", &policy);
+        assert_eq!(std::fs::read(&file).unwrap(), latin1);
+        setup();
+        assert_eq!(std::fs::read(&file).unwrap(), latin1);
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        setup();
+    }
+
+    /// T0263: at exit the plugin has one project root, or none, and removes
+    /// FerrisPad's own file from every project set up in this run.
+    #[cfg(unix)]
+    #[test]
+    fn plugin_mcp_config_is_removed_from_every_project_set_up() {
+        let (_d, root, outside) = root_and_outside();
+        let port_file = outside.join("mcp-port");
+        std::fs::write(&port_file, "4242\nabcd\n").unwrap();
+        let (_d2, other, _) = root_and_outside();
+        let (_d3, never, _) = root_and_outside();
+        let own = std::env::current_exe().unwrap();
+        std::fs::write(
+            never.join(".mcp.json"),
+            editor::mcp_config_text(own.to_str().unwrap()),
+        )
+        .unwrap();
+        for dir in [&root, &other] {
+            let name = dir.to_string_lossy().into_owned();
+            let api = api_with_root(dir);
+            editor::setup_mcp_config_with(&api, name, Some(port_file.clone())).unwrap();
+            assert!(dir.join(".mcp.json").exists());
+        }
+        let remove = |api, dir: &std::path::Path| {
+            let gone = call1(api, "remove_mcp_config", dir.to_str().unwrap()).0;
+            assert_eq!(gone, !dir.join(".mcp.json").exists());
+            gone
+        };
+        assert!(remove(api_with_root(&root), &other));
+        assert!(remove(EditorApi::default(), &root));
+        assert!(!remove(api_with_root(&root), &never));
     }
 
     #[cfg(unix)]

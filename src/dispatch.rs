@@ -667,19 +667,14 @@ pub fn handle_plugin(msg: Message, state: &mut AppState) {
 // ---------------------------------------------------------------------------
 
 pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
-    let sender = state.sender;
     match msg {
         Message::DiagnosticsUpdate(diagnostics) => {
-            let is_success = diagnostics.is_empty();
             state.store_diagnostics(diagnostics.clone());
             lw.diagnostic_panel.update_diagnostics(diagnostics);
             let height = lw.diagnostic_panel.current_height();
             lw.flex.fixed(lw.diagnostic_panel.widget(), height);
             lw.flex.recalc();
             lw.wind.redraw();
-            if is_success {
-                defer_send(sender, 5.0, Message::DiagnosticsAutoDismiss);
-            }
         }
         Message::DiagnosticsClear => {
             lw.diagnostic_panel.clear();
@@ -689,7 +684,8 @@ pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             lw.wind.redraw();
         }
         Message::DiagnosticsAutoDismiss => {
-            if lw.diagnostic_panel.is_showing_success() {
+            let panel = &lw.diagnostic_panel;
+            if panel.is_showing_success() && !panel.hide_timer.running() {
                 lw.diagnostic_panel.clear();
                 let height = lw.diagnostic_panel.current_height();
                 lw.flex.fixed(lw.diagnostic_panel.widget(), height);
@@ -874,7 +870,7 @@ pub fn handle_toast(msg: Message, lw: &mut LayoutWidgets) {
             lw.flex.recalc();
             lw.wind.redraw();
         }
-        Message::ToastHide => {
+        Message::ToastHide if !lw.toast.hide_timer.running() => {
             lw.toast.hide();
             lw.flex.fixed(lw.toast.widget(), 0);
             lw.flex.recalc();

@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use super::theme::{PanelTheme, Themeable};
 use crate::app::Message;
+use crate::app::infrastructure::defer::HideTimer;
 use crate::app::plugins::{Diagnostic, DiagnosticLevel};
 
 /// Height of the diagnostic panel when visible
@@ -41,6 +42,8 @@ pub struct DiagnosticPanel {
     expanded: bool,
     /// Message sender
     sender: Sender<Message>,
+    /// Hides the green "All checks passed" bar when its time is over
+    pub hide_timer: HideTimer,
     /// Shared diagnostics for hover handler
     shared_diagnostics: Option<Rc<RefCell<Vec<Diagnostic>>>>,
     /// The current theme: the header's status colors and the entries'
@@ -78,6 +81,7 @@ impl DiagnosticPanel {
             diagnostics: Vec::new(),
             expanded: false,
             sender,
+            hide_timer: HideTimer::default(),
             shared_diagnostics: None,
             theme: DialogTheme::from_theme_bg(PanelTheme::default().bg),
         };
@@ -112,7 +116,7 @@ impl DiagnosticPanel {
     pub fn clear(&mut self) {
         self.diagnostics.clear();
         self.browser.clear();
-        self.container.hide();
+        self.hide();
         self.expanded = false;
     }
 
@@ -127,7 +131,10 @@ impl DiagnosticPanel {
             self.browser.hide();
             self.expanded = false;
             self.container.show();
+            self.hide_timer
+                .start(self.sender, 5.0, Message::DiagnosticsAutoDismiss);
         } else {
+            self.hide_timer.stop();
             // Count by severity
             let error_count = self
                 .diagnostics
@@ -230,6 +237,7 @@ impl DiagnosticPanel {
 
     /// Hide the panel
     pub fn hide(&mut self) {
+        self.hide_timer.stop();
         self.container.hide();
     }
 
