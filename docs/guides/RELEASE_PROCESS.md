@@ -6,7 +6,7 @@ This document explains how to create a new release of FerrisPad with automated b
 
 FerrisPad uses GitHub Actions to automatically build binaries for:
 - **Linux** (amd64 and arm64) - `.deb` package (Debian/Ubuntu) and a raw binary
-- **Windows** (x86_64) - `.zip` archive
+- **Windows** (x64 and ARM64) - `.zip` archive and a raw `.exe`, plus the Microsoft Store package for a stable release
 - **macOS** (Intel + Apple Silicon universal binary) - `.dmg` installer
 
 ## Prerequisites
@@ -15,7 +15,13 @@ FerrisPad uses GitHub Actions to automatically build binaries for:
 
 ## Creating a Release
 
-### 1. Bump the Version
+### 1. Write the Changelog, Then Bump the Version
+
+First rename `CHANGELOG.md`'s `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`.
+The release notes come from the section whose title is exactly the tag's
+version, so a release candidate needs a section of its own
+(`## [X.Y.Z-rc.N] - YYYY-MM-DD`). Without one, the release gets a generic
+text.
 
 Use the automated version bump script to update all files:
 
@@ -109,16 +115,19 @@ Once the tag is pushed, GitHub Actions will automatically:
    - Windows binaries on `windows-latest` (x64) and `windows-11-arm` (ARM64, T0187)
    - macOS universal binary on `macos-latest`
 3. **Upload artifacts** to the GitHub Release:
-   - `FerrisPad-v0.1.1-ubuntu-amd64.deb`
-   - `FerrisPad-v0.1.1-windows-x64.zip` and `FerrisPad-v0.1.1-windows-arm64.zip`
-   - `FerrisPad-v0.1.1-macos.dmg`
+   - `FerrisPad-v0.1.1-ubuntu-amd64.deb` and `-ubuntu-arm64.deb`
+   - `FerrisPad-v0.1.1-linux-amd64` and `-linux-arm64`
+   - `FerrisPad-v0.1.1-windows-x64.zip` and `-windows-arm64.zip`, and the same two as `.exe`
+   - `FerrisPad-v0.1.1-macos.dmg` and `-macos-universal`
+   - a `.sig` file for each raw binary
+   - for a stable release, the Microsoft Store package (section 8)
 
 ### 4. Monitor the Build
 
 1. Go to the **Actions** tab in GitHub
 2. Click on the "Build and Release" workflow
 3. Monitor each job (Linux, Windows, macOS)
-4. Build typically takes 5-10 minutes total
+4. Test runs of every platform took 8 to 14 minutes in December 2026; a tag also signs and publishes
 
 ### 5. Release Notes (Fully Automated! ✨)
 
@@ -191,7 +200,7 @@ Open the DMG and drag to Applications folder
 
 ### 🔗 Links
 
-- [Installation Guide](https://github.com/fedro86/ferrispad#installation)
+- [Installation Guide](https://github.com/fedro86/ferrispad#install)
 - [Report Issues](https://github.com/fedro86/ferrispad/issues)
 - [Website](https://www.ferrispad.com)
 
@@ -272,14 +281,14 @@ If CI signing fails or you need to sign manually:
 cd ~/code-folder/continuous_learning/ferrispad-plugins/tools/signer
 
 # Sign Linux binary
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-linux-amd64 0.9.1 linux-amd64
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-linux-amd64 0.9.1 linux-amd64
 
 # Sign macOS binary
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-macos-universal 0.9.1 macos-universal
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-macos-universal 0.9.1 macos-universal
 
 # Sign Windows binaries
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-x64.exe 0.9.1 windows-x64.exe
-./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-windows-arm64.exe 0.9.1 windows-arm64.exe
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release ~/Downloads/FerrisPad-v0.9.1-windows-arm64.exe 0.9.1 windows-arm64.exe
 ```
 
 Then upload the `.sig` files to the GitHub release manually.
@@ -468,7 +477,7 @@ Before creating a new release, update:
 
 ✅ **Native builds** - Each platform builds on its native runner (no cross-compilation issues)
 
-✅ **Correct architectures** - Linux amd64 and arm64, Windows x86_64, macOS universal (Intel + ARM)
+✅ **Correct architectures** - Linux amd64 and arm64, Windows x64 and ARM64, macOS universal (Intel + ARM)
 
 ✅ **Automated** - Push a tag and get all binaries automatically
 
@@ -476,7 +485,7 @@ Before creating a new release, update:
 
 ✅ **Free** - GitHub Actions is free for public repositories
 
-✅ **Fast** - Parallel builds complete in ~5-10 minutes
+✅ **Fast** - The platforms build in parallel
 
 ## Testing Locally
 
@@ -513,7 +522,7 @@ For cross-platform testing, use the GitHub Actions workflow instead of local cro
 
 ```bash
 # 1. Update CHANGELOG.md manually
-# Edit CHANGELOG.md to add new [X.Y.Z] section with all changes
+# Rename [Unreleased] in CHANGELOG.md to [X.Y.Z] - YYYY-MM-DD
 
 # 2. Bump version, update all files, and commit
 ./scripts/bump-version.sh X.Y.Z
@@ -527,7 +536,7 @@ That's it! `bump-version.sh` updates all files and commits. `release.sh` handles
 - Creating and pushing the annotated tag
 
 Then GitHub Actions will automatically:
-- Build binaries for all platforms (5-10 minutes)
+- Build binaries for all platforms
 - Create GitHub release (marked as pre-release for `-rc`, `-beta`, `-alpha` tags)
 - Auto-populate release notes from CHANGELOG.md
 

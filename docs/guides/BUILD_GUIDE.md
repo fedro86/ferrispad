@@ -7,7 +7,7 @@ Complete guide for building FerrisPad binaries for distribution.
 Use the automated build script:
 
 ```bash
-./build-releases.sh
+./scripts/build-releases.sh
 ```
 
 This interactive script will guide you through building for different platforms.
@@ -17,12 +17,14 @@ This interactive script will guide you through building for different platforms.
 ### Prerequisites
 
 **All Platforms:**
-- Rust toolchain (install from https://rustup.rs/)
+- Rust toolchain, latest stable (install from https://rustup.rs/)
+- A C and C++ compiler and CMake (FLTK and Lua are built from source), and git
 
 **Linux:**
 ```bash
 # Ubuntu/Debian
-sudo apt-get install libfltk1.3-dev libfontconfig1-dev libxext-dev \
+sudo apt-get install build-essential cmake git \
+  libfltk1.3-dev libfontconfig1-dev libxext-dev \
   libxft-dev libxinerama-dev libxcursor-dev libxrender-dev \
   libxfixes-dev libpango1.0-dev libgl1-mesa-dev libglu1-mesa-dev \
   libwayland-dev wayland-protocols libdbus-1-dev libxkbcommon-dev
@@ -36,12 +38,13 @@ sudo apt-get install zip
 
 **macOS:**
 ```bash
-# Install Xcode Command Line Tools
+# Install Xcode Command Line Tools and CMake
 xcode-select --install
+brew install cmake
 ```
 
 **Windows:**
-- Visual Studio Build Tools or MinGW (for cross-compilation)
+- Visual Studio Build Tools with the C++ workload, which has CMake (or MinGW on Linux, for cross-compilation)
 
 ---
 
@@ -56,7 +59,7 @@ cargo install cargo-deb
 # Build the package
 cargo deb
 
-# Output will be in: target/debian/ferrispad_0.1.0_amd64.deb
+# Output will be in: target/debian/
 ```
 
 The .deb package includes:
@@ -75,7 +78,7 @@ cargo build --release
 
 # Create tar.gz for distribution
 cd target/release
-tar -czf FerrisPad-v0.1.0-linux-x64.tar.gz FerrisPad
+tar -czf FerrisPad-v<version>-linux-x64.tar.gz FerrisPad
 ```
 
 ### Option 3: Flatpak (FlatPark)
@@ -119,11 +122,11 @@ chooser.
 
 ```bash
 # For .deb
-cp target/debian/ferrispad_0.1.0_amd64.deb \
-   docs/assets/binaries/ubuntu/FerrisPad-v0.1.0-ubuntu-amd64.deb
+cp target/debian/ferrispad_<version>_amd64.deb \
+   docs/assets/binaries/ubuntu/FerrisPad-v<version>-ubuntu-amd64.deb
 
 # For tar.gz
-cp target/release/FerrisPad-v0.1.0-linux-x64.tar.gz \
+cp target/release/FerrisPad-v<version>-linux-x64.tar.gz \
    docs/assets/binaries/ubuntu/
 ```
 
@@ -158,7 +161,7 @@ lipo -create \
   -output FerrisPad-universal
 
 # Create tar.gz
-tar -czf FerrisPad-v0.1.0-macos-universal.tar.gz FerrisPad-universal
+tar -czf FerrisPad-v<version>-macos-universal.tar.gz FerrisPad-universal
 ```
 
 ### Create .app Bundle (Optional)
@@ -183,9 +186,9 @@ cat > FerrisPad.app/Contents/Info.plist << 'EOF'
     <key>CFBundleName</key>
     <string>FerrisPad</string>
     <key>CFBundleVersion</key>
-    <string>0.1.0</string>
+    <string>VERSION</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>VERSION</string>
     <key>CFBundleIconFile</key>
     <string>ferrispad.icns</string>
 </dict>
@@ -211,17 +214,17 @@ create-dmg \
   --window-size 600 400 \
   --icon-size 100 \
   --app-drop-link 450 185 \
-  FerrisPad-v0.1.0.dmg \
+  FerrisPad-v<version>.dmg \
   FerrisPad.app/
 ```
 
 ### Collect the Binaries
 
 ```bash
-cp FerrisPad-v0.1.0-macos-universal.tar.gz \
+cp FerrisPad-v<version>-macos-universal.tar.gz \
    docs/assets/binaries/macos/
 # or
-cp FerrisPad-v0.1.0.dmg \
+cp FerrisPad-v<version>.dmg \
    docs/assets/binaries/macos/
 ```
 
@@ -232,14 +235,14 @@ cp FerrisPad-v0.1.0.dmg \
 ### Option 1: Native Build (on Windows)
 
 ```bash
-# Build with MSVC toolchain
+# Build with the MSVC toolchain, for the PC's own architecture (x64 or ARM64)
 cargo build --release
 
 # Binary will be at: target\release\FerrisPad.exe
 
 # Create zip (using PowerShell)
 Compress-Archive -Path target\release\FerrisPad.exe `
-  -DestinationPath FerrisPad-v0.1.0-windows-x64.zip
+  -DestinationPath FerrisPad-v<version>-windows-x64.zip
 ```
 
 ### Option 2: Cross-Compile from Linux
@@ -258,15 +261,15 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 # Create zip
 cd target/x86_64-pc-windows-gnu/release
-zip FerrisPad-v0.1.0-windows-x64.zip FerrisPad.exe
+zip FerrisPad-v<version>-windows-x64.zip FerrisPad.exe
 ```
 
-**Note:** Cross-compiling Windows builds from Linux may have issues with FLTK dependencies. Native Windows builds are recommended.
+**Note:** A cross-built binary is for testing. It has no icon and no application manifest, which `build.rs` adds only when it runs on Windows, and there is no ARM64 cross-build. Releases are built natively on Windows.
 
 ### Collect the Binaries
 
 ```bash
-cp FerrisPad-v0.1.0-windows-x64.zip \
+cp FerrisPad-v<version>-windows-x64.zip \
    docs/assets/binaries/windows/
 ```
 
@@ -281,7 +284,7 @@ cp FerrisPad-v0.1.0-windows-x64.zip \
 ./target/release/FerrisPad
 
 # Test .deb installation
-sudo dpkg -i target/debian/ferrispad_0.1.0_amd64.deb
+sudo dpkg -i target/debian/ferrispad_<version>_amd64.deb
 ferrispad
 
 # Uninstall
@@ -309,80 +312,17 @@ open FerrisPad.app
 
 ## Automated CI/CD Builds
 
-### GitHub Actions Example
+The workflows are in `.github/workflows/`:
 
-Create `.github/workflows/release.yml`:
+| Workflow | When | What |
+|---|---|---|
+| `ci.yml` | pull requests, pushes to `master` | fmt, clippy and the tests on Linux x86_64, the tests on Linux ARM64, clippy, a build and some tests on Windows x64 |
+| `macos-gates.yml` | pull requests | build, clippy and the tests on macOS |
+| `build-deps-check.yml` | changes to this guide, the README or the dependencies | a build on a clean Debian with only the packages listed here |
+| `release.yml` | version tags, or by hand | every platform's binaries; see [RELEASE_PROCESS.md](RELEASE_PROCESS.md) |
 
-```yaml
-name: Release Builds
-
-on:
-  push:
-    tags:
-      - 'v*'
-
-jobs:
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfltk1.3-dev libfontconfig1-dev
-      - name: Install cargo-deb
-        run: cargo install cargo-deb
-      - name: Build .deb
-        run: cargo deb
-      - name: Upload artifact
-        uses: actions/upload-artifact@v3
-        with:
-          name: linux-deb
-          path: target/debian/*.deb
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-      - name: Build universal binary
-        run: |
-          rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
-          lipo -create \
-            target/x86_64-apple-darwin/release/FerrisPad \
-            target/aarch64-apple-darwin/release/FerrisPad \
-            -output FerrisPad-universal
-          tar -czf FerrisPad-macos-universal.tar.gz FerrisPad-universal
-      - name: Upload artifact
-        uses: actions/upload-artifact@v3
-        with:
-          name: macos-binary
-          path: FerrisPad-macos-universal.tar.gz
-
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-      - name: Build
-        run: cargo build --release
-      - name: Create zip
-        run: Compress-Archive -Path target\release\FerrisPad.exe -DestinationPath FerrisPad-windows-x64.zip
-      - name: Upload artifact
-        uses: actions/upload-artifact@v3
-        with:
-          name: windows-binary
-          path: FerrisPad-windows-x64.zip
-```
+To get binaries of a branch for every platform, run `release.yml` by hand:
+`gh workflow run release.yml --ref <branch>`. It signs and publishes nothing.
 
 ---
 
@@ -392,7 +332,8 @@ FerrisPad does not build the `fltk-sys` crate of crates.io. It builds its
 own public fork,
 [fedro86/fltk-sys-ferrispad](https://github.com/fedro86/fltk-sys-ferrispad):
 the same crate, with its bundled FLTK, plus the changes to FLTK's text
-display that right-to-left text needs. `Cargo.toml` pins it by a full
+display that right-to-left text needs, and a few fixes in FLTK's text
+code (Undo and Redo, clicks in very long lines). `Cargo.toml` pins it by a full
 commit under `[patch.crates-io]`, and cargo fetches it like any other
 dependency: a normal build needs no extra step.
 
@@ -533,8 +474,9 @@ sudo apt-get install build-essential cmake
 
 **macOS:**
 ```bash
-# Make sure Xcode tools are installed
+# Make sure Xcode tools and CMake are installed
 xcode-select --install
+brew install cmake
 ```
 
 ### cargo-deb Not Found
@@ -569,9 +511,11 @@ cd ~/code-folder/continuous_learning/ferrispad-plugins/tools/signer
 cargo build --release
 
 # Sign each platform binary (replace 0.9.1 with the release version)
-./target/release/plugin-signer sign-release FerrisPad-linux-amd64 0.9.1 linux-amd64
-./target/release/plugin-signer sign-release FerrisPad-macos-universal 0.9.1 macos-universal
-./target/release/plugin-signer sign-release FerrisPad-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-linux-amd64 0.9.1 linux-amd64
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-linux-arm64 0.9.1 linux-arm64
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-macos-universal 0.9.1 macos-universal
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-windows-x64.exe 0.9.1 windows-x64.exe
+./target/release/plugin-signer sign-release FerrisPad-v0.9.1-windows-arm64.exe 0.9.1 windows-arm64.exe
 ```
 
 This creates `.sig` files alongside each binary. Upload both the binary and its `.sig` file to the release.
@@ -580,9 +524,11 @@ This creates `.sig` files alongside each binary. Upload both the binary and its 
 
 | Platform | Identifier | Binary Name |
 |----------|------------|-------------|
-| Linux | `linux-amd64` | `FerrisPad-linux-amd64` |
-| macOS | `macos-universal` | `FerrisPad-macos-universal` |
-| Windows | `windows-x64.exe` | `FerrisPad-windows-x64.exe` |
+| Linux x86_64 | `linux-amd64` | `FerrisPad-v<version>-linux-amd64` |
+| Linux ARM64 | `linux-arm64` | `FerrisPad-v<version>-linux-arm64` |
+| macOS | `macos-universal` | `FerrisPad-v<version>-macos-universal` |
+| Windows x64 | `windows-x64.exe` | `FerrisPad-v<version>-windows-x64.exe` |
+| Windows ARM64 | `windows-arm64.exe` | `FerrisPad-v<version>-windows-arm64.exe` |
 
 ### Signing key location
 
@@ -610,4 +556,4 @@ Before releasing binaries:
 
 ## Questions?
 
-See the main [README.md](README.md) or open an issue on GitHub.
+See the main [README.md](../../README.md) or open an issue on GitHub.

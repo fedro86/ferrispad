@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog for 1.0.0</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --line: #dde3ea;
+    --warn: #8a5a00; --warn-soft: #fdf3dd; --code-bg: #f0f2f5;
+    --chip: #eef1f4; --bad: #8a2020; --bad-soft: #fbeaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181f; --surface: #1c222b; --ink: #e8ecf1; --muted: #9aa6b4;
+      --accent: #4cc39a; --accent-soft: #10352a; --line: #2c3541;
+      --warn: #e2b45a; --warn-soft: #33290f; --code-bg: #232a34;
+      --chip: #262e39; --bad: #e88; --bad-soft: #3a1c1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Open Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header.top { border-bottom: 3px solid var(--accent); padding-bottom: 1.2rem; margin-bottom: 2rem; }
+  .kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: .3rem 0 .6rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 .2rem; }
+  h3 { font-size: 1.02rem; margin: 1.3rem 0 .4rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem .6rem; margin-top: .8rem; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: .15rem .7rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .chip strong { color: var(--ink); font-weight: 600; }
+  .chip.green { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .chip.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
+  section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.5rem 1.75rem; margin-bottom: 1.75rem; }
+  p { margin: .55rem 0; }
+  ul, ol { margin: .4rem 0 .6rem; padding-left: 1.3rem; }
+  li { margin: .25rem 0; }
+  code { font: .86em/1.5 "JetBrains Mono", "Fira Mono", monospace;
+    background: var(--code-bg); border-radius: 4px; padding: .08em .35em; word-break: break-word; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: .85rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  .why { border-left: 4px solid var(--accent); background: var(--accent-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup { border-left: 4px solid var(--warn); background: var(--warn-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .followup strong.tag { color: var(--warn); }
+  .bad { border-left: 4px solid var(--bad); background: var(--bad-soft);
+    border-radius: 0 8px 8px 0; padding: .7rem 1rem; margin: .8rem 0; }
+  .bad strong.tag { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .45rem .6rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", "Fira Mono", monospace; white-space: nowrap; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { counter-increment: step; position: relative; padding-left: 2.2rem; margin: .55rem 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: .1rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
+  .expect { display: block; margin-top: .2rem; color: var(--muted); font-size: .9em; }
+  .expect::before { content: "expected → "; color: var(--accent); font-weight: 600; }
+  .flow { display: grid; gap: .35rem; margin: .8rem 0; }
+  .flow div { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; font-size: .9rem; }
+  .flow div strong { color: var(--accent); }
+  footer { color: var(--muted); font-size: .86rem; border-top: 1px solid var(--line);
+    margin-top: 2rem; padding-top: 1rem; }
+  img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure { margin: .9rem 0; }
+  figcaption { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: .35rem; }
+  code.sha { white-space: nowrap; word-break: normal; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">Pull request #570 · ticket/T0275 → master · docs</div>
+  <h1>The changelog, the README and the guides say what 1.0.0 brings</h1>
+  <div class="flow">
+    <div><strong>Before</strong> · the <em>Unreleased</em> section had the changes of the first weeks only: 10 entries. Right-to-left text, zoom, encodings and most of the fixes were not in it, and two entries were not true any more.</div>
+    <div><strong>After</strong> · every change since 0.9.11 that a user can notice has its entry: 37 of them, after a short opening. The README and the guides agree with it.</div>
+  </div>
+  <p>The release notes of the release candidate and of 1.0.0 come from <code>CHANGELOG.md</code>, so it has to be complete and readable before the tag. The text leads with what issue #446 asked for.</p>
+  <ul>
+    <li>the ticket lists all 93 PRs since 0.9.11, each with its entry or the reason it has none;</li>
+    <li>the version, the date and the program are not changed.</li>
+  </ul>
+  <div class="meta">
+    <span class="chip"><strong>T0275</strong> in <code>3-done/</code></span>
+    <span class="chip"><strong>6</strong> files · +426 / −180</span>
+    <span class="chip green">gates green at every commit</span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/570">PR #570 on GitHub</a></span>
+    <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/569">issue #569</a></span>
+  </div>
+</header>
+
+<section class="card">
+  <h2>The branch's commits</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Commit</th><th>What changes</th></tr>
+    <tr><td><code class="sha">fab739cf</code></td><td>The changelog, the README, the three guides and the ticket.</td></tr>
+    <tr><td><code class="sha">09865071</code></td><td>This page, and two corrections to the changelog.</td></tr>
+    <tr><td><code class="sha">506be169</code></td><td>The corrections after the review: the changelog, one line of the README, the signing commands in two guides, the ticket and this page.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
+  </table>
+  </div>
+  <p>The branch starts at master <code>6de6cb71</code>; no merge of master was needed.</p>
+</section>
+
+<section class="card ticket">
+  <h2>T0275: the text for 1.0.0</h2>
+  <div class="flow">
+    <div><strong>Before</strong> · most PRs of 1.0.0 had left their text on their own page.</div>
+    <div><strong>After</strong> · the texts are in one place, joined by subject and checked against the code and the later tickets.</div>
+  </div>
+  <p><strong>No visible change:</strong> only documents. The new text of the section is below.</p>
+  <ul>
+    <li><strong>README:</strong> a section "New in 1.0.0", the ARM64 download for Windows, CMake and a compiler among the prerequisites, the plugin folder on macOS and Windows, two more known limits, and the size of the source today.</li>
+    <li><strong>BUILD_GUIDE.md:</strong> the path of the build script, CMake, what the fork of FLTK's crate changes today, ARM64 in the signing tables, and the signing commands with the names of the release files (in RELEASE_PROCESS.md too).</li>
+    <li><strong>RELEASE_PROCESS.md:</strong> Windows on ARM64, the full list of files, and how <em>Unreleased</em> becomes the section that the release reads. A release candidate needs a section of its own.</li>
+    <li><strong>WINDOWS_CROSS_COMPILE.md:</strong> what a cross-built file lacks.</li>
+  </ul>
+  <div class="bad"><strong class="tag">Not true any more.</strong> The old section said that Open Lines past the end of a file opens an empty part, and that a whole file that is not UTF-8 is refused. Two later tickets, T0215 and T0221, changed both.</div>
+  <div class="why"><strong>Two workflows are gone from the guides.</strong> They were invented examples with tags <code>v*</code>, which this project does not use. A table of the real workflows, and the command that builds every platform, stand in their place.</div>
+  <div class="followup"><strong class="tag">For the user to judge.</strong> The second paragraph of the section tells a user to save first when updating from inside FerrisPad. It is for those who have 0.9.11 or earlier: that version does the restart, asks nothing about unsaved changes, and on Linux starts the old version once more (T0260). The executor put it at the top.</div>
+  <div class="followup"><strong class="tag">macOS.</strong> No entry says that the look of right-to-left text was checked on a real Mac. The user does that with the release candidate.</div>
+  <h3>How to test T0275</h3>
+  <ol class="steps">
+    <li>Run the command under <em>Each PR and its entry</em> in the ticket, in bash, from the branch's worktree.
+      <span class="expect">it prints nothing: no PR since 0.9.11 is missing. After this PR lands it prints 570, its own number.</span></li>
+    <li>Read the section below from top to bottom, without the PR pages.
+      <span class="expect">it can be understood on its own.</span></li>
+    <li>Pick a shortcut, a menu name or a number in it, and look it up in the ticket's table <em>Where the shortcuts, names and numbers are</em>.
+      <span class="expect">the file named there has it.</span></li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>The new text of Unreleased</h2>
+<p>FerrisPad 1.0.0 lays out right-to-left text for Arabic, Hebrew and Persian. It also zooms the text with Ctrl and the mouse wheel, shows the line ending and the encoding of a file in the status bar, and changes both. A user who was moving from Windows Notepad asked for these in issue #446. The rest of the release is mostly about keeping your text safe: FerrisPad asks before it writes over another program's change, opens files that it refused or cut short before, saves a part of a large file in its own place, and can undo a whole Replace All. There is also a build for Windows on ARM.</p>
+<p><strong>If you update from 0.9.11 or earlier inside FerrisPad, save your files first.</strong> That version installs the update and restarts without asking about unsaved changes. On Linux the restart opens the old version once more: close it and start FerrisPad again. If it says "Update Failed" instead, it does not restart: download the new version from the <a href="https://github.com/fedro86/ferrispad/releases">releases page</a>.</p>
+<h3>Added</h3>
+<ul>
+<li><strong>Right-to-Left Text</strong>: A document in Arabic, Hebrew or Persian can start every line at the right edge, and the cursor follows the letters as you see them. (#446)
+<ul>
+<li>Press Ctrl + Right Shift for right to left, and Ctrl + Left Shift to go back, as in Windows Notepad. Press Ctrl first; the order changes when you release the keys. Format → Reading Order does the same.</li>
+<li>Each document has its own order, and the file is not changed. After a restart FerrisPad remembers the order only with Session Restore on, which is off by default. In Left to Right, the default, each line still reads in its own direction.</li>
+<li>In both orders the cursor, clicks and selections now match the letters on screen. Before, the cursor could stand at the wrong letter, and a selection could show some words twice.</li>
+<li>The Left and Right keys move the cursor left and right on screen, also through a Latin word in the line. With word wrap off, a long right-to-left line can be scrolled to its end.</li>
+<li>On Linux, the next line no longer cuts the dots and marks of Arabic and Persian letters. A file with such letters has higher rows.</li>
+<li>Known limits: in a line of more than 16,384 bytes the cursor and selections can still be wrong inside right-to-left words. On Windows with word wrap off, a line of 43,680 or more Arabic characters shows blank. On Windows, Ctrl + Shift may also switch the keyboard layout, as in Notepad.</li>
+</ul></li>
+<li><strong>Signs for Hidden Direction Characters</strong>: Unicode has twelve invisible characters that change the direction of the text around them, such as U+202E. The editor, the split view and the read-only viewer now show each one as a small sign, so you can see why a line reads as it does. The file is not changed.</li>
+<li><strong>Zoom</strong>: Ctrl and the mouse wheel over the text, Ctrl+=, Ctrl+- and Ctrl+0, or View → Zoom make the text larger or smaller in steps of 10%, from 10% to 500% as far as the font size stays between 6 and 96. On macOS the key is Control, not Command. The split view follows; the menus and the tab bar keep their size. The zoom is not saved: your font size in the settings stays as it is. (#446)</li>
+<li><strong>Status Bar</strong>: After the line and the column, the status bar now shows the zoom, the line ending, the encoding, and "Right to Left" for a document in that order. In a narrow window the last ones are left out first. The column and the size of a selection now count characters, not bytes: after "café" the cursor is at Col 5. Before, it was at Col 6. (#446)</li>
+<li><strong>Line Endings</strong>: Format → Line Endings changes a whole document to Windows (CRLF), Unix (LF) or Macintosh (CR), and one Undo takes it back. Enter now types the line ending that the file already has; a new file gets the system's own, CRLF on Windows. Before, Enter always typed LF, which mixed the line endings of a Windows file. Pasted text keeps its own line endings, and the status bar says "Mixed" when a file has more than one kind. (#446)</li>
+<li><strong>File Encodings</strong>: A UTF-16 file with a byte order mark, and a file that is not UTF-8, now open; before, files of normal size were refused with an error. File → Reopen with Encoding reads the file again in UTF-8, UTF-16 LE or BE, Windows-1252, ISO-8859-1, ISO-8859-15, Windows-1250, Windows-1251, Shift-JIS or GBK, and File → Save with Encoding writes it in one of them, or in UTF-8 with a byte order mark. Save keeps the encoding that the status bar shows. FerrisPad does not guess: a file without a byte order mark opens as UTF-8, the bytes that do not fit show as <code>�</code>, and a notice points to Reopen with Encoding. Choose the right encoding before you edit: Save asks before it writes <code>�</code> over the bytes it could not read, because they are then lost. When a character cannot be written in the chosen encoding, nothing is saved, and a message names the character and its place. Parts of a large file are read and saved as UTF-8 only. (#446)</li>
+<li><strong>Windows on ARM</strong>: FerrisPad is built natively for Windows on ARM64 (Snapdragon laptops, Surface Pro on ARM), as <code>FerrisPad-vX.Y.Z-windows-arm64.zip</code> and <code>.exe</code>. Before, those PCs ran the x64 build under emulation. The built-in updater keeps each build on its own architecture, so an x64 build stays x64 until you download the ARM64 one. The Microsoft Store package now holds both.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><strong>Save Asks Before It Replaces Another Program's Change</strong>: When another program changed a file after you opened or saved it, Save now asks before it writes over that change, also when your unsaved edits come back after a restart. Cancel leaves both the file and your edits as they are. Before, FerrisPad looked for such changes only when its window got the focus. When only the date of the file changed and its content is the same, Save asks nothing, for files up to 4 MiB. Save also refuses a path that is not a regular file; before, it could freeze.</li>
+<li><strong>Save As</strong>: The dialog now opens with a file name, <code>Untitled.txt</code> for a new document and the current name for a saved one, in that file's folder. FerrisPad asks before it replaces a file that already exists; before, the file could be replaced without a question. On Windows the dialog offers Text Documents (<code>*.txt</code>), which adds <code>.txt</code> to a name without an extension, and All Files (<code>*.*</code>), which keeps the name as typed. (#414)</li>
+<li><strong>Commands With a Split View or Diff in Front</strong>: When a split view or a diff fills its own tab, what you type no longer goes into the document hidden behind it, and the commands below no longer change it. Only Save and Reload still act on that document. The view takes the keyboard when it opens. Close Tab closes the view. New, Open, a recent file and Ctrl+Tab bring their document to the front. Find, Replace, Go To Line and Line Endings say that they are not available there. Undo, Redo, Cut, Copy, Paste and Select All from the Edit menu act on the side of the view that has the keyboard, also when the view is beside the document.</li>
+<li><strong>Read-Only Viewer</strong>: Page Down at the end of a page goes on to the next page, and Page Up at the start goes back to the one before. Ctrl+Home and Ctrl+End go to the start and the end of the file. Enter in a field does what its button does. Go to Line shows the line you asked for at the top, and Find shows the line of the match, also in files that are not UTF-8; before, both could stop at another line. Pages turn much faster near the end of a file of gigabytes. Open (editable) opens the whole lines that the page shows; before, it could cut the first and the last one. A page that is one very long line is still slow.</li>
+<li><strong>Plugins</strong>: Plugins run on Lua 5.4.9. Ctrl+=, Ctrl+- and Ctrl+0 are now FerrisPad's own, so a plugin cannot take them. A split view pane that does not set <code>read_only</code> is read-only, as documented: a plugin that wants an editable pane sets <code>read_only = false</code>. A plugin's <code>write_file</code> refuses to replace a file that another program changed after the plugin last saw it, and <code>rename</code> returns <code>false</code> when the new name is taken; before, it replaced that file. The new <code>api:part_of(text)</code> tells a menu action which part of the file is open.</li>
+<li><strong>Plugin Update Check</strong>: When no plugin is installed, FerrisPad no longer downloads the plugin lists at startup to look for plugin updates. Before, it downloaded them once a day even though there was nothing to update. The daily check runs again as soon as a plugin is installed.</li>
+<li><strong>Building From Source</strong>: FerrisPad is now built on its own public copy of FLTK's Rust bindings, <a href="https://github.com/fedro86/fltk-sys-ferrispad">fltk-sys-ferrispad</a>, which holds the changes for right-to-left text. The build commands are the same; cargo downloads it.</li>
+<li><strong>Dependency Updates</strong>: Updated <code>mlua</code> (0.12.3), <code>flate2</code>, <code>ureq</code>, <code>libc</code>, <code>plist</code>, <code>base64</code>, <code>thiserror</code>, <code>serde_json</code>, <code>sha2</code> and <code>getrandom</code>.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>Parts of Large Files</strong>: A file too large to edit whole can be opened in part, with Open Tail, Open Lines, or Open in the read-only viewer.
+<ul>
+<li>Saving a part now writes only over the lines it was read from, and only while the file still holds them. Lines that another program added at the end, as a logger does, are kept. If the file changed in or before the part, nothing is saved and FerrisPad says why. Before, the save could cut off new lines or write in the wrong place.</li>
+<li>Save As keeps the part in another file. It suggests a name of its own, such as <code>app (tail).log</code>, and refuses to save over the file the part came from.</li>
+<li>The lines keep their own line endings and the last newline. Before, Windows line endings were lost and the last line was joined to the next one.</li>
+<li>Open Lines refuses lines that are past the end of the file, and says how many lines it has. Before, it opened an empty tab, and saving that tab erased the file. Line numbers may have commas, as in 10,000.</li>
+<li>Reload, and the check when the window gets the focus, read the same part again.</li>
+<li>The whole file can be opened next to one of its parts, when its size allows it. Opening the same part again goes to its tab.</li>
+<li>Lines that are not UTF-8 are refused, so that a save never changes bytes you did not edit.</li>
+</ul></li>
+<li><strong>Session Restore</strong>: A part of a large file comes back as that part. Before, it came back as the whole file holding only those lines, and a save wrote them over the whole file. Unsaved edits whose file was deleted, or is now too large, come back in an Untitled tab, and a notice says so; before, they were lost. Edits that cannot be read back are kept on disk, and a notice says so. After a crash, the tab you were in comes back at the line it had when the session was last saved. Two windows started at the same moment no longer write over each other's unsaved edits.</li>
+<li><strong>Undo and Redo</strong>: Undo takes back a whole Replace All, and the edits before it can still be undone; before, Replace All emptied the undo list. A change of more than 100 MB cannot be undone, and neither can the edits before it; FerrisPad says so. Undo does not go back over a reload from disk. Redo after an Undo and new typing no longer damages the text, or crashes FerrisPad in a text field such as Find: once you type, there is nothing to redo. Undo and Redo from the Edit menu take the cursor to the change, as the keys do, and no longer leave text selected.</li>
+<li><strong>Replace All</strong>: A Replace All that would make the text larger than 1.9 GB is refused; before, one over 2 GB crashed FerrisPad. Without Match case, it is much faster in a text with many matches.</li>
+<li><strong>Restart After an Update</strong>: When you update from 1.0.0, or from one of its release candidates, FerrisPad asks about unsaved changes before it restarts, as it does when you close it. Cancel keeps it open, and the new version runs at the next start. On Linux the restart now starts the new version. A window on a named session comes back on it.</li>
+<li><strong>Your Place in the Text</strong>: Opening or closing a tab no longer moves the cursor of another one. Changing the word wrap, or saving the Settings, keeps the cursor in view and no longer jumps to another place in a long file. (#494)</li>
+<li><strong>Files with NUL Bytes</strong>: A text file that contains a NUL byte (0x00) now opens whole, with each NUL shown as <code>�</code> (or as <code>¤</code> when the file already holds a <code>�</code>, and in files over the Large File Warning, 50 MB by default), and it can be edited and saved: Save and Save As write each NUL back where it was. Before, the text stopped at the first NUL with no warning, and saving the file cut everything after it from the disk. A file that holds both <code>�</code> and <code>¤</code> besides its NUL bytes is not saved, and FerrisPad says why.</li>
+<li><strong>Large Files with Accented Letters or Emoji</strong>: A file large enough to open after the Large File Warning (over 50 MB by default) now keeps every character as it is. Before, it was read in 1 MiB blocks, and a character of two to four bytes (an accented letter, <code>€</code>, an ideogram, an emoji) that fell across the end of a block showed as <code>�</code>; saving the file, even without an edit, wrote <code>�</code> in its place.</li>
+<li><strong>Files with Bytes That Cannot Be Read</strong>: When a file, of any size, holds bytes that do not fit its encoding, Save and Save As ask before they write <code>�</code> in place of those bytes. Enter answers Cancel. Before, a file over the Large File Warning opened without a word, and any save rewrote every such byte in the whole file; a smaller file did not open.</li>
+<li><strong>UTF-8 Byte Order Mark</strong>: A UTF-8 file that starts with a byte order mark (the bytes <code>EF BB BF</code>, as PowerShell and older Windows tools write it) keeps it at the start of the file through every edit, Save, Save As, session restore and crash recovery. Before, text typed at the very start of the file was saved in front of the mark, which hid the mark from other programs and left an invisible character on the first line.</li>
+<li><strong>Files That Cannot Be Reloaded</strong>: When a file changed on disk and cannot be read again, the error shows once for each change, and the next Save asks first. Before, it came back every time the window got the focus. A file that grew past the editable size is refused before it is read.</li>
+<li><strong>Very Long Lines</strong>: With word wrap off, a click far along a very long line, such as minified JSON, no longer freezes the window. Drawing a line of 200 KB or more without word wrap is still slow.</li>
+<li><strong>Renaming in the File Explorer</strong>: Renaming or moving a file or folder to a name that is taken no longer replaces what is there; a message says that the name exists. A file that is open in a tab and is renamed or moved there, or whose folder is, keeps its tab and its unsaved edits under the new name. Before, the next Save wrote a file with the old name again. A rename made outside FerrisPad is not followed.</li>
+<li><strong>Split Views and Diffs</strong>: Selected text can be read in every theme. A view that is open when the theme changes takes the new colors. The read-only side can no longer be changed by typing or pasting, and the menu's shortcuts, such as Ctrl+S, work from it. When a view closes, the tab of the file in front is drawn as the active one again. A view keeps its tab when the last document behind it closes. It also stays as it is when an agent's review, whose place it took, ends later.</li>
+<li><strong>Accept in a Plugin's View</strong>: Accept, such as Revert to HEAD in Git Diff, changes the document that the view is about. Before, it changed the one whose tab you had chosen last. When that document is closed, nothing changes, and a notice says so.</li>
+<li><strong>Plugins and Parts of Files</strong>: With only a part of a file open, a plugin that gives back the whole text, such as Revert to HEAD in Git Diff, or one that changes the text at a save, no longer writes the whole file in the place of the part. Revert to HEAD changes only the open lines. When FerrisPad cannot tell which lines of the new text belong to the part, nothing changes and a message says so. When you save a part, it is saved as you typed it, without the changes a plugin would make, and a notice says so.</li>
+<li><strong>Several Plugins at a Save</strong>: When more than one plugin changes the text at a save, the file gets the changes of all of them. Before, only the last one counted. A plugin that fails at a save is now shown with the reason, and the file is still saved.</li>
+<li><strong>AI Agents (MCP)</strong>: With the Claude Code plugin 0.6.0 or later, FerrisPad shows an edit before it is made and loads the file after it. Before, the plugin often showed nothing, and with 0.9.11 it showed nothing at all. Several agents can be connected at once. The tools <code>show_diff</code> and <code>reload_file</code> no longer replace a tab that has unsaved edits, and their answers say whether the file was loaded and why not. With a part of a file open, <code>show_diff</code> compares that part only.</li>
+<li><strong>Going to the Last Line</strong>: A click on a diagnostic, a plugin's <code>goto_line</code> and the MCP tool <code>goto_line</code> reach the last line of a file that has no newline at its end. Before, the cursor went to the line above it. With a part of a file open, the line number counts from the start of the part.</li>
+<li><strong>Notices</strong>: A notice at the top of the window, and the green "All checks passed" bar, stay for their whole time. Before, the timer of an earlier one could hide them at once. A diagnostic no longer stays on screen over another tab's text.</li>
+<li><strong>Popups</strong>: A popup no longer cuts a long file name, or any other word wider than itself: the word goes on in the next line. A very long message no longer delays its popup.</li>
+<li><strong>File Names with "@"</strong>: A file name containing "@" now shows as written in the File Too Large and Loading File dialogs and in the status bar. Before, the "@" was read as a symbol code and everything from it on was hidden: <code>notes @home.log</code> showed as <code>notes</code>, and the status bar lost its line and column too.</li>
+</ul>
+</section>
+
+<section class="card">
+  <h2>PRs without an entry</h2>
+  <p>26 of the 93. The others, each with its entry, are in the ticket.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>PR</th><th>Ticket</th><th>Why</th></tr>
+<tr><td>#372</td><td>T0182</td><td>the FlatPark files of 0.9.11</td></tr>
+<tr><td>#375</td><td>T0183</td><td>a document (the privacy policy)</td></tr>
+<tr><td>#377</td><td>T0185</td><td>a record, the app did not change</td></tr>
+<tr><td>#380</td><td>T0184</td><td>pictures for the Store listing</td></tr>
+<tr><td>#383</td><td>several</td><td>ticket records</td></tr>
+<tr><td>#384</td><td>T0188</td><td>files moved in the repository</td></tr>
+<tr><td>#387</td><td>T0189</td><td>a document (<code>SECURITY.md</code>)</td></tr>
+<tr><td>#391</td><td>T0191</td><td>a check in the release workflow</td></tr>
+<tr><td>#395</td><td>T0192</td><td>a record of a check</td></tr>
+<tr><td>#397</td><td>T0193</td><td>the same DPI mode as before, now declared in the file</td></tr>
+<tr><td>#400</td><td>T0194</td><td>development tools</td></tr>
+<tr><td>#401</td><td>T0195</td><td>development tools</td></tr>
+<tr><td>#403</td><td>T0196</td><td>development tools</td></tr>
+<tr><td>#406</td><td>T0197</td><td>development documents</td></tr>
+<tr><td>#407</td><td>T0198</td><td>development documents</td></tr>
+<tr><td>#409</td><td>T0199</td><td>development tools</td></tr>
+<tr><td>#411</td><td>T0200</td><td>development tools</td></tr>
+<tr><td>#413</td><td>T0201</td><td>development tools</td></tr>
+<tr><td>#418</td><td>T0203</td><td>planning records</td></tr>
+<tr><td>#419</td><td>T0204</td><td>development tools</td></tr>
+<tr><td>#450</td><td>T0222</td><td>a study</td></tr>
+<tr><td>#456</td><td>T0224</td><td>a study</td></tr>
+<tr><td>#498</td><td>T0243</td><td>the defect came with #474 and was in no release</td></tr>
+<tr><td>#509</td><td>T0235</td><td>tests only</td></tr>
+<tr><td>#537</td><td>T0256</td><td>none of its own: tests only. Fixed, Undo and Redo, says that no text stays selected</td></tr>
+<tr><td>#550</td><td>T0257</td><td>the keys are new in 1.0.0, so the defect was in no release</td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Release notes and compatibility</h2>
+  <ul>
+    <li><strong>CHANGELOG:</strong> this PR is the changelog.</li>
+    <li><strong>Compatibility:</strong> this PR changes no program. What 1.0.0 changes for plugins is in the entry Plugins.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>What remains open</h2>
+  <ul>
+    <li><strong>At the release:</strong> the title of the section gets the version and the date, and the release candidate gets a section of its own.</li>
+    <li><strong>Claude Code plugin 0.6.0:</strong> it is not published yet. The entry AI Agents names it, so it has to be out when 1.0.0 is.</li>
+    <li><strong>Not run:</strong> the app was not started for this ticket, and the Windows and macOS steps of the guides were read, not run.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>End-to-end verification</h2>
+  <p>From the changelog to the release notes, as the release workflow makes them. In bash, from the branch's worktree. Nothing in the worktree changes.</p>
+  <h3>The scenario</h3>
+  <ol class="steps">
+    <li><code>sed 's/^## \[Unreleased\]/## [1.0.0] - 2027-01-31/' CHANGELOG.md &gt; /tmp/changelog.md</code>
+      <span class="expect">no output. The date is only an example.</span></li>
+    <li><code>awk -v ver=1.0.0 '/^## \[/ { if (found) exit; if ($0 ~ "\\[" ver "\\]") { found = 1; next } } found' /tmp/changelog.md &gt; /tmp/notes.md; grep -c '^- \*\*' /tmp/notes.md</code>
+      <span class="expect">37, the number of entries. <code>/tmp/notes.md</code> begins with "FerrisPad 1.0.0 lays out right-to-left text" and holds nothing of 0.9.11.</span></li>
+  </ol>
+  <h3>The gates</h3>
+  <ol class="steps">
+    <li><code>scripts/gates.sh</code> (on either host; fmt, clippy <code>-D warnings</code>, the tests on a private Xvfb)
+      <span class="expect">all green, zero warnings.</span></li>
+  </ol>
+</section>
+
+<footer>
+  Presentation of PR #570 · branch <code>ticket/T0275</code> · first commit <code>fab739cf</code> ·
+  ticket <code>docs/tickets/3-done/T0275-changelog-and-docs-for-1-0-0.md</code> · issue #569.
+</footer>
+</div>
+</body>
+</html>
