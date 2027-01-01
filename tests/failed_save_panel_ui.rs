@@ -145,6 +145,61 @@ fn a_failed_save_hook_shows_on_its_own_tab() {
         }
         rig.send(Message::TabClose(a));
     }
+
+    // Another text in the same tab, or another session.
+    let a = rig.open("a.txt");
+    rig.save("fail found");
+    rig.send(Message::FileReload);
+    rig.check("a reload", &[]);
+    rig.save("fail found");
+    rig.state.switch_session("other");
+    rig.handle_messages();
+    rig.check("another session", &[]);
+    assert!(rig.state.tab_manager.doc_by_id(a).is_none());
+
+    // What draws the same text again shows nothing that was hidden.
+    rig.open("b.txt");
+    rig.save("passed");
+    rig.send(Message::DiagnosticsClear);
+    for _ in 0..2 {
+        rig.state.toggle_highlighting();
+        rig.handle_messages();
+        rig.check("the green bar gone, then another look", &[]);
+    }
+
+    // With tabs off the one document takes the next text.
+    rig.state.tabs_enabled = false;
+    rig.state.settings.borrow_mut().large_file_warning_mb = 1;
+    // Over 1 MB; its last 10,000 lines are not.
+    let large = rig.dir.join("large.txt");
+    std::fs::write(&large, format!("{:099}\n", 0).repeat(12_000)).unwrap();
+    let small = rig.dir.join("small.txt");
+    std::fs::write(&small, "text\n").unwrap();
+    let open = |path: &Path| Message::DeferredOpenFile(path.to_string_lossy().into_owned());
+    for (what, message, max_mb, answer) in [
+        ("New", Message::FileNew, 100, None),
+        ("a file", open(&small), 100, None),
+        ("a large file", open(&large), 100, Some("Open")),
+        (
+            "a part of a file",
+            open(&large),
+            1,
+            Some("Open Tail (last 10,000 lines, editable)"),
+        ),
+    ] {
+        rig.state.settings.borrow_mut().max_editable_size_mb = max_mb;
+        // The document opened last has the large text, or a part.
+        rig.send(open(&small));
+        rig.save("fail found");
+        rig.check("tabs off", &[FAILED, FOUND]);
+        match answer {
+            Some(answer) => rig.send_and_answer(message, answer),
+            None => rig.send(message),
+        }
+        let text = rig.state.tab_manager.active_doc().unwrap().buffer.length();
+        assert_eq!(text > 900_000, answer.is_some(), "{what}: {text} bytes");
+        rig.check(&format!("tabs off, {what}"), &[]);
+    }
     assert!(rig.wrong.is_empty(), "\n{}", rig.wrong.join("\n"));
 }
 
@@ -247,22 +302,30 @@ impl Rig {
 
     /// The tab's close button, and Save in the question that follows.
     fn close_with_save(&mut self, id: DocumentId) {
+        self.send_and_answer(Message::TabClose(id), "Save");
+        assert!(self.state.tab_manager.doc_by_id(id).is_none());
+    }
+
+    /// Handles `message`, and presses `answer` in the dialog it opens.
+    fn send_and_answer(&mut self, message: Message, answer: &'static str) {
         let asked = Rc::new(RefCell::new(0));
         let seen = asked.clone();
         let watch = fltk::app::add_timeout3(0.05, move |timeout| {
-            if let Some(mut window) = fltk::app::modal() {
+            // The window that shows the progress of a load has no answer.
+            if let Some(mut window) = fltk::app::modal()
+                && window.label() != "Loading File"
+            {
                 *seen.borrow_mut() += 1;
-                match button(&window.as_group().unwrap(), "Save") {
-                    Some(mut save) => save.do_callback(),
+                match button(&window.as_group().unwrap(), answer) {
+                    Some(mut button) => button.do_callback(),
                     None => window.hide(),
                 }
             }
             fltk::app::repeat_timeout3(0.05, timeout);
         });
-        self.send(Message::TabClose(id));
+        self.send(message);
         fltk::app::remove_timeout3(watch);
         assert_eq!(*asked.borrow(), 1, "the question");
-        assert!(self.state.tab_manager.doc_by_id(id).is_none());
     }
 
     /// Handles `message` and every one that follows, as the app's loop does.
@@ -285,6 +348,13 @@ impl Rig {
             }
             Message::DiagnosticsUpdate | Message::DiagnosticsClear => {
                 dispatch::handle_diagnostic(message, state, lw);
+            }
+            Message::FileNew | Message::FileReload => {
+                dispatch::handle_file(message, state);
+            }
+            Message::DeferredOpenFile(_) => {
+                let tabs_enabled = state.tabs_enabled;
+                dispatch::handle_deferred(message, state, lw, tabs_enabled);
             }
             _ => {}
         }

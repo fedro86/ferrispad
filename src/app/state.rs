@@ -1110,6 +1110,7 @@ impl AppState {
 
         // 6. Rebuild UI
         self.bind_active_buffer();
+        self.sender.send(Message::DiagnosticsUpdate);
         if let Some(doc) = self.tab_manager.active_doc() {
             let cursor = doc.cursor_position;
             self.editor.set_insert_position(cursor);

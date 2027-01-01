@@ -32,6 +32,8 @@ show "Plugin '...' failed".
 - Added in the review, because a failure is now shown where it was silent:
   - the panel's list is that of its own tab: closing a tab with Save does not give its
     failure, or what a lint found in it, to another tab or to the start page;
+  - nor to another text in the same tab: File > Reload, a change of session, and with tabs off
+    New and every kind of open;
   - the next good save of the tab takes the failure away, without "All checks passed" and
     without touching what a lint or Run All Checks found;
   - the reason names the plugin's file and line, not a file of FerrisPad's source.
@@ -118,6 +120,14 @@ saves of ["found", "fail"]:
 The last one is a loss that the review did not name: the failure took the place of what a lint
 had found before.
 
+The second review's point, the same test on 1d2a280b: after "a reload", "another session", and
+with tabs off after "New", "a file", "a large file" and "a part of a file", each time:
+
+```
+  shown: ["✘ Line 1: broken/init.lua:4: no luck [demo-broken]", "⚠ Line 1: unused [lint]"]
+  right: []
+```
+
 ## What was done
 
 - **The chain** (`call_hook` in `src/app/plugins/hook_dispatch.rs`): at a save, the text that a
@@ -137,6 +147,11 @@ had found before.
   then. `DiagnosticsUpdate` carries no list any more: it says to show what the active document
   has. This is in place of a document's id in the message, which the review proposed: it is
   less code, and a list cannot arrive late. The start page hides the panel.
+- **Another text in the same tab** empties the lists, and the panel is told: in `loaded_again`
+  for the active tab, in the tabs-off lists of New and of the three opens, and in
+  `switch_session`. Not in `bind_active_buffer`, as the review proposed: a change of theme, font
+  or zoom calls it too, and would bring back a green bar whose time was over.
+- The clears in Save As and in `load_text` have a check each, which fails without them.
 - **A plugin's script is named** `<folder>/init.lua` for Lua, so the reason of every hook's error
   starts with the file and its line: "2-broken/init.lua:5: no formatter found".
 - **Once per save**, in every way of saving that calls the hook, because all go through

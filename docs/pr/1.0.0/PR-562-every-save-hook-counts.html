@@ -88,7 +88,7 @@
   <p>Found while working on T0267 (PR #557).</p>
   <div class="meta">
     <span class="chip"><strong>T0271</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>22</strong> files · +817 / −57</span>
+    <span class="chip"><strong>22</strong> files · +934 / −60</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/562">PR #562 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/561">issue #561</a></span>
@@ -106,8 +106,10 @@
       <td>This page.</td></tr>
     <tr><td><code class="sha">a09ac44e</code></td>
       <td>After the review: the panel of each tab, a good save, the plugin's file name, more tests.</td></tr>
-    <tr><td>this page's last</td>
+    <tr><td><code class="sha">1d2a280b</code></td>
       <td>The page again, with new shots.</td></tr>
+    <tr><td>this page's last</td>
+      <td>After the second review: another text in the same tab, two more checks, the page.</td></tr>
   </table>
   </div>
   <p>Master gets one squash commit.</p>
@@ -123,7 +125,7 @@
     <li><strong>The chain:</strong> the text that a plugin returns is what the next one gets, in the order in which they were already called. The last text is saved. It is moved, not copied, so a large file costs no more memory than before.</li>
     <li><strong>A plugin that fails,</strong> or returns a string that is not UTF-8, changes nothing. The next one goes on with the text before it.</li>
     <li><strong>The message</strong> is the one that other hooks show, "Plugin: Plugin '...' failed", once per save. The panel at the bottom has the reason, before what a lint plugin found. It starts with the plugin's file and the line: "2-broken/init.lua:5". Before, an error of any hook started with a file of FerrisPad's source.</li>
-    <li><strong>A failure belongs to its tab and to its save.</strong> The next good save takes it away, and leaves what a lint or Run All Checks found. Closing the tab with Save does not show it on another tab, or on the start page. The same now holds for what a lint found, which had this defect before.</li>
+    <li><strong>A failure belongs to its tab and to its save.</strong> The next good save takes it away, and leaves what a lint or Run All Checks found. Closing the tab with Save does not show it on another tab, or on the start page. Nor does it stay over another text in the same tab: after File → Reload, a change of session, and with tabs off after New and every kind of open. The same now holds for what a lint found, which had this defect before.</li>
     <li><strong>Every way of saving that calls the hook</strong> goes through the one place that changed: Save, Save All, and the question when a tab closes.</li>
     <li><strong>A part of a file</strong> is saved as the tab shows it (T0267). The notice now shows also when only an earlier plugin changed the text.</li>
     <li><strong>One plugin, or none:</strong> a save writes what it wrote before.</li>
@@ -158,8 +160,13 @@
   right: []
 saves of ["fail", "good"]:
   shown: ["✘ Line 1: src/app/plugins/runtime.rs:394:4: no luck [demo-broken]"]
+  right: []</pre>
+    The second review's point, after a reload, a change of session, and with tabs off after New, a file, a large file and a part of a file:
+    <pre>a reload:
+  shown: ["✘ Line 1: broken/init.lua:4: no luck [demo-broken]", "⚠ Line 1: unused [lint]"]
   right: []</pre></div>
   <div class="why"><strong>Why the message has no document's id.</strong> The review proposed that the message to the panel names its document. Here the document keeps the list as soon as the hook has run, and the message only says "show the active tab's". It is less code, and a list cannot arrive after its tab is gone.</div>
+  <div class="why"><strong>Why not where the text is put in the editor?</strong> The second review proposed to tell the panel there, for a change of session. A change of theme, font or zoom goes through the same place, and would bring back a green "All checks passed" bar whose time was over. So the change of session tells the panel itself.</div>
   <div class="followup"><strong class="tag">Choices of the executor, for the user to confirm.</strong> (1) With a part of a file open, when one plugin changes the text and the next changes it back, no notice shows: nothing was left out. (2) The reason of a failure is shown in the panel, as when a file is opened, and goes away at the next good save. (3) When a part is open and a plugin also failed, the notice about the part is the one that stays; the failure is in the panel. (4) After Save All at the exit the window closes, so the message is not seen; the files are right.</div>
   <div class="followup"><strong class="tag">Known limits.</strong> A file over about 16 MB is over the memory that Lua may use, so each save of it says that the plugin failed; the file is saved right. With two failures at one save the notice names the last plugin, and the panel has both.</div>
   <h3>How to test T0271</h3>
@@ -199,7 +206,7 @@ saves of ["fail", "good"]:
 <section class="card">
   <h2>Release notes and compatibility</h2>
   <ul>
-    <li><strong>CHANGELOG:</strong> "When several plugins change the text at a save, the file has the changes of all of them: each plugin goes on from the text that the one before it left. Before, only the last one's counted. A plugin that fails at a save is now shown, with the reason, and the file is saved. An error of a plugin names the plugin's own file and line. What a check found in a tab that was closed no longer shows on another tab."</li>
+    <li><strong>CHANGELOG:</strong> "When several plugins change the text at a save, the file has the changes of all of them: each plugin goes on from the text that the one before it left. Before, only the last one's counted. A plugin that fails at a save is now shown, with the reason, and the file is saved. An error of a plugin names the plugin's own file and line. What a check found in a text no longer shows on another tab, or over the next text in the same tab."</li>
     <li><strong>Plugins:</strong> with two or more save hooks, a plugin after the first now gets the changed text, not the tab's.</li>
     <li><strong>Session files, settings, themes:</strong> unchanged.</li>
   </ul>
@@ -230,6 +237,8 @@ saves of ["fail", "good"]:
       <span class="expect">"mine hello", "signed by 1-sign", "signed by 3-sign". (Before: no "signed by 1-sign".)</span></li>
     <li>File → New, and look at the new tab; then go back to a.txt.
       <span class="expect">no panel on the new tab; the row again on a.txt.</span></li>
+    <li>File → Reload on a.txt.
+      <span class="expect">the two "signed by" lines in the editor, and no panel.</span></li>
     <li>Close a.txt, then the new tab.
       <span class="expect">the start page, without a panel.</span></li>
   </ol>

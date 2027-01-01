@@ -1409,6 +1409,7 @@ pub mod main_thread_checks {
             url: None,
         });
         doc.has_been_linted = true;
+        doc.save_failures = doc.diagnostics.clone();
         doc.cached_line_count = 99;
         assert!(doc.is_dirty());
 
@@ -1431,6 +1432,7 @@ pub mod main_thread_checks {
         );
         assert!(doc.diagnostics.is_empty(), "old diagnostics stayed");
         assert!(!doc.has_been_linted, "the old lint state stayed");
+        assert!(doc.save_failures.is_empty(), "an old save's failure stayed");
         assert_eq!(doc.cached_line_count, 2, "the line count is the old one");
         assert_eq!(
             crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.style_buffer),
