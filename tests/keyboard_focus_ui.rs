@@ -159,7 +159,7 @@ impl Rig {
             | Message::ContinueHighlight
             | Message::DoTextChangeHook => dispatch::handle_highlight(msg, state),
             Message::DirtyChanged(_) => dispatch::refresh_dirty_markers(state),
-            Message::DiagnosticsUpdate(_)
+            Message::DiagnosticsUpdate
             | Message::DiagnosticsClear
             | Message::TreeViewLoading
             | Message::MallocTrim

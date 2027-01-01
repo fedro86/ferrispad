@@ -871,7 +871,7 @@ fn run() -> Option<std::process::Command> {
                 }
 
                 // Diagnostics
-                Message::DiagnosticsUpdate(_)
+                Message::DiagnosticsUpdate
                 | Message::DiagnosticsClear
                 | Message::DiagnosticsAutoDismiss
                 | Message::DiagnosticGoto(_)

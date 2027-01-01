@@ -198,7 +198,8 @@ impl App {
         while let Some(message) = self.messages.recv() {
             match message {
                 Message::ToastShow(_, text) => toasts.push(text),
-                Message::DiagnosticsUpdate(all) => {
+                Message::DiagnosticsUpdate => {
+                    let all = self.state.get_active_diagnostics().unwrap_or_default();
                     self.rows = all.into_iter().map(|d| (d.source, d.message)).collect();
                 }
                 Message::SplitViewShow {
@@ -490,6 +491,13 @@ fn every_save_hook_counts(app: &mut App, hundred: &str) {
         assert!(message.contains(why), "{message:?}");
     }
 
+    // The one between them returns an empty text, which counts.
+    let (saved, toasts, _) = save(hundred, None, "sign empty\n");
+    assert_eq!(
+        (saved.as_str(), &toasts[..]),
+        ("was empty\n", &linted.map(String::from)[..])
+    );
+
     // With what a lint plugin found, in the one list.
     let (_, toasts, rows) = save(hundred, None, "sign error lint\n");
     assert_eq!(toasts, [FAILED]);
@@ -511,6 +519,31 @@ fn every_save_hook_counts(app: &mut App, hundred: &str) {
     let (saved, toasts, _) = save(hundred, TAIL, "back\n");
     assert_eq!(saved, format!("{first}back\n"));
     assert_eq!(toasts, linted);
+
+    // Two that fail: the notice names the last one, the panel both.
+    let (saved, toasts, rows) = save(hundred, None, "sign error two\n");
+    assert_eq!(saved, "sign error two\ndemo\n");
+    assert_eq!(toasts, [linted[0], "Plugin: Plugin 'demo-two' failed"]);
+    let found: Vec<_> = rows.iter().map(|(source, _)| source.as_str()).collect();
+    assert_eq!(found, ["demo-broken", "demo-two"]);
+
+    // A disabled plugin is not called: neither its text nor its failure.
+    for (name, left) in [("demo", "demo-two\n"), ("demo-broken", both)] {
+        set_enabled(app, name, false);
+        app.open(hundred, hundred, None);
+        app.set_tab("sign error\n");
+        app.sent();
+        app.rows.clear();
+        assert_eq!(app.save(), format!("sign error\n{left}"));
+        app.sent();
+        assert_eq!(app.rows.len(), usize::from(name == "demo"));
+        set_enabled(app, name, true);
+    }
+}
+
+fn set_enabled(app: &mut App, name: &str, enabled: bool) {
+    let mut plugins = app.state.plugins.plugins_mut().iter_mut();
+    plugins.find(|p| p.name == name).unwrap().enabled = enabled;
 }
 
 const LEFT_OUT: &str = "Saved without a plugin's change: only a part is open";
@@ -534,10 +567,12 @@ function M.on_menu_action(api, action, _, content)
 end
 function M.on_document_save(api, _, content)
   if content:find("^whole") then return text end
+  if content == "" then return "was empty\n" end
   if content:find("^trim") then return (content:gsub(" +\n", "\n")) end
   if content:find("^same") then return content end
   if content:find("sign") then
     assert(api:get_text() == content, "two texts")
+    if #M.name > 4 and content:find("^sign error two") then error("no luck either") end
     return content .. M.name .. "\n"
   end
   if content:find("^once") then return content:find("!") and content or content .. "!" end
@@ -557,6 +592,7 @@ const BROKEN: &str = r#"
 local M = { name = "demo-broken", version = "0.1.0", description = "test" }
 function M.on_document_save(_, _, content)
   if content:find("^sign error") then error("no luck") end
+  if content:find("^sign empty") then return "" end
   if content:find("^sign bytes") then return "\255\254" end
 end
 return M

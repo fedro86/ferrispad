@@ -29,6 +29,12 @@ show "Plugin '...' failed".
   user sees the message that other hooks show; the file is saved.
 - A tab with a part of a file (T0267): its own text is saved, and the notice shows when any
   plugin changed the text.
+- Added in the review, because a failure is now shown where it was silent:
+  - the panel's list is that of its own tab: closing a tab with Save does not give its
+    failure, or what a lint found in it, to another tab or to the start page;
+  - the next good save of the tab takes the failure away, without "All checks passed" and
+    without touching what a lint or Run All Checks found;
+  - the reason names the plugin's file and line, not a file of FerrisPad's source.
 
 ## Out of scope
 
@@ -60,6 +66,8 @@ both lines are there.
 
 - `src/app/plugins/hook_dispatch.rs` (`call_hook`), `src/app/controllers/file.rs`
   (`save_with`)
+- From the review: `src/app/domain/document.rs`, `src/app/state.rs`, `src/dispatch.rs`,
+  `src/app/controllers/hook_dispatch.rs`, `src/app/plugins/runtime.rs`
 
 ## Notes
 
@@ -86,6 +94,30 @@ assertion `left == right` failed
  right: ["Plugin: Linted", "Plugin: Plugin 'demo-broken' failed"]
 ```
 
+The review's points, `tests/failed_save_panel_ui.rs` on the first version of this branch, some
+of its 20 wrong states:
+
+```
+another tab, in front: true:
+  shown: ["✘ Line 1: src/app/plugins/runtime.rs:394:4: no luck [demo-broken]"]
+  right: []
+the start page, after "fail":
+  shown: ["✘ Line 1: src/app/plugins/runtime.rs:394:4: no luck [demo-broken]"]
+  right: []
+the start page, "found" saved before:
+  shown: ["⚠ Line 1: unused [lint]"]
+  right: []
+saves of ["fail", "good"]:
+  shown: ["✘ Line 1: src/app/plugins/runtime.rs:394:4: no luck [demo-broken]"]
+  right: []
+saves of ["found", "fail"]:
+  shown: ["✘ Line 1: src/app/plugins/runtime.rs:394:4: no luck [demo-broken]"]
+  right: ["Line 1: broken/init.lua:4: no luck [demo-broken]", "Line 1: unused [lint]"]
+```
+
+The last one is a loss that the review did not name: the failure took the place of what a lint
+had found before.
+
 ## What was done
 
 - **The chain** (`call_hook` in `src/app/plugins/hook_dispatch.rs`): at a save, the text that a
@@ -96,9 +128,17 @@ assertion `left == right` failed
 - **The order** is that of the plugins' folder names, as `discover_plugins` sorts them.
 - **A plugin that fails**, or returns a string that is not UTF-8, leaves the text as it was for
   the next one. After the save the user sees "Plugin: Plugin '...' failed", and the diagnostics
-  panel has the reason, as for the hook of an opened file. It goes through
-  `dispatch_hook_result`, like there. When a lint plugin ran at the same save, the panel has one
-  list, the failure first.
+  panel has the reason, before what a lint found.
+- **The failures are a list of their own** in the document (`save_failures`), next to the lint's.
+  Each save replaces it, and only it. So a good save takes the failure away and the findings
+  stay. When nothing is left the panel is hidden. Save As calls no save hook, and empties it too.
+- **The panel shows the active document's lists.** What a hook found is stored in the document
+  when the hook has run, not when the message is handled, because its tab can be closed by
+  then. `DiagnosticsUpdate` carries no list any more: it says to show what the active document
+  has. This is in place of a document's id in the message, which the review proposed: it is
+  less code, and a list cannot arrive late. The start page hides the panel.
+- **A plugin's script is named** `<folder>/init.lua` for Lua, so the reason of every hook's error
+  starts with the file and its line: "2-broken/init.lua:5: no formatter found".
 - **Once per save**, in every way of saving that calls the hook, because all go through
   `save_with`: Save, Save All and the question of a closing tab.
 - **A part of a file:** the tab's own text is saved, and the notice of T0267 shows when the text
@@ -114,8 +154,10 @@ assertion `left == right` failed
 - After Save All at the exit the window closes, so the message is not seen (as in T0267). The
   files are right.
 - When the save itself fails, the error box is shown, and not the plugin's failure.
-- Without a lint plugin, the panel keeps the failure after a later save that goes well, until
-  something else fills it. The hook of an opened file does the same.
+- A file over about 16 MB (found in the review) is over the memory that Lua may use, so each save
+  of it says that the plugin failed. The file is saved right, with the changes of the plugins
+  that did not fail.
+- With two failures at one save the notice names the last plugin. The panel has both.
 - Save As does not call the hook, before and after this ticket.
 
 ## Measured

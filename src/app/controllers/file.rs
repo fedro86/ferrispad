@@ -8,6 +8,7 @@ use crate::app::domain::document::PartialFileInfo;
 use crate::app::domain::document::{Document, DocumentId, FileText};
 use crate::app::domain::settings::AppSettings;
 use crate::app::infrastructure::buffer::buffer_text_no_leak;
+use crate::app::plugins::hooks::StatusMessage;
 use crate::app::plugins::{HookResult, PluginHook, PluginManager};
 use crate::app::services::disk_state::{DiskState, write_whole};
 use crate::app::services::encoding::{SaveEncoding, TextEncoding};
@@ -52,8 +53,11 @@ pub enum FileAction {
     },
     /// Process lint result from save hooks.
     ProcessLintResult(Box<HookResult>),
-    /// Show that a plugin's `on_document_save` failed (T0271).
-    ShowFailedHook(Box<HookResult>),
+    /// What plugins failed at in the active document's save changed: show it
+    /// in the panel, or hide the panel (T0271).
+    RefreshDiagnostics,
+    /// Show a plugin's own status message, as a toast.
+    ShowPluginStatus(StatusMessage),
     /// Update markdown preview file if applicable.
     UpdatePreviewFile {
         doc_id: u64,
@@ -1048,11 +1052,11 @@ impl FileController {
                 return vec![];
             }
             // Call plugin hook - plugins can modify content before save
-            let mut hook_result = plugins.call_save_hook(path.clone(), text.clone());
+            let hook_result = plugins.call_save_hook(path.clone(), text.clone());
             // A changed part cannot be told from the whole file, which would
             // damage the file in the part's place: not used (T0267).
             let mut left_out = false;
-            let text_to_save = match hook_result.modified_content.take() {
+            let text_to_save = match hook_result.modified_content {
                 Some(changed) if matches!(partial_info, PartialFileInfo::Full) => changed,
                 Some(changed) => {
                     left_out = changed != text;
@@ -1095,7 +1099,9 @@ impl FileController {
 
             match save_result {
                 Ok((saved_part, disk)) => {
+                    let mut failures_changed = false;
                     if let Some(doc) = tab_manager.active_doc_mut() {
+                        failures_changed = doc.set_save_failures(hook_result.diagnostics);
                         doc.mark_clean();
                         // What the tab holds is on disk now, in its encoding:
                         // the whole file, or a part's own lines (a part is
@@ -1115,16 +1121,10 @@ impl FileController {
                     let saved = format.without_bom(text_to_save);
 
                     // Call lint hook after successful save
-                    let mut lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
+                    let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
                         path: path.clone(),
                         content: saved.clone(),
                     });
-                    // The panel shows one list: why a save hook failed goes
-                    // in front of what the lint plugins found (T0271).
-                    if lint_result.had_lint_results {
-                        let failed = std::mem::take(&mut hook_result.diagnostics);
-                        lint_result.diagnostics.splice(0..0, failed);
-                    }
 
                     let mut actions = vec![
                         FileAction::UpdateWindowTitle,
@@ -1134,11 +1134,14 @@ impl FileController {
                             path: path.clone(),
                             text: saved,
                         },
-                        FileAction::ProcessLintResult(Box::new(lint_result)),
                     ];
+                    if failures_changed {
+                        actions.push(FileAction::RefreshDiagnostics);
+                    }
+                    actions.push(FileAction::ProcessLintResult(Box::new(lint_result)));
                     // After the lint plugin's message: the last one stays.
-                    if hook_result.status_message.is_some() {
-                        actions.push(FileAction::ShowFailedHook(Box::new(hook_result)));
+                    if let Some(failed) = hook_result.status_message {
+                        actions.push(FileAction::ShowPluginStatus(failed));
                     }
                     // Last: the panel shows a failed hook too. Short, so
                     // that the narrowest window shows it whole.
@@ -1281,8 +1284,11 @@ impl FileController {
                     // The preview and the lint hook see line 1 as the editor
                     // holds it: no byte order mark (T0206).
                     let saved = format.without_bom(text);
+                    let mut failures_changed = false;
                     let id = {
                         if let Some(doc) = tab_manager.active_doc_mut() {
+                            // Save As calls no save hook.
+                            failures_changed = doc.set_save_failures(Vec::new());
                             // The new file is this text, whole: a part's
                             // range was in the file it came from (T0209).
                             doc.partial_info = PartialFileInfo::Full;
@@ -1310,6 +1316,9 @@ impl FileController {
                     actions.push(FileAction::UpdateWindowTitle);
                     actions.push(FileAction::RebuildTabBar);
                     actions.push(FileAction::UpdateMenusForFileType);
+                    if failures_changed {
+                        actions.push(FileAction::RefreshDiagnostics);
+                    }
 
                     // Call lint hook after successful save
                     let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
