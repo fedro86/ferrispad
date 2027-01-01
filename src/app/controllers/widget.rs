@@ -116,8 +116,7 @@ impl WidgetController {
     ) {
         let session = match self.widget_manager.get_session(session_id) {
             Some(s) => s.clone(),
-            // Its plugin was turned off: it only closes (T0270).
-            None => return self.hide_split_view(session_id, split_panel),
+            None => return,
         };
 
         let right_content = Some(split_panel.right_content());

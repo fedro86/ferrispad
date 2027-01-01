@@ -31,8 +31,9 @@ Nothing is lost, but FerrisPad looks stuck.
 - Accept in a plugin's view closes it whole, as Reject does, also when the plugin was
   turned off or the plugins were loaded again in the meantime.
 - Accept of a view that is not the one shown never gives the plugin the other view's text.
+- An Accept that does nothing says so in a notice.
 
-The last two were added on 2027-01-01: they belong to the goal, the end of a view concerns
+The last three were added on 2027-01-01: they belong to the goal, the end of a view concerns
 that view only.
 
 ## Out of scope
@@ -62,15 +63,17 @@ plugins.
 - [ ] The end of the review that is shown is as before.
 - [ ] Accept closes the view of a plugin that was turned off: panel, divider and tab.
 - [ ] Accept of a view that is not shown changes neither the document nor the screen.
+- [ ] In both cases a notice says that nothing changed, whole in the narrowest window.
 - [ ] The regression test failed before the fix, for the bug's reason.
 - [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
 - `src/dispatch.rs` (`handle_split_view`: `SplitViewAccept`, `SplitViewReject`)
-- `src/app/controllers/widget.rs` (`handle_split_view_accept`)
+- `src/app/plugins/widgets/mod.rs` (`has_session` is used now)
 - `tests/active_tab_ui.rs`
-- `docs/pr/scenarios/review-ends-late.sh` and its line in the README
+- `docs/pr/scenarios/review-ends-late.sh`, `accept-plugin-off.sh` and their lines in the
+  README
 
 ## Notes
 
@@ -90,17 +93,24 @@ shows? Only then the editor gets the place back, in `close_split_place`, which r
 the two copies of that code. The cure of the notes, which looks for a session left in the
 panel afterwards, was not used.
 
-**Accept in a plugin's view** uses the same answer. The plugin is called only when it is still there and the panel shows its view. Otherwise the
-view only ends, as with Reject:
+**Accept in a plugin's view** uses the same answer. The plugin is called only when it is
+still there and the panel shows its view. Otherwise the view only ends, as with Reject, and
+a notice says that nothing changed: the user has just confirmed "This will replace the
+current editor content".
 
-- *the plugin was turned off, or loaded again:* Accept returned early, and the panel stayed
-  on the screen without its divider or its tab. Now it closes;
-- *another view is shown:* the plugin was given the text of the panel, which is the other
+- *The plugin was turned off, or loaded again:* Accept returned early, and the panel stayed
+  on the screen without its divider or its tab. Now it closes, with "Not changed: plugin
+  turned off or reloaded".
+- *Another view is shown:* the plugin was given the text of the panel, which is the other
   view's, and could put it in the document. It can happen, but rarely: the main loop
   handles one message at a time, so the message that shows the second view can still wait
-  when Accept is clicked in the first. It is then handled first, as soon as
-  the confirmation is answered. Now the plugin is given nothing: its own text is not kept once
-  another view has replaced it, and the user no longer sees what would be accepted.
+  when Accept is clicked in the first. It is then handled first, as soon as the
+  confirmation is answered. Now the plugin is given nothing: its own text is not kept once
+  another view has replaced it, and the user no longer sees what would be accepted. The
+  notice is "Not changed: another view took its place".
+
+The notices are one line, 243 and 231 px wide in the font of the gates, where the narrowest
+window is 316 px.
 
 **What else can end a session, or take a view's place.** Apart from Accept,
 above, none of these needed a change:
@@ -148,5 +158,18 @@ no plugin (Tab), Accept: panel, divider and tabs are (612, 0, [false, true]), no
 
 A fourth, green before and after, checks that the plugin is given the text of the view that
 is shown.
+
+The same three cases look for the notice. With the code but without the notice:
+
+```
+a plugin's view behind a review, Accept: the notices are [], not "Not changed: another view took its place"
+no plugin (Panel), Accept: the notices are [], not "Not changed: plugin turned off or reloaded"
+no plugin (Tab), Accept: the notices are [], not "Not changed: plugin turned off or reloaded"
+```
+
+Since the review, every case also compares the editor's height, and all of them run a second
+time with tabs off. Without `parent.recalc()` in `close_split_place`, which the test did not
+notice before, 15 checks fail: the editor keeps 282 or 0 px of 612, and with tabs off 320 or
+38 of 650.
 
 After it all pass, with the cases of T0269 for the end of a view that is shown.

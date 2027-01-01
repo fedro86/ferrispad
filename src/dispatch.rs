@@ -31,6 +31,7 @@ use crate::ui::main_window::LayoutWidgets;
 use crate::ui::split_panel::SplitPanel;
 use crate::ui::tab_bar::bar_height;
 use crate::ui::theme::{DIVIDER_WIDTH, Themeable};
+use crate::ui::toast::ToastLevel;
 
 /// Result from a dispatch handler that may request quit.
 pub enum DispatchResult {
@@ -951,7 +952,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 state
                     .widget
                     .handle_split_view_reject(session_id, &mut lw.split_panel);
-            } else if shown {
+            } else if shown && state.widget.widget_manager.has_session(session_id) {
                 // Plugin-based split view: existing flow
                 state.widget.handle_split_view_accept(
                     session_id,
@@ -961,10 +962,19 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                     &mut state.editor,
                 );
             } else {
-                // The panel has another view's text: nothing to accept (T0270).
+                // Nothing to accept: it only closes, and says so to the user,
+                // who confirmed a change of the document (T0270). One line that
+                // does not wrap: short, for the narrowest window.
                 state
                     .widget
                     .handle_split_view_reject(session_id, &mut lw.split_panel);
+                let why = if shown {
+                    "Not changed: plugin turned off or reloaded"
+                } else {
+                    "Not changed: another view took its place"
+                };
+                let notice = Message::ToastShow(ToastLevel::Warning, why.to_string());
+                state.sender.send(notice);
             }
             if shown {
                 close_split_place(state, lw);
