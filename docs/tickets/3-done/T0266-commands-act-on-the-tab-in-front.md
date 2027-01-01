@@ -1,7 +1,7 @@
 ---
 id: T0266
 title: With a split or diff tab in front, commands act on what is shown
-status: review
+status: done
 created: 2026-12-31
 severity: severe
 area: ui
@@ -52,10 +52,10 @@ In a UI test: a document "one two one", a plugin's split view in a tab over it.
 
 ## Acceptance criteria
 
-- [ ] No command changes, closes or moves a document that is not visible.
-- [ ] A document that a command opens or chooses is in front after it.
-- [ ] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] No command changes, closes or moves a document that is not visible.
+- [x] A document that a command opens or chooses is in front after it.
+- [x] The regression test failed before the fix, for the bug's reason.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -199,3 +199,7 @@ from the tree, a plugin's line, split tab true: in the editor: "false", not "tru
 - File > Open by a test: its file dialog is the system's. It goes through the same action
   as a recent file.
 - Windows, macOS and native Wayland by hand.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge, with the choices the page marks.

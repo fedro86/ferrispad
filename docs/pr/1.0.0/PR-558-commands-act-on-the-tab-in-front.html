@@ -87,9 +87,9 @@
   </div>
   <p>Found while working on T0259 (PR #544). In 1.0.0 by the user's decision of 2026-12-31.</p>
   <div class="meta">
-    <span class="chip"><strong>T0266</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0266</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>13</strong> files · +887 / −34</span>
-    <span class="chip warn">Find is off over a split tab</span>
+    <span class="chip green">Find is off over a split tab: approved by the user</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/558">PR #558 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/555">issue #555</a></span>
@@ -107,7 +107,9 @@
     <tr><td><code class="sha">c9ed9331</code></td><td>Merge of master (T0263, T0268), and this page with new pictures.</td></tr>
     <tr><td><code class="sha">3bf416e8</code></td><td>Merge of master (T0267).</td></tr>
     <tr><td><code class="sha">d7460403</code></td><td>The review’s findings: the short notice, a client’s file with a plugin, --line, the keyboard with a line, and their tests.</td></tr>
-    <tr><td>the last commit</td><td>This page, with pictures of the commit above.</td></tr>
+    <tr><td><code class="sha">73e32c71</code></td><td>This page, with pictures of the commit above.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -194,7 +196,7 @@ New, q: the pane: "qa pane\n", not "a pane\n"</code></pre>
   </div>
   <div class="why"><strong>Why Find does not search the panes.</strong> The dialogs work on the document's text and editor. A read-only pane has no cursor and nothing to replace, so it would be a new function, which the ticket leaves out.</div>
   <div class="why"><strong>A Find or Replace dialog that is already open</strong> holds back a diff that is asked for meanwhile: it opens when the dialog closes. So the dialog never works on a hidden document. The test checks this with Replace All.</div>
-  <div class="followup"><strong class="tag">Choices to confirm.</strong> The executor took these defaults; the user decides.
+  <div class="followup"><strong class="tag">Choices of the executor, approved by the user with the PR.</strong>
     <ul>
       <li><strong>Line Endings</strong> is not available over a split tab. T0259 had left it as it was, with Save and Reload. It changes the text, and this ticket says that no command does so to a hidden document.</li>
       <li><strong>Next Tab and Previous Tab</strong> count from the document behind the diff, as before. With two files open, Ctrl+Tab from the diff of the first goes to the second.</li>
@@ -260,7 +262,7 @@ New, q: the pane: "qa pane\n", not "a pane\n"</code></pre>
 
 <footer>
   Presentation of PR #558 · branch <code>ticket/T0266</code> · commits <code>de46df5a</code> → the last commit ·
-  ticket <code>docs/tickets/2-review/T0266-commands-act-on-the-tab-in-front.md</code> · issue #555.
+  ticket <code>docs/tickets/3-done/T0266-commands-act-on-the-tab-in-front.md</code> · issue #555.
 </footer>
 </div>
 </body>
