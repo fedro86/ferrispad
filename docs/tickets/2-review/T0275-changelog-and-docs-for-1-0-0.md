@@ -221,6 +221,8 @@ comm -23 <(git log 0.9.11..origin/master --format=%s | grep -oE '\(#[0-9]+\)$' |
 | `show_diff`, `reload_file`, `goto_line` | `src/app/mcp/tools.rs` |
 | Lua 5.4.9, the crates | `THIRD-PARTY-NOTICES.md`, `Cargo.lock` |
 
+`scripts/gates.sh` on the first commit: 1672 tests passed, 0 failed, zero warnings. Draft PR #570.
+
 ### Not checked
 
 - The entries were checked against the code, the tickets and the pages. The app was not run again
