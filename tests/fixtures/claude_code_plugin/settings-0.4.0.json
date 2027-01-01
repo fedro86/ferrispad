@@ -1,0 +1,42 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__ferrispad__*"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "(cat ~/.config/ferrispad/editor-context.txt 2>/dev/null || true) && echo '[FerrisPad] After creating, renaming, moving, or deleting files, call the refresh_tree MCP tool to update the file explorer.'"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TMP=$(mktemp /tmp/fp-pre-XXXXXX); cat > \"$TMP\"; PORT=$(cat ~/.config/ferrispad/mcp-port 2>/dev/null); FILE=$(jq -r '.tool_input.file_path // empty' < \"$TMP\" 2>/dev/null); OLD=$(jq -r '.tool_input.old_string // empty' < \"$TMP\" 2>/dev/null); NEW=$(jq -r '.tool_input.new_string // empty' < \"$TMP\" 2>/dev/null); rm -f \"$TMP\"; [ -n \"$PORT\" ] && [ -n \"$FILE\" ] && printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_edit\",\"arguments\":{\"path\":\"%s\",\"old_string\":%s,\"new_string\":%s,\"decision_fifo\":\"\"}}}\\n' \"$FILE\" \"$(echo \"$OLD\" | jq -Rs .)\" \"$(echo \"$NEW\" | jq -Rs .)\" | nc -w1 127.0.0.1 \"$PORT\" > /dev/null 2>&1; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "FILE=$(jq -r '.tool_input.file_path // empty' 2>/dev/null); PORT=$(cat ~/.config/ferrispad/mcp-port 2>/dev/null); [ -n \"$PORT\" ] && [ -n \"$FILE\" ] && printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"reload_file\",\"arguments\":{\"path\":\"%s\"}}}\\n' \"$FILE\" | nc -w1 127.0.0.1 \"$PORT\" > /dev/null 2>&1; true"
+          }
+        ]
+      }
+    ]
+  }
+}
