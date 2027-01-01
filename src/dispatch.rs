@@ -925,6 +925,10 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                     div.show();
                     parent.fixed(div, DIVIDER_WIDTH);
                 }
+                // It takes the place of a view that had a tab (T0269).
+                if let Some(ref mut tb) = state.tab_bar {
+                    tb.clear_diff_tab();
+                }
             }
             parent.recalc();
             lw.wind.redraw();
