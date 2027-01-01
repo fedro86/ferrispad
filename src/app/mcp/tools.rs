@@ -302,9 +302,10 @@ fn tool_goto_line(state: &mut AppState, args: &Value) -> Result<String, String> 
     let line = args
         .get("line")
         .and_then(|l| l.as_u64())
-        .ok_or("Missing 'line' argument")? as u32;
+        .ok_or("Missing 'line' argument")?;
 
-    state.goto_line(line);
+    // A number over `u32` is past the end too.
+    state.goto_line(u32::try_from(line).unwrap_or(u32::MAX));
     Ok(json!({"jumped_to_line": line}).to_string())
 }
 

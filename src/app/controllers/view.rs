@@ -132,21 +132,15 @@ impl ViewController {
         change_text(buf, &mut self.editor, old, new, None, limits)
     }
 
-    /// Navigate to a specific line number (1-indexed).
+    /// Navigate to a specific line number (1-indexed), or to the last line
+    /// when there are fewer (T0272).
     pub fn goto_line(&mut self, buf: &TextBuffer, line: u32) {
-        let line_count = buf.count_lines(0, buf.length());
-
-        // Clamp line to valid range
-        let target_line = (line as i32).min(line_count).max(1);
-
-        // Find position of the line
         let mut pos = 0;
-        for _ in 1..target_line {
-            if let Some(next_pos) = buf.find_char_forward(pos, '\n') {
-                pos = next_pos + 1;
-            } else {
+        for _ in 1..line {
+            let Some(newline) = buf.find_char_forward(pos, '\n') else {
                 break;
-            }
+            };
+            pos = newline + 1;
         }
 
         self.editor.set_insert_position(pos);
