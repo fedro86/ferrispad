@@ -105,12 +105,17 @@ fn the_document_in_front_has_the_active_tab() {
     // The document in front changes while the tab covers it.
     rig.review(dir);
     rig.open_file(dir, "c.txt");
-    rig.check("a document opened behind a review", &[OFF, OFF, OFF, OFF]);
+    rig.check("a document opened over a review", &[OFF, OFF, ON, OFF]);
     rig.send(Message::SplitViewReject(rig.session));
-    rig.check("a document opened behind a review, closed", &[OFF, OFF, ON]);
+    rig.check("a document opened over a review, closed", &[OFF, OFF, ON]);
 
     rig.review(dir);
     rig.send(Message::TabCloseActive);
+    rig.check("a review, Close Tab", &[OFF, OFF, ON]);
+
+    rig.review(dir);
+    let active = rig.state.tab_manager.active_id().unwrap();
+    rig.send(Message::TabClose(active));
     rig.check("its document closed", &[OFF, OFF, OFF]);
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("its document closed, then the review", &[OFF, ON]);
@@ -205,9 +210,10 @@ impl Rig {
         let mut next = Some(msg);
         while let Some(msg) = next {
             let (state, lw) = (&mut self.state, &mut self.lw);
+            let keyboard = dispatch::Keyboard::before(&msg, state, lw);
             match msg {
                 Message::DeferredOpenCliFile(_) => dispatch::handle_deferred(msg, state, lw, true),
-                Message::TabSwitch(_) | Message::TabCloseActive => {
+                Message::TabSwitch(_) | Message::TabClose(_) | Message::TabCloseActive => {
                     dispatch::handle_tab(msg, state, lw);
                 }
                 Message::SplitViewShow { session_id, .. } => {
@@ -220,6 +226,7 @@ impl Rig {
                 _ => {}
             }
             dispatch::sync_start_page(&mut self.state, &mut self.lw);
+            keyboard.after(&mut self.state, &mut self.lw);
             next = self.receiver.recv();
         }
     }
