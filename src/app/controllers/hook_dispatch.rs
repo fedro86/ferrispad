@@ -238,9 +238,8 @@ pub(crate) fn plugin_toast_text(plugin_name: &str, text: &str) -> String {
 ///
 /// `approved_commands` is the plugin's list of user-approved commands.
 /// Terminal view requests are only allowed if the command is in this list.
-/// `document` is the one that the hook was called for. A split view is about it,
-/// or about the file that its plugin asks to open with it. Returns the split
-/// view's session.
+/// `document` is the one that the hook was called for: a split view is about it.
+/// Returns the split view's session.
 pub fn process_widget_requests(
     result: &HookResult,
     plugin_name: &str,
@@ -262,9 +261,6 @@ pub fn process_widget_requests(
         && split_request.is_valid()
     {
         let session_id = widget_manager.create_split_view_session(effective_name, document);
-        if let Some(file) = &result.view_file {
-            widget_manager.wait_for_file(session_id, file);
-        }
         split_view = Some(session_id);
         sender.send(Message::SplitViewShow {
             session_id,

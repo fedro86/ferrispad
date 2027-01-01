@@ -46,11 +46,11 @@ const TEXT: &str = "one\ntwo\n";
 /// The heights of the editor, the split panel and the divider, and the tabs.
 type Layout = (i32, i32, i32, Vec<bool>);
 /// Accept puts the view's right-hand text in the document. With the file
-/// both.txt it opens another one, and the plugin below a view.
+/// both.txt or two.txt it opens another one, and the plugin below a view.
 const PLUGIN: &str = r#"
 local M = { name = "test", version = "1.0.0", description = "accepts" }
 function M.on_document_open(api, path)
-  if path and path:match("both%.txt$") then return { open_file = "beside.txt" } end
+  if path and (path:match("both%.txt$") or path:match("two%.txt$")) then return { open_file = "beside.txt" } end
 end
 function M.on_widget_action(api, widget_type, action, session_id, data)
   return { modified_content = data.right_content }
@@ -58,7 +58,8 @@ end
 return M
 "#;
 /// Its view opens from its menu item, alone or with a file, with the file
-/// hook.txt, and at a save of lint.txt. Accept puts in the document what the
+/// hook.txt, with a file for own.txt and two.txt, and at a save of lint.txt, which opens no
+/// file. Accept puts in the document what the
 /// plugin reads of it with its name, or the same text, or nothing. What it was told
 /// last is in a notice.
 const ABOUT: &str = r#"
@@ -68,9 +69,11 @@ local split = { title = "about", display_mode = "tab",
   left = { content = "old\n" }, right = { content = "new\n" } }
 function M.on_document_open(api, path)
   if path and (path:match("hook%.txt$") or path:match("both%.txt$")) then return { split_view = split } end
+  if path and path:match("two%.txt$") then return { split_view = split, open_file = "opened.txt" } end
+  if path and path:match("own%.txt$") then return { split_view = split, open_file = "beside.txt" } end
 end
 function M.on_document_lint(api, path)
-  if path:match("lint%.txt$") then return { split_view = split } end
+  if path:match("lint%.txt$") then return { split_view = split, open_file = "opened.txt" } end
 end
 function M.on_menu_action(api, action)
   local file = action:match("^open (.+)$")
@@ -92,7 +95,7 @@ end
 return M
 "#;
 /// Why an Accept changed nothing: there is no document for it.
-const CLOSED: &str = "Not changed: its document was closed";
+const NO_DOCUMENT: &str = "Not changed: no document for this view";
 /// A tab drawn as active, and one that is not.
 const ON: bool = true;
 const OFF: bool = false;
@@ -475,8 +478,8 @@ impl Rig {
         self.notices.clear();
         self.accept_over(other);
         self.check_doc("its document closed, Accept", other, "unsaved\n");
-        self.check_notices("its document closed, Accept", &[CLOSED]);
-        self.check_fits(CLOSED);
+        self.check_notices("its document closed, Accept", &[NO_DOCUMENT]);
+        self.check_fits(NO_DOCUMENT);
         if self.lw.split_panel.is_visible() {
             self.wrong
                 .push("its document closed: the view stays".into());
@@ -489,7 +492,7 @@ impl Rig {
         self.menu("return nothing");
         self.notices.clear();
         self.accept_over(other);
-        self.check_notices("closed, the plugin returns nothing, Accept", &[CLOSED]);
+        self.check_notices("closed, the plugin returns nothing, Accept", &[NO_DOCUMENT]);
         self.menu("return changed");
 
         self.views_with_a_file(dir, other);
@@ -562,18 +565,33 @@ impl Rig {
         );
         self.check_doc("another plugin's file, Accept, that one", beside, TEXT);
 
+        // One plugin asks for both at an open.
+        self.open_file(dir, "own.txt");
+        let path = dir.join("own.txt").display().to_string();
+        let own = self.state.tab_manager.find_by_path(&path).unwrap();
+        self.accept_over(own);
+        self.check_doc("its own file, Accept", beside, "beside.txt\none\ntwo\n");
+        self.check_doc("its own file, Accept, the one before", own, TEXT);
+
+        // And another plugin's file opens in the place of its own.
+        self.open_file(dir, "two.txt");
+        self.notices.clear();
+        self.send(Message::SplitViewAccept(self.session));
+        self.check_doc("two files, Accept", beside, "beside.txt\none\ntwo\n");
+        self.check_notices("two files, Accept", &[NO_DOCUMENT]);
+
         // It does not open.
         self.send(Message::TabSwitch(other));
         self.menu("open missing.txt");
         self.notices.clear();
         self.accept_over(other);
         self.check_doc("with a missing file, Accept", other, "unsaved\n");
-        self.check_notices("with a missing file, Accept", &[CLOSED]);
+        self.check_notices("with a missing file, Accept", &[NO_DOCUMENT]);
         self.menu("open missing.txt");
         self.menu("return nothing");
         self.notices.clear();
         self.accept_over(other);
-        self.check_notices("a missing file, the plugin returns nothing", &[CLOSED]);
+        self.check_notices("a missing file, the plugin returns nothing", &[NO_DOCUMENT]);
         self.menu("return changed");
     }
 
@@ -594,7 +612,7 @@ impl Rig {
         self.menu("view");
         self.notices.clear();
         self.send(Message::SplitViewAccept(self.session));
-        self.check_notices("no document, Accept", &[CLOSED]);
+        self.check_notices("no document, Accept", &[NO_DOCUMENT]);
 
         self.open_file(dir, "hook.txt");
         self.send(Message::SplitViewReject(self.session));
@@ -624,7 +642,7 @@ impl Rig {
         self.notices.clear();
         self.send(Message::SplitViewAccept(self.session));
         self.check_text("another file opened, Accept", TEXT);
-        self.check_notices("another file opened, Accept", &[CLOSED]);
+        self.check_notices("another file opened, Accept", &[NO_DOCUMENT]);
 
         // The view's file waits for an answer about the unsaved changes, which
         // is Cancel.
@@ -643,7 +661,7 @@ impl Rig {
         self.notices.clear();
         self.send(Message::SplitViewAccept(self.session));
         self.check_text("the open was cancelled, Accept", "unsaved\n");
-        self.check_notices("the open was cancelled, Accept", &[CLOSED]);
+        self.check_notices("the open was cancelled, Accept", &[NO_DOCUMENT]);
     }
 
     /// An item of the "about" plugin's menu.

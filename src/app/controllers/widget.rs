@@ -132,7 +132,7 @@ impl WidgetController {
             (Some(doc), Some(content)) => doc.text_from_plugin(content).map(|text| (doc.id, text)),
             // Short, so that the narrowest window shows it whole.
             (None, content) if closed || content.is_some() => {
-                Err("Not changed: its document was closed".to_string())
+                Err("Not changed: no document for this view".to_string())
             }
             _ => return None,
         };
@@ -532,7 +532,8 @@ impl WidgetController {
     }
 
     /// Does what the answer to a hook asks: its widgets, and the rest.
-    /// `document` is the one that the hook was called for.
+    /// `document` is the one that the hook was called for. A split view is about
+    /// it, or about the file that its plugin asks to open with it.
     pub fn process_answer(
         &mut self,
         result: HookResult,
@@ -542,7 +543,8 @@ impl WidgetController {
         tab_manager: &mut TabManager,
         view: &mut ViewController,
     ) {
-        let same_file = result.view_file == result.open_file;
+        let view_file = result.view_file.clone();
+        let same_file = view_file == result.open_file;
         let split_view = process_widget_requests(
             &result,
             plugin_name,
@@ -560,7 +562,8 @@ impl WidgetController {
         };
         let opens =
             hook_dispatch::dispatch_hook_result(result, plugin_name, &mut ctx, Default::default());
-        if let (Some(session_id), Some(path), true) = (split_view, opens, same_file) {
+        if let (Some(session_id), Some(file)) = (split_view, view_file) {
+            let path = opens.filter(|_| same_file).unwrap_or(file);
             self.widget_manager.wait_for_file(session_id, &path);
         }
     }

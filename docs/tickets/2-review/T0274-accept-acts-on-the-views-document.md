@@ -90,9 +90,10 @@ that file. Until it is open the view is about no document, and when it does not 
 refused, it is missing, the question about unsaved changes is cancelled) it stays so: Accept then
 changes nothing and gives the notice. When all plugins are told of an open, one can ask for a
 view and another one for a file: that view is about the document they were told of
-(`HookResult::view_file`). One place reads the two together, `process_widget_requests`,
-and the one that opens the file (`DeferredOpenFile` in `src/dispatch.rs`) tells the view. The
-callers that had the same few lines for an answer now share `WidgetController::process_answer`.
+(`HookResult::view_file`). One place reads the two together, `WidgetController::process_answer`,
+which the callers that had the same few lines now share, and the one that opens the file
+(`DeferredOpenFile` in `src/dispatch.rs`) tells the view. A check at a save never opens a file:
+its view is about the saved document, with an `open_file` in the answer too.
 
 **Accept** gives the plugin the path that this document has now, so also the new one after a
 Save As. The project's folder follows that path. The text it returns still goes through
@@ -113,7 +114,7 @@ when the text is the one it has already, nothing changes, the tab in front inclu
 Before, it was the file on disk, read whole each time. A tree view's hook is as it was.
 
 **The document was closed.** The plugin is not called, the view closes, and a notice says
-"Not changed: its document was closed" (219 px of the 316 of the narrowest window). The same
+"Not changed: no document for this view" (226 px of the 316 of the narrowest window). The same
 notice is for a file that did not open, and for a view that was opened for no document and
 whose plugin returns a text: it used to go into the active document.
 
@@ -158,7 +159,7 @@ With the document's id alone, before `ViewedDocument`:
 tabs off: another file opened, Accept: the document is "next.txt\none\ntwo\n", not "one\ntwo\n"
 ```
 
-After the first review of the PR, before its changes:
+After the reviews of the PR, before their changes:
 
 ```
 Reject: the plugin knows: the notices are ["About: reject mine.txt, one|two|"], not ["About: reject mine.txt, no text"]
@@ -167,6 +168,7 @@ with a file, Accept: opened.txt is "one\ntwo\n", not "opened.txt\none\ntwo\n"
 with a file, Accept, the active one: other.txt is "other.txt\none\ntwo\n", not "unsaved\n"
 with a file: the panes read from the left
 with a missing file, Accept: other.txt is "other.txt\none\ntwo\n", not "unsaved\n"
+a check's view, Accept: the document is "one\ntwo\n", not "lint.txt\none\ntwo\n"
 another plugin's file, Accept: both.txt is "one\ntwo\n", not "both.txt\none\ntwo\n"
 a part: the notices are ["About: accept part.txt, one|two|"], not ["About: accept part.txt, two|"]
 tabs off: the open was cancelled, Accept: the document is "next.txt\none\ntwo\n", not "unsaved\n"
