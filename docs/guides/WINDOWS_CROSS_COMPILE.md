@@ -6,6 +6,8 @@ This guide shows how to build Windows binaries (.exe) from Linux using MinGW.
 
 Cross-compiling GUI applications (especially those using FLTK) from Linux to Windows can be challenging and may not work perfectly. The recommended approach is to build natively on Windows, but you can try cross-compilation as an alternative.
 
+A cross-built `FerrisPad.exe` is x64 only, and has no icon and no application manifest: `build.rs` adds them only when it runs on Windows. Use it for tests, not for a release.
+
 ## Prerequisites
 
 ### 1. Install MinGW Cross-Compiler
@@ -82,10 +84,10 @@ RUSTFLAGS="-C target-feature=+crt-static" \
 cd target/x86_64-pc-windows-gnu/release
 
 # Create zip archive
-zip FerrisPad-v0.1.0-windows-x64.zip FerrisPad.exe
+zip FerrisPad-v<version>-windows-x64.zip FerrisPad.exe
 
 # Move to binaries directory
-mv FerrisPad-v0.1.0-windows-x64.zip \
+mv FerrisPad-v<version>-windows-x64.zip \
    ../../../docs/assets/binaries/windows/
 
 cd ../../..
@@ -97,7 +99,7 @@ Or use 7-zip for better compression:
 sudo apt-get install p7zip-full
 
 cd target/x86_64-pc-windows-gnu/release
-7z a -tzip FerrisPad-v0.1.0-windows-x64.zip FerrisPad.exe
+7z a -tzip FerrisPad-v<version>-windows-x64.zip FerrisPad.exe
 ```
 
 ## Common Issues and Solutions
@@ -106,7 +108,7 @@ cd target/x86_64-pc-windows-gnu/release
 
 **Problem:** Cross-compilation fails because FLTK needs Windows-specific libraries.
 
-**Solution:** The `fltk-rs` crate tries to build FLTK from source, which may fail. Options:
+**Solution:** The `fltk-sys` crate, which FerrisPad takes from [its own fork](BUILD_GUIDE.md#the-fltk-fork), builds FLTK from source with CMake, which may fail. Options:
 
 1. **Use a Docker container** with pre-built Windows FLTK libraries
 2. **Build on actual Windows** (recommended for GUI apps)
@@ -160,43 +162,15 @@ Use the automated CI/CD workflow to build and test on real Windows.
 
 ## Alternative: Use GitHub Actions for Windows Builds
 
-The most reliable way to build Windows binaries is using GitHub Actions with a Windows runner. Here's a workflow example:
+The most reliable way to get Windows binaries is the repository's own
+`release.yml`, which builds x64 and ARM64 on Windows runners. Started by hand
+on a branch, it signs and publishes nothing:
 
-```yaml
-# .github/workflows/build-windows.yml
-name: Build Windows Binary
-
-on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-
-jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v3
-
-      - name: Install Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-
-      - name: Build
-        run: cargo build --release
-
-      - name: Create ZIP
-        run: |
-          cd target/release
-          Compress-Archive -Path FerrisPad.exe -DestinationPath FerrisPad-windows-x64.zip
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v3
-        with:
-          name: windows-binary
-          path: target/release/FerrisPad-windows-x64.zip
+```bash
+gh workflow run release.yml --ref <branch>
 ```
+
+The `.zip` and `.exe` files are then artifacts on the run's page.
 
 ## Quick Commands Summary
 
@@ -217,8 +191,8 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 # 5. Package
 cd target/x86_64-pc-windows-gnu/release
-zip FerrisPad-v0.1.0-windows-x64.zip FerrisPad.exe
-mv FerrisPad-v0.1.0-windows-x64.zip ../../../docs/assets/binaries/windows/
+zip FerrisPad-v<version>-windows-x64.zip FerrisPad.exe
+mv FerrisPad-v<version>-windows-x64.zip ../../../docs/assets/binaries/windows/
 ```
 
 ## Recommended Approach
