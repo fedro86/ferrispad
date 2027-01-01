@@ -89,21 +89,20 @@ impl LayoutWidgets {
 }
 
 /// The size of what fills the editor's place in its column (T0150): the
-/// editor, plus a diff tab (a split view in tab mode) shown over it. The
+/// editor, or a diff tab (a split view in tab mode) shown over it. The
 /// split then takes the column and leaves the editor at 0 px, which is not
-/// a collapsed editor: the split is the content, not chrome around it. A
+/// a collapsed editor: the split is the content, not chrome around it.
+/// Without a document the editor is hidden and keeps an old size (T0273). A
 /// docked split stays chrome, as the terminal and the tree are (T0143).
-/// The width is the editor's: the split spans the same column. "Shown" is
-/// the container's own visibility, not `SplitPanel::is_visible`: a diff
-/// tab parked behind a normal tab (`TabSwitch`) has its container hidden
-/// directly, and a hidden Flex child keeps its last height.
+/// "Shown" is the container's own visibility, not `SplitPanel::is_visible`:
+/// a diff tab parked behind a normal tab (`TabSwitch`) has its container
+/// hidden directly, and a hidden Flex child keeps its last height.
 pub fn editor_slot(editor: &impl WidgetExt, split: &SplitPanel) -> (i32, i32) {
-    let over = if split.covers_editor() {
-        split.widget().h()
+    if split.covers_editor() {
+        (split.widget().w(), split.widget().h())
     } else {
-        0
-    };
-    (editor.w(), editor.h() + over)
+        (editor.w(), editor.h())
+    }
 }
 
 /// The fewest text lines the editor keeps in view at the minimum window

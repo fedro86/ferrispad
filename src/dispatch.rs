@@ -296,7 +296,8 @@ pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
 }
 
 /// The commands that search, move or change the text of the document in front:
-/// not available while a split tab covers it (T0266).
+/// not available while a split tab covers it (T0266), also without a document
+/// (T0273). On the start page they do nothing.
 pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
     if split.covers_editor() {
         let command = match msg {
@@ -315,7 +316,9 @@ pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
         return;
     }
     match msg {
+        // Also without a document: it puts the menu's check back (T0220).
         Message::SetLineEnding(ending) => state.set_line_ending(ending),
+        _ if state.tab_manager.count() == 0 => {}
         Message::ShowFind => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_find_dialog(&state.active_buffer(), &mut state.editor, theme_bg);
@@ -1492,7 +1495,7 @@ pub fn sync_min_window_size(state: &mut AppState, lw: &mut LayoutWidgets) {
     // Not before the window exists. A collapsed editor (width <= 0) is
     // exactly when the minimum is needed, so it does not stop this; the
     // work-area clamp in `apply_min_size` keeps a stale reading on screen.
-    if !lw.wind.shown() || !state.editor.visible() {
+    if !lw.wind.shown() {
         return;
     }
     let min = crate::ui::main_window::editor_min_size(
@@ -1518,7 +1521,7 @@ impl Shown {
     fn now(state: &AppState, lw: &LayoutWidgets) -> Self {
         if lw.split_panel.covers_editor() {
             Self::Split
-        } else if state.editor.visible() {
+        } else if state.tab_manager.count() > 0 {
             Self::Editor
         } else {
             Self::StartPage
@@ -1588,6 +1591,10 @@ fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) -> bool {
     let (Some(chosen), true) = (chosen, lw.split_panel.covers_editor()) else {
         return false;
     };
+    // It closed again: nothing to show in front of the split tab (T0273).
+    if state.tab_manager.count() == 0 {
+        return false;
+    }
     let Some(session_id) = lw.split_panel.session_id() else {
         return false;
     };
@@ -1619,62 +1626,71 @@ pub fn focus_shown_text(state: &mut AppState, lw: &mut LayoutWidgets) {
     }
 }
 
-/// Show or hide the start page based on whether any tabs are open.
-/// Called after every dispatched message in the main loop.
+/// Shows what belongs in the editor's place: the editor while a document is
+/// open, else the split tab, else the start page; the tab bar with the first
+/// two (T0273). Called after every dispatched message in the main loop.
 ///
 /// The start page is a child of `editor_col` (or `content_row` for Bottom tree position).
 /// FLTK Flex skips hidden children in layout, so show/hide + layout() is sufficient.
 pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
-    let has_tabs = state.tab_manager.count() > 0;
-    let start_visible = lw.start_page.visible();
-
-    if has_tabs && start_visible {
-        // Tabs opened — hide start page, show editor + tab bar
-        lw.start_page.hide();
+    let has_document = state.tab_manager.count() > 0;
+    let mut changed = has_document != state.editor.visible();
+    if changed && has_document {
         state.editor.show();
-        if let Some(ref mut tab_bar) = state.tab_bar {
-            tab_bar.widget.show();
-        }
-        let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
-        parent.layout();
-    } else if !has_tabs && start_visible {
-        // Start page visible — check if theme changed and re-render
-        let theme_bg = state.highlight.highlighter().theme_background();
-        // Re-render on a theme change, or when the recent-files list changed
-        // (Clear Recent, or an entry dropped) while the page is shown (T0116).
-        if lw.start_page.last_theme_bg() != Some(theme_bg)
-            || lw.start_page.last_recent() != state.recent_files.as_slice()
-        {
-            let session_name = state.session.current_session_name().to_string();
-            lw.start_page
-                .show(state.sender, theme_bg, &session_name, &state.recent_files);
-            let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
-            parent.layout();
-            lw.menu_width.refresh(&state.menu);
-            lw.start_page.enforce_min_window_size(lw.menu_width.width());
-            lw.wind.redraw();
-        }
-    } else if !has_tabs && !start_visible {
-        // No tabs — hide editor + tab bar, show start page
-        // Set empty buffer so the hidden editor doesn't paint stale text
+    } else if changed {
+        // The last document went. An empty buffer: the hidden editor must
+        // not paint stale text.
         state.editor.set_buffer(fltk::text::TextBuffer::default());
         state.editor.hide();
         state.sender.send(Message::DiagnosticsUpdate);
-        if let Some(ref mut tab_bar) = state.tab_bar {
-            tab_bar.widget.hide();
+        state.rebuild_tab_bar();
+        state.update_window_title();
+        // A split tab that was behind it is the only tab left.
+        if lw.split_panel.is_tab_mode()
+            && let Some(session_id) = lw.split_panel.session_id()
+        {
+            handle_split_view(Message::DiffTabActivate(session_id), state, lw);
         }
+    }
+
+    let start_page = Shown::now(state, lw) == Shown::StartPage;
+    let page_changed = start_page != lw.start_page.visible();
+    changed |= page_changed;
+    if page_changed && let Some(ref mut tab_bar) = state.tab_bar {
+        if start_page {
+            tab_bar.widget.hide();
+        } else {
+            tab_bar.widget.show();
+        }
+    }
+    if start_page {
         let theme_bg = state.highlight.highlighter().theme_background();
-        let session_name = state.session.current_session_name().to_string();
-        lw.start_page
-            .show(state.sender, theme_bg, &session_name, &state.recent_files);
-        let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
-        parent.layout();
+        // Also re-render on a theme change, or when the recent-files list
+        // changed (Clear Recent, or an entry dropped) while the page is
+        // shown (T0116).
+        changed |= lw.start_page.last_theme_bg() != Some(theme_bg)
+            || lw.start_page.last_recent() != state.recent_files.as_slice();
+        if changed {
+            let session_name = state.session.current_session_name().to_string();
+            lw.start_page
+                .show(state.sender, theme_bg, &session_name, &state.recent_files);
+        }
+    } else if page_changed {
+        lw.start_page.hide();
+    }
+    if !changed {
+        return;
+    }
+    let parent = lw.editor_col.as_mut().unwrap_or(&mut lw.content_row);
+    parent.layout();
+    if start_page {
         lw.menu_width.refresh(&state.menu);
         lw.start_page.enforce_min_window_size(lw.menu_width.width());
-        state.update_window_title();
-        fltk::app::flush();
-        lw.wind.redraw();
+        if page_changed {
+            fltk::app::flush();
+        }
     }
+    lw.wind.redraw();
 }
 
 #[cfg(test)]

@@ -785,18 +785,11 @@ fn run() -> Option<std::process::Command> {
                     dispatch::DispatchResult::Continue
                 }
 
-                // Find (skip if no tabs open — editor has no document)
-                Message::ShowFind | Message::ShowReplace | Message::ShowGoToLine => {
-                    if state.tab_manager.count() > 0 {
-                        dispatch::handle_find(msg, &mut state, &lw.split_panel);
-                    }
-                    dispatch::DispatchResult::Continue
-                }
-
-                // Format → Line Endings (T0220): also with no tab open, so
-                // the menu's radio check is put back (no document, no
-                // check).
-                Message::SetLineEnding(_) => {
+                // Find, and Format → Line Endings
+                Message::ShowFind
+                | Message::ShowReplace
+                | Message::ShowGoToLine
+                | Message::SetLineEnding(_) => {
                     dispatch::handle_find(msg, &mut state, &lw.split_panel);
                     dispatch::DispatchResult::Continue
                 }
