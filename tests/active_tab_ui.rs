@@ -1,5 +1,6 @@
 //! T0269: when a split or diff tab closes, by whatever way, the tab of the
-//! document in front is drawn as the active one.
+//! document in front is drawn as the active one. T0270: a review that ends
+//! after another view took its place leaves that view alone.
 //!
 //! The real main window, the app's own Messages, handled by the code of
 //! `main.rs`'s loop (`src/dispatch.rs`), and the real MCP tools. What is
@@ -36,6 +37,10 @@ use support::ui_layout::display_available;
 use ui::main_window::{LayoutWidgets, build_main_window};
 
 const TEXT: &str = "one\ntwo\n";
+/// The split panel's height, the divider's, and the tabs, with b.txt in front
+/// of a.txt and no split view.
+type Layout = (i32, i32, Vec<bool>);
+const CLOSED: fn() -> Layout = || (0, 0, vec![OFF, ON]);
 /// A tab drawn as active, and one that is not.
 const ON: bool = true;
 const OFF: bool = false;
@@ -93,6 +98,19 @@ fn the_document_in_front_has_the_active_tab() {
     rig.check("a docked view in the tab's place", &[OFF, ON]);
     rig.send(Message::SplitViewReject(rig.session));
     rig.check("a docked view, closed", &[OFF, ON]);
+
+    // T0270: a review that ends after another view took its place.
+    for mode in [SplitDisplayMode::Tab, SplitDisplayMode::Panel] {
+        rig.ends_late(dir, mode, "reload_file", |rig, _| {
+            rig.call("reload_file", json!({"path": dir.join("b.txt")}));
+        });
+        rig.ends_late(dir, mode, "Reject", |rig, review| {
+            rig.send(Message::SplitViewReject(review));
+        });
+        rig.ends_late(dir, mode, "Accept", |rig, review| {
+            rig.send(Message::SplitViewAccept(review));
+        });
+    }
 
     // Behind the tab of another document when it closes.
     rig.review(dir);
@@ -205,6 +223,7 @@ impl Rig {
         let mut next = Some(msg);
         while let Some(msg) = next {
             let (state, lw) = (&mut self.state, &mut self.lw);
+            let keyboard = dispatch::Keyboard::before(&msg, state, lw);
             match msg {
                 Message::DeferredOpenCliFile(_) => dispatch::handle_deferred(msg, state, lw, true),
                 Message::TabSwitch(_) | Message::TabCloseActive => {
@@ -219,7 +238,8 @@ impl Rig {
                 | Message::SplitViewToggleMode(_) => dispatch::handle_split_view(msg, state, lw),
                 _ => {}
             }
-            dispatch::sync_start_page(&mut self.state, &mut self.lw);
+            dispatch::sync_start_page(state, lw);
+            keyboard.after(state, lw);
             next = self.receiver.recv();
         }
     }
@@ -261,6 +281,54 @@ impl Rig {
                 display_mode,
             },
         });
+    }
+
+    /// A review of b.txt, a plugin's view in its place, then the review's
+    /// `end`: the view stays as it was, and so does the way out of it.
+    fn ends_late(
+        &mut self,
+        dir: &Path,
+        mode: SplitDisplayMode,
+        how: &str,
+        end: impl FnOnce(&mut Self, u32),
+    ) {
+        let what = format!("a review behind a plugin's view ({mode:?}), {how}");
+        self.review(dir);
+        let review = self.session;
+        self.plugin_view(mode);
+        let view = self.session;
+        let before = self.layout();
+        end(self, review);
+        self.check_layout(&what, &before);
+
+        self.lw.split_panel.take_focus();
+        let document = self.state.tab_manager.active_id().unwrap();
+        self.send(Message::TabSwitch(document));
+        if !self.state.editor.has_focus() {
+            let wrong = "the editor does not take the keyboard after a click on its tab";
+            self.wrong.push(format!("{what}: {wrong}"));
+        }
+        self.send(Message::SplitViewReject(view));
+        self.check_layout(&format!("{what}, then the view"), &CLOSED());
+    }
+
+    fn layout(&mut self) -> Layout {
+        // A hidden widget keeps its old height.
+        let height = |shown: bool, h: i32| if shown { h } else { 0 };
+        let panel = self.lw.split_panel.widget();
+        let panel = height(panel.visible(), panel.h());
+        let divider = self.lw.split_panel.divider.as_ref().unwrap();
+        let divider = height(divider.visible(), divider.h());
+        (panel, divider, self.tabs())
+    }
+
+    fn check_layout(&mut self, what: &str, expected: &Layout) {
+        let now = self.layout();
+        if now != *expected {
+            self.wrong.push(format!(
+                "{what}: panel, divider and tabs are {now:?}, not {expected:?}"
+            ));
+        }
     }
 
     /// The tabs drawn in the bar, left to right, the split tab last: whether
