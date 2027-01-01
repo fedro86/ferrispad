@@ -31,7 +31,7 @@ late() {
 scenario() {
   wait_idle
   late diff-theme.rs tab
-  click 400 45
+  click 230 45
   xdotool mousemove 1919 1199
   type "x"
   wait_idle 20
