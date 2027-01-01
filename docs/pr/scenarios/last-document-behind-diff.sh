@@ -4,7 +4,8 @@
 # tab. "closed": the x of the diff tab. Then the file again, a click on its tab,
 # which puts the diff behind it ("document"), and its x: "behind". Before T0273
 # "front" has a strip of the start page in the tab bar's place, and "behind" is
-# the start page, with no way back to the diff.
+# the start page, with no way back to the diff. "find": Ctrl+F then, a notice with
+# the diff alone, nothing on the start page.
 
 SETTINGS_EXTRA='"plugins_enabled": true, "single_instance": true, "session_restore": "Off"'
 OPEN_FILES=(diff-theme.rs)
@@ -37,4 +38,7 @@ scenario() {
   shot document
   press 101
   shot behind
+  key ctrl+f
+  wait_idle
+  shot find
 }

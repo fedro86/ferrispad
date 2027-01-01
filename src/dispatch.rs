@@ -295,7 +295,8 @@ pub fn handle_edit(msg: Message, state: &AppState, split: &SplitPanel) {
 }
 
 /// The commands that search, move or change the text of the document in front:
-/// not available while a split tab covers it (T0266).
+/// not available while a split tab covers it (T0266), also without a document
+/// (T0273). On the start page they do nothing.
 pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
     if split.covers_editor() {
         let command = match msg {
@@ -314,7 +315,9 @@ pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
         return;
     }
     match msg {
+        // Also without a document: it puts the menu's check back (T0220).
         Message::SetLineEnding(ending) => state.set_line_ending(ending),
+        _ if state.tab_manager.count() == 0 => {}
         Message::ShowFind => {
             let theme_bg = state.highlight.highlighter().theme_background();
             show_find_dialog(&state.active_buffer(), &mut state.editor, theme_bg);

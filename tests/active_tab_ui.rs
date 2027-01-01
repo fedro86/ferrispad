@@ -348,14 +348,10 @@ impl Rig {
         // A click that waited while the document closed.
         self.send(Message::TabSwitch(closed));
         self.alone("a plugin's tab, a click on the closed tab");
-        self.lw.wind.resize(0, 0, 900, 600);
+        self.lw.wind.resize(0, 0, 1300, 900);
         self.send(Message::MallocTrim); // any: the next turn of the loop
         self.alone("a plugin's tab, another window size");
-        if self.lw.editor_min_size != min {
-            let now = self.lw.editor_min_size;
-            let wrong = format!("a plugin's tab: the smallest window is {now:?}, not {min:?}");
-            self.wrong.push(wrong);
-        }
+        self.smallest_window("a plugin's tab", min);
         self.lw.wind.resize(0, 0, 1000, 700);
         self.send(Message::SplitViewReject(self.session));
         self.start_page("a plugin's tab, its close button");
@@ -390,8 +386,12 @@ impl Rig {
         // Shown from the start page.
         self.plugin_view(SplitDisplayMode::Tab);
         self.alone("a plugin's tab from the start page");
+        self.smallest_window("a plugin's tab from the start page", min);
+        self.find_commands("a split tab alone", true);
         self.send(Message::SplitViewReject(self.session));
         self.start_page("a plugin's tab from the start page, closed");
+        self.find_commands("the start page", false);
+        self.start_page("the start page, the Find commands");
 
         // A docked view.
         self.open_file(dir, "b.txt");
@@ -489,6 +489,38 @@ impl Rig {
         self.send(Message::SplitViewReject(self.session));
         self.start_page("a session saved");
         self.open_file(dir, "b.txt");
+    }
+
+    fn smallest_window(&mut self, what: &str, expected: Option<(i32, i32)>) {
+        let now = self.lw.editor_min_size;
+        if now != expected {
+            let wrong = format!("{what}: the smallest window is {now:?}, not {expected:?}");
+            self.wrong.push(wrong);
+        }
+    }
+
+    /// Without a document: the notice of T0266 with a split tab in front,
+    /// nothing on the start page.
+    fn find_commands(&mut self, what: &str, notice: bool) {
+        for (command, message) in [
+            ("Find", Message::ShowFind),
+            ("Replace", Message::ShowReplace),
+            ("Go To Line", Message::ShowGoToLine),
+        ] {
+            dispatch::handle_find(message, &mut self.state, &self.lw.split_panel);
+            let mut notices = Vec::new();
+            while let Some(message) = self.receiver.recv() {
+                if let Message::ToastShow(_, text) = message {
+                    notices.push(text);
+                }
+            }
+            let text = format!("{command}: not with a split view in front");
+            let expected = if notice { vec![text] } else { Vec::new() };
+            if notices != expected {
+                let wrong = format!("{what}, {command}: the notices are {notices:?}");
+                self.wrong.push(wrong);
+            }
+        }
     }
 
     fn close_documents(&mut self) {

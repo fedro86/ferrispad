@@ -54,6 +54,7 @@ and a strip of the start page. Then the split view closes: the start page fills 
 
 - `src/dispatch.rs` (`sync_start_page`, `Shown`, `show_chosen_document`,
   `sync_min_window_size`)
+- `src/dispatch.rs` (`handle_find`), `src/main.rs`
 - `src/ui/tab_bar.rs` (`compute_layout`), `src/ui/main_window.rs` (`editor_slot`)
 - `tests/active_tab_ui.rs`, `docs/pr/scenarios/last-document-behind-diff.sh` and its line in
   the README
@@ -66,8 +67,8 @@ and a strip of the start page. Then the split view closes: the start page fills 
 
 **The cause.** `sync_start_page` asked only whether a document is open. With none it hid the
 tab bar and showed the start page, in the 38 px that the split tab leaves for the tab bar.
-The start page's own minimum size came with it: in the screenshots the window grew from 740 to
-923 px.
+The window grew too, in the screenshots from 740 to 923 px: the start page fits in 740, but the
+split view was counted as something around it, and its height was added to the page's minimum.
 A second cause was behind it: the tab bar laid out nothing but the + button when it had no
 document, so the split tab would not have been drawn in it.
 
@@ -96,8 +97,8 @@ the start page took the whole window, and nothing led back to the split view.
 
 - the title is the program's name, and the status bar has no path, encoding or line ending,
   as with the start page;
-- the menus are as with the start page. Close Tab closes the split tab. Find, Replace and Go To
-  Line do nothing, as without a document; Line Endings shows the notice of T0266;
+- the menus are as with the start page. Close Tab closes the split tab. Find, Replace, Go To
+  Line and Line Endings show the notice of T0266, as with a document behind the split tab;
 - the smallest window is that of a split tab over a document. The start page sets its own,
   larger one when it comes;
 - the keyboard goes to the split view when it was in the document, and stays where it was
@@ -142,6 +143,23 @@ a plugin's tab: the tabs are [], the split tab active: true
 
 The cases of the diagnostics and of the waiting click were added later: with their two lines
 taken out, both fail.
+
+### After the review of #568
+
+- **Find, Replace and Go To Line** say that they are not available with the split tab alone too.
+  Before they said nothing: the question whether a document is open was in `src/main.rs`, before
+  `handle_find`. It is in `handle_find` now, after the notice. On the start page they still do
+  nothing. The test with the question where it was:
+
+  ```
+  a split tab alone, Find: the notices are []
+  a split tab alone, Replace: the notices are []
+  a split tab alone, Go To Line: the notices are []
+  ```
+
+- **Two stronger checks of the smallest window:** in a window made larger, and for a view asked
+  for from the start page. With the old `editor_slot` the first gives (566, 154), not
+  (316, 154). With the old condition in `sync_min_window_size` the second gives none.
 
 The cases of a docked view were green before too. `min_window_tab_bar_shows_a_diff_tab_alone`
 (`src/ui/tab_bar.rs`) checks the bar at each width from 0 to 800 px: the split tab and the +
