@@ -87,7 +87,7 @@
   </div>
   <p>Seen in the pictures of PR #548 (T0263): with the Claude Code plugin it happens after every edit. In 1.0.0 by the user's decision of 2026-12-31.</p>
   <div class="meta">
-    <span class="chip"><strong>T0269</strong> in <code>2-review/</code></span>
+    <span class="chip"><strong>T0269</strong> in <code>3-done/</code></span>
     <span class="chip"><strong>6</strong> files · +471 / −13</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/556">PR #556 on GitHub</a></span>
@@ -102,7 +102,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">a3ccc699</code></td><td>The fix, its test, the ticket and the screenshot scenario.</td></tr>
     <tr><td><code class="sha">f4e524a0</code></td><td>Merge of master: PRs #534, #537, #539, #540 and #546. No conflict.</td></tr>
-    <tr><td>the last commit</td><td>This page, and in the test a plugin's view with a session of its own, as in the app.</td></tr>
+    <tr><td><code class="sha">378a548f</code></td><td>This page, and in the test a plugin's view with a session of its own, as in the app.</td></tr>
+    <tr><td><code class="sha">66ad031b</code></td><td>Docs only: three sentences corrected after the review.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Docs only: the user's approval; the ticket moves to <code>3-done/</code>.</td></tr>
   </table>
   </div>
 </section>
@@ -148,7 +151,7 @@ a review, its close button or Reject: the tabs are [- -], not [- active]
 a review, Accept: the tabs are [- -], not [- active]
 a docked view in the tab's place: the tabs are [- - -], not [- active]</code></pre></div>
   <div class="why"><strong>Why a rule and not one more call.</strong> A call that builds the bar again at each way of closing would have to be remembered at the next one too. The mark on each tab is gone instead.</div>
-  <div class="followup"><strong class="tag">A choice to confirm.</strong> When a docked view takes the place of a review, the review's tab goes, and its × goes with it. A split tab that takes the place of another already did the same.</div>
+  <div class="followup"><strong class="tag">A choice, approved by the user.</strong> When a docked view takes the place of a review, the review's tab goes, and its × goes with it. A split tab that takes the place of another already did the same.</div>
   <h3>How to test T0269</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test active_tab_ui' scripts/gates.sh</code>
@@ -202,7 +205,7 @@ a docked view in the tab's place: the tabs are [- - -], not [- active]</code></p
 
 <footer>
   Presentation of PR #556 · branch <code>ticket/T0269</code> · commits <code>a3ccc699</code> → the last commit, this page ·
-  ticket <code>docs/tickets/2-review/T0269-the-tab-is-active-after-a-review-closes.md</code> · issue #551.
+  ticket <code>docs/tickets/3-done/T0269-the-tab-is-active-after-a-review-closes.md</code> · issue #551.
 </footer>
 </div>
 </body>

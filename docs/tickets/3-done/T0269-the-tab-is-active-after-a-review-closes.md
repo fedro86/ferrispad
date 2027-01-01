@@ -1,7 +1,7 @@
 ---
 id: T0269
 title: After a review closes, its file's tab is drawn as the active one
-status: review
+status: done
 created: 2026-12-31
 severity: minor
 area: ui
@@ -46,7 +46,7 @@ Accept and by Reject.
 
 - [x] Whenever no split or diff tab is in front, exactly one tab is drawn as active.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## Affected files
 
@@ -102,3 +102,7 @@ its document closed, then the review: the tabs are [- -], not [- active]
 ```
 
 After it all 18 pass.
+
+## Approved (2027-01-01)
+
+The user approved the PR and its merge.
