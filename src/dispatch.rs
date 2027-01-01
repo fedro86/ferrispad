@@ -9,6 +9,7 @@ use ferris_pad::split_parent;
 
 use crate::app::controllers::highlight::ClearAnnotations;
 use crate::app::controllers::plugin::PluginController;
+use crate::app::controllers::tabs::ToFront;
 use crate::app::controllers::update::BannerWidgets;
 use crate::app::domain::messages::Message;
 use crate::app::domain::settings::TreePanelPosition;
@@ -307,7 +308,8 @@ pub fn handle_find(msg: Message, state: &mut AppState, split: &SplitPanel) {
         state.line_ending_menu.invalidate();
         state.sender.send(Message::ToastShow(
             ToastLevel::Info,
-            format!("{command} is not available while a split view covers the document."),
+            // One line that does not wrap: short, for the narrowest window.
+            format!("{command}: not with a split view in front"),
         ));
         return;
     }
@@ -696,7 +698,7 @@ pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         Message::DiagnosticGoto(_idx) => {
             if let Some(line) = lw.diagnostic_panel.selected_line() {
                 state.goto_line(line);
-                state.tab_manager.bring_to_front();
+                state.tab_manager.bring_line_to_front();
             }
         }
         Message::DiagnosticOpenDocs(_idx) => {
@@ -766,6 +768,8 @@ pub fn handle_deferred(
     match msg {
         Message::DeferredPluginHooks { path, content } => {
             state.run_open_hooks(path, content);
+            // The open brought its document to the front, if it was the user's.
+            state.tab_manager.take_to_front();
         }
         Message::DeferredPluginMenuAction {
             plugin_name,
@@ -792,6 +796,7 @@ pub fn handle_deferred(
                 content
             };
             state.run_tree_refresh(path, content);
+            state.tab_manager.take_to_front(); // as DeferredPluginHooks
         }
         Message::DeferredSessionRestore => {
             lw.toast
@@ -842,6 +847,9 @@ pub fn handle_deferred(
             );
             state.dispatch_file_actions(actions);
         }
+        // The file it is for came to the front. With a split tab still there
+        // it did not open, and the document behind is another one.
+        Message::DeferredGotoLine(_) if lw.split_panel.covers_editor() => {}
         Message::DeferredGotoLine(line) => {
             if let Some(doc) = state.tab_manager.active_doc() {
                 let text = crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.buffer);
@@ -1507,11 +1515,12 @@ impl Keyboard {
     }
 
     /// Gives it to the text that is shown now: when the user picked a tab,
-    /// when the user opened a document and the editor is in view, and when it
-    /// was in a text and another view took its place. Otherwise it stays, in a
+    /// when the user opened a document and the editor is in view, when the cursor
+    /// went to a line behind a split tab, and when it was in a text and another
+    /// view took its place. Otherwise it stays, in a
     /// terminal, a tree or a dialog, and in a pane that is still in view.
     pub fn after(self, state: &mut AppState, lw: &mut LayoutWidgets) {
-        show_chosen_document(state, lw);
+        let line = show_chosen_document(state, lw);
         let shown = Shown::now(state, lw);
         // The editor behind a split tab refuses it, whoever offers it: FLTK
         // when the window becomes active, a click on a tree node.
@@ -1522,7 +1531,7 @@ impl Keyboard {
         }
         let replaced = self.in_text && self.shown != shown && !lw.split_panel.has_focus();
         let opened = self.opened && shown == Shown::Editor;
-        if self.chosen || opened || replaced {
+        if self.chosen || opened || replaced || line {
             focus_shown_text(state, lw);
         }
     }
@@ -1531,12 +1540,15 @@ impl Keyboard {
 /// Brings the active document in front of a split tab when the message opened
 /// or chose it (T0266). The split tab stays in the tab bar; with tabs off
 /// nothing would lead back to it, so it becomes a panel beside the document.
-fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) {
-    if !state.tab_manager.take_to_front() || !lw.split_panel.covers_editor() {
-        return;
-    }
+/// Whether the keyboard goes with it: the editor behind the split tab refused
+/// it when the cursor went to a line.
+fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) -> bool {
+    let chosen = state.tab_manager.take_to_front();
+    let (Some(chosen), true) = (chosen, lw.split_panel.covers_editor()) else {
+        return false;
+    };
     let Some(session_id) = lw.split_panel.session_id() else {
-        return;
+        return false;
     };
     if let Some(ref mut tb) = state.tab_bar {
         lw.split_panel.container.hide();
@@ -1548,12 +1560,10 @@ fn show_chosen_document(state: &mut AppState, lw: &mut LayoutWidgets) {
         }
         parent.recalc();
         tb.set_diff_tab(session_id, lw.split_panel.diff_title(), false);
-        state.rebuild_tab_bar(); // with the document's tab as the active one
     } else {
         handle_split_view(Message::SplitViewToggleMode(session_id), state, lw);
     }
-    // The editor had no height when the cursor was placed.
-    state.editor.show_insert_position();
+    chosen == ToFront::Line
 }
 
 /// Gives the keyboard to the text in the editor's place: the editor, or a pane

@@ -94,6 +94,13 @@ pub struct TabGroup {
     pub collapsed: bool,
 }
 
+/// What a command brings to the front: see [`TabManager::bring_to_front`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToFront {
+    Document,
+    Line,
+}
+
 pub struct TabManager {
     documents: Vec<Document>,
     active_id: Option<DocumentId>,
@@ -102,7 +109,7 @@ pub struct TabManager {
     groups: Vec<TabGroup>,
     next_group_id: u64,
     /// See [`Self::bring_to_front`].
-    to_front: bool,
+    to_front: Option<ToFront>,
 }
 
 impl TabManager {
@@ -114,19 +121,25 @@ impl TabManager {
             sender,
             groups: Vec::new(),
             next_group_id: 1,
-            to_front: false,
+            to_front: None,
         }
     }
 
     /// A command opened or chose the active document, or went to a place in
     /// it: the main loop shows it, in front of a split tab (T0266).
     pub fn bring_to_front(&mut self) {
-        self.to_front = true;
+        self.to_front = Some(ToFront::Document);
     }
 
-    /// Whether [`Self::bring_to_front`] was called since the last time.
-    pub fn take_to_front(&mut self) -> bool {
-        std::mem::take(&mut self.to_front)
+    /// As [`Self::bring_to_front`], for a line that the cursor went to: the
+    /// keyboard goes there too.
+    pub fn bring_line_to_front(&mut self) {
+        self.to_front = Some(ToFront::Line);
+    }
+
+    /// What was asked for since the last time.
+    pub fn take_to_front(&mut self) -> Option<ToFront> {
+        self.to_front.take()
     }
 
     fn next_document_id(&mut self) -> DocumentId {

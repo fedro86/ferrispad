@@ -118,7 +118,7 @@ pub fn dispatch_hook_result(
     {
         let buf = doc.buffer.clone();
         ctx.view.goto_line(&buf, line);
-        ctx.tab_manager.bring_to_front();
+        ctx.tab_manager.bring_line_to_front();
     }
 }
 

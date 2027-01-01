@@ -28,6 +28,7 @@ use app::domain::document::{DocumentId, FileText};
 use app::domain::messages::Message;
 use app::domain::reading_order::ReadingOrder;
 use app::domain::settings::{AppSettings, TreePanelPosition};
+use app::infrastructure::buffer::ChangeLimits;
 use app::mcp::tools;
 use app::plugins::widgets::split_view::{HighlightColor, LineHighlight};
 use app::plugins::widgets::{
@@ -48,6 +49,7 @@ use support::x11::{self, CONTROL_MASK, SHIFT_MASK};
 use ui::dialogs::DialogTheme;
 use ui::dialogs::goto_line::build_goto_line_dialog;
 use ui::main_window::{LayoutWidgets, build_main_window};
+use ui::menu::{line_ending_path, menu_bar_min_width};
 
 /// The split view's session.
 const SPLIT: u32 = 7;
@@ -55,6 +57,15 @@ const SPLIT: u32 = 7;
 const TREE: u32 = 8;
 /// The terminal's.
 const TERMINAL: u32 = 9;
+
+/// A plugin that goes to a line when the file "line" opens.
+const OPENER: &str = r#"
+local M = { name = "opener", version = "0.1.0", description = "test" }
+function M.on_document_open(_, path)
+  if path == "line" then return { goto_line = 2 } end
+end
+return M
+"#;
 
 struct Rig {
     state: AppState,
@@ -174,6 +185,7 @@ impl Rig {
             | Message::TreeViewSearch { .. } => dispatch::handle_tree_view(msg, state, lw),
             Message::DeferredOpenCliFile(_)
             | Message::DeferredOpenFile(_)
+            | Message::DeferredGotoLine(_)
             | Message::DeferredPluginHooks { .. }
             | Message::DeferredTreeRefresh { .. } => {
                 dispatch::handle_deferred(msg, state, lw, true);
@@ -405,6 +417,9 @@ fn the_keyboard_follows_what_is_shown() {
         std::env::set_var("XDG_CONFIG_HOME", root.path().join("config"));
         std::env::set_var("XDG_DATA_HOME", root.path().join("data"));
     }
+    let plugin = root.path().join("config/ferrispad/plugins/opener");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("init.lua"), OPENER).unwrap();
     if !display_available() {
         return;
     }
@@ -876,9 +891,19 @@ fn commands_and_split_tab(rig: &mut Rig, dir: &Path) {
         );
         rig.check_notice(name);
     }
+    rig.state.line_ending_status(); // the main loop's, for the menu's check
+    let crlf = line_ending_path(LineEnding::Crlf);
+    rig.state.menu.find_item(&crlf).unwrap().set(); // FLTK's, at the click
     rig.send(Message::SetLineEnding(LineEnding::Crlf));
     rig.check("split tab, Line Endings: the document", rig.doc(id), TEXT);
     rig.check_notice("Line Endings");
+    rig.state.line_ending_status();
+    let checked = rig.state.menu.find_item(&crlf).unwrap().value();
+    rig.check(
+        "split tab, Line Endings: checked",
+        checked.to_string(),
+        "false",
+    );
 
     // Close Tab is the split tab's own close button, with its reply.
     let fifo = dir.join("reply");
@@ -955,6 +980,118 @@ fn commands_and_split_tab(rig: &mut Rig, dir: &Path) {
         "true",
     );
     rig.send(Message::SplitViewReject(SPLIT));
+
+    // Nor does what a plugin answers later, when the file is open.
+    rig.send(Message::TabSwitch(id));
+    for refresh in [false, true] {
+        rig.set_doc(id, TEXT, 0);
+        rig.split(SplitDisplayMode::Tab, false);
+        let (path, content) = ("line".to_string(), TEXT.to_string());
+        rig.send(if refresh {
+            let path = Some(path);
+            Message::DeferredTreeRefresh { path, content }
+        } else {
+            Message::DeferredPluginHooks { path, content }
+        });
+        let what = format!("a plugin's line at an open, refresh {refresh}");
+        let cursor = rig.state.editor.insert_position().to_string();
+        rig.check(&format!("{what}: the cursor"), cursor, "12");
+        let covers = rig.lw.split_panel.covers_editor().to_string();
+        rig.check(&format!("{what}: the split tab in front"), covers, "true");
+        rig.send(Message::SplitViewReject(SPLIT));
+    }
+
+    // --line of another launch: in the file that it opened. When that did not
+    // open, the split tab is still in front, and nothing moves.
+    rig.set_doc(id, TEXT, 0);
+    rig.split(SplitDisplayMode::Tab, false);
+    rig.send(Message::DeferredGotoLine(2));
+    let cursor = rig.state.editor.insert_position().to_string();
+    rig.check("--line behind a split tab: the cursor", cursor, "0");
+    let lines = dir.join("lines.txt");
+    std::fs::write(&lines, TEXT).unwrap();
+    rig.send(Message::DeferredOpenCliFile(
+        lines.to_string_lossy().into_owned(),
+    ));
+    rig.send(Message::DeferredGotoLine(2));
+    let cursor = rig.state.editor.insert_position().to_string();
+    rig.check("--line of a file that opened: the cursor", cursor, "12");
+    rig.send(Message::SplitViewReject(SPLIT));
+
+    // A line gets the keyboard, with a split tab over it or not; a text
+    // leaves it where it is. An MCP client's line does not take it.
+    rig.send(Message::TabSwitch(id));
+    rig.open_tree();
+    for covered in [false, true] {
+        for (answer, in_tree) in [("line", "false"), ("text", "true")] {
+            rig.set_doc(id, TEXT, 0);
+            if covered {
+                rig.split(SplitDisplayMode::Tab, false);
+            }
+            rig.click_filter();
+            rig.plugin_result(HookResult {
+                goto_line: (answer == "line").then_some(2),
+                modified_content: (answer == "text").then(|| "tidy".into()),
+                ..HookResult::default()
+            });
+            let what = format!("from the tree, a plugin's {answer}, split tab {covered}");
+            rig.check_front(&what, id);
+            let tree = rig.in_tree().to_string();
+            rig.check(&format!("{what}: in the tree"), tree, in_tree);
+            let editor = rig.state.editor.has_focus();
+            let want = (answer == "line").to_string();
+            rig.check(&format!("{what}: in the editor"), editor.to_string(), &want);
+            rig.send(Message::SplitViewReject(SPLIT));
+        }
+    }
+    rig.split(SplitDisplayMode::Tab, false);
+    rig.click_filter();
+    rig.send(Message::McpRequest {
+        request_id: 2,
+        json_rpc_id: json!(2),
+        method: "tools/call".into(),
+        params: json!({"name": "goto_line", "arguments": {"line": 2}}),
+    });
+    let tree = rig.in_tree().to_string();
+    rig.check("an MCP client's line: in the tree", tree, "true");
+    rig.send(Message::SplitViewReject(SPLIT));
+    rig.send(Message::TreeViewHide(TREE));
+
+    // A line far down is in view, though the editor had no height when it was
+    // chosen: FLTK scrolls there when it draws the editor again.
+    let long: String = (1..=400).map(|n| format!("line {n}\n")).collect();
+    rig.set_doc(id, &long, 0);
+    rig.split(SplitDisplayMode::Tab, false);
+    rig.plugin_result(HookResult {
+        goto_line: Some(300),
+        ..HookResult::default()
+    });
+    let editor = &rig.state.editor;
+    let (_, y) = editor.position_to_xy(editor.insert_position());
+    let seen = y > editor.y() && y < editor.y() + editor.h();
+    rig.check(
+        "a plugin's line far down: in view",
+        seen.to_string(),
+        "true",
+    );
+
+    // A plugin's text that is refused changes nothing, the front included.
+    rig.set_doc(id, TEXT, 0);
+    rig.split(SplitDisplayMode::Tab, false);
+    let too_long = HookResult {
+        modified_content: Some("tidy".into()),
+        ..HookResult::default()
+    };
+    let limits = ChangeLimits {
+        text: 3,
+        ..ChangeLimits::default()
+    };
+    rig.plugin_result_within(too_long, limits);
+    rig.check("a plugin's text refused", rig.doc(id), TEXT);
+    let covers = rig.lw.split_panel.covers_editor().to_string();
+    rig.check("a plugin's text refused: the split tab", covers, "true");
+    rig.send(Message::SplitViewReject(SPLIT));
+    rig.send(Message::ToastHide);
 
     // A line that a click on a diagnostic or a plugin's command goes to.
     rig.send(Message::TabSwitch(id));
@@ -1065,13 +1202,27 @@ impl Rig {
         self.check(
             &format!("split tab, {command}: the notice"),
             if shown { notice } else { String::new() },
-            &format!("{command} is not available while a split view covers the document."),
+            &format!("{command}: not with a split view in front"),
+        );
+        // The toast is one line that does not wrap: whole in the narrowest window.
+        let frame = self.lw.toast.widget();
+        fltk::draw::set_font(frame.label_font(), frame.label_size());
+        let (width, _) = fltk::draw::measure(&frame.label(), false);
+        let window = menu_bar_min_width(&self.state.menu);
+        self.check(
+            &format!("split tab, {command}: the notice, {width} px of {window}, fits"),
+            (width + 6 <= window).to_string(), // FLTK's 3 px at each side
+            "true",
         );
         self.send(Message::ToastHide);
     }
 
     /// What a plugin's menu item answers.
     fn plugin_result(&mut self, result: HookResult) {
+        self.plugin_result_within(result, ChangeLimits::default());
+    }
+
+    fn plugin_result_within(&mut self, result: HookResult, limits: ChangeLimits) {
         let (state, lw) = (&mut self.state, &mut self.lw);
         let msg = Message::PluginsReloadAll; // any that does nothing here
         let keyboard = dispatch::Keyboard::before(&msg, state, lw);
@@ -1082,7 +1233,7 @@ impl Rig {
             sender: state.sender,
             approved_commands: Vec::new(),
         };
-        dispatch_hook_result(result, "test", &mut context, Default::default());
+        dispatch_hook_result(result, "test", &mut context, limits);
         keyboard.after(state, lw);
         self.settle();
     }

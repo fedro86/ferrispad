@@ -63,7 +63,7 @@ In a UI test: a document "one two one", a plugin's split view in a tab over it.
   `src/app/state.rs`, `src/app/controllers/tabs.rs` (`bring_to_front`),
   `src/app/controllers/file.rs`, `src/app/controllers/hook_dispatch.rs`
 - `tests/keyboard_focus_ui.rs`, `tests/active_tab_ui.rs`, `docs/pr/scenarios/diff-tab-commands.sh`,
-  `docs/pr/scenarios/diff-tab-find.sh`
+  `docs/pr/scenarios/diff-tab-find.sh`, `docs/pr/scenarios/diff-tab-go-to-line-min.sh`
 
 ## Notes
 
@@ -80,9 +80,10 @@ Two rules, each in one place:
   did already. The split tab stays in the tab bar. A dialog that is cancelled opens
   nothing, and the split tab stays in front.
 - **Find, Replace, Go To Line and Line Endings need the document in front.** With a split
-  tab over it they do nothing, and a notice says so: "Find is not available while a split
-  view covers the document." To search in a pane would be a new function: the dialogs work
-  on the document's buffer and editor, and a read-only pane has neither Replace nor a cursor.
+  tab over it they do nothing, and a notice says so: "Find: not with a split view in
+  front". It is one line that does not wrap, so it is short enough for the narrowest window.
+  To search in a pane would be a new function: the dialogs work on the document's buffer and
+  editor, and a read-only pane has neither Replace nor a cursor.
 
 Close Tab, with a split tab in front, does what that tab's own close button does. A client
 that waits for the review gets the same "reject".
@@ -115,14 +116,14 @@ is never in front of a document that a dialog works on. The test checks this wit
 | Format > Line Endings | not available, with a notice (before: it changed the hidden text) |
 | Format > Reading Order, Ctrl + a Shift key | the document whose text the split view shows, wherever the keyboard is (before: from a tree or a terminal, the active document, which can be another one) |
 | Plugins > Run All Checks | unchanged: reads the document, shows its marks and diagnostics |
-| Plugins > a plugin's item, a click in its tree | runs as before. When it opens a file, goes to a line or changes the document's text, the document comes to the front |
+| Plugins > a plugin's item, a click in its tree | runs as before. When it opens a file, goes to a line or changes the document's text, the document comes to the front. A line gets the keyboard too, as without a split tab |
 | Plugins > Enable, Reload All, Manager, Settings; Help | unchanged: not about a document |
-| A click on a diagnostic | goes to the line, and the document comes to the front |
+| A click on a diagnostic | goes to the line, and the document comes to the front with the keyboard |
 | A click on a document's tab | the document comes to the front, as before |
 | The close button of a document's tab, Close Group in its menu | unchanged: closes the tab that was clicked, the split tab stays in front |
 | Moving a tab, the tab groups | unchanged: only the tab bar |
-| A file from another launch | comes to the front |
-| What an MCP client opens, or a line it goes to | unchanged: behind the split tab. It is not the user's command, and would hide a review from the user |
+| A file from another launch | comes to the front, and its `--line` moves the cursor there. When the file does not open, `--line` moves nothing behind the split tab |
+| What an MCP client opens, or a line it goes to | unchanged: behind the split tab. It is not the user's command, and would hide a review from the user. The same for the line that a plugin goes to when such a file opens. One exception: see *Known limits* |
 
 Save, Reload and Line Endings were one group in T0259. Line Endings left it: it changes
 the text, and the criterion here says that no command does so to a hidden document. Save
@@ -157,6 +158,41 @@ closing the document there. It now expects the document in front and the review 
 runs the main loop's step that decides it.
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh`
+
+### After the review of #558
+
+- **The notice was cut off in the narrowest window.** Its four texts were 334 to 381 px
+  wide, and the menu bar lets the window be 316. They are shorter now, and the test
+  measures all four against that width.
+- **A plugin that goes to a line when a document opens** could bring an MCP client's file in
+  front of the review, when the hook runs in a later message (a large file, a tree that is
+  refreshed). Those two messages no longer bring anything to the front: a user's own open did
+  so already.
+- **`--line`** moved the cursor of the document behind the split tab when its file did not
+  open.
+- **A line that a plugin or a diagnostic goes to** left the keyboard in the tree when a split
+  tab was in front.
+- **Two lines went away** instead of getting a test: nothing changed without them. Every
+  command that chooses a document rebuilds the tab bar itself, and FLTK scrolls to the cursor
+  when it draws the editor again. The test checks a line far down.
+- **New checks** for a plugin's text that is refused (the split tab stays in front) and for
+  the check mark of Line Endings, which goes back. Each failed with its line taken out.
+
+On the code before these changes the new checks failed, among them:
+
+```
+split tab, Find: the notice, 334 px of 316, fits: "false", not "true"
+split tab, Line Endings: the notice, 381 px of 316, fits: "false", not "true"
+a plugin's line at an open, refresh false: the split tab in front: "false", not "true"
+a plugin's line at an open, refresh true: the split tab in front: "false", not "true"
+--line behind a split tab: the cursor: "12", not "0"
+from the tree, a plugin's line, split tab true: in the editor: "false", not "true"
+```
+
+## Known limits
+
+- A plugin that answers the opening of a file by opening another one (`open_file`) brings
+  that one to the front, also when an MCP client opened the first.
 
 ## Not checked
 
