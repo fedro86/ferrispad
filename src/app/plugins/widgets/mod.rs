@@ -124,7 +124,6 @@ impl WidgetManager {
     }
 
     /// Check if a session exists
-    #[allow(dead_code)]
     pub fn has_session(&self, id: u32) -> bool {
         self.sessions.contains_key(&id)
     }

@@ -670,9 +670,12 @@ pub fn handle_plugin(msg: Message, state: &mut AppState) {
 
 pub fn handle_diagnostic(msg: Message, state: &mut AppState, lw: &mut LayoutWidgets) {
     match msg {
-        Message::DiagnosticsUpdate(diagnostics) => {
-            state.store_diagnostics(diagnostics.clone());
-            lw.diagnostic_panel.update_diagnostics(diagnostics);
+        Message::DiagnosticsUpdate => {
+            match state.get_active_diagnostics() {
+                Some(diagnostics) => lw.diagnostic_panel.update_diagnostics(diagnostics),
+                // Never linted, or no tab: no panel
+                None => lw.diagnostic_panel.clear(),
+            }
             let height = lw.diagnostic_panel.current_height();
             lw.flex.fixed(lw.diagnostic_panel.widget(), height);
             lw.flex.recalc();
@@ -947,6 +950,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             lw.wind.redraw();
         }
         Message::SplitViewAccept(session_id) => {
+            let shown = lw.split_panel.session_id() == Some(session_id);
             if let Some((path, fifo)) = state.pending_diff_reviews.remove(&session_id) {
                 if let Some(ref fifo_path) = fifo {
                     // preview_edit: signal acceptance via FIFO and auto-approve in terminal
@@ -967,7 +971,7 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                 state
                     .widget
                     .handle_split_view_reject(session_id, &mut lw.split_panel);
-            } else {
+            } else if shown && state.widget.widget_manager.has_session(session_id) {
                 // Plugin-based split view: existing flow
                 state.widget.handle_split_view_accept(
                     session_id,
@@ -976,20 +980,27 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
                     &state.tab_manager,
                     &mut state.editor,
                 );
+            } else {
+                // Nothing to accept: it only closes, and says so to the user,
+                // who confirmed a change of the document (T0270). One line that
+                // does not wrap: short, for the narrowest window.
+                state
+                    .widget
+                    .handle_split_view_reject(session_id, &mut lw.split_panel);
+                let why = if shown {
+                    "Not changed: plugin turned off or reloaded"
+                } else {
+                    "Not changed: another view took its place"
+                };
+                let notice = Message::ToastShow(ToastLevel::Warning, why.to_string());
+                state.sender.send(notice);
             }
-            let parent = split_parent!(lw);
-            parent.fixed(lw.split_panel.widget(), 0);
-            if let Some(ref mut div) = lw.split_panel.divider {
-                div.hide();
-                parent.fixed(div, 0);
+            if shown {
+                close_split_place(state, lw);
             }
-            if let Some(ref mut tb) = state.tab_bar {
-                tb.clear_diff_tab();
-            }
-            parent.recalc();
-            lw.wind.redraw();
         }
         Message::SplitViewReject(session_id) => {
+            let shown = lw.split_panel.session_id() == Some(session_id);
             // A review without a FIFO only closes. A tab that show_diff
             // loaded knows its file already; one that it did not load, or
             // that is behind the file by now, must still notice (T0261).
@@ -1001,17 +1012,9 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
             state
                 .widget
                 .handle_split_view_reject(session_id, &mut lw.split_panel);
-            let parent = split_parent!(lw);
-            parent.fixed(lw.split_panel.widget(), 0);
-            if let Some(ref mut div) = lw.split_panel.divider {
-                div.hide();
-                parent.fixed(div, 0);
+            if shown {
+                close_split_place(state, lw);
             }
-            if let Some(ref mut tb) = state.tab_bar {
-                tb.clear_diff_tab();
-            }
-            parent.recalc();
-            lw.wind.redraw();
         }
         Message::SplitViewResize(mouse_y) => {
             if !lw.split_panel.is_tab_mode() {
@@ -1074,6 +1077,22 @@ pub fn handle_split_view(msg: Message, state: &mut AppState, lw: &mut LayoutWidg
         }
         _ => {}
     }
+}
+
+/// Gives the split view's place back to the editor, when the view shown there
+/// ends. One that ends after another took its place has none (T0270).
+fn close_split_place(state: &mut AppState, lw: &mut LayoutWidgets) {
+    let parent = split_parent!(lw);
+    parent.fixed(lw.split_panel.widget(), 0);
+    if let Some(ref mut div) = lw.split_panel.divider {
+        div.hide();
+        parent.fixed(div, 0);
+    }
+    if let Some(ref mut tb) = state.tab_bar {
+        tb.clear_diff_tab();
+    }
+    parent.recalc();
+    lw.wind.redraw();
 }
 
 // ---------------------------------------------------------------------------
@@ -1618,6 +1637,7 @@ pub fn sync_start_page(state: &mut AppState, lw: &mut LayoutWidgets) {
         // Set empty buffer so the hidden editor doesn't paint stale text
         state.editor.set_buffer(fltk::text::TextBuffer::default());
         state.editor.hide();
+        state.sender.send(Message::DiagnosticsUpdate);
         if let Some(ref mut tab_bar) = state.tab_bar {
             tab_bar.widget.hide();
         }
