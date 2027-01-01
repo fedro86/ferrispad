@@ -35,6 +35,8 @@ impl HideTimer {
 
     /// Whether the time is not over yet. A message that arrives now is from
     /// an earlier timer: it went off before `start` or `stop` removed it.
+    /// Asking FLTK about a timer that went off is sound: fltk-rs never frees
+    /// its closure, so no other timer gets the same address.
     pub fn running(&self) -> bool {
         self.0.is_some_and(fltk::app::has_timeout3)
     }

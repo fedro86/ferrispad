@@ -99,6 +99,21 @@ With the timers stopped but the late message not ignored, the last two lines
 still fail. After the fix the test passes, in 5.8 seconds. It fails only when
 something is hidden too early, so a slow machine does not make it red.
 
+**After the review.** The test took the time after the last timers had started,
+so a pause of the process just there made it red: with a sleep of 150 ms, "the
+notice was hidden after 3.9 s of 4". It now takes the time before they start, and
+the same sleep before or after that line leaves it green. The test also asks
+whether a timer still runs once nothing needs it. These faults, put into the code
+one at a time, each make it fail:
+
+| Fault | What the test says |
+|---|---|
+| no `stop()` in `Toast::hide` | a timer runs after the notice is hidden |
+| no `stop()` in `DiagnosticPanel::hide` | a timer runs after the bar is hidden |
+| no `stop()` for a list of problems | a timer runs after a list took the bar's place |
+| `stop()` removes no timer | 3 timers of the notice went off and 4 of the bar, not 1 |
+| the same, and late messages not ignored | also the notice and the bar hidden too early |
+
 **A small change of the bar.** When the user hides the green bar with View >
 Diagnostics Panel and shows it again within the 5 seconds, it now stays until it
 is hidden again. It already did when shown again later. Before, the old timer

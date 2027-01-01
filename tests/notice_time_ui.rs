@@ -24,6 +24,7 @@ use ferris_pad::{app, ui};
 
 use app::domain::messages::Message;
 use app::domain::settings::{AppSettings, TreePanelPosition};
+use app::plugins::{Diagnostic, DiagnosticLevel};
 use app::services::window_geometry::ScreenRect;
 use app::state::AppState;
 use fltk::prelude::*;
@@ -95,20 +96,46 @@ fn a_notice_stays_its_whole_time() {
         _ => {}
     };
 
+    let mut wrong = Vec::new();
+
     // As the session restore does: shown, and hidden when it is done.
     lw.toast.show(ToastLevel::Info, "Restoring session...");
     lw.toast.hide();
-    // As a tab with a passed check, and then one without a check.
+    if lw.toast.hide_timer.running() {
+        wrong.push("a timer runs after the notice is hidden".to_string());
+    }
+    // As a tab with a passed check, and then one with a problem.
+    handle(passed(), &mut lw);
+    let problem = Diagnostic {
+        line: 1,
+        column: None,
+        message: "unused".to_string(),
+        level: DiagnosticLevel::Warning,
+        source: "lint".to_string(),
+        fix_message: None,
+        url: None,
+    };
+    handle(Message::DiagnosticsUpdate(vec![problem]), &mut lw);
+    if lw.diagnostic_panel.hide_timer.running() {
+        wrong.push("a timer runs after a list took the bar's place".to_string());
+    }
+    // And then one without a check.
     handle(passed(), &mut lw);
     handle(Message::DiagnosticsClear, &mut lw);
+    if lw.diagnostic_panel.hide_timer.running() {
+        wrong.push("a timer runs after the bar is hidden".to_string());
+    }
+    // Taken before the timers start: a pause of this process anywhere makes
+    // the measured time longer, never shorter.
+    let mut shown = Instant::now();
     for _ in 0..2 {
         std::thread::sleep(Duration::from_millis(400));
+        shown = Instant::now();
         handle(notice(), &mut lw);
         handle(passed(), &mut lw);
     }
 
     // The last ones, until each is hidden, and the timers that went off.
-    let shown = Instant::now();
     let (mut notice_stayed, mut bar_stayed) = (None, None);
     let (mut notice_timers, mut bar_timers) = (0, 0);
     while notice_stayed.is_none() || bar_stayed.is_none() {
@@ -128,7 +155,6 @@ fn a_notice_stays_its_whole_time() {
         }
     }
 
-    let mut wrong = Vec::new();
     // FLTK's clock is not `Instant`'s: a little room between the two.
     for (what, stayed, whole, timers) in [
         ("the notice", notice_stayed, 4.0, notice_timers),

@@ -94,7 +94,7 @@
   </ul>
   <div class="meta">
     <span class="chip"><strong>T0268</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>10</strong> files · +365 / −14</span>
+    <span class="chip"><strong>10</strong> files · +408 / −14</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/554">PR #554 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/552">issue #552</a></span>
@@ -110,7 +110,10 @@
       <td>The fix, its test, the ticket and the screenshot scenario.</td></tr>
     <tr><td><code class="sha">127b13cb</code></td>
       <td>Merge of master (#534, #537, #540, #546). One conflict, in the scenarios' README: both sides added a line.</td></tr>
-    <tr><td>the last commit</td><td>Docs only. This page.</td></tr>
+    <tr><td><code class="sha">f73257ab</code></td><td>Docs only. This page.</td></tr>
+    <tr><td><code class="sha">4e6b67e1</code></td><td>Merge of master (#539), no conflict.</td></tr>
+    <tr><td>the last commit</td>
+      <td>Review fix: the test cannot be red because of a pause, and it checks that no timer is left running; a comment.</td></tr>
   </table>
   </div>
 </section>
@@ -145,6 +148,13 @@ a late message of an earlier notice hid the new one
 a late message of an earlier green bar
   hid the new one</code></pre>
   It fails only when something is hidden too early, so a slow machine does not make it red. It takes 5.8 seconds.</div>
+  <p>After the review the test takes the time before the timers start: a pause of 150 ms just after they started had made it red with the fix in place. It also checks that no timer is left running. These faults, put into the code one at a time, each make it fail:</p>
+  <ul>
+    <li>the timer is not stopped when the notice is hidden;</li>
+    <li>it is not stopped when the green bar is hidden;</li>
+    <li>it is not stopped when a list of problems takes the bar's place;</li>
+    <li>it is never stopped at all, with and without the check for a late message.</li>
+  </ul>
   <div class="why"><strong>Why both parts.</strong> With the timers stopped but the late message not ignored, the last two lines still fail. A number carried by each message would solve that too, but would leave the old timers running.</div>
   <div class="followup"><strong class="tag">A small change of the bar.</strong> Hide the green bar with View → Diagnostics Panel and show it again within its 5 seconds: it now stays until it is hidden again, as it already did when shown again later. Before, the old timer hid it.</div>
   <p>Pending user on Windows, macOS and native Wayland: the steps by hand below. The pictures are from X11, and the test runs on Linux.</p>
@@ -200,7 +210,7 @@ a late message of an earlier green bar
 </section>
 
 <footer>
-  Presentation of PR #554 · branch <code>ticket/T0268</code> · commits <code>2d5e7702</code>, <code>127b13cb</code> and the last one ·
+  Presentation of PR #554 · branch <code>ticket/T0268</code> · commits <code>2d5e7702</code>, <code>127b13cb</code>, <code>f73257ab</code>, <code>4e6b67e1</code> and the last one ·
   ticket <code>docs/tickets/2-review/T0268-a-notice-keeps-its-time.md</code> · issue #552.
 </footer>
 </div>
