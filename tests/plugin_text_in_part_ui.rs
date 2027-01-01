@@ -2,6 +2,7 @@
 //! end, or some lines). The Git Diff plugin as it is published sends the
 //! whole file at HEAD for "Revert to HEAD": the tab gets its own part of it,
 //! or stays as it is, so a Save never writes the whole file into the part.
+//! T0267: nor does a Save write what a plugin's save hook makes of a part.
 //!
 //! Builds the real main window and `AppState` with that plugin and a real
 //! git repository, as `tests/mcp_show_diff_ui.rs` does. Needs a display:
@@ -63,9 +64,13 @@ fn a_plugins_whole_file_never_lands_in_a_part() {
     for name in ["init.lua", "plugin.toml"] {
         std::fs::copy(published.join(name), plugin.join(name)).unwrap();
     }
-    let demo = root.path().join("config/ferrispad/plugins/demo");
-    std::fs::create_dir_all(&demo).unwrap();
-    std::fs::write(demo.join("init.lua"), DEMO).unwrap();
+    // Twice, under two names: several plugins can have the same hook.
+    for name in ["demo", "demo-two"] {
+        let demo = root.path().join("config/ferrispad/plugins").join(name);
+        std::fs::create_dir_all(&demo).unwrap();
+        let source = DEMO.replace("\"demo\"", &format!("\"{name}\""));
+        std::fs::write(demo.join("init.lua"), source).unwrap();
+    }
     if display_available() {
         run(root.path());
     }
@@ -375,11 +380,64 @@ fn run(root: &Path) {
         app.open(&hundred, disk, kind);
         assert_eq!(app.demo("ask"), [expected]);
     }
+
+    a_save_hooks_text_never_replaces_a_part(&mut app, &hundred);
 }
+
+/// T0267: what `on_document_save` returns for a part is not written, because
+/// it can be the whole file; the tab's own text is, and one notice says so.
+/// The first word of the text tells the `demo` plugins what to return.
+fn a_save_hooks_text_never_replaces_a_part(app: &mut App, hundred: &str) {
+    let (before, after) = (lines(1, 40), lines(51, 100));
+    for (kind, before, after) in [(TAIL, lines(1, 90), String::new()), (MIDDLE, before, after)] {
+        // The second save: the part is what the first one wrote.
+        app.open(hundred, hundred, kind);
+        for mine in ["whole\n", "whole again\n", "trim  \n"] {
+            app.set_tab(mine);
+            app.sent();
+            let saved = app.save();
+            assert_eq!(
+                saved.matches("line 001\n").count(),
+                1,
+                "the file has {} lines after a save of {mine:?}",
+                saved.lines().count()
+            );
+            assert_eq!(saved, format!("{before}{mine}{after}"));
+            assert_eq!(app.tab(), mine);
+            // Last: there is one toast, and the last one stays.
+            assert_eq!(app.sent().0, ["Plugin: Linted", LEFT_OUT]);
+        }
+        // The text given back as it is, or no text: nothing was left out.
+        for mine in ["same\n", "none\n"] {
+            app.set_tab(mine);
+            app.sent();
+            assert_eq!(app.save(), format!("{before}{mine}{after}"));
+            assert_eq!(app.sent().0, ["Plugin: Linted"]);
+        }
+    }
+
+    // The notice shows whole in the narrowest window.
+    let width = app.toast_width(LEFT_OUT);
+    let window = menu_bar_min_width(&app.state.menu);
+    println!("the notice: {width} px of {window}");
+    assert!(width <= window, "{LEFT_OUT:?}: {width} px of {window}");
+
+    // A whole file: the hook's text is written, as before.
+    for (mine, written) in [("whole\n", hundred), ("trim  \n", "trim\n")] {
+        app.open(hundred, hundred, None);
+        app.set_tab(mine);
+        app.sent();
+        assert_eq!(app.save(), written);
+        assert_eq!(app.sent().0, ["Plugin: Linted"]);
+    }
+}
+
+const LEFT_OUT: &str = "Saved without a plugin's change: only a part is open";
 
 /// Menu actions, with the hundred lines as the file's text: `whole` puts it
 /// in the tab without a split view, `same` gives the open text back, and any
-/// other says what `api:part_of` answers.
+/// other says what `api:part_of` answers. At a save, the first word of the
+/// text says what the hook returns.
 const DEMO: &str = r#"
 local M = { name = "demo", version = "0.1.0", description = "test" }
 local text = ""
@@ -392,6 +450,14 @@ function M.on_menu_action(api, action, _, content)
   local part, label = api:part_of(text)
   local count = part and select(2, part:gsub("\n", "")) .. " lines"
   return { status_message = { level = "info", text = tostring(count) .. ", " .. tostring(label) } }
+end
+function M.on_document_save(_, _, content)
+  if content:find("^whole") then return text end
+  if content:find("^trim") then return (content:gsub(" +\n", "\n")) end
+  if content:find("^same") then return content end
+end
+function M.on_document_lint()
+  return { status_message = { level = "info", text = "Linted" } }
 end
 return M
 "#;
