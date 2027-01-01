@@ -815,6 +815,16 @@ impl AppState {
                     };
                     hook_dispatch::dispatch_lint_result(*result, &mut ctx);
                 }
+                FileAction::ShowFailedHook(result) => {
+                    let mut ctx = HookContext {
+                        tab_manager: &mut self.tab_manager,
+                        view: &mut self.view,
+                        widget_manager: &mut self.widget.widget_manager,
+                        sender: self.sender,
+                        approved_commands: Vec::new(),
+                    };
+                    hook_dispatch::dispatch_hook_result(*result, "", &mut ctx, Default::default());
+                }
                 FileAction::UpdatePreviewFile { doc_id, path, text } => {
                     FileController::update_preview_file(
                         &mut self.preview,

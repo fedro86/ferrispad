@@ -247,6 +247,8 @@ Coordinates are relative to the main window.
 | `git-diff-revert-tail-narrow.sh` | the refusal in the smallest window, 316x400: the message shows whole (T0262) | as `git-diff-revert-tail.sh` |
 | `save-hook-tail.sh` | a plugin whose `on_document_save` returns the whole file, with the last ten lines of `notes.log` open and one changed: File → Save. Before T0267 the file has its first lines twice and nothing is said; after it the file has the tab's text, and a notice (T0267) | the plugin `plugins/save-hook-demo`, the file's line count in the log |
 | `save-hook-tail-narrow.sh` | the same in the smallest window, 316x400: the notice shows whole (T0267) | as `save-hook-tail.sh` |
+| `save-hooks.sh` | three plugins with an `on_document_save`, two that add a line and one between them that fails, and `notes.txt` with a line changed: File → Save. Before T0271 the file has one added line and nothing is said; after it both, and the failure is shown (T0271) | several plugins, `plugins/save-hooks/`, the file after the save in the log |
+| `save-hooks-narrow.sh` | the same in the smallest window, 316x400: the message shows whole (T0271) | as `save-hooks.sh` |
 
 Since T0229 Left and Right go by the screen in right-to-left lines. The older
 `rtl-*` scenarios count presses of Right in the file's order, so they stop at

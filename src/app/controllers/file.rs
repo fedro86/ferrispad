@@ -52,6 +52,8 @@ pub enum FileAction {
     },
     /// Process lint result from save hooks.
     ProcessLintResult(Box<HookResult>),
+    /// Show that a plugin's `on_document_save` failed (T0271).
+    ShowFailedHook(Box<HookResult>),
     /// Update markdown preview file if applicable.
     UpdatePreviewFile {
         doc_id: u64,
@@ -1046,11 +1048,11 @@ impl FileController {
                 return vec![];
             }
             // Call plugin hook - plugins can modify content before save
-            let hook_result = plugins.call_save_hook(path.clone(), text.clone());
+            let mut hook_result = plugins.call_save_hook(path.clone(), text.clone());
             // A changed part cannot be told from the whole file, which would
             // damage the file in the part's place: not used (T0267).
             let mut left_out = false;
-            let text_to_save = match hook_result.modified_content {
+            let text_to_save = match hook_result.modified_content.take() {
                 Some(changed) if matches!(partial_info, PartialFileInfo::Full) => changed,
                 Some(changed) => {
                     left_out = changed != text;
@@ -1113,10 +1115,16 @@ impl FileController {
                     let saved = format.without_bom(text_to_save);
 
                     // Call lint hook after successful save
-                    let lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
+                    let mut lint_result = plugins.call_hook(PluginHook::OnDocumentLint {
                         path: path.clone(),
                         content: saved.clone(),
                     });
+                    // The panel shows one list: why a save hook failed goes
+                    // in front of what the lint plugins found (T0271).
+                    if lint_result.had_lint_results {
+                        let failed = std::mem::take(&mut hook_result.diagnostics);
+                        lint_result.diagnostics.splice(0..0, failed);
+                    }
 
                     let mut actions = vec![
                         FileAction::UpdateWindowTitle,
@@ -1129,7 +1137,11 @@ impl FileController {
                         FileAction::ProcessLintResult(Box::new(lint_result)),
                     ];
                     // After the lint plugin's message: the last one stays.
-                    // Short, so that the narrowest window shows it whole.
+                    if hook_result.status_message.is_some() {
+                        actions.push(FileAction::ShowFailedHook(Box::new(hook_result)));
+                    }
+                    // Last: the panel shows a failed hook too. Short, so
+                    // that the narrowest window shows it whole.
                     if left_out {
                         actions.push(FileAction::Notice(
                             "Saved without a plugin's change: only a part is open".to_string(),

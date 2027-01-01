@@ -3,6 +3,8 @@
 //! whole file at HEAD for "Revert to HEAD": the tab gets its own part of it,
 //! or stays as it is, so a Save never writes the whole file into the part.
 //! T0267: nor does a Save write what a plugin's save hook makes of a part.
+//! T0271: the save hooks of several plugins all count, and one that fails is
+//! shown.
 //!
 //! Builds the real main window and `AppState` with that plugin and a real
 //! git repository, as `tests/mcp_show_diff_ui.rs` does. Needs a display:
@@ -71,6 +73,12 @@ fn a_plugins_whole_file_never_lands_in_a_part() {
         let source = DEMO.replace("\"demo\"", &format!("\"{name}\""));
         std::fs::write(demo.join("init.lua"), source).unwrap();
     }
+    // Plugins are called in the order of their folders: between the two.
+    let broken = root
+        .path()
+        .join("config/ferrispad/plugins/demo-broken/init.lua");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(broken, BROKEN).unwrap();
     if display_available() {
         run(root.path());
     }
@@ -81,6 +89,8 @@ struct App {
     panel: SplitPanel,
     messages: Receiver<Message>,
     file: PathBuf,
+    /// The diagnostics panel's rows, as last sent: who, and what.
+    rows: Vec<(String, String)>,
 }
 
 fn app(root: &Path) -> App {
@@ -124,6 +134,7 @@ fn app(root: &Path) -> App {
         panel: w.split_panel,
         messages,
         file: root.join("repo/app.log"),
+        rows: Vec::new(),
     }
 }
 
@@ -187,6 +198,9 @@ impl App {
         while let Some(message) = self.messages.recv() {
             match message {
                 Message::ToastShow(_, text) => toasts.push(text),
+                Message::DiagnosticsUpdate(all) => {
+                    self.rows = all.into_iter().map(|d| (d.source, d.message)).collect();
+                }
                 Message::SplitViewShow {
                     session_id,
                     request,
@@ -382,6 +396,7 @@ fn run(root: &Path) {
     }
 
     a_save_hooks_text_never_replaces_a_part(&mut app, &hundred);
+    every_save_hook_counts(&mut app, &hundred);
 }
 
 /// T0267: what `on_document_save` returns for a part is not written, because
@@ -432,6 +447,72 @@ fn a_save_hooks_text_never_replaces_a_part(app: &mut App, hundred: &str) {
     }
 }
 
+/// T0271: each plugin gets the text as the one before it left it, and one
+/// that fails changes nothing and is shown.
+fn every_save_hook_counts(app: &mut App, hundred: &str) {
+    const FAILED: &str = "Plugin: Plugin 'demo-broken' failed";
+    let both = "demo\ndemo-two\n";
+    let linted = ["Plugin: Linted"];
+
+    let mut save = |disk: &str, kind, tab: &str| {
+        app.open(hundred, disk, kind);
+        app.set_tab(tab);
+        app.sent();
+        app.rows.clear();
+        let saved = app.save();
+        assert_eq!(app.tab(), tab);
+        let toasts = app.sent().0;
+        (saved, toasts, std::mem::take(&mut app.rows))
+    };
+
+    // A whole file, and one with a byte order mark, which the hooks get.
+    let (saved, toasts, rows) = save(hundred, None, "sign\n");
+    assert_eq!(saved, format!("sign\n{both}"));
+    assert_eq!(toasts, linted);
+    assert_eq!(rows, []);
+    let marked = format!("\u{feff}{hundred}");
+    let (saved, ..) = save(&marked, None, "sign\n");
+    assert_eq!(saved, format!("\u{feff}sign\n{both}"));
+
+    // The one between them fails, or returns what is not UTF-8.
+    for (tab, why) in [
+        ("sign error\n", "no luck"),
+        ("sign bytes\n", "error converting Lua string"),
+    ] {
+        let (saved, toasts, rows) = save(hundred, None, tab);
+        assert_eq!(saved, format!("{tab}{both}"));
+        // Last: there is one toast, and the last one stays.
+        assert_eq!(toasts, [linted[0], FAILED]);
+        let [(source, message)] = &rows[..] else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(source, "demo-broken");
+        assert!(message.contains(why), "{message:?}");
+    }
+
+    // With what a lint plugin found, in the one list.
+    let (_, toasts, rows) = save(hundred, None, "sign error lint\n");
+    assert_eq!(toasts, [FAILED]);
+    let found: Vec<_> = rows.iter().map(|(source, _)| source.as_str()).collect();
+    assert_eq!(found, ["demo-broken", "demo", "demo-two"]);
+
+    // A part: the tab's own text. One notice for the changes, after the
+    // failure, which the panel shows too.
+    let first = lines(1, 90);
+    let (saved, toasts, rows) = save(hundred, TAIL, "sign error\n");
+    assert_eq!(saved, format!("{first}sign error\n"));
+    assert_eq!(toasts, [linted[0], FAILED, LEFT_OUT]);
+    assert_eq!(rows.len(), 1);
+    // Only the first plugin changes it: the last gives back what it got.
+    let (saved, toasts, _) = save(hundred, TAIL, "once\n");
+    assert_eq!(saved, format!("{first}once\n"));
+    assert_eq!(toasts, [linted[0], LEFT_OUT]);
+    // The second takes the first's change back: nothing is left out.
+    let (saved, toasts, _) = save(hundred, TAIL, "back\n");
+    assert_eq!(saved, format!("{first}back\n"));
+    assert_eq!(toasts, linted);
+}
+
 const LEFT_OUT: &str = "Saved without a plugin's change: only a part is open";
 
 /// Menu actions, with the hundred lines as the file's text: `whole` puts it
@@ -451,13 +532,32 @@ function M.on_menu_action(api, action, _, content)
   local count = part and select(2, part:gsub("\n", "")) .. " lines"
   return { status_message = { level = "info", text = tostring(count) .. ", " .. tostring(label) } }
 end
-function M.on_document_save(_, _, content)
+function M.on_document_save(api, _, content)
   if content:find("^whole") then return text end
   if content:find("^trim") then return (content:gsub(" +\n", "\n")) end
   if content:find("^same") then return content end
+  if content:find("sign") then
+    assert(api:get_text() == content, "two texts")
+    return content .. M.name .. "\n"
+  end
+  if content:find("^once") then return content:find("!") and content or content .. "!" end
+  if content:find("^back") then return content:find("!") and "back\n" or content .. "!" end
 end
-function M.on_document_lint()
+function M.on_document_lint(_, _, content)
+  if content:find("lint") then
+    return { diagnostics = { { line = 1, message = "found", level = "warning" } } }
+  end
   return { status_message = { level = "info", text = "Linted" } }
+end
+return M
+"#;
+
+/// Its save hook fails, as the first line of the text says.
+const BROKEN: &str = r#"
+local M = { name = "demo-broken", version = "0.1.0", description = "test" }
+function M.on_document_save(_, _, content)
+  if content:find("^sign error") then error("no luck") end
+  if content:find("^sign bytes") then return "\255\254" end
 end
 return M
 "#;
