@@ -205,7 +205,6 @@ struct TabInfo {
     id: DocumentId,
     display_name: String,
     is_dirty: bool,
-    is_active: bool,
     group_id: Option<GroupId>,
 }
 
@@ -299,6 +298,8 @@ enum DragTarget {
 
 struct TabBarState {
     tabs: Vec<TabInfo>,
+    /// The document in front, or behind the diff tab when that one is active.
+    active_id: Option<DocumentId>,
     groups: Vec<GroupInfo>,
     layout: Vec<LayoutItem>,
     is_dark: bool,
@@ -329,6 +330,14 @@ struct TabBarState {
     metrics: TabBarMetrics,
 }
 
+impl TabBarState {
+    /// Whether `tab` is drawn as active: the one rule for it (T0269). While
+    /// the diff tab is the active one, no document's tab is.
+    fn is_active(&self, tab: &TabInfo) -> bool {
+        self.active_id == Some(tab.id) && !self.diff_tab.as_ref().is_some_and(|dt| dt.is_active)
+    }
+}
+
 pub struct TabBar {
     pub widget: Widget,
     state: Rc<RefCell<TabBarState>>,
@@ -345,6 +354,7 @@ impl TabBar {
 
         let state = Rc::new(RefCell::new(TabBarState {
             tabs: Vec::new(),
+            active_id: None,
             groups: Vec::new(),
             layout: Vec::new(),
             is_dark: false,
@@ -399,14 +409,13 @@ impl TabBar {
         st.widget_w = self.widget.w();
         st.tabs.clear();
         st.groups.clear();
-        let diff_tab_active = st.diff_tab.as_ref().is_some_and(|dt| dt.is_active);
+        st.active_id = active_id;
         let labels = crate::app::controllers::tabs::tab_labels(documents);
         for (doc, label) in documents.iter().zip(labels) {
             st.tabs.push(TabInfo {
                 id: doc.id,
                 display_name: label,
                 is_dirty: doc.is_dirty(),
-                is_active: !diff_tab_active && active_id == Some(doc.id),
                 group_id: doc.group_id,
             });
         }
@@ -618,12 +627,6 @@ impl TabBar {
             title: title.to_string(),
             is_active,
         });
-        // When diff tab becomes active, deactivate all document tabs
-        if is_active {
-            for tab in &mut st.tabs {
-                tab.is_active = false;
-            }
-        }
         relayout(&mut st);
         drop(st);
         self.widget.redraw();
@@ -1524,7 +1527,8 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     continue;
                 };
 
-                let bg = if tab.is_active {
+                let is_active = st.is_active(tab);
+                let bg = if is_active {
                     colors.active_bg
                 } else {
                     colors.inactive_bg
@@ -1546,7 +1550,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                 }
 
                 // Text label
-                let text_color = if tab.is_active {
+                let text_color = if is_active {
                     colors.active_text
                 } else {
                     colors.inactive_text
@@ -1799,7 +1803,7 @@ fn draw_tab_bar(wid: &Widget, st: &TabBarState) {
                     .find(|it| matches!(it, LayoutItem::Tab { index, .. } if index == target_idx))
                     && let LayoutItem::Tab { x, width, .. } = item
                 {
-                    let is_active = st.tabs.get(*target_idx).is_some_and(|t| t.is_active);
+                    let is_active = st.tabs.get(*target_idx).is_some_and(|t| st.is_active(t));
                     let bg = if is_active {
                         colors.active_bg
                     } else {
@@ -2742,6 +2746,7 @@ mod tests {
         let (sender, _receiver) = fltk::app::channel::<Message>();
         let mut st = TabBarState {
             tabs: Vec::new(),
+            active_id: None,
             groups: Vec::new(),
             layout: Vec::new(),
             is_dark: false,
@@ -2772,7 +2777,6 @@ mod tests {
             id: DocumentId(id),
             display_name: format!("Untitled {id}"),
             is_dirty: false,
-            is_active: false,
             group_id: None,
         });
     }

@@ -62,7 +62,7 @@ In a UI test: a document "one two one", a plugin's split view in a tab over it.
 - `src/dispatch.rs` (`show_chosen_document`, `handle_tab`, `handle_find`), `src/main.rs`,
   `src/app/state.rs`, `src/app/controllers/tabs.rs` (`bring_to_front`),
   `src/app/controllers/file.rs`, `src/app/controllers/hook_dispatch.rs`
-- `tests/keyboard_focus_ui.rs`, `docs/pr/scenarios/diff-tab-commands.sh`,
+- `tests/keyboard_focus_ui.rs`, `tests/active_tab_ui.rs`, `docs/pr/scenarios/diff-tab-commands.sh`,
   `docs/pr/scenarios/diff-tab-find.sh`
 
 ## Notes
@@ -151,6 +151,10 @@ and its check failed.
 
 T0259's test had expected New and a recent file to stay behind the split tab. Those checks
 now expect the document in front, with the keyboard.
+
+T0269's test (`tests/active_tab_ui.rs`) had a document opened behind a review, and Close Tab
+closing the document there. It now expects the document in front and the review closed, and
+runs the main loop's step that decides it.
 
 To run it: `FERRISPAD_GATES_CMD='nix develop -c cargo test --test keyboard_focus_ui' scripts/gates.sh`
 
