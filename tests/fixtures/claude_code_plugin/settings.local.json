@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__ferrispad__*"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "(cat ~/.config/ferrispad/editor-context.txt 2>/dev/null || true) && echo '[FerrisPad] After creating, renaming, moving, or deleting files, call the refresh_tree MCP tool to update the file explorer.'"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/path/to/FerrisPad' '--mcp-hook' 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

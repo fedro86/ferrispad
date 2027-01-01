@@ -4,13 +4,15 @@
 //! 1. **TCP server** (runs in GUI mode): Background thread accepting MCP requests
 //!    and dispatching them to the main thread via `Message::McpRequest`.
 //! 2. **Bridge mode** (`--mcp-server`): Stdin/stdout ↔ TCP bridge for Claude Code.
+//! 3. **Hook mode** (`--mcp-hook`): hands one event of Claude Code's hooks, an
+//!    edit, to the running FerrisPad (T0263).
 
 pub mod protocol;
 pub mod tools;
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,14 +34,23 @@ static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// How long a new connection has, in total, to send its first line, the
 /// token, before it is closed. It is a deadline for the whole line, not a
 /// timeout per read: a client that trickles bytes is dropped as surely as a
-/// silent one. The listener serves one connection at a time, so this also
-/// bounds how long one unauthenticated connection keeps the user's bridge
-/// waiting.
+/// silent one. It also bounds how long an unauthenticated connection keeps
+/// one of the [`MAX_CLIENTS`] places.
 const AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The longest first line read before a connection is closed: the token line
 /// is about 80 bytes.
 const AUTH_LINE_MAX: u64 = 256;
+
+/// The most connections served at the same time, each on a thread of its
+/// own; one more is closed at once. An agent's bridge keeps its connection
+/// for the whole session, and its hooks connect meanwhile (T0263).
+const MAX_CLIENTS: usize = 16;
+
+/// How long a hook waits for FerrisPad: to connect, and for the answer. The
+/// agent waits for the hook, and a FerrisPad with a dialog open does not
+/// answer.
+const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// This instance's port and token, as written to the port file: exit removes
 /// the file only while it still holds them.
@@ -81,14 +92,14 @@ pub fn start_tcp_server(sender: Sender<Message>) -> Option<(u16, McpResponses)> 
     let responses_clone = responses.clone();
 
     std::thread::spawn(move || {
-        // Accept connections one at a time
-        for stream in listener.incoming() {
-            let stream = match stream {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-            handle_tcp_connection(stream, &token, sender, &responses_clone);
-        }
+        accept_clients(&listener, &token, &responses_clone, move |call: McpCall| {
+            sender.send(Message::McpRequest {
+                request_id: call.request_id,
+                json_rpc_id: call.json_rpc_id,
+                method: call.method,
+                params: call.params,
+            })
+        });
     });
 
     Some((port, responses))
@@ -169,22 +180,29 @@ pub(crate) struct McpCall {
     pub params: serde_json::Value,
 }
 
-/// Handle a single TCP connection: hand each request to the main thread as a
-/// `Message::McpRequest`.
-fn handle_tcp_connection(
-    stream: TcpStream,
+/// Serve each connection to `listener` on a thread of its own, at most
+/// [`MAX_CLIENTS`] at a time.
+fn accept_clients(
+    listener: &TcpListener,
     token: &str,
-    sender: Sender<Message>,
     responses: &McpResponses,
+    dispatch: impl Fn(McpCall) + Clone + Send + 'static,
 ) {
-    serve_connection(stream, token, responses, &|call: McpCall| {
-        sender.send(Message::McpRequest {
-            request_id: call.request_id,
-            json_rpc_id: call.json_rpc_id,
-            method: call.method,
-            params: call.params,
-        })
-    });
+    // One reference here, and one for each connection being served.
+    let clients = Arc::new(());
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        if Arc::strong_count(&clients) > MAX_CLIENTS {
+            continue;
+        }
+        let (client, token) = (clients.clone(), token.to_string());
+        let (responses, dispatch) = (responses.clone(), dispatch.clone());
+        // No thread to be had: the connection is closed, as above.
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _client = client;
+            serve_connection(stream, &token, &responses, &dispatch);
+        });
+    }
 }
 
 /// Serve one connection: read newline-delimited JSON, `dispatch` each
@@ -396,8 +414,69 @@ pub fn run_bridge() -> ! {
         }
     }
 
+    // stdin has closed: FerrisPad sends the answer still due, then closes the
+    // connection, which ends the thread.
+    let _ = tcp_writer.shutdown(std::net::Shutdown::Write);
     let _ = handle.join();
     std::process::exit(0);
+}
+
+/// Hook mode: hand the event on stdin to the running FerrisPad. This is the
+/// `--mcp-hook` entry point (no GUI), the command of the Claude Code plugin's
+/// `PreToolUse` and `PostToolUse` hooks. Whatever happens it says nothing and
+/// succeeds: an editor that is not running is no problem of the agent.
+pub fn run_hook() -> ! {
+    let mut event = String::new();
+    if std::io::stdin().read_to_string(&mut event).is_ok()
+        && let Some(port_file) = port_file_path()
+    {
+        let _ = send_hook(&event, &port_file);
+    }
+    std::process::exit(0);
+}
+
+/// Send the request for `event` to the FerrisPad of `port_file`, and wait
+/// for its answer: a preview reads the file, so the edit must come after it.
+fn send_hook(event: &str, port_file: &std::path::Path) -> Option<String> {
+    let request = hook_request(event)?;
+    let (port, token) = parse_port_file(&std::fs::read_to_string(port_file).ok()?)?;
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&address, HOOK_TIMEOUT).ok()?;
+    stream.set_write_timeout(Some(HOOK_TIMEOUT)).ok()?;
+    stream.set_read_timeout(Some(HOOK_TIMEOUT)).ok()?;
+    let lines = format!("{}{request}\n", auth_line(&token));
+    stream.write_all(lines.as_bytes()).ok()?;
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).ok()?;
+    Some(answer)
+}
+
+/// The request for an event of Claude Code's hooks: the preview of an edit
+/// before it, the file loaded again after it; `None` for any other event.
+fn hook_request(event: &str) -> Option<serde_json::Value> {
+    let event: serde_json::Value = serde_json::from_str(event).ok()?;
+    let input = &event["tool_input"];
+    let path = input["file_path"].as_str()?;
+    let when = event["hook_event_name"].as_str()?;
+    let (name, arguments) = match (when, event["tool_name"].as_str()?) {
+        ("PreToolUse", "Edit") => (
+            "preview_edit",
+            serde_json::json!({
+                "path": path,
+                "old_string": input["old_string"],
+                "new_string": input["new_string"],
+                "replace_all": input["replace_all"].as_bool().unwrap_or(false),
+            }),
+        ),
+        ("PostToolUse", "Edit" | "Write") => ("reload_file", serde_json::json!({"path": path})),
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }))
 }
 
 /// Clean up the MCP port file on exit.
@@ -429,7 +508,6 @@ pub(crate) fn read_port_at(path: &std::path::Path) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
     use std::net::Shutdown;
     use std::time::Duration;
 
@@ -671,5 +749,180 @@ mod tests {
         assert_eq!(read_port_at(&path), Some(4242));
         std::fs::write(&path, "4242\n").expect("old one-line file");
         assert_eq!(read_port_at(&path), None);
+    }
+
+    /// Accept connections on a loopback port, with [`TOKEN`]; every request
+    /// is recorded and answered `{"ok":true}`.
+    fn serve_all() -> (u16, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            let responses: McpResponses = Arc::new(Mutex::new(HashMap::new()));
+            let answers = responses.clone();
+            accept_clients(&listener, TOKEN, &responses, move |call: McpCall| {
+                let call_json = serde_json::json!({"method": call.method, "params": call.params});
+                seen.lock().expect("calls").push(call_json);
+                if let Some(tx) = lock_responses(&answers).remove(&call.request_id) {
+                    let _ = tx.send("{\"ok\":true}".to_string());
+                }
+            });
+        });
+        (port, calls)
+    }
+
+    /// A connection that has sent `lines`, and stays open.
+    fn connected(port: u16, lines: &str) -> BufReader<TcpStream> {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        stream.write_all(lines.as_bytes()).expect("send");
+        BufReader::new(stream)
+    }
+
+    fn answer(client: &mut BufReader<TcpStream>) -> String {
+        let mut line = String::new();
+        let _ = client.read_line(&mut line);
+        line
+    }
+
+    /// T0263: the bridge of an agent stays connected for a whole session, and
+    /// its hooks connect meanwhile.
+    #[test]
+    fn mcp_second_client_is_served_while_the_first_stays_connected() {
+        let (port, _) = serve_all();
+        let call = format!("{}{CALL}\n", auth(TOKEN));
+        let mut first = connected(port, &call);
+        assert_eq!(answer(&mut first), "{\"ok\":true}\n");
+        let mut second = connected(port, &call);
+        assert_eq!(answer(&mut second), "{\"ok\":true}\n");
+    }
+
+    #[test]
+    fn mcp_clients_past_the_limit_are_closed() {
+        let (port, _) = serve_all();
+        let call = format!("{}{CALL}\n", auth(TOKEN));
+        let mut clients = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            let mut client = connected(port, &call);
+            assert_eq!(answer(&mut client), "{\"ok\":true}\n");
+            clients.push(client);
+        }
+        // One more asks too: its connection ends, before the read times out.
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let _ = stream.write_all(call.as_bytes());
+        let end = stream.read(&mut [0u8; 1]).map_err(|e| e.kind());
+        assert!(
+            matches!(end, Ok(0) | Err(std::io::ErrorKind::ConnectionReset)),
+            "{end:?}"
+        );
+        // A place that is left is taken again.
+        clients.pop();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !talk(port, &call).contains("ok") {
+            assert!(std::time::Instant::now() < deadline, "no place came free");
+        }
+    }
+
+    /// The event of one edit, as Claude Code writes it.
+    fn event(when: &str, tool: &str, input: serde_json::Value) -> String {
+        serde_json::json!({
+            "session_id": "abc123",
+            "hook_event_name": when,
+            "tool_name": tool,
+            "tool_input": input,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn mcp_hook_sends_the_preview_and_the_reload() {
+        let (port, calls) = serve_all();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let port_file = dir.path().join("mcp-port");
+        write_port_file(&port_file, port, TOKEN).expect("write");
+        let path = "/a \"b\" $(c) `d`\n\\\u{e8}.txt";
+        let (old, new) = ("'x'\n\t\\", "\u{1f980} $HOME \"y\"\n");
+        let edit = serde_json::json!({"file_path": path, "old_string": old, "new_string": new,
+            "replace_all": true});
+        let write = serde_json::json!({"file_path": path, "content": new});
+        for event in [
+            event("PreToolUse", "Edit", edit.clone()),
+            event("PostToolUse", "Edit", edit),
+            event("PostToolUse", "Write", write),
+        ] {
+            let answer = send_hook(&event, &port_file);
+            assert_eq!(answer.as_deref(), Some("{\"ok\":true}\n"), "{event}");
+        }
+        let preview = serde_json::json!({"name": "preview_edit",
+            "arguments": {"path": path, "old_string": old, "new_string": new, "replace_all": true}});
+        let reload = serde_json::json!({"name": "reload_file", "arguments": {"path": path}});
+        let sent: Vec<_> = calls.lock().expect("calls").drain(..).collect();
+        let call = |params| serde_json::json!({"method": "tools/call", "params": params});
+        assert_eq!(sent, [call(preview), call(reload.clone()), call(reload)]);
+    }
+
+    #[test]
+    fn mcp_hook_ignores_what_is_not_an_edit() {
+        let input = serde_json::json!({"file_path": "/a", "content": "", "command": "ls"});
+        for event in [
+            event("PreToolUse", "Write", input.clone()),
+            event("PostToolUse", "Read", input.clone()),
+            event("UserPromptSubmit", "Edit", input),
+            event("PostToolUse", "Edit", serde_json::json!({})),
+            "[]".to_string(),
+            "not json".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(hook_request(&event), None, "{event}");
+        }
+    }
+
+    /// No FerrisPad: no port file, or one that a crash left behind.
+    #[test]
+    fn mcp_hook_without_ferrispad_ends_soon() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let port_file = dir.path().join("mcp-port");
+        let edit = event(
+            "PostToolUse",
+            "Edit",
+            serde_json::json!({"file_path": "/a"}),
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(send_hook(&edit, &port_file), None);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        drop(listener);
+        write_port_file(&port_file, port, TOKEN).expect("write");
+        assert_eq!(send_hook(&edit, &port_file), None);
+        assert!(
+            started.elapsed() < HOOK_TIMEOUT + Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A FerrisPad that is there and does not answer, with a dialog open.
+    #[test]
+    fn mcp_hook_does_not_wait_for_a_silent_ferrispad() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let port_file = dir.path().join("mcp-port");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        write_port_file(&port_file, port, TOKEN).expect("write");
+        let edit = event(
+            "PostToolUse",
+            "Edit",
+            serde_json::json!({"file_path": "/a"}),
+        );
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(send_hook(&edit, &port_file)));
+        let answer = ended.recv_timeout(HOOK_TIMEOUT + Duration::from_secs(3));
+        assert_eq!(answer, Ok(None), "the hook still waits");
     }
 }

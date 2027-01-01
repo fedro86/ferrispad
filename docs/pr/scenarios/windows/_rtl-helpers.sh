@@ -20,7 +20,7 @@ public static void Key(ushort scan, bool up) { INPUT[] i = new INPUT[1]; i[0].ty
 public static void Mouse(uint flags, int data) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = flags; i[0].mi.mouseData = data; SendInput(1, i, 40); }
 public static void Move(int dx, int dy) { INPUT[] i = new INPUT[1]; i[0].mi.dwFlags = 1; i[0].mi.dx = dx; i[0].mi.dy = dy; SendInput(1, i, 40); }
 '@
-$codes = @{ ctrl = 0x1D; lshift = 0x2A; rshift = 0x36; s = 0x1F }
+$codes = @{ ctrl = 0x1D; lshift = 0x2A; rshift = 0x36; s = 0x1F; esc = 0x01; k = 0x25 }
 foreach ($step in $args) {
   $step = [string]$step
   if ($step -match '^\d+$') { Start-Sleep -Milliseconds ([int]$step); continue }
@@ -45,7 +45,7 @@ press() {
   launch 'C:\Windows\System32\conhost.exe' --headless \
     'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile \
     -ExecutionPolicy Bypass -File 'C:\t\press.ps1' "$@"
-  for ((i = 0; i < 30; i++)); do
+  for ((i = 0; i < 90; i++)); do
     sleep 1
     if run 'if exist C:\t\pressed.txt echo yes' | grep -q yes; then sleep 1; return 0; fi
   done
