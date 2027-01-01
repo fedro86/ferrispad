@@ -574,12 +574,7 @@ impl AppState {
         self.update_window_title();
 
         // Restore diagnostics for the new active document (or hide panel if never linted)
-        if let Some(diagnostics) = self.get_active_diagnostics() {
-            self.sender.send(Message::DiagnosticsUpdate(diagnostics));
-        } else {
-            // Document has never been linted - hide the panel entirely
-            self.sender.send(Message::DiagnosticsClear);
-        }
+        self.sender.send(Message::DiagnosticsUpdate);
 
         // Update menus based on file type (preview, plugin items)
         self.update_menus_for_file_type();
@@ -864,6 +859,20 @@ impl AppState {
                         approved_commands: approved,
                     };
                     hook_dispatch::dispatch_lint_result(*result, &mut ctx);
+                }
+                FileAction::RefreshDiagnostics => {
+                    // Hidden when nothing is left: not "All checks passed",
+                    // which would tell of a lint that did not run.
+                    let left = self.get_active_diagnostics().unwrap_or_default();
+                    self.sender.send(if left.is_empty() {
+                        Message::DiagnosticsClear
+                    } else {
+                        Message::DiagnosticsUpdate
+                    });
+                }
+                FileAction::ShowPluginStatus(status) => {
+                    let text = hook_dispatch::plugin_toast_text("", &status.text);
+                    self.sender.send(Message::ToastShow(status.level, text));
                 }
                 FileAction::UpdatePreviewFile { doc_id, path, text } => {
                     FileController::update_preview_file(
@@ -1152,6 +1161,7 @@ impl AppState {
 
         // 6. Rebuild UI
         self.bind_active_buffer();
+        self.sender.send(Message::DiagnosticsUpdate);
         if let Some(doc) = self.tab_manager.active_doc() {
             let cursor = doc.cursor_position;
             self.editor.set_insert_position(cursor);
@@ -2073,19 +2083,12 @@ impl AppState {
         hook_dispatch::dispatch_lint_result(result, &mut ctx);
     }
 
-    /// Store diagnostics in the active document for persistence across tab switches
-    pub fn store_diagnostics(&mut self, diagnostics: Vec<super::plugins::Diagnostic>) {
-        if let Some(doc) = self.tab_manager.active_doc_mut() {
-            doc.diagnostics = diagnostics;
-            doc.has_been_linted = true;
-        }
-    }
-
-    /// Get stored diagnostics for the active document (None if never linted)
+    /// Get stored diagnostics for the active document (None if never linted),
+    /// after why plugins failed at its last save
     pub fn get_active_diagnostics(&self) -> Option<Vec<super::plugins::Diagnostic>> {
         self.tab_manager.active_doc().and_then(|d| {
-            if d.has_been_linted {
-                Some(d.diagnostics.clone())
+            if d.has_been_linted || !d.save_failures.is_empty() {
+                Some([&d.save_failures[..], &d.diagnostics].concat())
             } else {
                 None
             }

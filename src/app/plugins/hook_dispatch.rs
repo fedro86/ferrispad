@@ -58,13 +58,15 @@ pub(super) fn call_hook_on_plugin(
     Some(result)
 }
 
-/// Call a hook on all enabled plugins
+/// Call a hook on all enabled plugins, in the order of their folders' names.
+/// At a save each gets the text as the one before it left it (T0271).
 pub(super) fn call_hook(
     runtime: &LuaRuntime,
     plugins: &[LoadedPlugin],
-    hook: PluginHook,
+    mut hook: PluginHook,
 ) -> HookResult {
     let mut result = HookResult::default();
+    let mut text_returned = false;
 
     for plugin in plugins {
         if !plugin.enabled {
@@ -74,8 +76,12 @@ pub(super) fn call_hook(
         match call_plugin_hook(runtime, plugin, &hook) {
             Ok(hook_output) => {
                 if let Some(modified) = hook_output.modified_content {
-                    // For OnDocumentSave, plugins can chain modifications
-                    result.modified_content = Some(modified);
+                    if let PluginHook::OnDocumentSave { content, .. } = &mut hook {
+                        *content = modified;
+                        text_returned = true;
+                    } else {
+                        result.modified_content = Some(modified);
+                    }
                 }
                 // Collect diagnostics from all plugins
                 result.diagnostics.extend(hook_output.diagnostics);
@@ -156,6 +162,10 @@ pub(super) fn call_hook(
                 });
             }
         }
+    }
+
+    if text_returned && let PluginHook::OnDocumentSave { content, .. } = hook {
+        result.modified_content = Some(content);
     }
 
     // Sort diagnostics by severity (errors first)

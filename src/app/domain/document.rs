@@ -485,6 +485,9 @@ pub struct Document {
     pub diagnostics: Vec<Diagnostic>,
     /// Whether this document has been linted at least once
     pub has_been_linted: bool,
+    /// Why plugins failed at the last save (T0271), apart from what a lint
+    /// found: the next save replaces these only
+    pub save_failures: Vec<Diagnostic>,
     /// Cached tree view (plugin_name, request) — invalidated on content change
     pub cached_tree: Option<(String, TreeViewRequest)>,
     /// Cached line count — updated on every edit, avoids O(n) scan on tab switch
@@ -635,6 +638,7 @@ impl Document {
             replaced: 0,
             diagnostics: Vec::new(),
             has_been_linted: false,
+            save_failures: Vec::new(),
             cached_tree: None,
             cached_line_count: 0,
             disk_mtime: None,
@@ -670,6 +674,19 @@ impl Document {
         (self.id, self.text_facts.get().edits)
     }
 
+    /// Keep what a lint found, for as long as the document is open.
+    pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>) {
+        self.diagnostics = diagnostics;
+        self.has_been_linted = true;
+    }
+
+    /// A save is done, and `failures` says why plugins failed at it. True
+    /// when the panel has to change for it.
+    pub fn set_save_failures(&mut self, failures: Vec<Diagnostic>) -> bool {
+        let old = std::mem::replace(&mut self.save_failures, failures);
+        !(old.is_empty() && self.save_failures.is_empty())
+    }
+
     /// Put a file's text in this document, as it is on disk: the one load
     /// that opening, reloading and restoring a file all go through (T0205).
     /// The text, plain styles, no unsaved changes, no highlight checkpoints
@@ -684,6 +701,7 @@ impl Document {
         self.checkpoints.clear();
         self.diagnostics.clear();
         self.has_been_linted = false;
+        self.save_failures.clear();
         self.cached_tree = None;
         self.cached_line_count = text.text.lines().count();
         self.partial_info = PartialFileInfo::Full;
@@ -910,6 +928,7 @@ impl Document {
             replaced: 0,
             diagnostics: Vec::new(),
             has_been_linted: false,
+            save_failures: Vec::new(),
             cached_tree: None,
             cached_line_count,
             disk_mtime: None,
@@ -1411,6 +1430,7 @@ pub mod main_thread_checks {
             url: None,
         });
         doc.has_been_linted = true;
+        doc.save_failures = doc.diagnostics.clone();
         doc.cached_line_count = 99;
         assert!(doc.is_dirty());
 
@@ -1433,6 +1453,7 @@ pub mod main_thread_checks {
         );
         assert!(doc.diagnostics.is_empty(), "old diagnostics stayed");
         assert!(!doc.has_been_linted, "the old lint state stayed");
+        assert!(doc.save_failures.is_empty(), "an old save's failure stayed");
         assert_eq!(doc.cached_line_count, 2, "the line count is the old one");
         assert_eq!(
             crate::app::infrastructure::buffer::buffer_text_no_leak(&doc.style_buffer),
