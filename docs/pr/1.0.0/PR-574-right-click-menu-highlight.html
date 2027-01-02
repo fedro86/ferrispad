@@ -88,7 +88,7 @@
   <p>Reported by the user on 2027-01-02 for Cut, Copy and Paste. The same day the user asked for the other menus too, with colors in line with the theme.</p>
   <div class="meta">
     <span class="chip"><strong>T0276</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>14</strong> files · +606 / −70</span>
+    <span class="chip"><strong>15</strong> files · +783 / −71</span>
     <span class="chip warn">a new look for menus in light themes</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/574">PR #574 on GitHub</a></span>
@@ -102,7 +102,8 @@
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">c4aec6b7</code></td><td>The rule, its tests, the ticket and the screenshot scenarios.</td></tr>
-    <tr><td>the last commit</td><td>Docs only: this page.</td></tr>
+    <tr><td><code class="sha">e59abb38</code></td><td>After the review: better tests. The colors of the right-click menu are computed in a function of their own, so that the unit test sets no global color, and more real menus are measured. No color changes.</td></tr>
+    <tr><td>the other commits</td><td>Docs only: this page.</td></tr>
   </table>
   </div>
 </section>
@@ -163,12 +164,12 @@ gray 127, menu bar, tab, tree: text 2.84:1</code></pre></div>
   <div class="followup"><strong class="tag">For the user to approve: the new look.</strong> The gray row in the light themes, and the slightly clearer rows in the dialogs of the dark themes.</div>
   <div class="followup"><strong class="tag">The background of Cut, Copy and Paste stays.</strong> It is a little different from the other menus. It is FLTK's global background, which also fills the corner between the scrollbars, so changing it would change other things. In the dark themes this background is darker, so the row is lighter than the menu there, and darker in the other menus.</div>
   <div class="why"><strong>The check marks keep their dark blue.</strong> FLTK draws them in the same global color as the highlight of Cut, Copy and Paste. A light gray mark on a white box would hardly be seen. FerrisPad's contrast function, which FLTK asks for the color of each mark, answers with the blue as before. Settings is the same before and after, pixel for pixel.</div>
-  <div class="why"><strong>A guard for later.</strong> A test goes over the colors of every menu, for the 7 built-in themes and 56 other backgrounds. Another one does it on the real menus of the main window and of Settings.</div>
+  <div class="why"><strong>A guard for later.</strong> A test goes over the colors of every menu, for the 7 built-in themes and 56 other backgrounds. Others measure the real menus of the main window, Settings, the color picker and the file chooser, and the global colors FLTK draws the right-click menu in.</div>
   <h3>How to test T0276</h3>
   <ol class="steps">
     <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --lib -- every_menu_shows dark_menus' scripts/gates.sh</code>
       <span class="expect">2 passed; before the fix, the failures above.</span></li>
-    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test ui_surfaces --test split_view_theme_ui' scripts/gates.sh</code>
+    <li><code>FERRISPAD_GATES_CMD='nix develop -c cargo test --test menu_highlight_ui --test ui_surfaces --test split_view_theme_ui' scripts/gates.sh</code>
       <span class="expect">all passed.</span></li>
   </ol>
 </section>
