@@ -77,6 +77,7 @@ const CASES: &[(&str, &[Do], &str)] = &[
     ("A⏎⏎|B⏎", &[BACKSPACE], "A⏎|B⏎"),
     ("A|⏎B⏎", &[DELETE, UNDO], "A⏎|B⏎"),
     ("A⏎|B⏎", &[BACKSPACE, UNDO], "A⏎|B⏎"),
+    ("A|⏎B⏎", &[X, DELETE, UNDO], "Ax⏎|B⏎"),
     // By words, and up and down from the end of a longer line.
     ("A|⏎B⏎", &[Next(CONTROL_MASK)], "A⏎|B⏎"),
     ("A⏎|B⏎", &[Back(CONTROL_MASK)], "|A⏎B⏎"),

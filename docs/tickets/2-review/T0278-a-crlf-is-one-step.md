@@ -68,7 +68,7 @@ the rule "no cursor and no end of a selection between CR and LF", with files tha
 - [x] Files with LF, and with lone CRs, behave as before.
 - [x] Typing and moving in a long line cost what they did (measured).
 - [x] The regression tests failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [ ] `scripts/gates.sh` green, zero warnings (1676 tests passed, 0 failed); CI green on every platform.
 
 ## Affected files
 
@@ -103,7 +103,7 @@ rows and the word wrap walk with them and need each newline to have a position o
 own. They count bytes as before, and so do undo, the styles, highlighting and Find.
 
 **The fork**: tag `1.5.24-ferrispad.47` (`09e70894`), one commit on `.46`, the tag master
-pinned. +42 / -7 lines in five files, notices included.
+pinned. +49 / -14 lines in five files, notices included.
 
 **The look.** The place before the CR and the one after it are the same on screen, in both
 reading orders: the test checks it. In the shots of the End key only the column differs.
@@ -121,7 +121,7 @@ before; the line endings around it stay whole.
 
 ## Checks
 
-`tests/crlf_one_step_ui.rs`: 37 cases with real keys, clicks, drags and a drop, in Latin
+`tests/crlf_one_step_ui.rs`: 38 cases with real keys, clicks, drags and a drop, in Latin
 and Hebrew text, both paragraph directions, with and without wrap, and in an editable
 pane. On master's FLTK 170 checks fail, the first ones with the texts of the table:
 
@@ -152,8 +152,12 @@ builds in turn, the best median of four runs), before and after:
 Over all 54 measures of keys the mean is 1 % more, and the single ones go from 12 % less
 to 14 % more: the noise of the machine.
 
+The case test leaves out the arrow keys in Latin text in a right-to-left paragraph, and a click
+beside a line that reads against its paragraph: they mean other places there.
+
 Shots: `docs/pr/scenarios/crlf-one-step.sh`, light and dark, against master and 0.9.11.
 
 ## Not checked
 
 - Windows, macOS and Wayland by hand.
+- Draft PR #576.
