@@ -1148,9 +1148,13 @@ fn counted(text: &str, pos: usize, selection: Option<(usize, usize)>) -> String 
         return position;
     };
     let selected = &text[start..end];
+    let chars = match selected.chars().count() {
+        1 => "1 char".to_string(),
+        n => format!("{n} chars"),
+    };
     match selected.matches('\n').count() {
-        0 => format!("{position}    {} chars selected", selected.chars().count()),
-        ends => format!("{position}    {} lines selected", ends + 1),
+        0 => format!("{position}    {chars}"),
+        ends => format!("{position}    {chars}, {} lines", ends + 1),
     }
 }
 

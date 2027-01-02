@@ -241,33 +241,33 @@ fn count_chars(buf: &TextBuffer, start: i32, end: i32) -> usize {
     chars
 }
 
-/// "N chars" for the selection `[start, end)`. Reads no more than it needs
-/// to know that there are more than [`MAX_COUNTED_CHARS`].
+/// "N chars", or "1 char", for the selection `[start, end)`. Reads no more
+/// than it needs to know that there are more than [`MAX_COUNTED_CHARS`].
 fn selected_chars(buf: &TextBuffer, start: i32, end: i32) -> String {
     // A character is at most 4 bytes: past this many, there are too many.
     let enough = 4 * (MAX_COUNTED_CHARS as i32 + 1);
     let chars = count_chars(buf, start, end.min(start.saturating_add(enough)));
-    if chars > MAX_COUNTED_CHARS {
-        format!("{MAX_COUNTED_CHARS}+ chars")
-    } else {
-        format!("{chars} chars")
+    match chars {
+        1 => "1 char".to_string(),
+        n if n > MAX_COUNTED_CHARS => format!("{MAX_COUNTED_CHARS}+ chars"),
+        n => format!("{n} chars"),
     }
 }
 
 /// "Ln X, Col Y" for the cursor at `pos`, then what the selection `sel`
-/// holds, if any.
+/// holds, if any: its characters, then its lines when there are several
+/// (T0277).
 fn position_text(buf: &TextBuffer, pos: i32, sel: Option<(i32, i32)>) -> String {
     let line = buf.count_lines(0, pos) + 1;
     let col = count_chars(buf, buf.line_start(pos), pos) + 1;
     let Some((start, end)) = sel else {
         return format!("Ln {line}, Col {col}");
     };
-    let sel_lines = buf.count_lines(start, end) + 1;
-    if sel_lines > 1 {
-        return format!("Ln {line}, Col {col}    {sel_lines} lines selected");
-    }
     let chars = selected_chars(buf, start, end);
-    format!("Ln {line}, Col {col}    {chars} selected")
+    match buf.count_lines(start, end) + 1 {
+        1 => format!("Ln {line}, Col {col}    {chars}"),
+        lines => format!("Ln {line}, Col {col}    {chars}, {lines} lines"),
+    }
 }
 
 /// Columns a character takes in the status bar: 2 for East Asian wide and
@@ -470,23 +470,31 @@ pub mod main_thread_checks {
         }
     }
 
-    /// T0223: the selection on one line counts characters; over several
-    /// lines it counts lines.
+    /// T0277: a selection's characters, and its lines when there are
+    /// several. A line ending counts as what it is in the document.
     pub fn status_bar_position_selection_counts_characters() {
-        let mut buf = TextBuffer::default();
-        buf.set_text("café\nمرحبا\n");
-        assert_eq!(
-            position_text(&buf, 5, Some((3, 5))),
-            "Ln 1, Col 5    1 chars selected"
-        );
-        assert_eq!(
-            position_text(&buf, 16, Some((6, 16))),
-            "Ln 2, Col 6    5 chars selected"
-        );
-        assert_eq!(
-            position_text(&buf, 16, Some((0, 16))),
-            "Ln 2, Col 6    2 lines selected"
-        );
+        for (text, (start, end), shown) in [
+            ("one", (0, 1), "Ln 1, Col 2    1 char"),
+            ("one", (0, 3), "Ln 1, Col 4    3 chars"),
+            ("café", (3, 5), "Ln 1, Col 5    1 char"),
+            ("مرحبا", (0, 10), "Ln 1, Col 6    5 chars"),
+            ("a👍", (1, 5), "Ln 1, Col 3    1 char"),
+            ("one\ntwo\n", (3, 4), "Ln 2, Col 1    1 char, 2 lines"),
+            ("é1\né2\né3", (0, 11), "Ln 3, Col 3    8 chars, 3 lines"),
+            (
+                "é1\r\né2\r\né3",
+                (0, 13),
+                "Ln 3, Col 3    10 chars, 3 lines",
+            ),
+        ] {
+            let mut buf = TextBuffer::default();
+            buf.set_text(text);
+            assert_eq!(
+                position_text(&buf, end, Some((start, end))),
+                shown,
+                "{text:?}"
+            );
+        }
     }
 
     /// T0223: a selection past the cap says so, whatever its characters'
@@ -500,11 +508,18 @@ pub mod main_thread_checks {
                 let end = buf.length();
                 assert_eq!(
                     position_text(&buf, end, Some((0, end))),
-                    format!("Ln 1, Col {}    {shown} chars selected", n + 1),
+                    format!("Ln 1, Col {}    {shown} chars", n + 1),
                     "{c}"
                 );
             }
         }
+        let mut buf = TextBuffer::default();
+        buf.set_text(&"a\n".repeat(500_000));
+        let end = buf.length();
+        assert_eq!(
+            position_text(&buf, end, Some((0, end))),
+            "Ln 500001, Col 1    999999+ chars, 500001 lines"
+        );
     }
 
     /// The main window's editor and status bar, alone in a window.
@@ -696,7 +711,7 @@ mod tests {
     /// before the position is cut.
     #[test]
     fn zoom_is_left_out_before_the_position() {
-        let pos = "Ln 2, Col 1    12 lines selected";
+        let pos = "Ln 2, Col 1    123 chars, 12 lines";
         let zoom = [crate::app::domain::zoom::zoom_label(100)];
         assert_eq!(right_side(pos, &zoom, 80), format!("{pos}    100%"));
         assert_eq!(right_side(pos, &zoom, 40), pos);

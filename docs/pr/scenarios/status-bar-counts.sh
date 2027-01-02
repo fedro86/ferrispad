@@ -5,9 +5,9 @@
 # Shots:
 #   arabic-end      line 2, "مرحبا بالعالم" (13 characters), cursor at its end:
 #                   Col 14 (before: Col 26);
-#   arabic-letter   line 2, its first letter selected: 1 chars (before: 2);
+#   arabic-letter   line 2, its first letter selected: 1 char (before: 2);
 #   mixed-selected  line 3, Arabic, Latin and digits, all selected;
-#   lines-selected  lines 2 to 4 selected: the count stays in lines;
+#   lines-selected  lines 2 to 4 selected: characters and lines (T0277);
 #   latin           line 1, ASCII, cursor at its end: unchanged;
 #   undo            line 4 replaced by "città", that by "cities", then Ctrl+Z:
 #                   Col 6 (before: Col 7);
