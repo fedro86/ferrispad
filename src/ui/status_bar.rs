@@ -599,6 +599,20 @@ pub mod main_thread_checks {
         assert_eq!(show("città", 1, None, 110), "Ln 1, Col 7", "the zoom");
         assert_eq!(show("città", 1, Some("/a"), 110), "Ln 1, Col 7", "the path");
         assert_eq!(show("città", 2, Some("/a"), 110), "Ln 1, Col 6", "an edit");
+
+        // The same with a selection, `[0, end)` (T0277).
+        let mut select = |text: &str, end: i32| {
+            buf.set_text(text);
+            buf.select(0, end);
+            editor.set_insert_position(6);
+            let version = Some((DocumentId(1), 3));
+            bar.update(&editor, version, None, None, &StatusInfo::default());
+            bar.pos_text.clone()
+        };
+        let counted = "Ln 1, Col 7    6 chars";
+        assert_eq!(select("cities", 6), counted);
+        assert_eq!(select("città", 6), counted, "the same selection");
+        assert_eq!(select("città", 4), "Ln 1, Col 6    4 chars", "another one");
         fltk::window::Window::delete(window);
     }
 }

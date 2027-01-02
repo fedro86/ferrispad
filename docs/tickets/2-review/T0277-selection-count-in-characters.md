@@ -81,7 +81,14 @@ text counts more characters in a file with CRLF.
 
 The text is made again only when the text, the cursor or the selection changes (T0223,
 `status_bar_position_is_not_counted_again`). A large selection is counted once and not at
-every event.
+every event. After the review that test has a selection too. Without `self.last_selection = sel`
+in `update` it fails:
+
+```
+assertion `left == right` failed: the same selection
+  left: "Ln 1, Col 6    5 chars"
+ right: "Ln 1, Col 7    6 chars"
+```
 
 The lines and the characters are counted in two passes. The characters stop after 4 MB, and
 the lines need the whole selection, so one pass for both would not save anything worth it.

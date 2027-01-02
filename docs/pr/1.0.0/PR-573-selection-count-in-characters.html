@@ -88,7 +88,7 @@
   <p>Asked for by the user on 2027-01-02: very compact, or as in Windows Notepad.</p>
   <div class="meta">
     <span class="chip"><strong>T0277</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>7</strong> files · +222 / −35</span>
+    <span class="chip"><strong>7</strong> files · +243 / −35</span>
     <span class="chip warn">new words in the status bar</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/573">PR #573 on GitHub</a></span>
@@ -102,7 +102,8 @@
   <table>
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">779aadcb</code></td><td>The new text, its tests, the scenario and the ticket.</td></tr>
-    <tr><td>the last commit</td><td>Docs only: this page, and what the shots showed in the ticket.</td></tr>
+    <tr><td><code class="sha">3ea85e6d</code></td><td>Docs only: this page, and what the shots showed in the ticket.</td></tr>
+    <tr><td>the last commit</td><td>After the review: the test that nothing is counted again has a selection too, and this page. No change in the app.</td></tr>
   </table>
   </div>
 </section>
@@ -182,7 +183,7 @@ rules_hold_after_random_actions
   </table>
   </div>
   <p>Release build without LTO, on the Linux host with other work going on; median of 7 runs for 100 MB and of 3 for 1900 MB. The runs before and after overlap (2230 to 2377 ms, 2295 to 2725 ms), so the difference is noise. The characters read at most 4 MB, whatever the size of the file. The rest is the count of the lines, which was there before.</p>
-  <p>Nothing is counted again while the text, the cursor and the selection stay the same. A test that was there before checks it.</p>
+  <p>Nothing is counted again while the text, the cursor and the selection stay the same. <code>status_bar_position_is_not_counted_again</code> checks it, now with a selection too: it fails when the bar does not remember the last selection.</p>
 </section>
 
 <section class="card">
@@ -197,6 +198,7 @@ rules_hold_after_random_actions
   <h2>What remains open</h2>
   <ul>
     <li><strong>Not checked by hand:</strong> Windows and macOS.</li>
+    <li><strong>T0278:</strong> in a CRLF file the End key stops between CR and LF, so Shift+End on <code>hello</code> says “6 chars”. This is a defect of the editor, older than this PR.</li>
   </ul>
 </section>
 
