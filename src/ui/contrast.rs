@@ -265,11 +265,6 @@ fn mark_color(fg: Color, bg: Color) -> Color {
     }
 }
 
-/// The color FLTK draws `fg` in on `bg`, with the registered backgrounds.
-pub(crate) fn drawn_color(fg: Color, bg: Color) -> Color {
-    ferrispad_contrast(mark_color(fg, bg), bg, registered_editor_selection())
-}
-
 /// The function FLTK calls for every `fl_contrast`, with FLTK's C signature
 /// `Fl_Color (*)(Fl_Color fg, Fl_Color bg, int context, int size)`. It runs
 /// inside C drawing code: it only does arithmetic and atomic loads, and being
@@ -277,7 +272,8 @@ pub(crate) fn drawn_color(fg: Color, bg: Color) -> Color {
 extern "C" fn contrast_callback(fg: c_uint, bg: c_uint, _context: c_int, _size: c_int) -> c_uint {
     // `from_rgbi` keeps the raw bits (indexed colors included); `to_rgb`
     // resolves an index through FLTK's colormap.
-    drawn_color(Color::from_rgbi(fg), Color::from_rgbi(bg)).bits()
+    let (fg, bg) = (Color::from_rgbi(fg), Color::from_rgbi(bg));
+    ferrispad_contrast(mark_color(fg, bg), bg, registered_editor_selection()).bits()
 }
 
 /// Make FLTK use [`ferrispad_contrast`] for all its contrast decisions.
@@ -327,6 +323,21 @@ mod tests {
             // Off the editor selection, FerrisPad's rule is the port.
             let ours = ferrispad_contrast(rgb(fg), rgb(bg), EditorSelectionBgs::default());
             assert_eq!(ours, want, "ferrispad_contrast, fg {fg:?} on bg {bg:?}");
+        }
+    }
+
+    /// T0276: the marks, which FLTK draws on a box in `Background2`, keep their
+    /// dark blue; the same color on anything else is left alone.
+    #[test]
+    fn only_the_marks_keep_fltks_dark_blue() {
+        let (navy, other) = (rgb((0, 0, 128)), rgb((200, 200, 200)));
+        let (selection, disabled) = (Color::Selection, Color::Selection.inactive());
+        assert_eq!(mark_color(selection, Color::Background2), navy);
+        assert_eq!(mark_color(disabled, Color::Background2), navy.inactive());
+        assert_eq!(mark_color(other, Color::Background2), other);
+        for bg in [other, Color::Background, Color::White] {
+            assert_eq!(mark_color(selection, bg), selection, "on {bg:?}");
+            assert_eq!(mark_color(disabled, bg), disabled, "on {bg:?}");
         }
     }
 

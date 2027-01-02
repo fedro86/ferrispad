@@ -435,18 +435,32 @@ pub fn menu_foreground(theme: PanelTheme) -> (u8, u8, u8) {
     readable_on(text, text_menu_bg(theme.bg)).to_rgb()
 }
 
-/// Set FLTK's global menu colors for `theme`: the text ([`menu_foreground`])
-/// and the highlighted row ([`menu_highlight`]). Called on every theme change
-/// (via `dispatch::retheme_panels`).
-pub fn apply_menu_colors(theme: PanelTheme) {
+/// The colors of the menu a right click opens in a text (T0276). It has no
+/// widget: FLTK draws it in its global colors. Its highlighted row is the
+/// other menus' where that is clear on this menu's background.
+fn text_menu_colors(theme: PanelTheme) -> MenuColors {
+    let color = text_menu_bg(theme.bg);
     let (r, g, b) = menu_foreground(theme);
-    app::foreground(r, g, b);
-    // The global selection color highlights the row of a menu without a
-    // widget: the right-click menu of every text (T0276). The other menus'
-    // highlight, where it is clear on this menu's background.
     let menus = ThemeRgb::from_fltk(menu_colors_from_bg(theme.bg).selection_color);
-    let row = menu_highlight(ThemeRgb::from_fltk(text_menu_bg(theme.bg)), menus);
-    app::set_selection_color(row.r, row.g, row.b);
+    MenuColors {
+        color,
+        text_color: fltk_rgb(r, g, b),
+        selection_color: menu_highlight(ThemeRgb::from_fltk(color), menus).to_fltk(),
+    }
+}
+
+/// Set FLTK's global text and selection colors to [`text_menu_colors`];
+/// [`apply_syntax_theme_colors`] sets the background. Called on every theme
+/// change (via `dispatch::retheme_panels`).
+///
+/// The two are global to the process, and the text color is the terminal's
+/// black too: a unit test, which runs next to others, must not call this.
+pub fn apply_menu_colors(theme: PanelTheme) {
+    let colors = text_menu_colors(theme);
+    let (r, g, b) = colors.text_color.to_rgb();
+    app::foreground(r, g, b);
+    let (r, g, b) = colors.selection_color.to_rgb();
+    app::set_selection_color(r, g, b);
 }
 
 /// NSRect — written-only (passed to setFrame:, never read back).
@@ -879,57 +893,39 @@ mod tests {
 
     /// T0276: in every menu, for every theme, the row under the pointer is told
     /// from the menu ([`MENU_HIGHLIGHT_CONTRAST`]), and the text reads (4.5:1)
-    /// on both. The menu a right click opens in a text has no widget: FLTK
-    /// draws it in its global colors, read back here after a theme change.
-    /// The marks of check and radio buttons and menu items, which FLTK draws
-    /// in the same global selection color, keep their dark blue.
+    /// on both. Computed only: `tests/menu_highlight_ui.rs` reads what FLTK
+    /// draws with.
     #[test]
     fn every_menu_shows_its_highlighted_row() {
-        use crate::ui::contrast::drawn_color;
         use crate::ui::dialogs::DialogTheme;
-        let navy = fltk_rgb(0, 0, 128);
         let mut bgs = crate::ui::color::theme_test_backgrounds();
         bgs.extend([127, 130].map(|v| (format!("gray {v}"), (v, v, v))));
         let mut failures = Vec::new();
         for (theme, bg) in bgs {
-            apply_menu_colors(PanelTheme { is_dark: true, bg });
-            let menus = menu_colors_from_bg(bg);
             let dialog = DialogTheme::from_theme_bg(bg);
-            let is_dark = ThemeRgb::from_tuple(bg).brightness() < 128;
-            // As `apply_syntax_theme_colors` sets FLTK's background.
-            let (track, _) = scrollbar_colors(ThemeRgb::from_tuple(bg), is_dark);
-            let (field, button) = (dialog.input_bg, dialog.secondary_button_bg);
-            for (menu, color, text, highlight) in [
-                (
-                    "menu bar, tab, tree",
-                    menus.color,
-                    menus.text_color,
-                    menus.selection_color,
-                ),
+            let in_dialog = |color| MenuColors {
+                color,
+                text_color: dialog.menu_text(color),
+                selection_color: dialog.menu_highlight(color),
+            };
+            for (menu, colors) in [
+                ("menu bar, tab, tree", menu_colors_from_bg(bg)),
                 (
                     "right click in a text",
-                    track,
-                    Color::Foreground,
-                    Color::Selection,
+                    text_menu_colors(PanelTheme { is_dark: true, bg }),
                 ),
-                (
-                    "a dialog's choice",
-                    field,
-                    dialog.menu_text(field),
-                    dialog.menu_highlight(field),
-                ),
+                ("a dialog's choice", in_dialog(dialog.input_bg)),
                 (
                     "the file chooser's button",
-                    button,
-                    dialog.menu_text(button),
-                    dialog.menu_highlight(button),
+                    in_dialog(dialog.secondary_button_bg),
                 ),
             ] {
-                let drawn = drawn_color(Color::Foreground, highlight);
+                let (menu_bg, text, row) =
+                    (colors.color, colors.text_color, colors.selection_color);
                 for (what, min, a, b) in [
-                    ("row on menu", MENU_HIGHLIGHT_CONTRAST, highlight, color),
-                    ("text", 4.5, text, color),
-                    ("text on row", 4.5, drawn, highlight),
+                    ("row on menu", MENU_HIGHLIGHT_CONTRAST, row, menu_bg),
+                    ("text", 4.5, text, menu_bg),
+                    ("text on row", 4.5, readable_on(text, row), row),
                 ] {
                     let (a, b) = (a.to_rgb(), b.to_rgb());
                     let ratio = wcag_contrast(a, b);
@@ -938,15 +934,6 @@ mod tests {
                             "{theme}, {menu}: {what} {a:?} on {b:?} {ratio:.2}:1"
                         ));
                     }
-                }
-            }
-            for (what, mark, want) in [
-                ("a", Color::Selection, navy),
-                ("a disabled", Color::Selection.inactive(), navy.inactive()),
-            ] {
-                let drawn = drawn_color(mark, Color::Background2).to_rgb();
-                if drawn != want.to_rgb() {
-                    failures.push(format!("{theme}: {what} mark is drawn in {drawn:?}"));
                 }
             }
         }

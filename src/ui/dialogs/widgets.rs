@@ -335,7 +335,7 @@ impl DialogTheme {
 
     /// A menu button FLTK builds itself (the file chooser's): the secondary
     /// button color and a [`Self::menu_highlight`].
-    pub(crate) fn style_foreign_menu_button(&self, menu: &mut MenuButton) {
+    pub fn style_foreign_menu_button(&self, menu: &mut MenuButton) {
         self.style_foreign_menu(menu);
         menu.set_color(self.secondary_button_bg);
         menu.set_text_color(self.menu_text(self.secondary_button_bg));
@@ -344,7 +344,7 @@ impl DialogTheme {
 
     /// A menu FLTK builds itself (the file chooser's): input colors and a
     /// [`Self::menu_highlight`].
-    pub(crate) fn style_foreign_menu<M: MenuExt>(&self, menu: &mut M) {
+    pub fn style_foreign_menu<M: MenuExt>(&self, menu: &mut M) {
         menu.set_color(self.input_bg);
         menu.set_text_color(self.menu_text(self.input_bg));
         menu.set_selection_color(self.menu_highlight(self.input_bg));
