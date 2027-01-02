@@ -15,7 +15,8 @@
 //!   scrolled to, and the view follows the cursor (T0230).
 //!
 //! Then the arrows, alone and by words, from place to place in texts of many
-//! such lines; and in left-to-right texts, where they do what FLTK does.
+//! such lines; and in left-to-right texts, where they do what FLTK does. They
+//! never leave the cursor inside a CR LF (T0278).
 //!
 //! The lines are the same on every run. Needs a display, as
 //! `tests/rtl_layout_ui.rs`; X11, and Windows (T0232).
@@ -34,7 +35,7 @@ use fltk::prelude::*;
 use fltk::text::{PositionType, TextBuffer, TextEditor, WrapMode};
 use fltk::window::Window;
 use support::caret::{Arrow, Caret, arrow_problem, caret, letters};
-use support::composed::stops;
+use support::composed::{inside_crlf, stops};
 use support::random::Random;
 use support::ui_layout::display_available;
 
@@ -410,6 +411,11 @@ fn walk_about(editor: &mut TextEditor, random: &mut Random, wrap: bool, seen: &m
             press(editor, arrow);
             seen.steps += 1;
             let after = shown(editor);
+            if inside_crlf(&text, after.pos) {
+                seen.problems.push(format!(
+                    "CRLF {text:?}: {arrow:?} goes from {before:?} into a CR LF"
+                ));
+            }
             if let Some(problem) = arrow_problem(editor, &text, false, arrow, before, after) {
                 seen.problems.push(format!("ABOUT {text:?}: {problem}"));
             }
@@ -472,6 +478,11 @@ fn left_to_right(editor: &mut TextEditor, random: &mut Random, seen: &mut Seen) 
             editor.set_insert_position(at as i32);
             press(editor, arrow);
             let found = editor.insert_position();
+            if inside_crlf(&text, found as usize) {
+                seen.problems.push(format!(
+                    "CRLF {text:?}: {arrow:?} from {at} goes to {found}"
+                ));
+            }
             editor.set_insert_position(at as i32);
             match arrow {
                 // An error says that the cursor is at the text's end.

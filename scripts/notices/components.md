@@ -47,8 +47,8 @@ License: LGPL-2.0 with the FLTK exceptions (static linking allowed). Source: htt
 
 FerrisPad is linked with a modified version of FLTK. Its complete source,
 with the changes, is FerrisPad's public fork of the fltk-sys 1.5.24 crate,
-https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.46,
-commit e2f97638023e32feae5f89429f9df4893b27b454. The changes are under
+https://github.com/fedro86/fltk-sys-ferrispad, at the tag 1.5.24-ferrispad.48,
+commit 3f2c54a33ada2f2779d780e73004aa3bed6ba7ce. The changes are under
 the same license as FLTK, below. Each changed file says so at its top, with
 the date, as section 2(b) of the license asks:
 
@@ -60,11 +60,13 @@ the date, as section 2(b) of the license asks:
   src/Fl_Text_Display_arabic.cxx and src/Fl_Small_Map.H; a click far along a
   very long line finds its letter without measuring the line for each one before
   it; and rows that are laid out again keep the text at the top of the view, with
-  the cursor in view when it is to be shown;
+  the cursor in view when it is to be shown; and the cursor never stands inside a
+  CR LF, which Backspace and Delete take as one character;
 - src/Fl_Text_Buffer.cxx and FL/Fl_Text_Buffer.H, changed by FerrisPad: a change
   of the tab distance is not reported as an edit of the text; and after an undo or
   a redo, or when close_undo_action() asks for it, the next change of the text
-  begins an undo step of its own and clears the redo list;
+  begins an undo step of its own and clears the redo list; and cursor_align() and
+  next_cursor(), for which a CR LF is one character;
 - src/Fl_Input_.cxx, changed by FerrisPad: after an undo or a redo in a text
   field, the next change begins an undo step of its own and clears the redo list;
 - src/fl_utf8.cxx, changed by FerrisPad: a line end, a space or a tab is

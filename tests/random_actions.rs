@@ -7,7 +7,9 @@
 //! - STATUS: the status bar's line, column and selection are those of a plain
 //!   count over the text;
 //! - INSIDE: the cursor and the selection's ends are in the text, between two
-//!   characters, and the text is made of whole characters;
+//!   characters, not inside a CR LF, and the text is made of whole characters;
+//! - ENDING: an action brings no lone CR or LF into a text whose line ends are
+//!   all CR LF;
 //! - VIEW: after a move or an edit, the cursor is in the visible text area, and
 //!   after Zoom and Word Wrap if its row was in view before;
 //! - CLICK: a click at the cursor's place puts it back there, or at the other
@@ -69,7 +71,7 @@ use app::state::AppState;
 use fltk::prelude::*;
 use fltk::text::PositionType;
 use support::caret::{Arrow, arrow_problem, caret};
-use support::composed::stops;
+use support::composed::{has_lone_ending, inside_crlf, stops};
 use support::random::Random;
 use support::ui_layout::display_available;
 use support::x11;
@@ -677,6 +679,7 @@ impl Rig {
     fn act(&mut self, action: &Action) -> Result<(), Failure> {
         x11::pause();
         self.actions += 1;
+        let before = self.text();
         match action {
             Action::Type(c) => {
                 x11::key(self.window, x11::keysym_of(*c), 0);
@@ -745,6 +748,22 @@ impl Rig {
                 same_text("EDIT", &self.text(), &expected)?;
             }
             Action::WordWrap => self.send(Message::ToggleWordWrap),
+        }
+        // An LF that is pasted, comes in place of a letter or comes back is no defect.
+        let brought = match action {
+            Action::Paste(_) | Action::MenuPaste => has_lone_ending(&self.clip),
+            Action::Key(name) => {
+                [UNDO, REDO, "Ctrl+Tab"].contains(&name.as_str())
+                    || name == "Ctrl+v" && has_lone_ending(&self.clip)
+            }
+            Action::ReplaceAll(_, new) => has_lone_ending(new),
+            Action::MenuUndo | Action::MenuRedo => true,
+            _ => false,
+        };
+        let whole = before.contains("\r\n") && !has_lone_ending(&before);
+        if whole && !brought && has_lone_ending(&self.text()) {
+            let what = format!("{before:?} became {:?}", self.text());
+            return Err(("ENDING", what));
         }
         self.check(Some(action))
     }
@@ -822,6 +841,9 @@ impl Rig {
                     "INSIDE",
                     format!("{at} is not between two of the {} bytes", text.len()),
                 ));
+            }
+            if inside_crlf(&text, at) {
+                return Err(("INSIDE", format!("{at} is inside a CR LF")));
             }
         }
         Ok((text, pos, selection))
