@@ -12,7 +12,10 @@
 //! - on the selection backgrounds of the editor and the split view (focused,
 //!   and FLTK's unfocused blend) the text keeps its color only if it is
 //!   WCAG-readable (>= 4.5:1), otherwise it becomes black or white,
-//!   whichever reads better;
+//!   whichever reads better. The same goes for text in FLTK's global
+//!   foreground, above all the highlighted row of every menu (T0276);
+//! - the marks of check and radio buttons and menu items keep FLTK's own dark
+//!   blue, whatever the global selection color is (T0276);
 //! - everywhere else it is an exact port of FLTK's own CIELAB rule at
 //!   [`FLTK_CONTRAST_LEVEL`], so every other widget draws as before.
 
@@ -142,16 +145,24 @@ fn best_black_or_white(bg: (u8, u8, u8)) -> Color {
     }
 }
 
+/// `fg` if it reads on `bg` (WCAG, >= 4.5:1), otherwise black or white,
+/// whichever reads better.
+pub fn readable_on(fg: Color, bg: Color) -> Color {
+    let bg = bg.to_rgb();
+    if wcag_contrast(fg.to_rgb(), bg) >= READABLE_CONTRAST {
+        fg
+    } else {
+        best_black_or_white(bg)
+    }
+}
+
 /// FerrisPad's contrast rule (see the module docs). Pure: `selection` is
 /// passed in so tests need no global state.
 pub fn ferrispad_contrast(fg: Color, bg: Color, selection: EditorSelectionBgs) -> Color {
-    let bg_rgb = bg.to_rgb();
-    if selection.contains(bg_rgb) {
-        if wcag_contrast(fg.to_rgb(), bg_rgb) >= READABLE_CONTRAST {
-            fg
-        } else {
-            best_black_or_white(bg_rgb)
-        }
+    // `Fl_Menu_Item::draw` asks for a highlighted row's text with the index of
+    // the global foreground, whatever the menu's own text color is.
+    if selection.contains(bg.to_rgb()) || fg == Color::Foreground {
+        readable_on(fg, bg)
     } else {
         fltk_cielab_contrast(fg, bg, FLTK_CONTRAST_LEVEL)
     }
@@ -236,6 +247,24 @@ fn registered_editor_selection() -> EditorSelectionBgs {
     }
 }
 
+/// With the gtk+ scheme FLTK draws the marks of check and radio buttons and
+/// menu items in the global selection color, on a box in `Background2`
+/// (`Fl_Light_Button::draw`, `Fl_Menu_Item::draw`). FerrisPad gives that
+/// global the menu highlight (T0276), which would be faint on the white box.
+/// They keep FLTK's default selection color.
+fn mark_color(fg: Color, bg: Color) -> Color {
+    let mark = super::color::fltk_rgb(0, 0, 128);
+    if bg != Color::Background2 {
+        fg
+    } else if fg == Color::Selection {
+        mark
+    } else if fg == Color::Selection.inactive() {
+        mark.inactive()
+    } else {
+        fg
+    }
+}
+
 /// The function FLTK calls for every `fl_contrast`, with FLTK's C signature
 /// `Fl_Color (*)(Fl_Color fg, Fl_Color bg, int context, int size)`. It runs
 /// inside C drawing code: it only does arithmetic and atomic loads, and being
@@ -243,12 +272,8 @@ fn registered_editor_selection() -> EditorSelectionBgs {
 extern "C" fn contrast_callback(fg: c_uint, bg: c_uint, _context: c_int, _size: c_int) -> c_uint {
     // `from_rgbi` keeps the raw bits (indexed colors included); `to_rgb`
     // resolves an index through FLTK's colormap.
-    ferrispad_contrast(
-        Color::from_rgbi(fg),
-        Color::from_rgbi(bg),
-        registered_editor_selection(),
-    )
-    .bits()
+    let (fg, bg) = (Color::from_rgbi(fg), Color::from_rgbi(bg));
+    ferrispad_contrast(mark_color(fg, bg), bg, registered_editor_selection()).bits()
 }
 
 /// Make FLTK use [`ferrispad_contrast`] for all its contrast decisions.
@@ -298,6 +323,21 @@ mod tests {
             // Off the editor selection, FerrisPad's rule is the port.
             let ours = ferrispad_contrast(rgb(fg), rgb(bg), EditorSelectionBgs::default());
             assert_eq!(ours, want, "ferrispad_contrast, fg {fg:?} on bg {bg:?}");
+        }
+    }
+
+    /// T0276: the marks, which FLTK draws on a box in `Background2`, keep their
+    /// dark blue; the same color on anything else is left alone.
+    #[test]
+    fn only_the_marks_keep_fltks_dark_blue() {
+        let (navy, other) = (rgb((0, 0, 128)), rgb((200, 200, 200)));
+        let (selection, disabled) = (Color::Selection, Color::Selection.inactive());
+        assert_eq!(mark_color(selection, Color::Background2), navy);
+        assert_eq!(mark_color(disabled, Color::Background2), navy.inactive());
+        assert_eq!(mark_color(other, Color::Background2), other);
+        for bg in [other, Color::Background, Color::White] {
+            assert_eq!(mark_color(selection, bg), selection, "on {bg:?}");
+            assert_eq!(mark_color(disabled, bg), disabled, "on {bg:?}");
         }
     }
 

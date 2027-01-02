@@ -72,7 +72,6 @@ pub fn show_settings_dialog(
         theme_dark_choice,
         light_choices,
         dark_choices,
-        text_rgb: (tr, tg, tb),
         mut scroll,
         font_size_input: _,
     } = build_settings_dialog(current_settings, theme_bg, custom_themes);
@@ -95,21 +94,19 @@ pub fn show_settings_dialog(
         {
             scroll.scroll_to(scroll.xposition(), pos);
         }
-        if pending_manage.replace(false) {
-            if let Some(customs) = hook(SettingsHook::ManageThemes) {
-                // Deleted themes leave the lists; a choice that used one
-                // falls back to its mode's default.
-                refresh_choice(&mut light_widget, &light_choices, &customs, false);
-                refresh_choice(&mut dark_widget, &dark_choices, &customs, true);
-            }
-            fltk::app::foreground(tr, tg, tb);
+        if pending_manage.replace(false)
+            && let Some(customs) = hook(SettingsHook::ManageThemes)
+        {
+            // Deleted themes leave the lists; a choice that used one
+            // falls back to its mode's default.
+            refresh_choice(&mut light_widget, &light_choices, &customs, false);
+            refresh_choice(&mut dark_widget, &dark_choices, &customs, true);
         }
         if let Some(theme) = pending_preview.take() {
+            // The preview re-themes the main window and FLTK's global menu
+            // colours, which the fields' right-click menu is drawn in
+            // (T0276). The dialog's own widgets keep their colours.
             hook(SettingsHook::Preview(theme));
-            // The preview re-themes the main window, menu text colour
-            // included; this dialog keeps its own colours, so its Choice
-            // popups need its foreground back.
-            fltk::app::foreground(tr, tg, tb);
         }
     });
 
@@ -127,7 +124,6 @@ pub struct SettingsUi {
     theme_dark_choice: Choice,
     light_choices: Rc<RefCell<Vec<(ThemeRef, String)>>>,
     dark_choices: Rc<RefCell<Vec<(ThemeRef, String)>>>,
-    text_rgb: (u8, u8, u8),
     /// The scrolling content area (everything above Save/Cancel).
     scroll: Scroll,
     /// The Font Size field (a seam for the typing test, T0145).
@@ -261,10 +257,6 @@ pub fn build_settings_dialog_for(
     let dark_choices = theme_choices(&current_settings.syntax_theme_dark, custom_themes);
     let theme = DialogTheme::from_theme_bg(theme_bg);
     let is_dark = theme.is_dark();
-
-    // Set FLTK foreground color so menu popups (Choice) use the right text color
-    let (tr, tg, tb) = theme.text_rgb();
-    fltk::app::foreground(tr, tg, tb);
 
     // Built top-level even if another group is current (T0058).
     let top_level = super::TopLevelScope::new();
@@ -954,7 +946,6 @@ pub fn build_settings_dialog_for(
         theme_dark_choice,
         light_choices,
         dark_choices,
-        text_rgb: (tr, tg, tb),
         scroll: vpack,
         font_size_input: size_input_seam,
     }

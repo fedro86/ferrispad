@@ -10,6 +10,7 @@ use fltk::{
 };
 
 use super::color::{ThemeRgb, wcag_luminance};
+use super::contrast::readable_on;
 use super::dialogs::{SCROLLBAR_SIZE, scrollbar_colors};
 use super::scrollbar::style_scrollbars;
 use super::tab_bar::theme_colors_from_bg;
@@ -291,8 +292,8 @@ pub fn apply_syntax_theme_colors(editor: &mut TextEditor, colors: &EditorColors)
     let fltk = |c: (u8, u8, u8)| fltk_rgb(c.0, c.1, c.2);
     let background = colors.background;
     editor.set_color(fltk(background));
-    // Editor only — NOT FLTK's global Selection color, which is also used for
-    // checkbox/radio marks.
+    // Editor only: FLTK's global Selection color is the menus' highlight
+    // (`apply_menu_colors`).
     editor.set_selection_color(fltk(colors.selection));
     // Selected text must stay readable on it (see `ui::contrast`).
     super::contrast::register_editor_selection(background, colors.selection, colors.current_line);
@@ -373,6 +374,27 @@ pub(crate) struct MenuColors {
     pub selection_color: Color, // Hover/selection color
 }
 
+/// How far the highlighted row of a menu stands out from the menu, at least
+/// (WCAG ratio, T0276): about what the menu bar's menus have in the dark
+/// themes.
+pub const MENU_HIGHLIGHT_CONTRAST: f64 = 1.6;
+
+/// The highlighted row of a menu drawn on `menu_bg`. The one rule for every
+/// menu: `base`, a color of the theme, if it is clear enough there, otherwise
+/// the first step away from the menu that is.
+pub fn menu_highlight(menu_bg: ThemeRgb, base: ThemeRgb) -> ThemeRgb {
+    let lighter = base.brightness() > menu_bg.brightness();
+    super::color::push_to_contrast(base, menu_bg, MENU_HIGHLIGHT_CONTRAST, lighter)
+}
+
+/// The background of the menu a right click opens in a text: FLTK's global
+/// background, which [`apply_syntax_theme_colors`] sets to the scrollbar
+/// track of the theme.
+fn text_menu_bg(theme_bg: (u8, u8, u8)) -> Color {
+    let bg = ThemeRgb::from_tuple(theme_bg);
+    scrollbar_colors(bg, bg.brightness() < 128).0
+}
+
 /// Compute menu colors from the syntax theme background.
 /// Reused by: main menu bar, tab bar context menu, tree panel context menu.
 pub(crate) fn menu_colors_from_bg(theme_bg: (u8, u8, u8)) -> MenuColors {
@@ -384,18 +406,19 @@ pub(crate) fn menu_colors_from_bg(theme_bg: (u8, u8, u8)) -> MenuColors {
         base.blend(&ThemeRgb::WHITE, 0.15)
     } else {
         base.blend(&ThemeRgb::new(120, 120, 120), 0.15)
-    }
-    .to_fltk();
+    };
+    let highlight = menu_highlight(color, ThemeRgb::from_fltk(tab_colors.inactive_bg));
     MenuColors {
-        color,
-        text_color: tab_colors.active_text,
-        selection_color: tab_colors.inactive_bg,
+        color: color.to_fltk(),
+        text_color: readable_on(tab_colors.active_text, color.to_fltk()),
+        selection_color: highlight.to_fltk(),
     }
 }
 
 /// FLTK foreground (`app::foreground`) for menu text: light on a dark menu
-/// background, black on a light one. The single rule for startup and every
-/// theme change (via `dispatch::retheme_panels`).
+/// background, black on a light one, and readable in the menu that is drawn
+/// with it, the one of a right click in a text (T0276). The single rule for
+/// startup and every theme change (via `dispatch::retheme_panels`).
 ///
 /// It deliberately ignores `theme.is_dark`: the text is drawn on the menu
 /// background, and that is derived from the syntax theme background alone
@@ -404,11 +427,40 @@ pub(crate) fn menu_colors_from_bg(theme_bg: (u8, u8, u8)) -> MenuColors {
 /// mode (and black on a dark menu in the reverse case).
 pub fn menu_foreground(theme: PanelTheme) -> (u8, u8, u8) {
     let menu_bg = ThemeRgb::from_fltk(menu_colors_from_bg(theme.bg).color);
-    if menu_bg.brightness() < 128 {
-        (230, 230, 230)
+    let text = if menu_bg.brightness() < 128 {
+        fltk_rgb(230, 230, 230)
     } else {
-        (0, 0, 0)
+        Color::Black
+    };
+    readable_on(text, text_menu_bg(theme.bg)).to_rgb()
+}
+
+/// The colors of the menu a right click opens in a text (T0276). It has no
+/// widget: FLTK draws it in its global colors. Its highlighted row is the
+/// other menus' where that is clear on this menu's background.
+fn text_menu_colors(theme: PanelTheme) -> MenuColors {
+    let color = text_menu_bg(theme.bg);
+    let (r, g, b) = menu_foreground(theme);
+    let menus = ThemeRgb::from_fltk(menu_colors_from_bg(theme.bg).selection_color);
+    MenuColors {
+        color,
+        text_color: fltk_rgb(r, g, b),
+        selection_color: menu_highlight(ThemeRgb::from_fltk(color), menus).to_fltk(),
     }
+}
+
+/// Set FLTK's global text and selection colors to [`text_menu_colors`];
+/// [`apply_syntax_theme_colors`] sets the background. Called on every theme
+/// change (via `dispatch::retheme_panels`).
+///
+/// The two are global to the process, and the text color is the terminal's
+/// black too: a unit test, which runs next to others, must not call this.
+pub fn apply_menu_colors(theme: PanelTheme) {
+    let colors = text_menu_colors(theme);
+    let (r, g, b) = colors.text_color.to_rgb();
+    app::foreground(r, g, b);
+    let (r, g, b) = colors.selection_color.to_rgb();
+    app::set_selection_color(r, g, b);
 }
 
 /// NSRect — written-only (passed to setFrame:, never read back).
@@ -837,6 +889,72 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T0276: in every menu, for every theme, the row under the pointer is told
+    /// from the menu ([`MENU_HIGHLIGHT_CONTRAST`]), and the text reads (4.5:1)
+    /// on both. Computed only: `tests/menu_highlight_ui.rs` reads what FLTK
+    /// draws with.
+    #[test]
+    fn every_menu_shows_its_highlighted_row() {
+        use crate::ui::dialogs::DialogTheme;
+        let mut bgs = crate::ui::color::theme_test_backgrounds();
+        bgs.extend([127, 130].map(|v| (format!("gray {v}"), (v, v, v))));
+        let mut failures = Vec::new();
+        for (theme, bg) in bgs {
+            let dialog = DialogTheme::from_theme_bg(bg);
+            let in_dialog = |color| MenuColors {
+                color,
+                text_color: dialog.menu_text(color),
+                selection_color: dialog.menu_highlight(color),
+            };
+            for (menu, colors) in [
+                ("menu bar, tab, tree", menu_colors_from_bg(bg)),
+                (
+                    "right click in a text",
+                    text_menu_colors(PanelTheme { is_dark: true, bg }),
+                ),
+                ("a dialog's choice", in_dialog(dialog.input_bg)),
+                (
+                    "the file chooser's button",
+                    in_dialog(dialog.secondary_button_bg),
+                ),
+            ] {
+                let (menu_bg, text, row) =
+                    (colors.color, colors.text_color, colors.selection_color);
+                for (what, min, a, b) in [
+                    ("row on menu", MENU_HIGHLIGHT_CONTRAST, row, menu_bg),
+                    ("text", 4.5, text, menu_bg),
+                    ("text on row", 4.5, readable_on(text, row), row),
+                ] {
+                    let (a, b) = (a.to_rgb(), b.to_rgb());
+                    let ratio = wcag_contrast(a, b);
+                    if ratio < min {
+                        failures.push(format!(
+                            "{theme}, {menu}: {what} {a:?} on {b:?} {ratio:.2}:1"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    /// T0276: where the highlight was clear already, in the menu bar's menus of
+    /// the dark built-in themes, it stays what it was.
+    #[test]
+    fn dark_menus_keep_their_highlight() {
+        for theme in Syntax::all() {
+            let bg = ThemeRgb::from_tuple(theme.background());
+            if bg.brightness() < 128 {
+                let highlight = menu_colors_from_bg(theme.background()).selection_color;
+                assert_eq!(
+                    highlight,
+                    theme_colors_from_bg(&bg).inactive_bg,
+                    "{theme:?}"
+                );
+            }
+        }
     }
 
     // --- Editor selection (T0078) -------------------------------------------

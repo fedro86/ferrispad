@@ -233,12 +233,25 @@ impl DialogTheme {
         view
     }
 
-    /// A drop-down choice: input colors, menu highlight in the button color.
+    /// The highlighted row of a menu on `menu_bg`: the button color where it
+    /// is clear enough ([`crate::ui::theme::menu_highlight`]).
+    pub fn menu_highlight(&self, menu_bg: Color) -> Color {
+        let (menu, base) = (menu_bg, self.button_bg);
+        crate::ui::theme::menu_highlight(ThemeRgb::from_fltk(menu), ThemeRgb::from_fltk(base))
+            .to_fltk()
+    }
+
+    /// The text of a menu on `menu_bg`: the dialog's, where it reads.
+    pub fn menu_text(&self, menu_bg: Color) -> Color {
+        crate::ui::contrast::readable_on(self.text, menu_bg)
+    }
+
+    /// A drop-down choice: input colors and a [`Self::menu_highlight`].
     pub fn choice(&self) -> Choice {
         let mut choice = Choice::default();
         choice.set_color(self.input_bg);
-        choice.set_text_color(self.text);
-        choice.set_selection_color(self.button_bg);
+        choice.set_text_color(self.menu_text(self.input_bg));
+        choice.set_selection_color(self.menu_highlight(self.input_bg));
         choice.set_label_color(self.text);
         choice
     }
@@ -289,12 +302,12 @@ impl DialogTheme {
                 part.set_color(self.input_bg);
                 part.set_label_color(self.text);
                 // The value fields select text like every other input; the
-                // mode choice highlights its menu in the button color.
+                // mode choice highlights its menu like every other choice.
                 let field = fltk::valuator::ValueInput::from_dyn_widget(&part).is_some();
                 part.set_selection_color(if field {
                     self.list_selection_bg
                 } else {
-                    self.button_bg
+                    self.menu_highlight(self.input_bg)
                 });
             }
         }
@@ -321,18 +334,20 @@ impl DialogTheme {
     }
 
     /// A menu button FLTK builds itself (the file chooser's): the secondary
-    /// button color, menu highlight in the button color.
-    pub(crate) fn style_foreign_menu_button(&self, menu: &mut MenuButton) {
+    /// button color and a [`Self::menu_highlight`].
+    pub fn style_foreign_menu_button(&self, menu: &mut MenuButton) {
         self.style_foreign_menu(menu);
         menu.set_color(self.secondary_button_bg);
+        menu.set_text_color(self.menu_text(self.secondary_button_bg));
+        menu.set_selection_color(self.menu_highlight(self.secondary_button_bg));
     }
 
-    /// A menu FLTK builds itself (the file chooser's): input colors, menu
-    /// highlight in the button color.
-    pub(crate) fn style_foreign_menu<M: MenuExt>(&self, menu: &mut M) {
+    /// A menu FLTK builds itself (the file chooser's): input colors and a
+    /// [`Self::menu_highlight`].
+    pub fn style_foreign_menu<M: MenuExt>(&self, menu: &mut M) {
         menu.set_color(self.input_bg);
-        menu.set_text_color(self.text);
-        menu.set_selection_color(self.button_bg);
+        menu.set_text_color(self.menu_text(self.input_bg));
+        menu.set_selection_color(self.menu_highlight(self.input_bg));
     }
 
     /// Give a dialog list (a browser) the shared list colors: `input_bg`
