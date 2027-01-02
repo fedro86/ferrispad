@@ -1,7 +1,7 @@
 ---
 id: T0276
 title: Every menu shows its highlighted row, in the colors of the theme
-status: review
+status: done
 created: 2027-01-02
 severity: moderate
 area: ui
@@ -79,8 +79,8 @@ follows every theme change.
 - [x] Every kind of menu is checked with a shot, light and dark, before and after.
 - [x] The marks of check and radio buttons and menu items are unchanged.
 - [x] The regression test failed before the fix, for the bug's reason.
-- [ ] The user approves the new look from the shots.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The user approves the new look from the shots.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform.
 
 ## What was done
 
@@ -185,3 +185,7 @@ gray 127, menu bar, tab, tree: text (230, 230, 230) on (136, 136, 136) 2.84:1
 - In FLTK: `Fl_Text_Display::handle_rmb`, `Fl_Input::handle_rmb`, and `Fl_Menu_Item::draw`,
   which takes `FL_SELECTION_COLOR` when the menu has no widget.
 - Made wider on 2027-01-02, on the user's request: every menu, not only this one.
+
+## Approved (2027-01-02)
+
+The user approved the PR, with the changed look, and its merge.
