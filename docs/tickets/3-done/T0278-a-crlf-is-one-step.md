@@ -1,7 +1,7 @@
 ---
 id: T0278
 title: In a file with Windows line endings the cursor never stands inside a line ending
-status: review
+status: done
 created: 2027-01-02
 severity: severe
 area: robustness
@@ -68,7 +68,7 @@ the rule "no cursor and no end of a selection between CR and LF", with files tha
 - [x] Files with LF, and with lone CRs, behave as before.
 - [x] Typing and moving in a long line cost what they did (measured).
 - [x] The regression tests failed before the fix, for the bug's reason.
-- [ ] `scripts/gates.sh` green, zero warnings (1676 tests passed, 0 failed); CI green on every platform.
+- [x] `scripts/gates.sh` green, zero warnings (1676 tests passed, 0 failed); CI green on every platform.
 
 ## Affected files
 
@@ -203,3 +203,7 @@ Shots: `docs/pr/scenarios/crlf-one-step.sh`, light and dark, against master and 
 
 - Windows, macOS and Wayland by hand.
 - Draft PR #576.
+
+## Approved (2027-01-02)
+
+The user approved the PR and its merge, with the choices the page marks.
