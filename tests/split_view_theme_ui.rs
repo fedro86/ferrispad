@@ -33,7 +33,7 @@ use app::services::custom_themes::{CustomTheme, EditorColorField, ThemeStore};
 use app::services::shortcut_registry::ShortcutRegistry;
 use app::services::window_geometry::ScreenRect;
 use app::state::AppState;
-use fltk::prelude::*;
+use fltk::{enums::Color, prelude::*};
 use support::pixels::Pixels;
 use support::ui_layout::display_available;
 use support::x11;
@@ -441,6 +441,15 @@ impl Rig {
         self.show(request);
         let opened = self.pixels();
         self.compare(what, &seen, &opened);
+        // FLTK's own right-click menu has the highlight of this theme (T0276).
+        let highlight = Color::Selection.to_rgb();
+        ui::theme::apply_menu_colors(self.state.panel_theme());
+        let wanted = Color::Selection.to_rgb();
+        if highlight != wanted {
+            self.wrong.push(format!(
+                "{what}: a right-click menu highlights in {highlight:?}, not {wanted:?}"
+            ));
+        }
     }
 
     fn compare(&mut self, what: &str, seen: &[[u8; 3]], opened: &[[u8; 3]]) {

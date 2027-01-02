@@ -247,11 +247,12 @@ pub fn show_theme_manager(
 ) {
     let theme = DialogTheme::from_theme_bg(theme_bg);
     // A live preview re-themes the main window and sets FLTK's global
-    // foreground/background. This window keeps its own colors while open
-    // (list text and popups use the foreground), and the dialog behind it
-    // gets its globals back when it closes.
+    // foreground, background and menu highlight. This window keeps its own
+    // colors while open (list text and popups use the foreground), and the
+    // dialog behind it gets its globals back when it closes.
     let behind_fg = Color::Foreground.to_rgb();
     let behind_bg = Color::Background.to_rgb();
+    let behind_highlight = Color::Selection.to_rgb();
     let own_fg = theme.text_rgb();
     app::foreground(own_fg.0, own_fg.1, own_fg.2);
 
@@ -270,10 +271,12 @@ pub fn show_theme_manager(
         // Keep this window in its own colors, whatever the preview set.
         app::foreground(own_fg.0, own_fg.1, own_fg.2);
         app::background(behind_bg.0, behind_bg.1, behind_bg.2);
+        app::set_selection_color(behind_highlight.0, behind_highlight.1, behind_highlight.2);
         dialog_redraw.redraw();
     });
     app::foreground(behind_fg.0, behind_fg.1, behind_fg.2);
     app::background(behind_bg.0, behind_bg.1, behind_bg.2);
+    app::set_selection_color(behind_highlight.0, behind_highlight.1, behind_highlight.2);
 }
 
 /// Build the theme manager window with its callbacks wired, without showing

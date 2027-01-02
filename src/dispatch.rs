@@ -420,9 +420,7 @@ pub fn retheme_panels(state: &mut AppState, lw: &mut LayoutWidgets) {
             .widget
             .color_split_view(&mut lw.split_panel, &mut state.highlight);
     }
-    // FLTK foreground for menu text
-    let (r, g, b) = crate::ui::theme::menu_foreground(theme);
-    fltk::app::foreground(r, g, b);
+    crate::ui::theme::apply_menu_colors(theme);
 }
 
 /// Push the current editor font/size to non-editor code-display surfaces
@@ -1838,15 +1836,15 @@ mod tests {
         assert!(save > prompt);
     }
 
-    /// The menu text colour has one rule (`ui::theme::menu_foreground`),
+    /// The menu text colour has one rule (`ui::theme::apply_menu_colors`),
     /// applied by `retheme_panels`; startup must reach it through
     /// `retheme_panels` rather than set `app::foreground` with a rule of its own.
     #[test]
     fn startup_picks_menu_foreground_through_retheme_panels() {
         let retheme = fn_body(dispatch_src(), "retheme_panels").map(without_whitespace);
         assert!(
-            retheme.is_some_and(|f| f.contains("menu_foreground(theme)")),
-            "retheme_panels must pick the menu text colour with menu_foreground"
+            retheme.is_some_and(|f| f.contains("apply_menu_colors(theme)")),
+            "retheme_panels must pick the menu text colour with apply_menu_colors"
         );
         let main = without_whitespace(include_str!("main.rs"));
         assert!(

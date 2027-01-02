@@ -19,18 +19,21 @@ mod support;
 
 use ferris_pad::app::GroupColor;
 use ferris_pad::app::Message;
-use ferris_pad::app::domain::settings::{SyntaxTheme, TreePanelPosition};
+use ferris_pad::app::domain::settings::{AppSettings, SyntaxTheme, TreePanelPosition};
 use ferris_pad::app::services::terminal::grid::DEFAULT_FG;
 use ferris_pad::app::services::terminal::vte_handler::ansi_to_color;
 use ferris_pad::app::services::window_geometry::ScreenRect;
 use ferris_pad::ui::color::{ThemeRgb, wcag_contrast};
 use ferris_pad::ui::dialogs::DialogTheme;
 use ferris_pad::ui::dialogs::find::{build_find_dialog, build_replace_dialog};
+use ferris_pad::ui::dialogs::settings_dialog::build_settings_dialog;
 use ferris_pad::ui::main_window::build_main_window;
 use ferris_pad::ui::start_page::StartPage;
 use ferris_pad::ui::tab_bar::{close_mark_color, group_fill, theme_colors_from_bg};
 use ferris_pad::ui::terminal_panel::{effective_fg, terminal_background};
-use ferris_pad::ui::theme::{PanelTheme, Themeable, diff_tab_tint_from_bg, menu_foreground};
+use ferris_pad::ui::theme::{
+    MENU_HIGHLIGHT_CONTRAST, PanelTheme, Themeable, apply_menu_colors, diff_tab_tint_from_bg,
+};
 use ferris_pad::ui::toast::ToastLevel;
 use fltk::enums::{Color, FrameType};
 use fltk::prelude::*;
@@ -126,6 +129,12 @@ fn check_widgets(
                 &what("menu item under the pointer"),
                 m.text_color(),
                 m.selection_color(),
+            );
+            report.colors(
+                MENU_HIGHLIGHT_CONTRAST,
+                &what("the highlighted row"),
+                m.selection_color(),
+                m.color(),
             );
             continue;
         }
@@ -355,8 +364,7 @@ fn every_surface_reads_on_every_theme() {
         main.terminal_panel.apply_theme(theme);
         main.status_bar.apply_theme(theme);
         main.toast.apply_theme(theme);
-        let (r, g, b) = menu_foreground(theme);
-        fltk::app::foreground(r, g, b);
+        apply_menu_colors(theme);
 
         let editor = main.editor_container.editor().as_base_widget();
         check_widgets(
@@ -425,6 +433,15 @@ fn every_surface_reads_on_every_theme() {
         );
         fltk::window::Window::delete(page_window);
 
+        // The Settings dialog, for its choices.
+        let settings = build_settings_dialog(&AppSettings::default(), theme.bg, &[]);
+        check_widgets(
+            &settings.dialog,
+            &format!("Settings, {name}"),
+            None,
+            &mut report,
+        );
+        fltk::window::Window::delete(settings.dialog);
         // Find and Replace.
         let find = build_find_dialog(&dt);
         check_widgets(
