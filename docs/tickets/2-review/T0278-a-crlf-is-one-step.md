@@ -95,15 +95,42 @@ position is set or found:
 - `xy_to_position()`: a click, a drag and a drop;
 - Right, Backspace, Delete, a double click at the end of a line, and the steps by screen
   order in the right-to-left code;
-- overstrike mode, which stops before a CR LF as it does before an LF;
+- overstrike mode, which stops before a CR LF as it does before an LF, and counts a pasted
+  one as one character (before, it replaced one character more than in an LF file);
+- the right button: a click beside a line is told from one on a word also before a CR LF;
 - Shift with a key on a selection that the application made.
 
 **Why not in `next_char()` and `prev_char()`.** The search for a newline, the table of the
 rows and the word wrap walk with them and need each newline to have a position of its
 own. They count bytes as before, and so do undo, the styles, highlighting and Find.
 
-**The fork**: tag `1.5.24-ferrispad.47` (`09e70894`), one commit on `.46`, the tag master
-pinned. +49 / -14 lines in five files, notices included.
+**The fork**: tag `1.5.24-ferrispad.48` (`3f2c54a3`), two commits on `.46`, the tag master
+pinned. +53 / -16 lines in five files, notices included.
+
+**Found in review.** In the first version, a right click beside a line with CR LF selected
+the line ending, and Cut or Paste in the menu joined the two lines: `xy_to_position()` gives
+the place before the CR there, and `handle_rmb()` looked for an LF. On master this was so only
+in right-to-left text, with half of the ending.
+
+**What was looked at then**: every caller of `xy_to_position()` and every test for a line ending
+at a position.
+
+- `Fl_Text_Display.cxx`: the press of the left button (one, two and three clicks, with Shift, on
+  a selection), the drag and its scrolling, the release, `in_selection()` (called by no one),
+  the right button. Only the last one looked for an LF. The other tests for `\n` are in the row
+  table and in the wrap, which need the LF's own place.
+- `Fl_Text_Editor.cxx`: the middle button, a drop from outside, and the right button, which is
+  the same function.
+- `Fl_Text_Display_bidi.cxx`: `bidi_on_selection()` asks for the place after the CR when the
+  click is beside the line: inside the selection when the whole ending is, so the answer is
+  that of an LF file. The rest finds the ends of lines and leaves the CR out.
+- `Fl_Text_Buffer.cxx`: the start and the end of a line or of a word. A triple click takes the
+  line with its ending.
+- FerrisPad: it asks FLTK for no position under the mouse. The split view passes the right
+  button to the same function, and puts the text back in a read-only pane; the viewer of large
+  files is a text display with FLTK's own mouse. The searches for `\n` in the current line,
+  the status bar, the colours of a diff, highlighting and Go To Line find the start of a line
+  or its end.
 
 **The look.** The place before the CR and the one after it are the same on screen, in both
 reading orders: the test checks it. In the shots of the End key only the column differs.
@@ -121,9 +148,13 @@ before; the line endings around it stay whole.
 
 ## Checks
 
-`tests/crlf_one_step_ui.rs`: 38 cases with real keys, clicks, drags and a drop, in Latin
-and Hebrew text, both paragraph directions, with and without wrap, and in an editable
-pane. On master's FLTK 170 checks fail, the first ones with the texts of the table:
+`tests/crlf_one_step_ui.rs`: 53 cases with real keys, clicks, drags, a drop and the menu of the
+right button, in Latin and Hebrew text, both paragraph directions, with and without wrap, and in
+an editable pane. Then 40 pairs of 25 random steps, right clicks and overstrike mode
+included: a text with LF and the same one with CR LF have to stay the same, with the cursor and
+the selection at the same places (a shorter form of the reviewer's comparison). On master's FLTK
+253 checks fail, 219 in the cases and 34 of the 40 pairs; the first ones have the texts of the
+table:
 
 ```
 "|A⏎B⏎" End, x:                    "hello\rx\nworld\r\n", not "hellox\r\nworld\r\n"
@@ -133,8 +164,19 @@ pane. On master's FLTK 170 checks fail, the first ones with the texts of the tab
 "A|⏎B⏎" Delete:                    "hello\nworld\r\n", not "helloworld\r\n"
 ```
 
-(The case of a selection made by Find, longer with Shift, came after that run.) The new rules of
-the random tests fail there too: `random_actions` in seed 1, `3 is inside a CR LF`;
+On the first version of the fix (`.47`) 65 fail: the right button's, in this form, the paste in
+overstrike mode, and 10 pairs.
+
+```
+"A⏎|B⏎" right click beside line 1, Cut:       "helloworld\r\n", not "hello\r\nworld\r\n"
+"A⏎|B⏎" the same, Paste of x:                 "helloxxworld\r\n", not "hello\r\nxxworld\r\n"
+"A⏎|B⏎" the same, Escape:                     the line ending is selected, not nothing
+```
+
+With the fix all pass, and 1,500 pairs once by hand (`CRLF_TWINS=1500`). Without the
+alignment after an edit the case that pastes `x` CR before an LF fails, in all nine places.
+
+The new rules of the random tests fail on master too: `random_actions` in seed 1, `3 is inside a CR LF`;
 `rtl_random_ui` with 63 problems. With the fix all pass; also, once by hand, 800 other
 sequences of `random_actions` (40,000 actions) and 1,500 lines of `rtl_random_ui`.
 

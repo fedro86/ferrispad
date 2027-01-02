@@ -88,7 +88,7 @@
   <p>A Windows line ending is two bytes, CR and LF. Every file that Windows Notepad wrote has them. Release 0.9.11 has the defect too.</p>
   <div class="meta">
     <span class="chip"><strong>T0278</strong> in <code>2-review/</code></span>
-    <span class="chip"><strong>14</strong> files · +680 / −19</span>
+    <span class="chip"><strong>14</strong> files · +1008 / −19</span>
     <span class="chip green">gates green at every commit</span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/pull/576">PR #576 on GitHub</a></span>
     <span class="chip"><a href="https://github.com/fedro86/ferrispad/issues/575">issue #575</a></span>
@@ -102,8 +102,10 @@
     <tr><th>Commit</th><th>What changes</th></tr>
     <tr><td><code class="sha">9932935f</code></td>
       <td>The new pin of the fork, the tests, the screenshot scenario and the ticket.</td></tr>
-    <tr><td>the last commit</td>
+    <tr><td><code class="sha">9317f854</code></td>
       <td>This page, its number in the ticket, and one more test case (undo after Delete).</td></tr>
+    <tr><td>the last commit</td>
+      <td>From the review: the right button beside a line, a paste in overstrike mode, and the test with pairs of texts.</td></tr>
   </table>
   </div>
 </section>
@@ -116,9 +118,11 @@
   </div>
   <ul>
     <li><strong>The fix.</strong> A function in FerrisPad's copy of FLTK takes a position inside a CR LF to the one before it. It is used wherever the cursor's position is set, after each edit, and for what a click finds. A second one steps over both, for Right, Backspace and Delete.</li>
-    <li><strong>The fork:</strong> tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.47"><code>1.5.24-ferrispad.47</code></a> (<code class="sha">09e70894</code>), one commit on <code>.46</code>, +49 / −14 lines in five files.</li>
+    <li><strong>The fork:</strong> tag <a href="https://github.com/fedro86/fltk-sys-ferrispad/releases/tag/1.5.24-ferrispad.48"><code>1.5.24-ferrispad.48</code></a> (<code class="sha">3f2c54a3</code>), two commits on <code>.46</code>, +53 / −16 lines in five files.</li>
     <li><strong>Everywhere:</strong> the arrow and word keys, Shift, clicks, drags, paste, drop, overstrike mode, right-to-left text, word wrap, and an editable pane of a split view.</li>
     <li><strong>Positions from outside</strong> (a restored session, Undo, Find, Go To Line, a plugin, MCP) go through the same function.</li>
+    <li><strong>The right button</strong> beside a line selects nothing, as in a file with LF. In the first version of this PR it selected the line ending, and Cut or Paste in its menu joined two lines: found in review. On master that was so only in right-to-left text, with half of the ending.</li>
+    <li><strong>Overstrike mode:</strong> a pasted CR LF takes the place of one character. Before, it was two.</li>
     <li><strong>A lone CR or LF</strong> is one character, as before.</li>
     <li><strong>The look:</strong> the cursor after End or a click is at the same place on screen. The test checks it.</li>
   </ul>
@@ -152,7 +156,7 @@
     <figcaption>Light, release 0.9.11 | this branch, End and then X: 0.9.11 has the defect too. Its status bar does not name the line ending.</figcaption>
   </figure>
   <p>Pending user on Windows and macOS: End and then a letter, in a file with Windows line endings. The change is in code that all platforms share.</p>
-  <div class="bad"><strong class="tag">The defect, before the fix.</strong> 170 checks of the new test failed on master. The first ones, with the text that was there and the right one (<code>|</code> is the cursor):
+  <div class="bad"><strong class="tag">The defect, before the fix.</strong> 253 checks of the new test fail on master. The first ones, with the text that was there and the right one (<code>|</code> is the cursor):
     <pre>"|hello⏎world⏎" End, x
   "hello\rx\nworld\r\n", not "hellox\r\nworld\r\n"
 "|hello⏎world⏎" End, Enter, x
@@ -162,6 +166,7 @@
 "hello|⏎world⏎" Delete
   "hello\nworld\r\n", not "helloworld\r\n"</pre></div>
   <p>The random tests have the new rules too: no cursor inside a CR LF, and no lone CR or LF in a text that had none. They failed before the fix. After it, 40,000 random actions broke no rule.</p>
+  <p>The new test also takes random steps, right clicks included, in a text with LF and in the same one with CR LF: the two have to stay the same. It runs 40 such pairs; 1,500 run once by hand showed no difference.</p>
   <div class="followup"><strong class="tag">A choice of the executor, for the user.</strong> Find with a regular expression can still select half of a line ending, with <code>\r</code> or <code>\n</code>: it is what was searched for. Typing over that match, or Replace, changes that half only.</div>
   <h3>How to test T0278</h3>
   <ol class="steps">
@@ -219,6 +224,8 @@
       <span class="expect">one line, "helloXworld".</span></li>
     <li>Press Ctrl+Z, then Home, then Backspace.
       <span class="expect">two lines again; then "helloXworld", with the cursor after the X.</span></li>
+    <li>Press Ctrl+Z. Click with the right button to the right of "helloX", and choose Cut.
+      <span class="expect">nothing is selected, and the two lines stay.</span></li>
   </ol>
   <h3>The gates</h3>
   <ol class="steps">
