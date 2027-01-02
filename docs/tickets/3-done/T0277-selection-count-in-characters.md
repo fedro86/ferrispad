@@ -1,7 +1,7 @@
 ---
 id: T0277
 title: The status bar says how many characters are selected, in a short form
-status: review
+status: done
 created: 2027-01-02
 severity: minor
 area: ui
@@ -131,3 +131,7 @@ test status_bar_position_huge_selection_is_capped_and_the_column_is_exact ... FA
  right: "Ln 1, Col 1000000    999999 chars"
 STATUS, seed 1: after action 10: "  run1/b.rs              Ln 2, Col 10    2 lines selected    100%    Unix (LF)    UTF-8    ", not "Ln 2, Col 10    20 chars, 2 lines"
 ```
+
+## Approved (2027-01-02)
+
+The user approved the PR and its merge.
