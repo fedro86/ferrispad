@@ -1,5 +1,6 @@
-//! T0229: what an arrow key costs in the main editor, from the key press to the
-//! drawn window: in Latin text, in right-to-left text and in long lines.
+//! T0229: what an arrow key, or a letter typed, costs in the main editor, from
+//! the key press to the drawn window: in Latin text, in right-to-left text and
+//! in long lines.
 //! Measures, does not gate: `#[ignore]`, run by hand in release on a private
 //! Xvfb, before and after a change to FLTK's text display. See
 //! `support/draw_timing.rs` and `tests/draw_timing.rs`.
@@ -39,6 +40,7 @@ fn draw_timing_keys() {
     let line = |unit: &str, bytes: usize| format!("{}\n", unit.repeat(bytes / unit.len()));
     for (name, text) in [
         ("code", ltr_code(1_000)),
+        ("code, CR LF", ltr_code(1_000).replace('\n', "\r\n")),
         ("right-to-left lines", rtl_fixture(100)),
         ("latin, 16 KB lines", line("word ", 16_000).repeat(5)),
         ("arabic, 16 KB lines", line("كلمة ", 16_000).repeat(5)),
@@ -57,6 +59,7 @@ fn draw_timing_keys() {
             ("Ctrl+Right", XK_RIGHT, CONTROL_MASK),
             ("Ctrl+Left", XK_LEFT, CONTROL_MASK),
             ("Down", DOWN, 0),
+            ("a letter", u64::from(b'x'), 0),
         ] {
             let half = boundary(&text, text.len() / 2);
             let start = text[..half].rfind('\n').map_or(0, |i| i + 1);

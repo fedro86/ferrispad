@@ -1,5 +1,6 @@
 //! FLTK's composed characters: a letter with its marks, an emoji sequence, all
-//! that U+200D ties together. Left and Right step over each as one.
+//! that U+200D ties together. Left and Right step over each as one, and over a
+//! CR LF (T0278).
 
 use std::ffi::{CString, c_char};
 use std::ops::Range;
@@ -24,4 +25,14 @@ pub fn stops(line: &str, range: Range<usize>) -> Vec<usize> {
         at += (next as usize - from as usize).max(1);
     }
     stops
+}
+
+/// Whether `at` is between a CR and its LF, where the cursor never stands.
+pub fn inside_crlf(text: &str, at: usize) -> bool {
+    text[..at].ends_with('\r') && text[at..].starts_with('\n')
+}
+
+/// Whether `text` has a CR or an LF that is not part of a CR LF.
+pub fn has_lone_ending(text: &str) -> bool {
+    text.replace("\r\n", "").contains(['\r', '\n'])
 }
