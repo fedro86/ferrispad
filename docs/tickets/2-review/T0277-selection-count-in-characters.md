@@ -50,16 +50,18 @@ maximum. `tests/random_actions.rs` (`counted`) follows the new form.
 
 ## Acceptance criteria
 
-- [ ] The status bar shows the characters of every selection, also over several lines.
-- [ ] `1 char` in the singular; `999999+ chars` over the maximum.
-- [ ] Nothing overlaps or is cut at the smallest window size, light and dark, with shots.
-- [ ] The cost of a selection of a whole large file is measured before and after.
-- [ ] `scripts/gates.sh` green, zero warnings; CI green on every platform.
+- [x] The status bar shows the characters of every selection, also over several lines.
+- [x] `1 char` in the singular; `999999+ chars` over the maximum.
+- [x] Nothing overlaps or is cut at the smallest window size, light and dark, with shots.
+- [x] The cost of a selection of a whole large file is measured before and after.
+- [x] `scripts/gates.sh` green, zero warnings; CI green on every platform (the checks of PR #573).
 
 ## Affected files
 
 - `src/ui/status_bar.rs` (`selected_chars`, `position_text`)
 - `tests/random_actions.rs` (`counted`)
+- `docs/pr/scenarios/status-bar-selection.sh`, its line in the README, and the old words in the
+  comments of `status-bar-counts.sh` and `status-bar-typing.sh`
 
 ## Notes
 
@@ -83,6 +85,17 @@ every event.
 
 The lines and the characters are counted in two passes. The characters stop after 4 MB, and
 the lines need the whole selection, so one pass for both would not save anything worth it.
+
+### The narrow window
+
+Seen in the real app with `docs/pr/scenarios/status-bar-selection.sh`, light and dark, with the
+editor's font at 16 and at 18: three lines selected at 1100, 700 and 500 px, and a whole file of
+20,000 lines at 364 x 271, the smallest window. Nothing overlaps or is cut. The longest text seen
+there is `Ln 2000001, Col 1    999999+ chars, 2000001 lines`, 49 characters, which ends at 345 px.
+At 7 px for each character about 51 fit. Past that, the end of the line count is cut first.
+
+With a whole large file selected, the smallest window has no room for the zoom any more:
+`20001 lines selected` left room for `100%`, `999999+ chars, 20001 lines` does not.
 
 ### The cost
 
